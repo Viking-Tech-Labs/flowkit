@@ -35,10 +35,11 @@ class Handoff(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         (self.tmp / "bin").mkdir()
         (self.tmp / "claude").mkdir()
+        (self.tmp / "home").mkdir()  # never the user's own: a refresh copies the kit's commands into ~/.local/bin
         self.calls = self.tmp / "calls"
         self.flag = self.tmp / "claude" / "away"
-        self.env = {**os.environ, "CLAUDE_CONFIG_DIR": str(self.tmp / "claude"), "TMPDIR": str(self.tmp),
-                    "PATH": f"{self.tmp / 'bin'}:{os.environ['PATH']}"}
+        self.env = {**os.environ, "HOME": str(self.tmp / "home"), "CLAUDE_CONFIG_DIR": str(self.tmp / "claude"),
+                    "TMPDIR": str(self.tmp), "PATH": f"{self.tmp / 'bin'}:{os.environ['PATH']}"}
         # the Chrome question was answered once, as on a machine in use: a launch asks claude nothing about it
         (self.tmp / "claude" / ".claude.json").write_text('{"claudeInChromeDefaultEnabled": false}')
         self.agents([])
@@ -486,7 +487,8 @@ class Handoff(unittest.TestCase):
             "exec sleep 30\n")
         fake.chmod(0o755)
         sock = f"flowkit-test-{os.getpid()}"
-        self.tmux = real = lambda *a: subprocess.run(["tmux", "-L", sock, *a], capture_output=True, text=True)
+        home = {**os.environ, "HOME": self.env["HOME"]}  # the pane's bash keeps its history there
+        self.tmux = real = lambda *a: subprocess.run(["tmux", "-L", sock, *a], capture_output=True, text=True, env=home)
         self.addCleanup(real, "kill-server")
         real("-f", "/dev/null", "new-session", "-d", "-x", "200", "-y", "50", "/bin/bash --noprofile --norc")
         pane = real("list-panes", "-F", "#{pane_id}").stdout.split()[0]
@@ -822,7 +824,6 @@ class Handoff(unittest.TestCase):
         """A HOME and config dir of the test's own, and a `launchctl` that records its calls and
         keeps one fact: whether the timer is loaded."""
         home, conf = self.tmp / "home", self.tmp / "xdg" / "flowkit"
-        home.mkdir()
         conf.mkdir(parents=True)
         fake = self.tmp / "bin" / "launchctl"
         loaded = self.tmp / "loaded"
@@ -1507,7 +1508,6 @@ esac
         test's config folder; with CLAUDE_CONFIG_DIR unset the account file is ~/.claude.json, with
         it set to ~/.claude it is the one inside. Returns (who is which, the folder's spelling)."""
         home = self.tmp / "home"
-        home.mkdir()
         (home / ".claude").symlink_to(self.tmp / "claude")
         self.env["HOME"] = str(home)
         return self.login("acct-home", path=home / ".claude.json"), self.login("acct-folder"), str(home / ".claude")
