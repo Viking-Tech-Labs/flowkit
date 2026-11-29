@@ -529,12 +529,14 @@ class Green(Watch):
 
     def test_a_branch_the_merge_took_whole_is_deleted_and_a_red_target_reported(self):
         git(self.repo, "reset", "-q", "--hard", "@{u}")
-        self.add("--mr", MR, "--until", "merged")
+        self.add("--mr", MR, "--until", "merged", "--on-green-run", "echo moved")
         git(self.origin, "update-ref", "refs/heads/main", self.pushed)
         self.poll(T0 + 60, self.merged())
         self.assertEqual(git(self.repo, "branch", "--format", "%(refname:short)"), "main")
         self.poll(T0 + 120, [{"status": "failed", "web_url": "https://gitlab.com/g/p/-/pipelines/9"}])
-        self.assertIn("FOR ME - 1. merged; main pipeline red: https://gitlab.com/g/p/-/pipelines/9\n", self.story())
+        self.assertIn("FOR ME - 1. merged; main pipeline red: https://gitlab.com/g/p/-/pipelines/9; its on-green was not run, "
+                      "your call: `echo moved`\n", self.story())
+        self.assertNotIn("exit 0", self.story())
         self.assertEqual(self.ops(), ["add", "merged", "report", "done"], "a red target is his call: a fix there is a new MR")
 
     def test_a_tree_somebody_works_in_stays_on_its_branch(self):
@@ -621,9 +623,33 @@ class Green(Watch):
         self.poll(T0 + 60 + 7 * 86400, conflict)
         self.assertEqual((self.arm("repo!12#2")["merging"], self.story().count("\n## ")), (T0 + 60, 1), "seven days from the green")
         self.poll(T0 + 61 + 7 * 86400, conflict)
-        self.assertIn(f"\nNext: none\nDONE - nothing new\nFOR ME - 1. not merged in 7 days (last answer: merge blocked: conflict): {MR}\n",
+        self.assertIn(f"\nNext: none\nDONE - nothing new\nFOR ME - 1. not merged in 7 days (last answer: merge blocked: conflict): {MR}; "
+                      f"to watch it again: `flowkit-watch add --story st --mr {MR} --name 'repo!12' --tree {self.repo} --until merged`\n",
                       self.story().split("\n## ")[-1])
         self.assertEqual((self.ops("repo!12#2"), self.arm("repo!12#2")), (["add", "deadline", "done"], None))
+
+    def test_a_wait_for_a_merge_is_broken_only_after_hours_with_no_answer(self):
+        self.add("--mr", MR, "--until", "merged", "--on-green-run", "echo moved")
+        self.poll(T0 + 60, self.mr("success"))
+        for n in range(1, 15):
+            self.poll(T0 + 60 + n * 600, last="glab: 401 Unauthorized")
+        self.poll(T0 + 660 + 6 * 3600, last="glab: 401 Unauthorized")
+        self.assertEqual((self.arm()["errors"], self.arm()["failing"], self.story().count("\n## ")), (15, T0 + 660, 0),
+                         "fifteen asks in a row, the first six hours ago: asked every tenth minute, a row is no outage yet")
+        self.poll(T0 + 661 + 6 * 3600, last="glab: 401 Unauthorized")
+        self.assertIn(f"FOR ME - 1. watch broken: glab: 401 Unauthorized: {MR}; to watch it again: `flowkit-watch add --story st "
+                      f"--mr {MR} --name 'repo!12' --tree {self.repo} --until merged --on-green-run 'echo moved'`\n", self.story())
+
+    def test_an_arm_whose_tree_is_gone_asks_from_its_repository(self):
+        dep = self.tmp / "dep"
+        git(self.repo, "worktree", "add", "-q", "-b", "dep", str(dep))
+        git(dep, "commit", "-q", "--allow-empty", "-m", "dep work")
+        git(dep, "push", "-q", "-u", "origin", "dep")
+        self.add("--mr", MR, "--until", "merged", cwd=dep)
+        shutil.rmtree(dep)
+        self.poll(T0 + 60, self.mr("success", sha=git(self.repo, "rev-parse", "dep")))
+        self.assertEqual((self.arm()["phase"], self.calls()), ("merge", [f"{self.repo}|api projects/g%2Fp/merge_requests/12"]),
+                         "the worktree went while the merge was waited for")
 
     def test_a_hand_over_its_poller_did_not_finish_makes_one_heir(self):
         self.add("--mr", MR, "--until", "merged")
@@ -1031,7 +1057,8 @@ class Red(Launches):
         self.poll(T0 + 660, self.mr("failed", sha=sha), JOBS, name=name)
         self.assertEqual(self.story().split("\n## ")[-1].splitlines()[1:6], [
             f"Watch: red again after one fix: rspec, lint {self.clock(T0 + 660)} · sha {sha[:7]} · 1 min · {MR}", "Next: none",
-            "DONE - nothing new", f"FOR ME - 1. red again after one fix: rspec, lint: {PIPELINE}",
+            "DONE - nothing new", f"FOR ME - 1. red again after one fix: rspec, lint: {PIPELINE}; to watch it again: `flowkit-watch add "
+            f"--story st --mr {MR} --name 'repo!12' --tree {self.repo} --ready --on-green-run 'echo moved' --session {SID}`",
             "OPEN - red again after one fix: rspec, lint"])
         self.assertEqual((len(self.spawned()), self.ops(name), self.arm(name)), (1, ["add", "arm", "red", "done"], None))
 
@@ -1072,7 +1099,7 @@ class Red(Launches):
     def test_a_red_base_is_waited_for_and_its_green_merges_the_base_in(self):
         self.session()
         dep, head = self.dependent()
-        self.add()
+        self.add("--mr", MR, "--until", "merged")
         self.red(name="repo!12")
         self.section()
         self.poll(T0 + 120, self.mr("failed", sha=head, target_branch="feature"), name="repo!13")
@@ -1086,6 +1113,7 @@ class Red(Launches):
         self.poll(T0 + 7 * 3600 + 30, name="repo!13")
         self.assertEqual(self.arm("repo!13")["state"], "waiting-base", "the base's next arm is open")
         self.poll(T0 + 7 * 3600 + 60, self.mr("success", sha=sha), name=name)
+        self.assertEqual(self.arm(name)["phase"], "merge", "the base's merge can be days away: its green pipeline is enough")
         self.poll(T0 + 7 * 3600 + 120, JOBS, name="repo!13")
         self.assertEqual(self.section("repo!13")[2:4], ["Next: started st-fix-2", f"DONE - merge slice st-fix-2 started (auto) in {dep}"])
         self.assertTrue(self.spawned()[1].startswith(f"{dep}|no CLAUDE_PID|--from-watch repo!13 --story st --repo {dep} --name st-fix-2 "))
@@ -1094,6 +1122,19 @@ class Red(Launches):
         self.assertIn("`git fetch origin feature`, then `git merge origin/feature`", brief)
         self.assertNotIn("Failed jobs", brief)
         self.assertEqual(self.ops("repo!13"), ["add", "red", "fix"])
+
+    def test_a_base_merged_before_anybody_saw_it_green_starts_its_dependent_too(self):
+        self.session()
+        dep, head = self.dependent()
+        self.add("--mr", MR, "--until", "merged")
+        self.red(name="repo!12")
+        self.section()
+        self.poll(T0 + 120, self.mr("failed", sha=head, target_branch="feature"), name="repo!13")
+        name, sha = self.fix_closes(self.repo, T0 + 600)
+        self.poll(T0 + 660, self.mr("running", sha=sha, state="merged", merge_commit_sha=sha), name=name)
+        self.assertEqual((self.arm(name)["phase"], self.ops(name)), ("target", ["add", "merged"]))
+        self.poll(T0 + 720, JOBS, name="repo!13")
+        self.assertEqual(self.section("repo!13")[2:4], ["Next: started st-fix-2", f"DONE - merge slice st-fix-2 started (auto) in {dep}"])
 
     def test_a_base_that_stays_red_reports_its_dependent(self):
         self.session()
@@ -1147,6 +1188,23 @@ class OnGreen(Launches):
         self.poll(T0 + 120, name=name)
         self.assertEqual(self.section(name)[2:4], ["Next: queued st-pin", "DONE - check green; queued st-pin (auto): "
                                                    "busy: backend is held by st-s9 since 10:00"])
+
+    def test_a_prompt_the_story_file_shows_launched_since_the_arm_is_not_started_again(self):
+        self.session()
+        prompt, other = self.pin("Needs: none")
+        with (self.claude / "stories" / "st.md").open("a") as f:
+            f.write(f"> launched st-pin · {self.stamp(T0 - 60)}\n")
+        self.add("--mr", MR, "--on-green", str(prompt), "--repo", str(other))
+        self.poll(T0 + 60, self.mr("success"))
+        self.assertEqual((self.section()[2], len(self.spawned())), ("Next: started st-pin", 1), "a launch from before the arm says nothing")
+        name = self.add("--mr", MR, "--on-green", str(prompt), "--repo", str(other), at=T0 + 120)
+        with (self.claude / "stories" / "st.md").open("a") as f:
+            f.write(f"> launched st-pin · {self.stamp(T0 + 180)}\n")
+        self.poll(T0 + 240, self.mr("success"), name=name)
+        self.assertEqual(self.section(name)[2:5], [
+            "Next: none", f"DONE - pipeline green; st-pin not started again: the story file shows it launched {self.stamp(T0 + 180)}, "
+            "since the watch was armed", "FOR ME - nothing new"])
+        self.assertEqual(len(self.spawned()), 1)
 
     def test_a_command_alone_is_run_by_the_poll_itself(self):
         name = self.add("--check", "exit 0", "--name", "build", "--on-green-run", "echo pinned")

@@ -43,6 +43,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import statistics
@@ -58,6 +59,7 @@ ASK = 30  # seconds one ask may take
 STALE = 3 * 60  # a heartbeat older than this no longer says a poller runs
 NO_PIPELINE = 15 * 60  # a head with no pipeline for this long is reported
 ERRORS = 15  # asks failed in a row (about 15 minutes) before the watch is reported broken
+SILENT = 6 * 3600  # a wait for a merge is broken only once such a row has also lasted this long
 DEADLINE = 6 * 3600  # from an arm's last move into its pipeline or target phase
 UNMERGED = 7 * 24 * 3600  # the wait for a merge ends after this long, in wall time
 BRISK = 30 * 60  # a wait for a merge is asked about every minute this long, then every 5th, every 10th after DEADLINE
@@ -458,8 +460,14 @@ def answer(kind, text, **more):
     return {"is": kind, "text": text, **more}
 
 
+def asked_in(arm):
+    """Where an arm's asks run: its tree; once that is gone (a worktree removed while the merge was
+    waited for) its repository, else home."""
+    return next((d for d in (arm["tree"], arm["repo"]) if os.path.isdir(d)), str(Path.home()))
+
+
 def glab_api(arm, path):
-    code, out, err = sh([arm["glab"], "api", path], arm["tree"])
+    code, out, err = sh([arm["glab"], "api", path], asked_in(arm))
     if code != 0:
         raise Broken(err or (out.strip().splitlines() or [f"glab exited {code}"])[-1])
     try:
@@ -491,7 +499,7 @@ def pipeline_of(arm, ref, sha, t):
 
 
 def command(arm, cmd):
-    code, out, err = sh(["sh", "-c", cmd], arm["tree"], env=told(arm))
+    code, out, err = sh(["sh", "-c", cmd], asked_in(arm), env=told(arm))
     last = (out.strip().splitlines() or [""])[-1]
     if code == 0:
         return answer("green", f"check green: {last}" if last else "check green")
@@ -505,8 +513,8 @@ def command(arm, cmd):
 def blocked(arm, why, more):
     """A merge that will not come as things are: the user is told once per reason and head, at the
     second poll in a row that sees it (the moment between green and the merge looks the same)."""
-    told = [why, arm["sha"]] in (arm.get("reported") or [])
-    return answer("blocked" if arm["blocked"] == why and not told else "pending", why, blocked=why, **more)
+    said = [why, arm["sha"]] in (arm.get("reported") or [])
+    return answer("blocked" if arm["blocked"] == why and not said else "pending", why, blocked=why, **more)
 
 
 def merging(arm, mr, more):
@@ -561,7 +569,7 @@ def gh_api(arm, sha, number=None):
     query = QUERY % ((",$number:Int!", PULL) if number else ("", ""))
     code, out, err = sh([arm["gh"], "api", "graphql", "--hostname", arm.get("host") or "github.com", "-f", f"query={query}",
                          "-f", f"owner={owner}", "-f", f"name={name}", "-f", f"oid={sha}",
-                         *(["-F", f"number={number}"] if number else [])], arm["tree"])
+                         *(["-F", f"number={number}"] if number else [])], asked_in(arm))
     if code != 0:
         raise Broken(err or (out.strip().splitlines() or [f"gh exited {code}"])[-1])
     try:
@@ -691,10 +699,11 @@ def poll(name, t=None):
     except Exception as e:  # an answer in a shape nobody expected is an ask that failed, too
         n = arm["errors"] + 1
         err = str(e) or type(e).__name__
-        new = commit(arm, errors=n, polled=t, answer=f"error: {err}")
+        since = arm.get("failing") or t if arm["errors"] else t
+        new = commit(arm, errors=n, failing=since, polled=t, answer=f"error: {err}")
         if new and n == 1:
             log("error", new, t, error=err)
-        if new and n >= ERRORS:
+        if new and n >= ERRORS and (new["phase"] != "merge" or t - since > SILENT):  # a merge is asked about less often, for days
             close(new, "report", f"watch broken: {err}", t)
         return
     settle(arm, found, t)
@@ -846,12 +855,15 @@ def finish(arm, t):
     if green and arm["on_green"]["prompt"] and "prompt" not in arm["did"]:
         on = arm["on_green"]
         model, effort, capped = launch_as(arm, on["prompt"])
-        if not os.path.isfile(on["prompt"]) or not os.path.isdir(on["repo"]):
+        already = "" if "launching" in arm["did"] else launched_since(arm, on["name"])
+        if already:
+            how, why = "", "launched already"
+        elif not os.path.isfile(on["prompt"]) or not os.path.isdir(on["repo"]):
             how, why = "", f"{on['prompt'] if os.path.isdir(on['repo']) else on['repo']} is gone"
         else:
             how, why, arm = spawn(arm, on["name"], on["repo"], on["prompt"], model, effort)
         arm = arm and commit(arm, did=arm["did"] + ["prompt"], next=f"{how} {on['name']}" if how else "", unstarted=why,
-                             capped=capped)
+                             capped=capped, already=already)
         if arm is None:
             return
     if out["kind"] == "blocked" and "heir" not in arm["did"]:
@@ -895,6 +907,18 @@ def hand_over(arm, t):
         log("add", heir, t, kind=heir["kind"], sha=heir["sha"], tree=heir["tree"], until=heir["until"], after=arm["name"])
         cap.write_watches(t)
     return commit(arm, did=arm["did"] + ["heir"])
+
+
+def launched_since(arm, name):
+    """The stamp of the story file's last `> launched <name>` line that is no older than the arm,
+    or "": somebody started the on-green's session while the watch waited (for a merge, for days),
+    and a second one would work beside it."""
+    try:
+        text = story_file(arm["story"]).read_text(errors="replace")
+    except OSError:
+        return ""
+    stamps = re.findall(rf"^> launched {re.escape(name)} · (\d{{4}}-\d\d-\d\d \d\d:\d\d)", text, re.M)
+    return next((s for s in reversed(stamps) if s >= stamp(arm["armed"])), "")
 
 
 def record(arm, text):
@@ -973,13 +997,14 @@ def section(arm, t):
             done.append(f"{arm['next'].split()[0]} {on['name']} (auto"
                         + (f", effort {CAPPED[arm['capped']]} for {arm['capped']}" if arm.get("capped") else "") + ")"
                         + (f": {arm['unstarted']}" if arm["unstarted"] else ""))
+        elif "prompt" in arm["did"] and arm.get("already"):
+            done.append(f"{on['name']} not started again: the story file shows it launched {arm['already']}, since the watch was armed")
         elif "prompt" in arm["did"]:
-            for_me.append(f"start {on['name']}, the watch could not ({arm['unstarted']}): "
-                          f"`flowkit-spawn --story {arm['story']} --repo {on['repo']} --name {on['name']} {on['prompt']}`")
+            for_me.append(f"start {on['name']}, the watch could not ({arm['unstarted']}): `{launch_line(arm)}`")
     elif arm["state"] != "fixing" and out["kind"] == "dropped":
         still = f"no longer watched: {arm.get('url') or arm['name']}"
     elif arm["state"] != "fixing":
-        for_me.append(f"{out['what']}: {out['link'] or arm.get('url') or arm['name']}")
+        for_me.append(f"{out['what']}: {out['link'] or arm.get('url') or arm['name']}" + ("" if out["kind"] == "blocked" else owed(arm)))
         still = out["what"] + (f"; {arm['heir']} waits for the merge" if out["kind"] == "blocked" else "")
     if "worktree" in arm["did"]:
         done.append(arm["kept"] or "the fix worktree removed")
@@ -991,6 +1016,33 @@ def section(arm, t):
                                      f"{round((out['at'] - arm['armed']) / 60)} min", arm.get("url")]))
     return "\n".join([f"## {arm['name']} · {stamp(t)}", watch, f"Next: {arm.get('next') or 'none'}",
                       f"DONE - {'; '.join(done) or 'nothing new'}", mine, f"OPEN - {still}", left])
+
+
+def launch_line(arm):
+    """The line that starts an arm's on-green prompt by hand."""
+    on = arm["on_green"]
+    return f"flowkit-spawn --story {arm['story']} --repo {on['repo']} --name {on['name']} {on['prompt']}"
+
+
+def owed(arm):
+    """What a merge request's end that is no green leaves to the user, for its FOR ME. Before the
+    merge: the whole `flowkit-watch add` line that arms it again, when a bare one would lose a flag
+    or the on-green. After it (a red target): the on-green that was never run, as the user's call."""
+    on = arm["on_green"]
+    if arm["kind"] not in REQUESTS:
+        return ""
+    if arm["phase"] == "target":
+        calls = [f"`{line}`" for line in (on["run"], on["prompt"] and launch_line(arm)) if line]
+        return f"; its on-green was not run, your call: {', '.join(calls)}" if calls else ""
+    if arm["until"] != "merged" and not arm["ready"] and not on["run"] and not on["prompt"]:
+        return ""
+    by = arm["by"]
+    argv = ["flowkit-watch", "add", "--story", arm["story"], "--pr" if github(arm) else "--mr", arm["url"], "--name", arm["base"],
+            "--tree", arm["tree"], *(["--ready"] if arm["ready"] else []), *(["--until", "merged"] if arm["until"] == "merged" else []),
+            *(["--on-green-run", on["run"]] if on["run"] else []),
+            *(["--on-green", on["prompt"], "--repo", on["repo"], "--on-green-name", on["name"]] if on["prompt"] else []),
+            *(["--session", by["session"]] if by["session"] else []), *(["--left", by["left"]] if by["left"] else [])]
+    return f"; to watch it again: `{shlex.join(argv)}`"
 
 
 def told(arm):
@@ -1353,20 +1405,21 @@ def gone(name):
 
 
 def waiting(arm, t):
-    """A waiting-base arm: while its base has an arm open it waits, with no deadline. The base's
-    green starts one slice that merges the base in, through the fix slice's path; any other end
-    of the base is reported with this arm's red."""
+    """A waiting-base arm: while its base has an arm open and no green pipeline it waits, with no
+    deadline. The base's green pipeline (not its merge, which can be days away; a merge nobody
+    saw green counts too) starts one slice that merges the base in, through the fix slice's path;
+    a base that ended with no green is reported with this arm's red."""
     base, was = arm["waits"], arm["red"]
-    if any(a["base"] == base["base"] and a["story"] == base["story"] for a in arms()):
+    still = [a for a in arms() if a["base"] == base["base"] and a["story"] == base["story"]]
+    if still and all(a["phase"] == "pipeline" for a in still):
         return
-    ends = [ev for ev in cap.events() if ev["event"] == "watch" and ev.get("op") == "done" and ev["t"] >= was["at"]
-            and ev.get("story") == base["story"] and named(ev.get("name"), base["base"])]
-    if ends and ends[-1].get("end") == "green":
+    if any(ev["event"] == "watch" and ev.get("op") in ("green", "merged") and ev["t"] >= was["at"] and ev.get("story") == base["story"]
+           and named(ev.get("name"), base["base"]) for ev in cap.events()):
         new = commit(arm, **fixing(arm, t, merge=base["branch"]))
         if new:
             log("fix", new, t, fix=new["fix"]["name"], merge=base["branch"])
             wrap(new["name"])
-    else:
+    elif not still:
         close(arm, "report", f"{was['what']}; its base {base['base']} ended with no green", t, link=was["link"])
 
 

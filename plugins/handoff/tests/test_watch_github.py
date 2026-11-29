@@ -217,11 +217,14 @@ class GitHub(base.Launches):
         heir = self.arm("repo!12#2")
         self.assertEqual((self.arm(name), heir["phase"], heir["answer"], self.story().count("\n## ")),
                          (None, "merge", "merge blocked: conflict", 1), "told once for this head")
-        self.assertEqual(self.watch("drop", "repo!12#2", at=T0 + 300).stdout, "dropped repo!12#2\n")
-        name = self.add("--pr", PR, "--until", "merged")
+        self.poll(T0 + 300, self.pr("SUCCESS", pull="CLOSED"))
+        self.assertIn(f"FOR ME - 1. PR closed: {PR}; to watch it again: `flowkit-watch add --story st --pr {PR} --name 'repo!12' "
+                      f"--tree {self.repo} --until merged`\n", self.last())
+        name = self.add("--pr", PR, "--until", "merged", "--on-green-run", "echo moved")
         self.poll(T0 + 60, self.pr("SUCCESS", pull="MERGED", mergeCommit={"oid": "c" * 40}), name=name)
         self.poll(T0 + 120, self.commit("FAILURE", self.run_("test", "FAILURE")), name=name)
-        self.assertIn(f"FOR ME - 1. merged; main checks red: https://github.com/o/r/commit/{'c' * 40}/checks\n", self.last())
+        self.assertIn(f"FOR ME - 1. merged; main checks red: https://github.com/o/r/commit/{'c' * 40}/checks; its on-green was not run, "
+                      "your call: `echo moved`\n", self.last())
         self.assertEqual((self.ops(name), self.spawned()), (["add", "merged", "report", "done"], []))
 
     def test_a_blocked_pull_request_that_merges_later_runs_its_on_green(self):
