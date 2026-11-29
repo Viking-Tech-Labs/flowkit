@@ -3,17 +3,19 @@
 A session that asks a question (the AskUserQuestion tool) shows a dialog in its terminal and waits.
 The answer channel publishes that question, so that a listener outside the terminal, an app that
 draws it as a card, can show it and answer it. This page is its contract: the files, the socket's
-messages and the fixtures both sides test against.
+messages, the commands and the fixtures both sides test against.
 
 **Experimental.** Nothing here is a stable seam yet: until a listener has shipped against it, a
 release may change any of it, and the `handoff` README's notes will say so. Its version is the
 `contract` number below, 1 today, raised when a key is renamed or dropped and never for a key that
 is added: read past what you do not know.
 
-**What is built.** The hook publishes a question, keeps its record true and withdraws it; the
-question gate stamps each question. The hook's side of the socket (connecting, checking who
-listens, applying an answer) is not built yet, so today every question is still answered in the
-terminal. The messages below are fixed now so that a listener can be built beside it.
+**What is built.** The hook's whole side: it publishes a question, keeps its record true and
+withdraws it; it connects to the listener's socket, checks who listens, sends the question and
+prints a fitting answer as its decision; the question gate stamps each question; the answer log
+says how each question ended. No listener ships with flowkit, so until you run one every question
+is answered in the terminal as before. The check of who listens needs macOS (`codesign`): on
+another system the hook publishes and never connects.
 
 ## Turning it on
 
@@ -24,8 +26,15 @@ ask_listener=<who may answer>
 ```
 
 Whoever answers a question consents in the user's name, so the line is written by hand: `handoff.py
-conf` refuses the key, and no skill sets it. Without the line the hook prints nothing and writes
-nothing. `flowkit-ask version --json` says whether it is there:
+conf` refuses the key, and no skill sets it. Its value is a code requirement, as `codesign -R`
+takes one, that only the listener meets: its identifier and the team that signed it.
+
+```
+ask_listener=identifier "com.example.cards" and anchor apple generic and certificate leaf[subject.OU] = "A1B2C3D4E5"
+```
+
+Without the line the hook prints nothing and writes nothing. `flowkit-ask version --json` says
+whether it is there:
 
 ```json
 {"handoff": "0.19.0", "ask": {"contract": 1, "listener": true, "dir": "/Users/me/.claude/flowkit/ask",
@@ -41,7 +50,8 @@ beside `ask`.
 ## The files
 
 All under `dir`, in folders only the user can read, every file written whole (a reader never sees
-half of one; ignore names that start with a dot).
+half of one; ignore names that start with a dot). A listener that starts before any hook ran makes
+`dir` itself, with mode 0700: the hook leaves a folder that is there as it finds it.
 
 ### `pending/<nonce>.json`: a question that waits
 
@@ -74,12 +84,26 @@ while a listener is configured: `contract`, `session_id`, `tool_use_id`, `questi
 A stamp with no pending record of the same `session_id` and `questions_hash` three seconds after
 `at` means the hook did not run: the listener's cards are off, and it should say so.
 
+### `answers.jsonl`: the answer log
+
+One line per question whose wait ended, appended when it ends, each a JSON object: `contract`, `at`
+(when it ended, seconds since 1970), `how`, and the record's `session_id`, `agent_id`,
+`tool_use_id` and `nonce`. `how` is `app` when the hook printed a listener's answer as its
+decision, else the reason from the table below. Nothing trims the file.
+
+`app` says what the hook did, not what Claude Code took. Claude Code applies the first decision it
+gets, and the hook cannot see whether an answer typed in the terminal in the same instant came
+first; then the log says `app` for a question the terminal answered. The other way round, a
+question whose hook ended early (`refused`, `unseen`, `moved-on`) may still be answered in the
+terminal, and the log has no line for that answer.
+
 ## The hook's wait
 
 The hook runs as long as its question waits, up to `timeout` (12 hours); the terminal's dialog stays
 usable the whole time, and the first answer wins. It stands aside at once, publishing nothing, while
 the user is away (the away flag, [extending.md](extending.md#the-flag-files)) and has not just typed
-to that session. It ends, and removes its record, for one of these reasons:
+to that session. It ends, and removes its record, when a listener's answer was applied, or for one
+of these reasons:
 
 | Reason | |
 |---|---|
@@ -92,33 +116,79 @@ to that session. It ends, and removes its record, for one of these reasons:
 | `unseen` | the hook could see neither the question in the transcript nor the session waiting, and gave up after 30 seconds |
 | `refused` | the listener's answer did not fit the questions |
 
+## Who listens
+
+The listener serves a Unix stream socket at `socket`. Each waiting hook connects to it, and before
+it reads or writes a byte it checks who is on the other end: it asks the system for that process
+(`LOCAL_PEERPID`) and runs `codesign --verify -R=<the ask_listener value> <pid>`, the value passed
+as one argument. A process that does not meet the requirement hears nothing and is read nothing
+from: the hook hangs up, and leaves the socket alone until another process serves it. No setting,
+environment variable or flag skips the check.
+
+Three things follow for a listener:
+
+- **One process serves the socket.** macOS names the process that last used the listener's end of a
+  connection, and the hook asks again at every line it reads and before every line it writes. The
+  process that accepts, reads and writes must be the one the requirement names, not a helper of it.
+- **A listener replaced on disk while it runs does not pass** (`codesign` compares the running code
+  with its file) until it is started again. An installer that quits, swaps and relaunches is fine.
+- **A connection may bring no question.** `flowkit-ask status` connects, checks, reads the `hello`
+  and hangs up.
+
+What the check is worth: it keeps a session, a script or another app from answering a question by
+serving the socket, and a file from being taken for an answer. It identifies the listener by its
+process id, so it is no boundary against a program that already runs as the user and sets out to
+defeat it by racing the listener's own start; such a program can also type into the session's
+terminal.
+
 ## The socket's messages
 
-The listener serves a Unix stream socket at `socket`. The hook connects once per question and
-checks who listens before it reads or writes. A message is one JSON object on one line, UTF-8,
-ended by a newline; a line whose `type` is unknown is skipped.
+A message is one JSON object on one line, UTF-8, ended by a newline, at most 1 MiB; a line whose
+`type` is unknown is skipped. A line that is no JSON object ends the connection, and that listener
+process gets no question again.
 
 1. The listener greets: **`hello`** with its `contract`, and `app` and `version` saying who it is.
-   A listener on another contract gets no question.
+   A listener on another contract gets no question, and one that has not greeted after 5 seconds is
+   hung up on and tried again.
 2. The hook sends **`question`**: every key of the pending record, and `questions`, the tool's own
    list (`question`, `header`, `multiSelect`, and `options` with a `label`, a `description` and
-   sometimes a `preview` each).
+   sometimes a `preview` each). It goes out once per connection, as soon as the record has its
+   `tool_use_id`, or a second after the hook's start without one (the pending record still learns
+   it later).
 3. The listener may send **`answer`**: the `nonce`, and `answers`, an object with every question's
    text as a key and a list as its value: the labels picked, in the options' order, exactly one
    unless the question is `multiSelect`; or one string the user typed in place of an option. The
    hook checks it against the questions it was asked and hands Claude Code those answers and
    nothing else from the listener. An answer that fits ends the connection without a further
-   message.
+   message. One that does not fit is not applied: the hook sends `withdraw` with the reason
+   `refused` and ends, and the question stays the terminal's. An `answer` with another `nonce`, or
+   one that comes before the `question` went out, is skipped.
 4. The hook may send **`withdraw`** at any time: the `nonce` and a `reason` from the table above.
-   The card is gone; a reason the listener does not know means the same.
+   The card is gone; a reason the listener does not know means the same. It is sent on every
+   ending but an applied answer, to the listener that was sent the `question`.
 
-A listener that restarts loses its connections: the hooks that still wait connect again and send
-their `question` again, with the same `nonce`.
+While nobody listens, a waiting hook tries the socket again every 2 seconds. A listener that
+restarts loses its connections: the hooks that still wait connect again, check it again and send
+their `question` again, with the same `nonce`. A listener that does not take a message within a
+second loses the connection the same way.
+
+## The commands
+
+`flowkit-ask` is on the `PATH` of a session's Bash tool, and in `~/.local/bin` once the tmux kit or
+the timer is set up ([extending.md](extending.md#where-the-commands-are)). No command answers a
+question.
+
+| Command | |
+|---|---|
+| `flowkit-ask version [--json]` | the plugin's version and the channel's contract, as above |
+| `flowkit-ask status` | whether a listener can answer a question now: the steps a hook takes, one line each (the `ask_listener` line, the socket, who listens and whether it meets the requirement, its `hello`), ending in `cards: on`, or at the first step that fails in `cards: off: <why>`. Exit 0 when on, 1 when off. The lines are for reading: their wording is not part of the contract |
+| `flowkit-ask list [--json]` | the questions that wait now: `{"contract": 1, "pending": [...]}`, the pending records whose hook still runs, oldest first. Without `--json`, a line each: when it started, the session, the `tool_use_id` |
+| `flowkit-ask answers [--since <YYYY-MM-DD>] [--json]` | the answer log counted, from that day's start (local time) or all of it: `{"contract": 1, "since": "2026-01-31", "app": 9, "terminal": 4, "other": {"dismissed": 1}}`. `app` and `terminal` are the questions that ended as `app` and as `answered`; `other` has the rest by reason |
 
 ## The fixtures
 
 `plugins/handoff/tests/fixtures/ask/` holds one example of everything above, indented for reading:
 `hook-input.json` and `transcript.jsonl` (what the hook is given), `pending.json`, `asked.json`,
 `hello.json`, `question.json`, `answer.json`, `withdraw.json`, `decision.json` (what the hook prints
-for that answer) and `version.json`. flowkit's tests (`tests/test_ask.py`) assert that the code
-writes and reads exactly these; a listener's tests can replay the same files.
+for that answer), `version.json` and `list.json`. flowkit's tests (`tests/test_ask.py`) assert that
+the code writes and reads exactly these; a listener's tests can replay the same files.

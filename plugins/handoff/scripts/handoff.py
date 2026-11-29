@@ -604,8 +604,9 @@ def answer_hook():
     """PermissionRequest on AskUserQuestion, the answer channel's hook. While the user is away and has
     not typed to this session in the last PRESENT minutes it stands aside at once: nobody answers, and
     the question gate has denied the question. While handoff.conf names a listener, a question is
-    published and the hook waits until it is over (`ask.wait`). It prints nothing in either case and
-    for anything else, and a hook that prints nothing decides nothing: the terminal's dialog stays."""
+    published and the hook waits until it is over (`ask.wait`, which prints that listener's answer as
+    this hook's decision when one comes and fits). Otherwise it prints nothing, and a hook that prints
+    nothing decides nothing: the terminal's dialog stays."""
     try:
         data = json.load(sys.stdin)
     except ValueError:

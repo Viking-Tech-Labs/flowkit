@@ -160,6 +160,7 @@ file is UTF-8: `handoff.py conf` writes it so and reads it so, whatever the loca
 | `chrome` | empty | `on` never passes `--no-chrome` to a spawned session. Empty passes it only while Claude Code's Chrome question has never been answered on this machine (see "Start-up prompts"). |
 | `remind` | `off` | `on` lets the tick push what waits on you while you are neither away nor at the computer (see "Reminders"). `/handoff:setup` offers it. |
 | `notify` | empty | A shell command that gets a reminder's line on its stdin when no reporter could push it (see "Reminders"); empty falls back to a macOS notification. |
+| `ask_listener` | empty | The one program that may answer a session's questions outside the terminal, as a code requirement (see "A question outside the terminal"). Written by hand: `handoff.py conf` refuses it. |
 | `chain_end` | `mr-ready` | What a story's chain ends with, proposed when its first prompt is drafted (see "Where a chain ends"): `branch`, `draft-mr`, `mr-ready` or `merge`. `/handoff:setup` offers it. |
 | `report_to` | `off` | `on` writes `Report-to: <the launching session>` into the brief of a helper (`/handoff:spawn` with a prompt, or a close's review or investigation beside the chain), so its close sends the verdict back (see "A helper reports back"); a name sends every helper's verdict to that session. `/handoff:setup` offers it. |
 | `rung_cmd` | empty | A shell command that prints the rung `flowkit-launch` starts a session at (see "Starting a session by hand"). Yours to write: `handoff.py conf` refuses it. |
@@ -318,7 +319,7 @@ or the kit is installed, and finding the plugin's scripts through the newest han
 `installed_plugins.json`.
 
 **Taking it away.** `/handoff:setup remove` (`handoff.py setup remove`; `--dry-run` shows it
-first) unloads and deletes the timer and deletes the four commands in `~/.local/bin`, the kit's
+first) unloads and deletes the timer and deletes the commands in `~/.local/bin`, the kit's
 files in `~/.config/flowkit/` and the `source-file` line in your tmux.conf (a backup beside it).
 Your settings stay: `handoff.conf`, `capacity.conf`, a ladder, the status line. Do it before you
 uninstall the plugin: a timer left behind runs a tick that finds no plugin. The timer alone, by
@@ -660,6 +661,43 @@ second line after the word too.
 [`docs/extending.md`](../../docs/extending.md) lists every place where something of yours meets
 flowkit (the flag files, the launch hold, the story file's lines, the sessions file, these
 commands, `flowkit-launch`, the board's JSON, a launch driver) and says which of it is promised to stay.
+
+## A question outside the terminal
+
+Experimental, off until you turn it on by hand, and of use only with a listener: an app of yours
+that shows a session's question (the AskUserQuestion tool) as a card and answers it. No listener
+ships with flowkit. [`docs/ask.md`](../../docs/ask.md) is the contract such an app is built
+against; none of it is a stable seam yet.
+
+What the plugin does with a question once `handoff.conf` has the line `ask_listener=<code
+requirement>`:
+
+- **It publishes it.** A PermissionRequest hook on AskUserQuestion (`hooks/hooks.json`, with a
+  `timeout` of 12 hours) writes a record under `~/.claude/flowkit/ask/pending/` and waits as long
+  as the question does. The terminal's dialog stays as it is and stays usable: whichever answer
+  comes first counts. The record goes when the question ends, whichever way.
+- **It lets one program answer.** The hook connects to the listener's socket and, before it reads
+  or writes anything, asks the system which process listens and `codesign` whether that process
+  meets the requirement in your line. Only then does it send the question, and of the answer that
+  comes back it hands Claude Code the picks and nothing else, after checking them against the
+  questions asked. An answer is consent in your name, which is why the line is yours alone to
+  write: `handoff.py conf` refuses the key, no skill sets it, no command answers a question, and
+  nothing switches the check off. It needs macOS: where there is no `codesign` nobody is trusted,
+  and the hook publishes and never connects.
+- **It keeps count.** `~/.claude/flowkit/ask/answers.jsonl` gets a line per question that ended:
+  through the listener, in the terminal, or otherwise. `flowkit-ask answers --since 2026-01-31`
+  counts them.
+- **It stands aside while you are away.** The question gate denies the question as before (see
+  "Being away"), and the hook publishes nothing.
+
+```text
+flowkit-ask status                      can a listener answer now? each step, and what is in the way
+flowkit-ask list [--json]               the questions that wait now
+flowkit-ask answers [--since <day>]     answered through the listener, in the terminal, otherwise
+flowkit-ask version [--json]            the plugin's version and the contract's number
+```
+
+Without the line nothing of this runs: the hook prints nothing and writes nothing.
 
 ## Start-up prompts
 

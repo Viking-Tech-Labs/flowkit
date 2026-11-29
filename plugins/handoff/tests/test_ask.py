@@ -777,8 +777,12 @@ class Looks(unittest.TestCase):
         for name in ("pending.json", "asked.json", "question.json"):
             self.assertEqual(fixture(name)["contract"], ask.CONTRACT)
         doc = (PLUGIN.parent.parent / "docs" / "ask.md").read_text()
-        for word in (*reasons, "terminated", "refused", *pending, *fixture("asked.json"), *fixture("version.json")["ask"]):
+        for word in (*reasons, "terminated", "refused", *pending, *fixture("asked.json"), *fixture("version.json")["ask"],
+                     ask.APP, "how", ask.LOG.name, "list.json", "flowkit-ask status", "flowkit-ask list [--json]",
+                     "flowkit-ask answers [--since <YYYY-MM-DD>] [--json]"):
             self.assertIn(f"`{word}`", doc)
+        for seconds in (f"every {ask.RETRY} seconds", f"after {ask.GREET} seconds", f"{ask.LINE >> 20} MiB"):
+            self.assertIn(seconds, doc)
 
     def test_answers_that_do_not_fit_the_questions_decide_nothing(self):
         tool_input, good = self.input["tool_input"], fixture("answer.json")["answers"]
@@ -818,8 +822,12 @@ class Listener:
         self.conn.sendall(message if isinstance(message, bytes) else (json.dumps(message) + "\n").encode())
 
     def hear(self):
-        """The next message from the hook, None when it hung up."""
-        line = self.lines.readline()
+        """The next message from the hook, None when it hung up (Linux resets a connection that is
+        closed with a line of the listener's unread)."""
+        try:
+            line = self.lines.readline()
+        except ConnectionResetError:
+            line = b""
         return json.loads(line) if line else None
 
     def close(self):
