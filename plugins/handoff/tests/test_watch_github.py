@@ -203,18 +203,38 @@ class GitHub(base.Launches):
             "FOR ME - nothing new", "OPEN - nothing", "LEFT - nothing left", ""]))
         self.assertEqual(self.ops(), ["add", "green", "merged", "done"])
 
-    def test_a_conflict_ends_the_wait_at_the_second_poll_and_a_red_target_is_reported(self):
+    def test_a_conflict_is_reported_at_the_second_poll_while_the_watch_goes_on_and_a_red_target_is_reported(self):
+        conflict = self.pr("SUCCESS", mergeable="CONFLICTING", mergeStateStatus="DIRTY")
         name = self.add("--pr", PR, "--until", "merged")
         self.poll(T0 + 60, self.pr("SUCCESS"))
-        self.poll(T0 + 120, self.pr("SUCCESS", mergeable="CONFLICTING", mergeStateStatus="DIRTY"))
-        self.assertEqual(self.arm(name)["answer"], "merge blocked: conflict")
-        self.poll(T0 + 180, self.pr("SUCCESS", mergeable="CONFLICTING", mergeStateStatus="DIRTY"))
-        self.assertIn(f"FOR ME - 1. merge blocked: conflict: {PR}\n", self.last())
+        self.poll(T0 + 120, conflict)
+        self.assertEqual((self.arm(name)["answer"], self.story()), ("merge blocked: conflict", ""))
+        self.poll(T0 + 180, conflict)
+        self.assertEqual(self.last().splitlines()[2:6], [
+            "Next: watching repo!12#2", "DONE - nothing new", f"FOR ME - 1. merge blocked: conflict: {PR}",
+            "OPEN - merge blocked: conflict; repo!12#2 waits for the merge"])
+        self.poll(T0 + 240, conflict)
+        heir = self.arm("repo!12#2")
+        self.assertEqual((self.arm(name), heir["phase"], heir["answer"], self.story().count("\n## ")),
+                         (None, "merge", "merge blocked: conflict", 1), "told once for this head")
+        self.assertEqual(self.watch("drop", "repo!12#2", at=T0 + 300).stdout, "dropped repo!12#2\n")
         name = self.add("--pr", PR, "--until", "merged")
         self.poll(T0 + 60, self.pr("SUCCESS", pull="MERGED", mergeCommit={"oid": "c" * 40}), name=name)
         self.poll(T0 + 120, self.commit("FAILURE", self.run_("test", "FAILURE")), name=name)
         self.assertIn(f"FOR ME - 1. merged; main checks red: https://github.com/o/r/commit/{'c' * 40}/checks\n", self.last())
         self.assertEqual((self.ops(name), self.spawned()), (["add", "merged", "report", "done"], []))
+
+    def test_a_blocked_pull_request_that_merges_later_runs_its_on_green(self):
+        self.add("--pr", PR, "--until", "merged", "--on-green-run", "echo moved")
+        self.poll(T0 + 60, self.pr("SUCCESS"))
+        for n in (2, 3):
+            self.poll(T0 + n * 60, self.pr("SUCCESS", mergeable="CONFLICTING", mergeStateStatus="DIRTY"))
+        self.assertEqual((self.arm("repo!12#2")["on_green"]["run"], self.story().count("moved")), ("echo moved", 0))
+        self.poll(T0 + 240, self.pr("SUCCESS", pull="MERGED", mergeCommit={"oid": "c" * 40}))
+        self.poll(T0 + 300, self.commit("SUCCESS"))
+        self.assertTrue(self.last().startswith(f"repo!12#2 · {self.stamp(T0 + 300)}\nWatch: merged; main checks green "), self.last())
+        self.assertRegex(self.last(), r"\nNext: none\nDONE - merged; main checks green; .*`echo moved` exit 0: moved\nFOR ME - nothing new\n")
+        self.assertEqual((self.ops("repo!12#2"), self.arm("repo!12#2")), (["add", "merged", "done"], None))
 
     def test_a_ref_of_a_github_repository_asks_for_its_checks(self):
         git(self.repo, "remote", "set-url", "origin", "git@github.com:o/r.git")
