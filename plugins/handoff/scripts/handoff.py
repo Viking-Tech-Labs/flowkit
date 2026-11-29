@@ -611,20 +611,43 @@ def answer_hook():
         ask.wait(data, session_file, setting(ask.LISTENER, ""))
 
 
+ASK_USAGE = """\
+flowkit-ask version [--json]                         the handoff plugin's version and the answer channel's contract
+flowkit-ask answers [--since <YYYY-MM-DD>] [--json]  how many questions were answered through the app and in the terminal"""
+
+
 def ask_cmd(args):
     """bin/flowkit-ask."""
-    if args not in (["version"], ["version", "--json"]):
-        print("flowkit-ask version [--json]   the handoff plugin's version and the answer channel's contract",
-              file=sys.stderr)
-        return 2
-    found = ask.version(plugin_version(Path(__file__).resolve().parent.parent), setting(ask.LISTENER, ""))
-    if args[1:]:
-        print(json.dumps(found))
-    else:
-        print(f"handoff: {found['handoff'] or '-'}")
-        for key, value in found["ask"].items():
-            print(f"ask {key}: {str(value).lower() if isinstance(value, bool) else value}")
-    return 0
+    as_json = args[-1:] == ["--json"]
+    words = args[:-1] if as_json else args
+    if words == ["version"]:
+        found = ask.version(plugin_version(Path(__file__).resolve().parent.parent), setting(ask.LISTENER, ""))
+        if as_json:
+            print(json.dumps(found))
+        else:
+            print(f"handoff: {found['handoff'] or '-'}")
+            for key, value in found["ask"].items():
+                print(f"ask {key}: {str(value).lower() if isinstance(value, bool) else value}")
+        return 0
+    if words[:1] == ["answers"] and (len(words) == 1 or (len(words) == 3 and words[1] == "--since")):
+        day = words[2] if words[1:] else None
+        try:
+            since = time.mktime(time.strptime(day, "%Y-%m-%d")) if day else None
+        except (ValueError, OverflowError):
+            print(f"flowkit-ask: not a day: {day} (YYYY-MM-DD)", file=sys.stderr)
+            return 2
+        found = ask.answers(since)
+        if as_json:
+            print(json.dumps({"contract": ask.CONTRACT, "since": day, **found}))
+            return 0
+        other, given = found["other"], found["app"] + found["terminal"]
+        print(f"questions that ended{f' since {day}' if day else ''}: {given + sum(other.values())}")
+        print(f"app: {found['app']}" + (f" ({round(100 * found['app'] / given)}% of the {given} answered)" if given else ""))
+        print(f"terminal: {found['terminal']}")
+        print(f"other: {sum(other.values())}" + (f" ({', '.join(f'{how} {n}' for how, n in sorted(other.items()))})" if other else ""))
+        return 0
+    print(ASK_USAGE, file=sys.stderr)
+    return 2
 
 
 def closing(data):

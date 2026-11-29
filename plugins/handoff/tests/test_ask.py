@@ -175,6 +175,11 @@ class Hook(unittest.TestCase):
             time.sleep(0.02)
         self.fail("it did not happen in time")
 
+    def hows(self):
+        """How each question ended, by the answer log."""
+        log = self.claude / "flowkit" / "ask" / "answers.jsonl"
+        return [json.loads(line)["how"] for line in log.read_text().splitlines()] if log.is_file() else []
+
     def published(self):
         """The one record of a hook that waits, once it names the question's tool_use_id."""
         return self.until(lambda: [r for r in self.records() if r["tool_use_id"]])[0]
@@ -232,6 +237,7 @@ class Hook(unittest.TestCase):
         self.silent()
         self.conf.write_text("ask_listener=\n")
         self.silent()
+        self.assertFalse((self.claude / "flowkit").exists())  # and writes nothing
 
     def test_says_nothing_for_another_tool_and_for_input_that_is_no_question(self):
         self.listener()
@@ -359,6 +365,7 @@ class Hook(unittest.TestCase):
         self.assertEqual((proc.returncode, json.loads(proc.stdout.read())), (0, fixture("decision.json")))
         self.assertEqual(list(self.pending.iterdir()), [])
         self.assertIsNone(self.heard(cards))  # an answer that fits ends the connection without a further message
+        self.assertEqual(self.hows(), ["app"])
 
     def test_an_answer_that_does_not_fit_is_refused_and_the_question_stays_the_terminals(self):
         self.listener()
@@ -369,6 +376,7 @@ class Hook(unittest.TestCase):
         self.say(cards, {"type": "answer", "nonce": nonce, "answers": {"Where does the report go?": ["Nowhere"]}})
         self.assertEqual(self.heard(cards), {"type": "withdraw", "nonce": nonce, "reason": "refused"})
         self.over(proc)
+        self.assertEqual(self.hows(), ["refused"])
 
     def test_the_listener_hears_how_a_question_ended_elsewhere(self):
         self.listener()
@@ -390,6 +398,7 @@ class Hook(unittest.TestCase):
             self.assertEqual(self.heard(cards), {"type": "withdraw", "nonce": nonce, "reason": reason})
             self.over(proc)
             self.end(cards)
+        self.assertEqual(self.hows(), ["answered", "dismissed", "moved-on", "terminated"])
 
     def test_a_listener_the_conf_does_not_name_hears_nothing(self):
         self.listener()
@@ -418,6 +427,51 @@ class Hook(unittest.TestCase):
         with self.assertRaises(socket.timeout):
             served.accept()
         self.assertIsNone(proc.poll())
+
+    # the answer log
+
+    def test_the_answer_log_says_how_each_question_ended_and_the_command_counts_them(self):
+        self.listener()
+        tool_use = fixture("pending.json")["tool_use_id"]
+        for how in ("answered", "dismissed", "answered", "terminated"):
+            shutil.copyfile(FIXTURES / "transcript.jsonl", self.transcript)
+            proc = self.start()
+            record = self.published()
+            if how == "terminated":
+                proc.send_signal(signal.SIGTERM)
+            else:
+                with self.transcript.open("a") as f:
+                    f.write(result(tool_use, how == "dismissed"))
+            self.over(proc)
+        self.assertEqual(self.hows(), ["answered", "dismissed", "answered", "terminated"])
+        log = self.claude / "flowkit" / "ask" / "answers.jsonl"
+        self.assertEqual(stat.S_IMODE(log.stat().st_mode), 0o600)
+        last = json.loads(log.read_text().splitlines()[-1])
+        self.assertEqual(list(last), ["contract", "at", "how", "session_id", "agent_id", "tool_use_id", "nonce"])
+        self.assertLess(abs(last["at"] - time.time()), 20)
+        self.assertEqual({**last, "at": 0}, {"contract": 1, "at": 0, "how": "terminated", "session_id": self.sid, "agent_id": None,
+                                             "tool_use_id": tool_use, "nonce": record["nonce"]})
+        counted = {"contract": 1, "since": None, "app": 0, "terminal": 2, "other": {"dismissed": 1, "terminated": 1}}
+        self.assertEqual(json.loads(self.handoff("ask", "answers", "--json").stdout), counted)
+        with log.open("a") as f:  # two through the app today, and a line that is none
+            f.write(json.dumps({**last, "how": "app"}) + "\n" + json.dumps({**last, "how": "app"}) + "\nhalf a li")
+        text = log.read_text()
+        old = time.time() - 3 * 86400
+        log.write_text(json.dumps({**last, "how": "app", "at": old}) + "\n" + json.dumps({**last, "how": "moved-on", "at": old}) + "\n" + text)
+        today, before = time.strftime("%Y-%m-%d"), time.strftime("%Y-%m-%d", time.localtime(old))
+        self.assertEqual(json.loads(self.handoff("ask", "answers", "--since", today, "--json").stdout),
+                         {**counted, "since": today, "app": 2})
+        self.assertEqual(json.loads(self.handoff("ask", "answers", "--since", before, "--json").stdout),
+                         {**counted, "since": before, "app": 3, "other": {"dismissed": 1, "moved-on": 1, "terminated": 1}})
+        self.assertEqual(self.handoff("ask", "answers", "--since", today).stdout.splitlines(), [
+            f"questions that ended since {today}: 6", "app: 2 (50% of the 4 answered)", "terminal: 2",
+            "other: 2 (dismissed 1, terminated 1)"])
+        log.unlink()
+        self.assertEqual(self.handoff("ask", "answers").stdout.splitlines(),
+                         ["questions that ended: 0", "app: 0", "terminal: 0", "other: 0"])
+        for bad in (["answers", "--since", "yesterday"], ["answers", "--since"], ["answers", "now"]):
+            out = self.handoff("ask", *bad)
+            self.assertEqual((out.returncode, out.stdout), (2, ""), bad)
 
     # the gate's stamp
 
@@ -988,6 +1042,7 @@ class Served(unittest.TestCase):
             why = self.ask.wait(self.input, self.session_file, REQUIREMENT)
         thread.join(5)
         self.assertEqual(list(self.ask.PENDING.iterdir()), [])
+        self.assertEqual([json.loads(line)["how"] for line in self.ask.LOG.read_text().splitlines()], [why])
         return why, out.getvalue(), got[0]
 
     def test_a_fitting_answer_is_printed_as_the_decision_and_ends_the_wait_without_a_withdrawal(self):

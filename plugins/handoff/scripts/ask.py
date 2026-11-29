@@ -12,6 +12,7 @@ Under ~/.claude/flowkit/ask/ (CLAUDE_CONFIG_DIR's when that is set), readable by
   asked/<session id>.json  the gate's stamp of a session's last question: a stamp with no pending
                            record soon after it says the hook did not run
   listener.sock            where the listener serves
+  answers.jsonl            one line per question that ended: when, whose, and how (`log`)
 
 The hook publishes only while handoff.conf has a line `ask_listener=<who may answer>`, which no
 command writes: a code requirement, as `codesign -R` takes one. Whoever answers a question consents
@@ -45,7 +46,7 @@ LISTENER = "ask_listener"  # the handoff.conf key that names who may answer; set
 TOOL = "AskUserQuestion"
 CLAUDE = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
 ASK = CLAUDE / "flowkit" / "ask"
-PENDING, ASKED, SOCKET = ASK / "pending", ASK / "asked", ASK / "listener.sock"
+PENDING, ASKED, SOCKET, LOG = ASK / "pending", ASK / "asked", ASK / "listener.sock", ASK / "answers.jsonl"
 TAIL = 1 << 20  # bytes of the transcript's end read at the first look: the question and the text before it
 SAID = 8000  # characters a record keeps of the text before the question
 TICK = 0.25  # seconds between two looks
@@ -440,19 +441,60 @@ class Channel:
         self.close()
 
 
+def log(record, how):
+    """The answer log's line for a question that ended: when, whose it was and how it ended. APP
+    says that the hook printed a listener's answer as its decision, not that this answer counted:
+    Claude Code takes the first decision it gets, and the hook cannot see whether an answer typed
+    in the terminal at the same moment came first."""
+    entry = {"contract": CONTRACT, "at": round(time.time(), 3), "how": how,
+             **{key: record[key] for key in ("session_id", "agent_id", "tool_use_id", "nonce")}}
+    with contextlib.suppress(OSError):
+        ASK.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd = os.open(LOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            os.write(fd, (json.dumps(entry) + "\n").encode())
+        finally:
+            os.close(fd)
+
+
+def answers(since=None):
+    """The answer log counted, from `since` on (seconds since 1970) or all of it: the questions
+    answered through the listener (`app`), those answered in the terminal (`terminal`: the wait
+    ended as `answered`), and the rest by the reason their wait ended (`other`)."""
+    found = {"app": 0, "terminal": 0, "other": {}}
+    try:
+        lines = LOG.read_text().splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        try:
+            entry = json.loads(line)
+            at, how = float(entry["at"]), str(entry["how"])
+        except (ValueError, KeyError, TypeError):
+            continue
+        if since is not None and at < since:
+            continue
+        if how in (APP, "answered"):
+            found["app" if how == APP else "terminal"] += 1
+        else:
+            found["other"][how] = found["other"].get(how, 0) + 1
+    return found
+
+
 def wait(data, session_file, requirement):
     """Publish a question and wait until it is over; returns how it ended: a reason of
     `Question.look`, APP when the listener that meets `requirement` answered it (its decision is
     printed, the hook's whole output), or `refused` when that answer did not fit the questions. A
     signal ends the wait at once as `terminated` (Claude Code sends SIGTERM on Escape, at the hook's
-    timeout and when it exits). The record goes on every way out, and the listener hears `withdraw`
-    on every one but its own answer applied."""
+    timeout and when it exits). The record goes on every way out, the listener hears `withdraw` on
+    every one but its own answer applied, and the answer log gets its line."""
     question = Question(data, session_file)
     channel = Channel(question, requirement)
 
     def over(*_):
         channel.withdraw("terminated")
         question.withdraw()
+        log(question.record, "terminated")
         os._exit(0)
 
     for sig in SIGNALS:
@@ -473,6 +515,7 @@ def wait(data, session_file, requirement):
             print(json.dumps(found), flush=True)
         else:
             channel.withdraw(why)
+        log(question.record, why)
         return why
     finally:
         channel.close()
