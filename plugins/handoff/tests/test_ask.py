@@ -996,6 +996,17 @@ class Served(unittest.TestCase):
         self.assertIsNone(channel.sock)
         self.assertIsNone(listener.hear())
 
+    def test_an_answer_from_an_end_that_is_gone_is_dropped_and_the_question_comes_again(self):
+        channel, listener = self.channel(), self.listener()
+        question = self.asked(channel, listener)
+        listener.say({**fixture("answer.json"), "nonce": question["nonce"]})
+        self.pid = None  # the listener closed its end behind the answer: the system no longer says who wrote it
+        self.assertIsNone(channel.turn(1))
+        self.assertEqual((channel.sock, channel.shunned), (None, None))
+        self.pid = 4242  # the process that was checked is not shunned for it
+        self.assertEqual(self.asked(channel, listener), question)
+        self.assertEqual(self.checks, [(4242, REQUIREMENT)] * 2)
+
     def test_the_real_check_asks_the_system_and_codesign(self):
         real = load(self.tmp / "c")
         ran = types.SimpleNamespace(returncode=3, stderr="4242: failed to satisfy\nspecified code requirement(s)\n")

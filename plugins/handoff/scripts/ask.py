@@ -384,7 +384,9 @@ class Channel:
 
     def read(self):
         """The messages that arrived. The listener's end of the connection, a process other than the
-        checked one on it and a line that is no JSON object each end the connection."""
+        checked one on it and a line that is no JSON object each end the connection. So does an end
+        that is gone once its lines are read: the system no longer says who wrote them, so they are
+        dropped, an `answer` too, and the checked process is not blamed for them."""
         try:
             chunk = self.sock.recv(1 << 16)
         except OSError:
@@ -399,7 +401,11 @@ class Channel:
                 found.append(json.loads(raw))
             except (ValueError, RecursionError):
                 found.append(None)
-        if peer(self.sock) != self.pid or len(rest) > LINE or not all(isinstance(m, dict) for m in found):
+        who = peer(self.sock)
+        if who is None:
+            self.close()  # the next connection gets the question again
+            return []
+        if who != self.pid or len(rest) > LINE or not all(isinstance(m, dict) for m in found):
             self.close(shun=True)
             return []
         self.rest = rest
