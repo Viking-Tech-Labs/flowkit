@@ -2333,8 +2333,13 @@ esac
         return self.said("claim", "s4", "--by", by, *args)
 
     def test_limit_claimed_the_waiter_stands_down_and_says_who_took_it(self):
+        nobody = self.reach("claim", "s9", "--by", "spill", "--wait", "0")
+        self.assertEqual((nobody.returncode, nobody.stdout), (3, ""), "no such session: exit 3 too, and no word")
         self.limit_setup(reset=time.time() + 1.0)
-        self.assertEqual(self.claim("--wait", "0"), (3, "flowkit-session: no usage-limit stop is recorded for s4"))
+        none = self.reach("claim", "s4", "--by", "spill", "--wait", "0")
+        sentence = "flowkit-session: no usage-limit stop is recorded for s4\n"
+        self.assertEqual((none.returncode, none.stdout, none.stderr), (3, f"no-stop\n{sentence}", sentence),
+                         "the word first; 0.18.0's sentence where its readers look: on stderr, and after the word")
         self.api_error("rate_limit")
         code, text = self.claim()
         self.assertEqual(code, 0, text)

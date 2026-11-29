@@ -597,7 +597,10 @@ above 86400 and `--rows` above 10000. `--place` says `copy mode` for a pane in c
 typed text that starts with `-` is typed.
 
 New in 0.19.0: a typed text that ends in `;` is typed whole: tmux took that `;` for the end of its
-command, so `done;` arrived as `done`.
+command, so `done;` arrived as `done`. And `claim`'s exit 3 for a stop with no record prints the
+word `no-stop` as its first line, which tells it from exit 3 for no such session (nothing
+printed); the sentence 0.18.0 wrote to stderr is still written there, and in this release as a
+second line after the word too.
 
 [`docs/extending.md`](../../docs/extending.md) lists every place where something of yours meets
 flowkit (the flag files, the launch hold, the story file's lines, the sessions file, these
