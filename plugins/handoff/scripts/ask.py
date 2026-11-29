@@ -14,7 +14,13 @@ Under ~/.claude/flowkit/ask/ (CLAUDE_CONFIG_DIR's when that is set), readable by
   listener.sock            where the listener serves
 
 The hook publishes only while handoff.conf has a line `ask_listener=<who may answer>`, which no
-command writes. Its `timeout` in hooks.json is TIMEOUT, 12 hours, where Claude Code's default is 600
+command writes: a code requirement, as `codesign -R` takes one. Whoever answers a question consents
+in the user's name, so the hook talks to one program only. It connects to the socket, asks the
+system which process is on the other end (`peer`) and `codesign` whether that process meets the
+requirement (`signed`), and reads or writes nothing before both have answered; no setting, variable
+or flag skips that, and where there is no `codesign` nobody is trusted and the hook never connects.
+Then `Channel` reads the listener's `hello`, sends `question` and takes its `answer`, of which only
+the picks reach Claude Code (`decision`). Its `timeout` in hooks.json is TIMEOUT, 12 hours, where Claude Code's default is 600
 seconds: a card lives as long as its question waits, a question waits for the user as long as they
 stay out (the awake flag holds 12 hours), and Claude Code ends the hook at the timeout while the
 terminal's dialog stays, so a shorter one would take the card away under a question still open.
@@ -25,7 +31,11 @@ import contextlib
 import hashlib
 import json
 import os
+import select
 import signal
+import socket
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -43,6 +53,14 @@ SETTLE = 1.0  # seconds the session's file must say the same before it is believ
 BLIND = 30  # seconds a hook waits that sees neither its question in the transcript nor the session waiting
 STALE = 86400  # seconds after which a stamp goes
 SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+CODESIGN = "/usr/bin/codesign"  # macOS's, by its full path: the PATH is the session's to set
+CHECK = 10  # seconds codesign has for its verdict
+RETRY = 2  # seconds between two tries to reach a listener: while nobody listens, and after a connection ended
+GREET = 5  # seconds a listener has for its `hello` before the hook hangs up and tries again
+UNNAMED = 1.0  # seconds after which `question` goes out without the question's tool_use_id
+SEND = 1  # seconds a listener has to take a message
+LINE = 1 << 20  # bytes of one message at most
+APP = "app"  # how a question ended that a listener answered
 
 
 def digest(questions):
@@ -281,13 +299,159 @@ class Question:
         return None
 
 
-def wait(data, session_file):
-    """Publish a question and wait until it is over; returns why (`Question.look`). A signal ends it
-    at once (Claude Code sends SIGTERM on Escape, at the hook's timeout and when it exits), and the
-    record goes on every way out."""
+def peer(sock):
+    """The process on the other end of a connected Unix socket, None where the system does not say.
+    macOS names the process that last used that end (LOCAL_PEERPID), not the one that opened it, so
+    a process that takes a connection over from the one that was checked shows at its next line."""
+    if sys.platform != "darwin":
+        return None
+    try:
+        return sock.getsockopt(0, 2) or None  # SOL_LOCAL, LOCAL_PEERPID
+    except OSError:
+        return None
+
+
+def signed(pid, requirement):
+    """Whether the running process `pid` meets a code requirement, as (verdict, codesign's words):
+    True, False, or None when codesign gave no verdict (it is not there, did not start, did not end
+    in CHECK seconds). The requirement is one argument of codesign's, never a line a shell reads."""
+    try:
+        out = subprocess.run([CODESIGN, "--verify", f"-R={requirement}", str(pid)], stdin=subprocess.DEVNULL,
+                             capture_output=True, text=True, timeout=CHECK)
+    except (OSError, subprocess.SubprocessError) as e:
+        return None, " ".join(str(e).split())
+    return out.returncode == 0, " ".join(out.stderr.split())
+
+
+class Channel:
+    """The hook's side of the listener's socket, for one question. A turn reaches the listener when
+    no connection stands, checks who it is before a byte is read or written, reads its `hello`,
+    sends `question` and hands back its `answer`. Whatever goes wrong ends the connection and
+    nothing else: the question waits in the terminal as before, and the next try comes RETRY seconds
+    on. A listener that is not the one handoff.conf names, that greets with another contract or
+    that sends a line which is no message gets nothing more from this hook (`shunned`) until another
+    process serves the socket."""
+
+    def __init__(self, question, requirement):
+        self.question, self.requirement = question, requirement
+        self.off = not requirement or not os.path.exists(CODESIGN)  # nobody to trust: never connect
+        self.sock, self.pid, self.shunned, self.again = None, None, None, 0
+        self.rest, self.since, self.greeted, self.asked = b"", 0, False, False
+
+    def close(self, shun=False):
+        if shun:
+            self.shunned = self.pid
+        if self.sock is not None:
+            with contextlib.suppress(OSError):
+                self.sock.close()
+        self.sock, self.rest, self.greeted, self.asked = None, b"", False, False
+
+    def connect(self):
+        """A connection to a listener that passed the check, or none."""
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(SEND)
+        try:
+            sock.connect(str(SOCKET))
+        except OSError as e:
+            sock.close()  # nobody listens, or not now; a path too long for a socket (no errno) stays too long
+            self.off = e.errno is None and not isinstance(e, socket.timeout)
+            return
+        self.sock, self.pid, self.since = sock, peer(sock), time.time()
+        if self.pid is None or self.pid == self.shunned:
+            return self.close()
+        passes = signed(self.pid, self.requirement)[0]
+        if not passes or peer(sock) != self.pid:
+            self.close(shun=passes is not None)  # no verdict is no refusal: the next try asks again
+
+    def send(self, message):
+        """One message, whole: True when it went. A listener that does not take it in SEND seconds
+        loses the connection. Signals wait meanwhile, so that the withdrawal a signal sends never
+        lands inside another line."""
+        if self.sock is None or peer(self.sock) != self.pid:
+            self.close()
+            return False
+        held = signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
+        try:
+            self.sock.sendall((json.dumps(message) + "\n").encode())
+            return True
+        except OSError:
+            self.close()
+            return False
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, held)
+
+    def read(self):
+        """The messages that arrived. The listener's end of the connection, a process other than the
+        checked one on it and a line that is no JSON object each end the connection."""
+        try:
+            chunk = self.sock.recv(1 << 16)
+        except OSError:
+            chunk = b""
+        if not chunk:
+            self.close()  # the listener hung up or is gone: its next run gets the question again
+            return []
+        *lines, rest = (self.rest + chunk).split(b"\n")
+        found = []
+        for raw in lines:
+            try:
+                found.append(json.loads(raw))
+            except (ValueError, RecursionError):
+                found.append(None)
+        if peer(self.sock) != self.pid or len(rest) > LINE or not all(isinstance(m, dict) for m in found):
+            self.close(shun=True)
+            return []
+        self.rest = rest
+        return found
+
+    def turn(self, seconds):
+        """One step of the wait, `seconds` long unless a line arrives sooner. Returns the listener's
+        `answer` to this question, or None."""
+        now, record = time.time(), self.question.record
+        if self.sock is None and not self.off and now >= self.again:
+            self.again = now + RETRY
+            self.connect()
+        if self.sock is None:
+            time.sleep(seconds)
+            return None
+        if not self.greeted and now - self.since >= GREET:
+            self.close()
+            return None
+        try:
+            ready = select.select([self.sock], [], [], seconds)[0]
+        except (OSError, ValueError):
+            ready = [self.sock]  # the read says what is wrong with it
+        for message in self.read() if ready else []:
+            kind = message.get("type")
+            if not self.greeted:
+                if kind == "hello" and message.get("contract") != CONTRACT:
+                    self.close(shun=True)  # a listener on another contract gets no question
+                    return None
+                self.greeted = kind == "hello"
+            elif kind == "answer" and self.asked and message.get("nonce") == record["nonce"]:
+                return message
+        if self.greeted and not self.asked and (record["tool_use_id"] or time.time() - self.question.started >= UNNAMED):
+            self.asked = self.send(question_message(record, self.question.questions))
+        return None
+
+    def withdraw(self, reason):
+        """Tell the listener that its card is gone, when this connection gave it one, and hang up."""
+        if self.asked:
+            self.send({"type": "withdraw", "nonce": self.question.record["nonce"], "reason": reason})
+        self.close()
+
+
+def wait(data, session_file, requirement):
+    """Publish a question and wait until it is over; returns how it ended: a reason of
+    `Question.look`, APP when the listener that meets `requirement` answered it (its decision is
+    printed, the hook's whole output), or `refused` when that answer did not fit the questions. A
+    signal ends the wait at once as `terminated` (Claude Code sends SIGTERM on Escape, at the hook's
+    timeout and when it exits). The record goes on every way out, and the listener hears `withdraw`
+    on every one but its own answer applied."""
     question = Question(data, session_file)
+    channel = Channel(question, requirement)
 
     def over(*_):
+        channel.withdraw("terminated")
         question.withdraw()
         os._exit(0)
 
@@ -296,12 +460,22 @@ def wait(data, session_file):
     try:
         sweep()
         question.publish()
-        while True:
+        why = found = None
+        while not why:
             why = question.look()
-            if why:
-                return why
-            time.sleep(TICK)
+            answer = None if why else channel.turn(TICK)
+            if answer:
+                found = decision(data["tool_input"], answer.get("answers"))
+                why = APP if found else "refused"
+        if found:
+            for sig in SIGNALS:
+                signal.signal(sig, signal.SIG_IGN)  # the decision goes out whole, and no withdrawal after it
+            print(json.dumps(found), flush=True)
+        else:
+            channel.withdraw(why)
+        return why
     finally:
+        channel.close()
         question.withdraw()
 
 
