@@ -103,7 +103,7 @@ SLOTS = 9  # sessions tiled in one tab
 ASKING = 10  # seconds an outside driver has for one request
 ABOVE = 8  # processes looked through from a session up to the one an outside driver started in its place
 
-SEP = "\x1f"
+SEP = "<|fk|>"  # between the fields of a tmux -F line: printable, since tmux 3.5a prints a control character escaped
 STATE = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "flowkit" / "sessions.json"
 GONE = 86400  # seconds an entry outlives its session's process: a stopped session that starts again registers again
 CONF = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "flowkit" / "handoff.conf"
@@ -556,7 +556,8 @@ class Tmux(Backend):
                         "#{@flowkit_born}", "#{@flowkit_rung}", "#{@flowkit_parked}", "#{pane_title}"])
         keys = ("pid", "id", "sess", "wid", "widx", "wname", "pidx", "cmd", "story", "slug", "hold", "born", "rung",
                 "parked", "title")
-        found = [dict(zip(keys, line.split(SEP))) for line in tmux("list-panes", "-a", "-F", fmt).stdout.splitlines() if line]
+        found = [dict(zip(keys, line.split(SEP, len(keys) - 1)))  # the title is last and may hold anything
+                 for line in tmux("list-panes", "-a", "-F", fmt).stdout.splitlines() if line]
         doc = kept()
         sessions = {e.get("place"): e for e in doc["sessions"].values() if e.get("backend") == self.name}
         for pane in found:

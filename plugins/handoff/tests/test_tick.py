@@ -20,7 +20,7 @@ from unittest import mock
 
 PLUGIN = Path(__file__).resolve().parent.parent
 BIN = PLUGIN / "bin" / "flowkit-tick"
-SEP = "\x1f"
+SEP = "<|fk|>"
 
 
 def load(path=BIN):

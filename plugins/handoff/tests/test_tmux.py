@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 BIN = Path(__file__).resolve().parent.parent / "bin" / "flowkit-tmux"
-SEP = "\x1f"
+SEP = "<|fk|>"
 
 
 def load(path=BIN):
