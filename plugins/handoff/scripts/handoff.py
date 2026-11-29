@@ -613,6 +613,8 @@ def answer_hook():
 
 ASK_USAGE = """\
 flowkit-ask version [--json]                         the handoff plugin's version and the answer channel's contract
+flowkit-ask status                                   whether a listener can answer a question now, and what is in the way
+flowkit-ask list [--json]                            the questions that wait now
 flowkit-ask answers [--since <YYYY-MM-DD>] [--json]  how many questions were answered through the app and in the terminal"""
 
 
@@ -628,6 +630,20 @@ def ask_cmd(args):
             print(f"handoff: {found['handoff'] or '-'}")
             for key, value in found["ask"].items():
                 print(f"ask {key}: {str(value).lower() if isinstance(value, bool) else value}")
+        return 0
+    if words == ["status"] and not as_json:
+        lines, on = ask.status(setting(ask.LISTENER, ""), SETTINGS_FILE)
+        print("\n".join(lines))
+        return 0 if on else 1
+    if words == ["list"]:
+        found = ask.pending()
+        if as_json:
+            print(json.dumps({"contract": ask.CONTRACT, "pending": found}))
+        for record in [] if as_json else found:
+            at = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(record["started"]))
+            print(f"{at}  {record.get('session_id')}  {record.get('tool_use_id') or '-'}")
+        if not found and not as_json:
+            print("no question waits")
         return 0
     if words[:1] == ["answers"] and (len(words) == 1 or (len(words) == 3 and words[1] == "--since")):
         day = words[2] if words[1:] else None

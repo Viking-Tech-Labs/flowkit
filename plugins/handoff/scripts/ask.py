@@ -62,6 +62,7 @@ UNNAMED = 1.0  # seconds after which `question` goes out without the question's 
 SEND = 1  # seconds a listener has to take a message
 LINE = 1 << 20  # bytes of one message at most
 APP = "app"  # how a question ended that a listener answered
+PROBE = 2  # seconds `status` gives a listener to take its connection and to greet
 
 
 def digest(questions):
@@ -548,6 +549,67 @@ def decision(tool_input, answers):
         given[q["question"]] = ", ".join(picks)
     return {"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {
         "behavior": "allow", "updatedInput": {**tool_input, "answers": given}}}}
+
+
+def pending():
+    """The questions that wait now: the pending records whose hook still runs, oldest first."""
+    found = []
+    try:
+        files = [f for f in PENDING.iterdir() if f.suffix == ".json" and not f.name.startswith(".")]
+    except OSError:
+        files = []
+    for f in files:
+        try:
+            record = json.loads(f.read_text())
+            if alive(int(record["hook_pid"])):
+                found.append((float(record["started"]), record["nonce"], record))
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    return [record for _, _, record in sorted(found, key=lambda entry: entry[:2])]
+
+
+def status(requirement, conf):
+    """What `flowkit-ask status` prints, as (lines, whether a listener can answer a question now):
+    the steps a hook takes, one line each, up to the first that fails, which the last line names.
+    It asks nothing of the listener: it connects, checks who listens as a hook does, reads the
+    `hello` and hangs up."""
+    lines = []
+
+    def off(why):
+        return [*lines, f"cards: off: {why}"], False
+
+    if not requirement:
+        return off(f"no line {LISTENER}=<code requirement> in {conf} (it is written by hand: no command sets it)")
+    lines.append(f"{LISTENER}: {requirement}")
+    if not os.path.exists(CODESIGN):
+        return off(f"no {CODESIGN} on this system: nobody who listens can be checked, so nobody is trusted")
+    lines.append(f"socket: {SOCKET}")
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.settimeout(PROBE)
+    try:
+        try:
+            sock.connect(str(SOCKET))
+        except OSError as e:
+            return off(f"nobody listens on the socket ({e.strerror or e})")
+        pid = peer(sock)
+        passes, words = signed(pid, requirement) if pid else (None, "the system does not say who listens")
+        if not passes or peer(sock) != pid:
+            what = "does not meet the requirement" if passes is False else "could not be checked"
+            return off(f"the listener (process {pid}) {what}" + (f": {words}" if words else ""))
+        try:
+            with sock.makefile("rb") as said:
+                hello = json.loads(said.readline(LINE))
+        except (OSError, ValueError, RecursionError):
+            hello = None
+        if not isinstance(hello, dict) or hello.get("type") != "hello":
+            return off(f"the listener (process {pid}) meets the requirement and did not greet in {PROBE} seconds")
+        if hello.get("contract") != CONTRACT:
+            return off(f"the listener is on contract {hello.get('contract')}, this plugin on contract {CONTRACT}")
+        lines.append(f"listener: process {pid} meets the requirement and greets as {hello.get('app')} "
+                     f"{hello.get('version')}, contract {CONTRACT}")
+    finally:
+        sock.close()
+    return [*lines, f"questions waiting: {len(pending())}", "cards: on"], True
 
 
 def version(handoff, listener):
