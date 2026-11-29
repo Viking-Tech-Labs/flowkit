@@ -809,6 +809,7 @@ class Trees(Launches):
         brief = (self.claude / "spawned" / "st-fix-1.md").read_text()
         self.assertIn("The tree is on feature, as the slice that pushed left it", brief)
         self.assertIn("`git push`, then `/handoff:close`", brief)
+        self.assertIn(f"(`flowkit-watch add --story st --mr {MR}`)", brief, "a watch nobody named is armed again by the bare line")
         self.assertFalse((self.repo / ".claude").exists())
 
     def fix_from(self, **where):
@@ -1061,6 +1062,21 @@ class Red(Launches):
             f"--story st --mr {MR} --name 'repo!12' --tree {self.repo} --ready --on-green-run 'echo moved' --session {SID}`",
             "OPEN - red again after one fix: rspec, lint"])
         self.assertEqual((len(self.spawned()), self.ops(name), self.arm(name)), (1, ["add", "arm", "red", "done"], None))
+
+    def test_a_named_watchs_fix_slice_arms_it_again_by_its_name(self):
+        self.session()
+        self.add("--mr", MR, "--name", "st-mr", "--on-green-run", "echo moved")
+        self.red(name="st-mr")
+        self.section("st-mr")
+        line = re.search(r"\(`flowkit-watch (add [^`]+)`\)", (self.claude / "spawned" / "st-fix-1.md").read_text()).group(1)
+        self.assertEqual(line, f"add --story st --mr {MR} --name st-mr", "add finds the red arm by the name it was registered with")
+        git(self.repo, "commit", "-q", "--allow-empty", "-m", "fix")
+        git(self.repo, "push", "-q", "origin", "HEAD:refs/heads/feature")
+        out = self.watch(*line.split(), at=T0 + 600)
+        self.assertEqual((out.returncode, out.stderr, out.stdout.split()[1]), (0, "", "st-mr#2"))
+        self.assertEqual((self.arm("st-mr"), self.arm("st-mr#2")["on_green"]["run"]), (None, "echo moved"),
+                         "the red arm is over and the next one keeps its on-green")
+        self.assertEqual([(e["op"], e.get("end")) for e in self.events("st-mr")][-1], ("done", "armed"))
 
     def test_a_fix_slice_that_closes_without_arming_or_is_gone_ends_the_arm(self):
         self.session()

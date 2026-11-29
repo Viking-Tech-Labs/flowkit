@@ -232,8 +232,9 @@ other session still uses them, and ends with what is ready for the user to try i
     `gh`). A push with no merge request is watched as `--ref <branch>`; a pipeline that is
     neither GitLab's nor GitHub's as
     `--check '<command>' --name <name>` (exit 0 green, 1 red, 2 still running). A fix slice a
-    watch started registers the next watch the same way, with no flags: it keeps those of the
-    watch before it.
+    watch started registers the next watch the same way, with no flags but the `--name` its
+    brief gives (a watch with a name of its own is found by it): it keeps those of the watch
+    before it.
     Its last line is `watching <name> · sha <sha> · until <green|merged>`: step 10 writes
     `Next: watching <name> (<merge request URL>)`, and DONE gets one line, "pipeline watched as
     <name>". The pipeline goes under neither FOR ME, OPEN nor LEFT: the watch owns it, and writes
