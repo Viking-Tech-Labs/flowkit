@@ -51,9 +51,16 @@ saved prompts and story files. The skills call this with plain arguments; nothin
   handoff.py answer-hook                         PermissionRequest hook on AskUserQuestion: while handoff.conf
                                                  names a listener (ask_listener=, set by hand), the question
                                                  is published under flowkit/ask/ and the hook waits until
-                                                 it is over; it stands aside while the user is away (ask.py)
+                                                 it is over; an answer from that listener, checked by its
+                                                 code signature, is printed as the hook's decision; it
+                                                 stands aside while the user is away (ask.py)
   handoff.py ask version [--json]                bin/flowkit-ask: the plugin's version and the answer
                                                  channel's contract
+  handoff.py ask status                          whether a listener can answer a question now (exit 0), or
+                                                 what is in the way (exit 1)
+  handoff.py ask list [--json]                   the questions that wait now
+  handoff.py ask answers [--since <day>] [--json]  the answer log counted: through the listener, in the
+                                                 terminal, otherwise
   handoff.py context                             UserPromptSubmit, PostToolBatch and PostToolUse (on
                                                  AskUserQuestion) hook: the context line, the away flag's
                                                  set and clear once each, the stamp of a prompt the user
@@ -128,13 +135,14 @@ LADDER = CONFIG / "ladder.md"
 SETTINGS_FILE = CONFIG / "handoff.conf"
 STATUSLINE = CONFIG / "statusline.py"
 SETTINGS = CLAUDE / "settings.json"
-SHIMS = {  # the commands a tmux.conf and the timer call: copies with no version in their path, the tick first
+SHIMS = {  # the commands a tmux.conf, the timer or a program outside a session calls: copies with no version in their path, the tick first
     "bin/flowkit-tick": HOME / ".local" / "bin" / "flowkit-tick",
     "bin/flowkit-tmux": HOME / ".local" / "bin" / "flowkit-tmux",
     "bin/flowkit-away": HOME / ".local" / "bin" / "flowkit-away",
     "bin/flowkit-usage": HOME / ".local" / "bin" / "flowkit-usage",
     "bin/flowkit-session": HOME / ".local" / "bin" / "flowkit-session",
     "bin/flowkit-launch": HOME / ".local" / "bin" / "flowkit-launch",
+    "bin/flowkit-ask": HOME / ".local" / "bin" / "flowkit-ask",
 }
 KIT = {  # the tmux kit: where each file of the plugin is copied, so a tmux.conf never points at a version
     **SHIMS,

@@ -5,7 +5,14 @@ terminal (an app that draws it as a card and answers it).
   flowkit-ask version [--json]   the handoff plugin's version, and of the answer channel: its
                                  contract, whether handoff.conf names a listener, the folder its
                                  records live in, the listener's socket and the hook's timeout
+  flowkit-ask status             whether a listener can answer a question now, step by step as a
+                                 hook goes, and what is in the way; exit 0 when one can, else 1
+  flowkit-ask list [--json]      the questions that wait now: the pending records whose hook runs
+  flowkit-ask answers [--since <YYYY-MM-DD>] [--json]
+                                 the answer log counted: questions answered through the listener,
+                                 in the terminal, and ended otherwise
 
+No command answers a question: only the listener that handoff.conf names does, on its socket.
 Experimental: docs/ask.md in the flowkit repository is the contract, and none of it is a stable
 seam yet. The command is the handoff plugin's own (`handoff.py ask`).
 """

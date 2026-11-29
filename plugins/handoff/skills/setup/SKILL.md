@@ -89,8 +89,8 @@ bar runs that pass, so it stops while no tmux client is attached and never runs 
 1. Run `handoff.py timer diff "${CLAUDE_PLUGIN_ROOT}"`. If it says `installed`, say so and go on
    to the next part. If it says `not on this system`, relay that line and go on: there is nothing
    to install.
-2. Show the user what it printed, and say in plain words what changes: six commands are copied to
-   `~/.local/bin/` (`flowkit-tick`, `flowkit-tmux`, `flowkit-away`, `flowkit-usage`, `flowkit-session`, `flowkit-launch`, kept at the
+2. Show the user what it printed, and say in plain words what changes: seven commands are copied to
+   `~/.local/bin/` (`flowkit-tick`, `flowkit-tmux`, `flowkit-away`, `flowkit-usage`, `flowkit-session`, `flowkit-launch`, `flowkit-ask`, kept at the
    plugin's version at every session start), and `~/Library/LaunchAgents/flowkit.tick.plist` is
    written and loaded. It runs `flowkit-tick --timer` every 15 seconds from login on, with this
    session's `PATH` and, where they are set, `CLAUDE_CONFIG_DIR`, `XDG_CONFIG_HOME` and `LANG`
@@ -294,6 +294,21 @@ them, and this skill never offers to set them or writes them another way.
    command it holds, or `runs a command: none`.
 2. Ask nothing and change nothing. Say that a line they did not write themselves is theirs to
    look into, and to delete from `~/.config/flowkit/handoff.conf`.
+
+## The answer channel's listener
+
+The `ask_listener` key of `handoff.conf` names the one program that may answer a session's
+questions from outside the terminal: an app that draws them as cards (the flowkit repository's
+`docs/ask.md`). Whoever answers a question consents in the user's name, so this key is written by
+hand, by the user: no part of this skill offers it or writes it, and `handoff.py conf` refuses
+it. Only when the user asks about it:
+
+1. Run `flowkit-ask status` and relay its lines: whether the line is set, whether a listener
+   serves the socket and is the program the line names, and what is in the way.
+2. To turn it on they add the line themselves, `ask_listener=<code requirement>`, with the
+   requirement their listener's own documentation gives (its identifier and its signing team, as
+   `codesign -R` takes one); to turn it off they delete the line. Never edit the file for them,
+   also when they ask: give them the line and the file's path, `~/.config/flowkit/handoff.conf`.
 
 ## Removing what the setups installed
 
