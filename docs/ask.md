@@ -82,10 +82,10 @@ while a listener is configured: `contract`, `session_id`, `tool_use_id`, `questi
 (seconds since 1970). One file per session, replaced by its next question, removed after a day.
 
 A stamp with no pending record of the same `session_id` and `questions_hash` three seconds after
-`at` is the first look, and it takes a second: a question answered in the terminal inside those
-three seconds had a record that came and went. When the listener saw no such record and
-`answers.jsonl` has no line of that `session_id` at or after `at` either, the hook did not run:
-the listener's cards are off, and it should say so.
+`at` is the first look only, and a second look, at the answer log, follows it: a question answered
+in the terminal inside those three seconds had a record that came and went. When the listener saw
+no such record and `answers.jsonl` has no line of that `session_id` at or after `at` either, the
+hook did not run: the listener's cards are off, and it should say so.
 
 ### `answers.jsonl`: the answer log
 
@@ -149,8 +149,10 @@ itself.
 ## The socket's messages
 
 A message is one JSON object on one line, UTF-8, ended by a newline, at most 1 MiB; a line whose
-`type` is unknown is skipped. A line that is no JSON object ends the connection, and that listener
-process gets nothing more of this question.
+`type` is unknown is skipped. A line that is no JSON object ends the connection, and the process
+that wrote it gets nothing more of this question, unless its end was gone by the time the hook had
+read the line: then the system no longer says who wrote it, and the hook's next connection brings
+the question again.
 
 1. The listener greets: **`hello`** with its `contract`, and `app` and `version` saying who it is.
    A listener on another contract gets no question, and one that has not greeted after 5 seconds is
@@ -163,15 +165,18 @@ process gets nothing more of this question.
 3. The listener may send **`answer`**: the `nonce`, and `answers`, an object with every question's
    text as a key and a list as its value: the labels picked, in the options' order, exactly one
    unless the question is `multiSelect`; or one string the user typed in place of an option. The
-   hook checks that every question is there once, each with a list of non-empty strings, one
-   unless the question is `multiSelect`; the labels and their order are the listener's to get
-   right. It hands Claude Code those answers and nothing else from the listener. An answer that
-   fits ends the connection without a further message. One that does not fit is not applied: the
-   hook sends `withdraw` with the reason `refused` and ends, and the question stays the
-   terminal's. A listener keeps its connection open after `answer` until the hook ends it: the
-   hook asks the system who wrote a line once it has read it, and of an end that is gone the
-   system says nothing. So an `answer` followed by the listener's own close is not applied, and
-   the question comes again. An `answer` with another `nonce`, or one that is read before the
+   hook checks that every question's text is a key and that no other key is there, each with a
+   list that is not empty, of strings that are not blank (a typed answer of spaces only is none),
+   one unless the question is `multiSelect`; the labels and their order are the listener's to
+   get right. Questions that share a text cannot be told apart by their key, so no `answer` fits
+   them and they stay the terminal's. The hook hands Claude Code those answers and nothing else
+   from the listener. An answer that fits ends the connection without a further message. One that
+   does not fit is not applied: the hook sends `withdraw` with the reason `refused` and ends, and
+   the question stays the terminal's. A listener keeps its connection open after `answer` until
+   the hook ends it: the hook asks the system who wrote a line once it has read it, and of an end
+   that is gone the system says nothing. So an `answer` followed by the listener's own close may
+   not be applied: it is when the hook read it before the close landed, and when it is not, the
+   question comes again. An `answer` with another `nonce`, or one that is read before the
    `question` went out, is skipped.
 4. The hook may send **`withdraw`** at any time: the `nonce` and a `reason` from the table above.
    The card is gone; a reason the listener does not know means the same. It is sent on every
