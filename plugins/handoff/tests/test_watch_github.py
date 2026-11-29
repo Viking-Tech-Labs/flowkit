@@ -250,7 +250,7 @@ class GitHub(base.Launches):
         self.poll(T0 + 120, self.commit("SUCCESS"))
         self.assertIn(f"Watch: main checks green {self.clock(T0 + 120)} · sha {main[:7]} · 2 min\n", self.story())
 
-    def test_a_poller_of_an_older_version_makes_way_for_one_that_asks_github(self):
+    def test_a_poller_that_cannot_ask_github_makes_way_for_one_that_does(self):
         old = self.tmp / "old" / "watch.py"
         old.parent.mkdir()
         old.write_text("import time\ntime.sleep(60)\n")
@@ -267,6 +267,8 @@ class GitHub(base.Launches):
                 return False
 
         (self.dir / "poller.pid").write_text(str(pid))
+        own = json.loads((base.PLUGIN / ".claude-plugin" / "plugin.json").read_text())["version"]  # no older one: that alone ends it
+        (self.dir / "poller.kinds").write_text(json.dumps({"pid": pid, "kinds": ["gitlab-mr", "gitlab-ref", "command"], "version": own}))
         super().add("--mr", base.MR)
         self.assertTrue(alive(), "it asks GitLab as it always did: left alone")
         self.says(last=self.pr("PENDING"))

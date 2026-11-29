@@ -1288,9 +1288,11 @@ environment so that nothing it starts passes for a session, and keeps the comput
 for its merge is asked every five minutes from then, every ten after six hours, and keeps the
 computer awake no longer: a merge can be days away. The tick, every recorded close and every `flowkit-spawn` that ends start
 it again when it is gone or its heartbeat is older than three minutes. Since 0.18.0 a poller
-writes the kinds of watch it asks into `poller.kinds`; one that cannot ask an open watch (an older
-version's, see GitHub above) is ended by the next `add`, recorded close or `flowkit-spawn`, and the
-poller that starts finishes whatever it was in the middle of.
+writes the kinds of watch it asks into `poller.kinds`, and one newer than 0.19.0 its version; one
+that cannot ask an open watch (see GitHub above), or whose version is older than that of the
+session calling (an update leaves it running while a watch is open), is ended by the next `add`,
+recorded close or `flowkit-spawn`, and the poller that starts finishes whatever it was in the
+middle of.
 
 **What an answer does.** Pending does nothing. Everything that ends a watch is a section of the
 story file under the watch's name, written through `handoff.py record`, so the reporter is rung
