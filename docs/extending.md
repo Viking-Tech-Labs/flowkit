@@ -19,17 +19,22 @@ the words of its warnings.
 | [The sessions file](#the-sessions-file) | read where each session runs and which story it is filed under | stable to read, never to write |
 | [`flowkit-session`](#flowkit-session-a-session-from-outside) | find a session, read its screen, type a line into it | stable |
 | [The hand-off at a usage limit](#the-hand-off-at-a-usage-limit) | take a session over that a usage limit stopped | stable |
+| [`flowkit-launch`](#flowkit-launch-a-session-at-its-kinds-rung) | start a session by hand at the rung your own ladder gives its kind | stable |
 | [The board's JSON](#the-boards-json) | get the stories and their states as data | stable, versioned |
 | [A launch driver](#a-launch-driver) | run sessions in another multiplexer or terminal than tmux | experimental |
 
-No key of `~/.config/flowkit/handoff.conf` runs a command of yours at one of these moments, and
-none will: a conf that starts programs is a second place to look when something ran. What your
-setup adds goes in your own hook or shell function, which calls the commands below.
+No key of `~/.config/flowkit/handoff.conf` hooks a command of yours into one of these moments, and
+none will: what runs when a session stops, closes or is launched goes in your own hook or shell
+function, which calls the commands below, so there is one place to look when something ran. Three
+keys of that file are run as a command, each at a moment of its own: `notify`, when the tick has a
+reminder that nothing else carried, and `rung_cmd` and `account_cmd`, only when you type
+`flowkit-launch` ([below](#flowkit-launch-a-session-at-its-kinds-rung)). `/handoff:setup` lists the
+three as they are set, and `handoff.py conf` never writes the last two.
 
 ## Where the commands are
 
-`flowkit-session`, `flowkit-away`, `flowkit-usage`, `flowkit-tmux` and `flowkit-tick` are on the
-`PATH` of a session's Bash tool. A hook, a timer or a shell outside a session does not have that
+`flowkit-session`, `flowkit-launch`, `flowkit-away`, `flowkit-usage`, `flowkit-tmux` and
+`flowkit-tick` are on the `PATH` of a session's Bash tool. A hook, a timer or a shell outside a session does not have that
 `PATH`: `/handoff:setup-tmux` (and the timer's setup) copies them to `~/.local/bin`, and every
 session start keeps the copies at the plugin's version. A copy finds the newest installed
 `handoff` by itself, so nothing of yours names a version or a path into the plugin cache. Call
@@ -223,6 +228,53 @@ older waiter, which knows no claim, until they are restarted. Stable: the two co
 output lines and exit codes, the word `no-stop`, and the `> limit` line's first word. The record a stop leaves
 (`~/.claude/flowkit/retry/<session id>.json`) is flowkit's own: read it if you must, never write
 it.
+
+## `flowkit-launch`: a session at its kind's rung
+
+New after `handoff` 0.19.0. A launcher of your own (a shell function, an alias, a menu) calls this
+instead of working out a model and an effort itself:
+
+```text
+flowkit-launch [--dry-run] <kind> [<repo>] [<claude arguments>…]
+```
+
+It starts Claude Code in the terminal it is typed in, in `<repo>` (this folder without one), at
+the rung of `<kind>`: `planning`, `investigation`, `implementation`, `review`, `docs`, `config`
+(`plan`, `invest`, `impl` for short) or `coord`, a coordinator on planning's rung. The `handoff`
+README, "Starting a session by hand", has the whole of it. Stable:
+
+- **The arguments**: the kinds and their short forms, the folder as the word after the kind
+  unless it starts with `-`, everything after it handed to `claude` untouched, `--dry-run` first.
+- **Where the rung comes from**, in this order: `rung_cmd=` of `handoff.conf`; the kind's row in
+  the table under `## Rung` of `~/.config/flowkit/ladder.md`, read by its header's columns `Kind`,
+  `Model` and `Effort`; neither, and Claude Code starts with no `--model` and no `--effort`.
+- **The two command keys.** `rung_cmd=<command>` and `account_cmd=<command>` are lines of
+  `handoff.conf`, run through the shell in the repo, with nothing on their standard input and 30
+  seconds each. Both get `FLOWKIT_KIND` (one of the six kinds; `planning` for `coord`) and
+  `FLOWKIT_REPO` (the folder, absolute); `rung_cmd` also gets `FLOWKIT_ACCOUNT`, the first word
+  `account_cmd` printed, empty when that key is not set or gave none. `rung_cmd` prints
+  `<model>/<effort>` as its first line; what it prints after that is shown to the user as it is.
+  A variable added to the three is no change.
+- **What `coord` adds**: `coord_compact=<percent>` and `coord_orders=<file>` of `handoff.conf`,
+  and that a coordinator taken up again (`--resume`, `-r`, `--continue`, `-c`) is passed no model.
+- **`--dry-run`**: the command line on stdout, one line, quoted for a shell, exit 0, nothing
+  started; the two commands are asked as for a launch.
+- **The exit codes** before Claude Code starts (after that the code is its own): 0 `--dry-run` or
+  `--help` printed; 1 `claude` could not be started; 2 called wrongly, or a value of
+  `handoff.conf` cannot be used; 3 `rung_cmd` is set and gave no rung; 4 refused, for want of a
+  terminal on standard input or for effort `max` inside a Claude Code session.
+
+Not stable: the words of the lines it writes to stderr (the kind, the rung and where it came
+from), and how Claude Code is told the compaction percent and the orders file.
+
+**Who writes the two keys.** They are read from `handoff.conf` alone: never from the environment,
+never from a file of the repository a session is started in. `handoff.py conf`, which the skills
+write that file with and which a session may be allowed to run, refuses both keys and any value
+that holds a line break, so the two lines get into the file by your own edit only; that refusal is
+part of the promise. It is no wall: a session that may write any file can write this one. What
+shows you such a line is `/handoff:setup`, which lists every key that is run as a command
+(`handoff.py conf --commands`), and the first line of every launch, which prints each of the two
+commands it ran.
 
 ## The board's JSON
 

@@ -17,7 +17,7 @@ called `handoff` keeps working beside this one.
 | `/handoff:awake` | Marks you out but reachable from a phone (`~/.claude/awake`, for 12 hours or until `/handoff:back`): the computer is kept awake between turns as while away, and sessions still ask you. It clears an away flag. |
 | `/handoff:back` | Clears both flags, so sessions ask you again, and lists the sessions waiting on you right now. |
 | `/handoff:spawn [single] <prompt>` | Starts any session with a prompt the way a close's `spawn` does: in its story's tab, or with `single` as a one-off in a shared `adhoc` tab ("open a fresh session in that repo"); with `report_to=on` the new session reports its verdict back here (below). |
-| `/handoff:setup` | Offers the status line below, as a diff of your settings, and writes it only on your yes; asks which launch driver spawned sessions use, and for background sessions offers two settings of yours; offers the `handoff.conf` keys below (tabs closing on their own, continuing after an API error, clearing away at the keyboard, where a chain ends, a helper reporting back); on macOS offers the timer that runs the tick (see "The tick"). `/handoff:setup remove` takes away what the setups installed. |
+| `/handoff:setup` | Offers the status line below, as a diff of your settings, and writes it only on your yes; asks which launch driver spawned sessions use, and for background sessions offers two settings of yours; offers the `handoff.conf` keys below (tabs closing on their own, continuing after an API error, clearing away at the keyboard, where a chain ends, a helper reporting back) and lists the ones that are run as a command; on macOS offers the timer that runs the tick (see "The tick"). `/handoff:setup remove` takes away what the setups installed. |
 | `/handoff:setup-tmux` | Offers the tmux kit below and the one line that loads it from your tmux.conf, and writes only on your yes; explains the launch settings. |
 
 Modes, combined freely: `quick` skips the docs sweep; `prompt-only` prints only the next prompt
@@ -161,6 +161,17 @@ so an update or an uninstall keeps them, and readable by the scripts that run ou
 | `notify` | empty | A shell command that gets a reminder's line on its stdin when no reporter could push it (see "Reminders"); empty falls back to a macOS notification. |
 | `chain_end` | `mr-ready` | What a story's chain ends with, proposed when its first prompt is drafted (see "Where a chain ends"): `branch`, `draft-mr`, `mr-ready` or `merge`. `/handoff:setup` offers it. |
 | `report_to` | `off` | `on` writes `Report-to: <the launching session>` into the brief of a helper (`/handoff:spawn` with a prompt, or a close's review or investigation beside the chain), so its close sends the verdict back (see "A helper reports back"); a name sends every helper's verdict to that session. `/handoff:setup` offers it. |
+| `rung_cmd` | empty | A shell command that prints the rung `flowkit-launch` starts a session at (see "Starting a session by hand"). Yours to write: `handoff.py conf` refuses it. |
+| `account_cmd` | empty | A shell command that prints the login a session in a folder gets, for `rung_cmd` (the same section). Yours to write as well. |
+| `coord_compact` | empty | A percent: the share of the context window at which a coordinator started with `flowkit-launch coord` compacts itself. Empty leaves it to Claude Code. |
+| `coord_orders` | `~/.config/flowkit/coordinator.md` | A file added to the end of the system prompt of a coordinator started with `flowkit-launch coord`, when it is there. |
+
+Three of the keys are run as a command: `notify` by the tick, `rung_cmd` and `account_cmd` by
+`flowkit-launch` when you type it. A session cannot set the last two: `handoff.py conf`, which the
+skills write this file with, refuses both keys and any value with a line break in it, so those two
+lines get into the file by your own edit only. `/handoff:setup` lists all three as they are set
+(`handoff.py conf --commands`). A session that may write any file can still write this one: that
+list, and the first line of every launch, are where a line you did not write shows.
 
 The model and effort of the next session come from its prompt (see "Your own ladder"), passed as
 they are.
@@ -168,7 +179,7 @@ they are.
 ## The tmux kit
 
 `/handoff:setup-tmux` copies a small tmux setup to `~/.config/flowkit/tmux.conf` (and
-`flowkit-away`, `flowkit-usage` and `flowkit-session`, see "Being away" and "Sessions from outside") and adds one line to your tmux.conf: `source-file
+`flowkit-away`, `flowkit-usage`, `flowkit-session` and `flowkit-launch`, see "Being away", "Sessions from outside" and "Starting a session by hand") and adds one line to your tmux.conf: `source-file
 ~/.config/flowkit/tmux.conf`. It keeps tmux's Ctrl-b prefix
 and adds: mouse on, tabs and panes counted from 1, **⚑ n need you** in the status bar with ⚑n on
 each tab that has sessions waiting on you, a one-word state after each story or adhoc tab's
@@ -297,7 +308,7 @@ launch and a watch keep where to launch as one word of the launch driver's own (
 stay, and a launch queued or a watch added by 0.15.0 still starts with them.
 
 `~/.local/bin/flowkit-tick` is a copy with no version in its path, like `flowkit-tmux`,
-`flowkit-away`, `flowkit-usage` and `flowkit-session` beside it: moved forward at every session start once the timer
+`flowkit-away`, `flowkit-usage`, `flowkit-session` and `flowkit-launch` beside it: moved forward at every session start once the timer
 or the kit is installed, and finding the plugin's scripts through the newest handoff in
 `installed_plugins.json`.
 
@@ -639,7 +650,7 @@ second line after the word too.
 
 [`docs/extending.md`](../../docs/extending.md) lists every place where something of yours meets
 flowkit (the flag files, the launch hold, the story file's lines, the sessions file, these
-commands, the board's JSON, a launch driver) and says which of it is promised to stay.
+commands, `flowkit-launch`, the board's JSON, a launch driver) and says which of it is promised to stay.
 
 ## Start-up prompts
 
@@ -1419,3 +1430,76 @@ Why line: "<kind> from the fixed table".
 Append one line to `~/notes/sessions.log`:
 `<date> <this session's name> <kind> <model>/<effort> next=<next session's name or none>`.
 ```
+
+## Starting a session by hand: `flowkit-launch`
+
+New after 0.19.0. A close picks the next session's model and effort from your ladder; a session
+you start yourself got whatever your settings say. `flowkit-launch` starts Claude Code in the
+terminal you type it in, at the rung of the kind of work you name:
+
+```text
+flowkit-launch [--dry-run] <kind> [<repo>] [<claude arguments>…]
+```
+
+`<kind>` is `planning`, `investigation`, `implementation`, `review`, `docs` or `config` (`plan`,
+`invest` and `impl` for short), or `coord`, below. `<repo>` is the folder the session starts in:
+this one when the word after the kind is missing or starts with `-`. What follows goes to `claude`
+as it is, so a prompt of yours comes after the folder: `flowkit-launch impl . "<prompt>"`. Before
+Claude Code starts, one line says the kind, the rung, where the rung came from and the folder.
+`--dry-run` prints the command line and starts nothing.
+
+The rung is the first of these that is there:
+
+1. **`rung_cmd=` in `handoff.conf`**, for a ladder that is more than a table (one in prose, one
+   that moves): a command of yours, run through the shell in the repo with `FLOWKIT_KIND`,
+   `FLOWKIT_REPO` and `FLOWKIT_ACCOUNT` in its environment. The first line it prints is
+   `<model>/<effort>`; further lines are shown as they are (why this rung today). A command that
+   fails, prints nothing, takes more than 30 seconds or prints no `<model>/<effort>` starts
+   nothing (exit 3): there is no way back to the table.
+2. **The ladder file's table**: the row of the kind in the table under `## Rung` of
+   `~/.config/flowkit/ladder.md` ("Your own ladder"; the [`ladder`](../ladder/README.md) plugin
+   writes such a file). The table's header names the columns `Kind`, `Model` and `Effort`, in any
+   order and with others beside them, and a kind is one of the words of its `Kind` cell (`docs or
+   config`).
+3. **Neither**: no file, no table, no row for the kind. Claude Code starts at your own defaults,
+   as after a close without a ladder, and the line says which of the three it was.
+
+`account_cmd=`, when it is set, is asked first, the same way (`FLOWKIT_KIND` and `FLOWKIT_REPO`):
+the first word it prints is the login a session in that folder gets. The line shows it and
+`rung_cmd` gets it as `FLOWKIT_ACCOUNT`, for a ladder that differs per login; a command that gives
+none is said in a line and the rung is asked for without one. flowkit does nothing else with the
+login.
+
+```
+# ~/.config/flowkit/handoff.conf
+account_cmd=my-logins which "$FLOWKIT_REPO"
+rung_cmd=my-ladder rung "$FLOWKIT_KIND" --login "$FLOWKIT_ACCOUNT"
+```
+
+Both lines are yours to write. They are read from `handoff.conf` alone, never from the environment
+or a file of the repo, and `handoff.py conf` refuses the two keys, so no skill and no session
+writes them through flowkit (see the settings table under "Starting the next session: spawn").
+
+**A coordinator.** `flowkit-launch coord [<repo>]` starts a session on planning's rung with what
+`handoff.conf` names for it:
+
+- `coord_compact=<percent>`: the session compacts itself at that share of the context window
+  (`coord_compact=30`; a coordinator runs for days and mostly routes messages). Without the line
+  nothing is passed.
+- `coord_orders=<file>`, `~/.config/flowkit/coordinator.md` without the line: the file is added to
+  the end of the session's system prompt when it is there, so its standing orders outlast every
+  compaction. A file the line names and that is missing starts nothing (exit 2).
+
+With `--resume`, `-r`, `--continue` or `-c` among the arguments the coordinator keeps the model it
+has: no rung is asked for, and the two additions are passed again.
+
+It is a command for a person at a terminal. Without one on its standard input it starts nothing
+(exit 4): a session starts another with `/handoff:spawn`. At effort `max` it refuses inside a
+Claude Code session too, so it is no way around an effort gate of yours
+([`ladder`](../ladder/README.md), "The effort gate"); at your own terminal `max` is yours to
+start. `flowkit-launch --help` has the exit codes, and
+[`docs/extending.md`](../../docs/extending.md) says what of this is stable.
+
+A shell outside a session finds the command in `~/.local/bin`, where `/handoff:setup-tmux` and the
+timer's setup copy it ("The tick"). A shell alias makes a kind one word: `alias
+cplan='flowkit-launch plan'`.
