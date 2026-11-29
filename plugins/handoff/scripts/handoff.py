@@ -289,9 +289,11 @@ def candidates(root):
 
 
 def setting(key, default):
-    """A key=value line of ~/.config/flowkit/handoff.conf, the plugin's own settings."""
+    """A key=value line of ~/.config/flowkit/handoff.conf, the plugin's own settings. The file is
+    UTF-8 whatever the locale, as `conf` writes it: a reader and a writer that differ about the
+    bytes differ about where a line ends. A byte that is no UTF-8 is read as a mark, never an error."""
     try:
-        for line in SETTINGS_FILE.read_text().splitlines():
+        for line in SETTINGS_FILE.read_text(encoding="utf-8", errors="replace").splitlines():
             k, sep, v = line.partition("=")
             if sep and k.strip() == key:
                 default = v.strip()
@@ -2412,7 +2414,7 @@ def ladder_rung(kind):
     read by the header's columns Kind, Model and Effort, whatever else stands beside them. A row
     that gives no <model>/<effort> is no row."""
     try:
-        text = LADDER.read_text()
+        text = LADDER.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return "", f"no ladder file at {home_short(LADDER)}"
     section = re.search(r"^## Rung[ \t]*$(.*?)(?=^## |\Z)", text, re.M | re.S)
@@ -2532,21 +2534,31 @@ def conf_commands():
 def conf(key, value):
     """Set one key=value line of handoff.conf, keeping every other line as it is. Never a key a
     launch runs as a command (BY_HAND): a session may call this, and such a line is the user's own
-    to write. A value is one line by every line break the readers split at, so none carries a
-    second key in."""
-    if not re.fullmatch(r"[a-z_]+", key) or value.splitlines() not in ([], [value]):
+    to write, which the refusal tells the session that reads it. A value is one line by every line
+    break the readers split at, so none carries a second key in, and it is checked as the text the
+    readers will read: the bytes that were typed, as UTF-8. The file is written as UTF-8 whatever
+    the locale and encoded before it is opened, so a value that cannot be written leaves it as it
+    was; a line of the user's that is no UTF-8 goes back byte for byte."""
+    try:
+        text = value.encode("utf-8", "surrogateescape").decode("utf-8")
+    except UnicodeError:
+        text = None
+    if not re.fullmatch(r"[a-z_]+", key) or text is None or text.splitlines() not in ([], [text]):
         fail(f"not a handoff.conf setting: {key}={value}")
     if key in BY_HAND:
-        fail(f"{key} is run as a command ({COMMANDS[key]}), so no flowkit command writes it: put the line "
-             f"`{key}=<your command>` into {SETTINGS_FILE} yourself")
-    if (key, value) == ("idle_release", "on") and not shutil.which("ioreg"):
+        fail(f"{key} is run as a command ({COMMANDS[key]}): only the user writes that line, by hand, into "
+             f"{SETTINGS_FILE}. No flowkit command writes it, and a session does not write it another way: it says "
+             "which line is wanted and leaves the edit to the user")
+    if (key, text) == ("idle_release", "on") and not shutil.which("ioreg"):
         fail("idle_release=on needs macOS: it tells a prompt typed at the computer from one sent from a phone by "
              "the time since the last key or mouse input (ioreg), which this system does not report")
-    lines = SETTINGS_FILE.read_text().splitlines() if SETTINGS_FILE.is_file() else []
-    lines = [l for l in lines if l.partition("=")[0].strip() != key] + [f"{key}={value}"]
+    lines = SETTINGS_FILE.read_text(encoding="utf-8", errors="surrogateescape").splitlines() if SETTINGS_FILE.is_file() else []
+    lines = [l for l in lines if l.partition("=")[0].strip() != key] + [f"{key}={text}"]
+    data = ("\n".join(lines) + "\n").encode("utf-8", "surrogateescape")
     CONFIG.mkdir(parents=True, exist_ok=True)
-    SETTINGS_FILE.write_text("\n".join(lines) + "\n")
-    print(f"{SETTINGS_FILE}: {key}={value}")
+    SETTINGS_FILE.write_bytes(data)
+    shown = getattr(sys.stdout, "encoding", None) or "utf-8"  # a terminal that cannot show the value gets it escaped
+    print(f"{SETTINGS_FILE}: {key}={text}".encode(shown, "backslashreplace").decode(shown))
 
 
 def user_settings(action, pairs):

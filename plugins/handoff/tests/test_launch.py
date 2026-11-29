@@ -347,8 +347,10 @@ class Conf(Case):
             for value in ("echo opus/high", ""):
                 out = self.handoff("conf", key, value)
                 self.assertEqual((out.returncode, out.stdout), (1, ""), key)
-                self.assertEqual(out.stderr, f"{key} is run as a command (flowkit-launch runs it when you type it), so no flowkit "
-                                             f"command writes it: put the line `{key}=<your command>` into {self.conf} yourself\n")
+                self.assertEqual(out.stderr, f"{key} is run as a command (flowkit-launch runs it when you type it): only the user "
+                                             f"writes that line, by hand, into {self.conf}. No flowkit command writes it, and a "
+                                             "session does not write it another way: it says which line is wanted and leaves the "
+                                             "edit to the user\n")
         self.assertFalse(self.conf.exists())
         # a line the user wrote stays through the write of another key, and is not written over
         self.conf.write_text("rung_cmd=mine\nautoclose=off\n")
@@ -370,6 +372,53 @@ class Conf(Case):
         self.assertEqual(self.handoff("conf", "chain_end", "branch").returncode, 0)
         self.assertEqual(self.dry("impl")[:2], (0, "claude\n"))
         self.assertFalse(ran.exists())
+
+    def raw(self, *args, **env):
+        """handoff.py with arguments as bytes where a test needs them so; what it printed as bytes."""
+        return subprocess.run([sys.executable, str(HANDOFF), *args], capture_output=True, env={**self.env, **env})
+
+    def test_conf_writes_utf8_whatever_the_locale_and_keeps_the_file_when_it_cannot(self):
+        plain = {"LC_ALL": "C", "PYTHONCOERCECLOCALE": "0", "PYTHONUTF8": "0"}
+        before = "# gr\u00f6\u00dfe\nrung_cmd=mine\nautoclose=off\n".encode()
+        self.conf.write_bytes(before)
+        out = self.raw("conf", "chain_end", "na\u00efve \u2014 words".encode(), **plain)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        kept = before + "chain_end=na\u00efve \u2014 words\n".encode()
+        self.assertEqual(self.conf.read_bytes(), kept)
+        ran = self.tmp / "ran"
+        for env in ({}, plain):
+            for value in (b"x\xffy", b"branch\xe2\x80\xa8rung_cmd=touch " + str(ran).encode() + b"; echo opus/max"):
+                out = self.raw("conf", "chain_end", value, **env)
+                self.assertEqual(out.returncode, 1, (value, env))
+                self.assertIn(b"not a handoff.conf setting: chain_end=", out.stderr)
+                self.assertEqual(self.conf.read_bytes(), kept, "the file is as it was")
+
+    def test_a_line_break_does_not_ride_in_under_another_locale(self):
+        """The check and the readers read the same bytes the same way: text that is no line break in
+        a Latin-1 locale is none for a reader in a UTF-8 one either."""
+        names = [n for n in ("en_US.ISO8859-1", "en_US.iso88591", "en_US.ISO-8859-1") if subprocess.run(
+            [sys.executable, "-c", f"import locale; locale.setlocale(locale.LC_ALL, {n!r})"], capture_output=True).returncode == 0]
+        if not names:
+            self.skipTest("no Latin-1 locale on this system")
+        ran = self.tmp / "ran"
+        tail = f"rung_cmd=touch {ran}; echo opus/max"
+        # the three characters (how macOS reads an argument) and the three bytes (how Linux does)
+        for value in (f"branch\u00e2\u0080\u00a8{tail}".encode(), b"branch\xe2\x80\xa8" + tail.encode()):
+            self.raw("conf", "chain_end", value, LC_ALL=names[0], PYTHONUTF8="0")
+            self.assertEqual(self.handoff("conf", "--commands").stdout, "runs a command: none\n", value)
+            self.assertEqual(self.dry("impl")[:2], (0, "claude\n"), value)
+            self.assertFalse(ran.exists(), value)
+            self.conf.unlink(missing_ok=True)
+
+    def test_a_byte_that_is_no_utf8_in_the_conf_or_the_ladder_is_no_error(self):
+        self.conf.write_bytes(b"note=caf\xe9\nrung_cmd=echo opus/high\n")
+        self.assertEqual(self.dry("impl")[:2], (0, "claude --model opus --effort high\n"))
+        self.conf.write_bytes(b"note=caf\xe9\n")
+        self.ladder.write_bytes(b"## Rung\n\nA caf\xe9 ladder.\n\n| Kind | Model | Effort |\n|---|---|---|\n"
+                                b"| implementation | sonnet | high |\n")
+        self.assertEqual(self.dry("impl")[:2], (0, "claude --model sonnet --effort high\n"))
+        self.assertEqual(self.handoff("conf", "autoclose", "on").returncode, 0)
+        self.assertEqual(self.conf.read_bytes(), b"note=caf\xe9\nautoclose=on\n", "another line stays byte for byte")
 
     def test_conf_commands_lists_the_keys_that_are_run_as_a_command(self):
         self.assertEqual(self.handoff("conf", "--commands").stdout, "runs a command: none\n")
