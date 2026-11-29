@@ -720,8 +720,9 @@ class Handoff(unittest.TestCase):
         sock = f"ft-{os.getpid()}"
         real = lambda *a: subprocess.run([tmux, "-L", sock, *a], capture_output=True, text=True, env=env)
         self.addCleanup(real, "kill-server")
-        # every pane a bare bash with the fake claude first on its PATH: never the user's shell rc
-        shell = f"env PATH={self.tmp / 'bin'}:/usr/bin:/bin /bin/bash --noprofile --norc"
+        # every pane a bare bash with the fake claude first on its PATH: never the user's shell rc. With
+        # `exec`: dash stays above what `sh -c` runs, and a session is looked for under the pane's own process
+        shell = f"exec env PATH={self.tmp / 'bin'}:/usr/bin:/bin /bin/bash --noprofile --norc"
         real("-f", "/dev/null", "new-session", "-d", "-s", "main", "-x", "200", "-y", "50", shell)
         real("set-option", "-g", "default-shell", "/bin/sh")
         real("set-option", "-g", "default-command", shell)
