@@ -272,7 +272,7 @@ class Handoff(unittest.TestCase):
         out = subprocess.run([str(SPAWN_BIN), "--repo", str(repo), "--name", "s2", "--story", "st", str(prompt)],
                              capture_output=True, text=True, env=self.env)
         self.assertEqual((out.returncode, out.stderr), (0, ""))
-        self.assertRegex(out.stdout, r"^SPAWNED driver=stub id=place-1 story=st name=s2 rc=pending prompt=\S+ created=1 try=1\n$")
+        self.assertRegex(out.stdout, r"^SPAWNED driver=stub id=place-1 story=st name=s2 rc=pending prompt=\S+ created=1 try=1 listed=1\n$")
         opened = [l for l in self.calls.read_text().splitlines() if l.startswith("driver open")]
         self.assertEqual(len(opened), 1, opened)
         self.assertRegex(opened[0], rf"^driver open st s2 {re.escape(str(repo.resolve()))} claude --remote-control --name 's2' \"\$\(cat \S+\)\"$")
@@ -388,7 +388,7 @@ class Handoff(unittest.TestCase):
         flag.unlink()
         out, err = proc.communicate(timeout=10)
         self.assertEqual(proc.returncode, 0, err)
-        self.assertRegex(out, r"SPAWNED driver=background id=abc123 story=st name=s2 ")
+        self.assertRegex(out, r"^SPAWNED driver=background id=abc123 story=st name=s2 rc=off prompt=\S+ listed=1\n$")
         self.assertRegex(err, r"^launch held: free memory 9%; waiting until \S+/load-hold is gone, checking every "
                          r"0\.1 s\nlaunch hold lifted after 0 min; launching\n$")
         self.assertEqual(story.read_text().count("> held"), 1, "said once")
@@ -463,11 +463,13 @@ class Handoff(unittest.TestCase):
         self.assertRegex(out.stderr, r"^launch held: free memory 9%; a launch would wait until \S+ is gone\n$")
         self.assertFalse((self.tmp / "claude" / "stories" / "st.md").exists())
 
-    def spawn_in_tmux(self, exits, dialog=""):
+    def spawn_in_tmux(self, exits, dialog="", stopped=False):
         """A throwaway tmux server whose one pane runs bash with a fake `claude` first on its PATH:
         the first `exits` launches exit 1 at once, the next writes its pid and sleeps; `claude
         agents --json` lists that pid once the file is there. With `dialog` the launch prints it
-        and sleeps, never listed. Returns the pane id and the run."""
+        and sleeps, never listed. With `stopped` the pane's shell first waits for a line from the
+        fifo `wake` (a builtin, no process under it): it reads nothing typed into it until then.
+        Returns the pane id and the run."""
         repo = self.spawn_repo()
         (self.tmp / "flowkit" / "handoff.conf").write_text("driver=tmux\nreporter=off\n")
         (self.tmp / "bin" / "tmux").unlink()
@@ -501,6 +503,10 @@ class Handoff(unittest.TestCase):
         while time.time() < deadline and not which.exists():
             time.sleep(0.05)
         self.assertEqual(which.read_text().strip(), str(fake), "the pane sees the fake claude")
+        if stopped:
+            os.mkfifo(self.tmp / "wake")
+            # in a loop: making the tab the story's resizes the pane, and the signal ends a waiting `read`
+            real("send-keys", "-t", pane, f"until read < {self.tmp / 'wake'}; do :; done", "Enter")
         prompt = self.tmp / "p.md"
         prompt.write_text("hi\n")
         out = subprocess.run([str(SPAWN_BIN), "--tmux-socket", sock, "--pane", pane, "--no-rc", "--repo", str(repo),
@@ -511,7 +517,7 @@ class Handoff(unittest.TestCase):
     def test_spawn_types_the_launch_again_when_claude_exits_at_start_up(self):
         pane, out, launches = self.spawn_in_tmux(exits=1)
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertRegex(out.stdout, rf"^SPAWNED pane=\d+ id={pane} tab=\S+ story=s2 name=s2 rc=off prompt=\S+ created=0 try=2\n$")
+        self.assertRegex(out.stdout, rf"^SPAWNED pane=\d+ id={pane} tab=\S+ story=s2 name=s2 rc=off prompt=\S+ created=0 try=2 listed=1\n$")
         self.assertEqual(out.stderr, f"warning: session 's2' exited at start-up in {pane}; typed again\n")
         self.assertEqual(launches.read_text(), "launch\nlaunch\n")
 
@@ -531,7 +537,7 @@ class Handoff(unittest.TestCase):
                                                  " ❯ No, exit\n   Yes, I trust this folder\n\n" + hints + "\n")
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertRegex(out.stdout, rf"^SPAWNED pane=\d+ id={pane} tab=\S+ story=s2 name=s2 rc=off prompt=\S+ created=0 try=1 "
-                         r"parked=Accessing workspace:\n$")
+                         r"listed=0 parked=Accessing workspace:\n$")
         self.assertEqual(out.stderr, f"warning: session 's2' is parked at a start-up prompt in {pane} "
                          "(Accessing workspace:); answer it in the pane\n")
         self.assertRegex((self.tmp / "claude" / "stories" / "s2.md").read_text(),
@@ -541,6 +547,44 @@ class Handoff(unittest.TestCase):
                          "nothing was typed at the prompt")
         self.assertEqual(self.tmux("show-options", "-pqv", "-t", pane, "@flowkit_parked").stdout, "",
                          "the launch clears the stamp of the pane's last session")
+
+    @unittest.skipUnless(shutil.which("tmux"), "needs tmux")
+    def test_spawn_reports_a_slow_start_as_a_launch_that_is_not_listed_yet(self):
+        pane, out, launches = self.spawn_in_tmux(exits=0, dialog="warming up\n")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertRegex(out.stdout, rf"^SPAWNED pane=\d+ id={pane} tab=\S+ story=s2 name=s2 rc=off prompt=\S+ created=0 try=1 listed=0\n$")
+        self.assertEqual(out.stderr, f"warning: no session 's2' came up in {pane} within 15s; check the pane (a folder trust prompt?)\n")
+        self.assertEqual(launches.read_text(), "launch\n", "its line ran: typed once, nothing taken back")
+        self.assertEqual(list((self.tmp / "claude" / "flowkit" / "typed").iterdir()), [], "the line removed its token")
+        self.assertEqual(self.capacity_state()[2], ["launch"])
+
+    @unittest.skipUnless(shutil.which("tmux"), "needs tmux")
+    def test_a_line_that_never_ran_is_taken_back_the_launch_queued_and_nothing_starts_later(self):
+        pane, out, launches = self.spawn_in_tmux(exits=0, stopped=True)
+        why = f"the line typed for 's2' into pane {pane} never ran and was taken back"
+        self.assertEqual((out.returncode, out.stderr), (11, ""))
+        self.assertRegex(out.stdout, rf"^QUEUED #1, ~\d\d:\d\d · id=1 · {why}\n$")
+        entry = json.loads((self.tmp / "claude" / "capacity" / "queue" / "1.json").read_text())
+        self.assertEqual((entry["name"], entry["tries"], entry["why"]), ("s2", 1, why))
+        self.assertAlmostEqual(entry["retry"], time.time() + 300, delta=30)
+        self.assertNotIn("--pane", entry["argv"], "tried again in the story's own tab")
+        self.assertEqual(self.capacity_state(), ({}, [], ["launch", "queue"]), "what the gate gave it is back")
+        self.assertRegex((self.tmp / "claude" / "stories" / "s2.md").read_text(),
+                         rf"\n> launched s2 · [\d :-]+\n> queued s2 · [\d :-]+ · #1, ~\d\d:\d\d · id=1 · {why}\n$")
+        kept = json.loads((self.tmp / "claude" / "flowkit" / "sessions.json").read_text())
+        self.assertEqual((kept["places"], list((self.tmp / "claude" / "flowkit" / "typed").iterdir())), ({}, []),
+                         "the claim and the token are gone")
+        # the pane was not made for the launch: it stays, and its shell, once awake, starts nothing
+        woke = self.tmp / "woke"
+        self.tmux("send-keys", "-t", pane, f"echo awake > {woke}", "Enter")
+        wake = os.open(self.tmp / "wake", os.O_WRONLY | os.O_NONBLOCK)
+        os.write(wake, b"\n")
+        os.close(wake)
+        deadline = time.time() + 10
+        while time.time() < deadline and not woke.exists():
+            time.sleep(0.05)
+        self.assertTrue(woke.exists(), "the shell read what was typed")
+        self.assertFalse(launches.exists(), "the line taken back started no session")
 
     @unittest.skipUnless(shutil.which("tmux"), "needs tmux")
     def test_spawn_writes_what_the_pane_was_opened_for(self):
@@ -852,6 +896,28 @@ class Handoff(unittest.TestCase):
         return subprocess.run([sys.executable, str(PLUGIN / "scripts" / "capacity.py"), "drain"], capture_output=True,
                               text=True, env=env)
 
+    def test_a_drained_launch_whose_line_never_ran_closes_the_pane_it_made_and_waits_again(self):
+        repo, fake, env, sock, real = self.tmux_world()
+        (fake / "down").write_text("")  # `claude agents` does not answer: the launch is queued
+        ran = self.launch_together(env, sock, repo, "demo", ["demo-s1"])
+        self.assertEqual(ran[0][0], 11, ran)
+        (fake / "down").unlink()
+        os.mkfifo(self.tmp / "wake")  # a new pane's shell waits for a line from it: it reads nothing typed into it
+        real("set-option", "-g", "default-command",
+             f"exec /bin/bash --noprofile --norc -c 'until read < {self.tmp / 'wake'}; do :; done'")
+        self.launcher_gone(self.drain(env))
+        state = self.tmp / "claude" / "capacity"
+        why = r"the line typed for 'demo-s1' into pane %\d+ never ran and was taken back"
+        self.assertRegex((state / "launched" / "1.log").read_text(), rf"^{why}\nheld nothing\n$")
+        entry = json.loads((state / "queue" / "1.json").read_text())
+        self.assertEqual((entry["tries"], "flight" in entry), (1, False), "its entry waits again")
+        self.assertRegex(entry["why"], rf"^launch failed: {why}$")
+        self.assertEqual(self.capacity_state()[1:], ([], ["queue", "dequeue", "requeue"]))
+        self.assertEqual(real("list-windows", "-t", "main", "-F", "#{window_name}").stdout.split()[1:], [],
+                         "the tab it made for the line is closed")
+        kept = json.loads((self.tmp / "claude" / "flowkit" / "sessions.json").read_text())
+        self.assertEqual((kept["places"], list(fake.glob("live-*"))), ({}, []), "no claim is left and nothing runs")
+
     def test_a_launch_that_cannot_get_its_story_s_lock_is_queued_and_never_goes_on_without_it(self):
         repo = self.spawn_repo()
         state, prompt = self.tmp / "claude" / "capacity", self.tmp / "p.md"
@@ -887,6 +953,35 @@ class Handoff(unittest.TestCase):
         dry = subprocess.run([launch[0], "--dry-run", "--force", *launch[1:]], capture_output=True, text=True, env=env)
         self.assertEqual((dry.returncode, dry.stderr), (0, ""))
         self.assertFalse(self.calls.exists(), "nothing was started without the lock")
+
+    def test_a_drained_launch_refused_as_a_namesake_is_launched_not_tried_again(self):
+        """Its session runs already (an earlier try's launcher died after its line ran): the entry in
+        flight goes and what the launch holds is the session's."""
+        repo = self.spawn_repo()
+        (self.tmp / "flowkit" / "capacity.conf").write_text(f"[{repo}]\nresource simulator = a device check\n")
+        down, state, sid = self.tmp / "down", self.tmp / "claude" / "capacity", "0a1b2c3d-0000-4000-8000-00000000000e"
+        (self.tmp / "bin" / "claude").write_text(
+            f"#!/bin/sh\nif [ \"$1\" = agents ]; then [ -e {down} ] && exit 1; cat {self.tmp / 'agents.json'}; "
+            f"else echo \"$@\" >> {self.calls}; fi\n")
+        down.write_text("")
+        prompt = self.tmp / "p.md"
+        prompt.write_text("Repo: /r   Session: s2\nNeeds: simulator\n\nToday: x\n")
+        out = subprocess.run([str(SPAWN_BIN), "--no-rc", "--repo", str(repo), "--name", "s2", "--story", "st", str(prompt)],
+                             capture_output=True, text=True, env=self.env)
+        self.assertEqual(out.returncode, 11, out.stderr)
+        sleeper = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(sleeper.wait)
+        self.addCleanup(sleeper.kill)
+        (self.tmp / "agents.json").write_text(json.dumps([{"sessionId": sid, "name": "s2", "pid": sleeper.pid, "cwd": str(repo),
+                                                           "status": "busy", "kind": "interactive"}]))
+        down.unlink()
+        self.launcher_gone(self.drain(self.env))
+        self.assertEqual((state / "launched" / "1.log").read_text(),
+                         "a session named 's2' is already running (claude agents); pass --force to spawn another\n")
+        self.assertEqual(list((state / "queue").glob("*.json")), [], "exit 4 ends the entry: it is not given back")
+        self.assertEqual(self.capacity_state(), ({"simulator": sid}, [], ["queue", "take", "dequeue", "repoint"]))
+        self.assertFalse(self.calls.exists(), "no second copy was started")
+        self.assertNotIn("> launch failed", (self.tmp / "claude" / "stories" / "st.md").read_text())
 
     def test_a_drained_launch_that_fails_says_so_where_it_is_read(self):
         """Its give-back's own words follow the launch's in capacity/launched/<id>.log, and a give-back

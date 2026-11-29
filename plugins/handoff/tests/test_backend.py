@@ -565,18 +565,23 @@ class Launching(Case):
         self.assertEqual(self.b.running(self.g, "st-s2", []), "")
 
     def test_a_launch_writes_what_the_pane_was_opened_for_before_it_types(self):
-        self.t.typed("%7", "st-s2", "--name 'st-s2'", self.asked())
+        token = self.t.typed("%7", "st-s2", "--name 'st-s2'", self.asked())
         record = self.record()
         self.assertEqual((record["story"], record["adhoc"], record["name"], record["by"]), ("st", False, "st-s2", os.getpid()))
         self.assertAlmostEqual(record["born"], time.time(), delta=5)
-        self.assertEqual(self.calls()[-2:], ["tmux send-keys -t %7 C-u",
-                                             "tmux send-keys -t %7 cd '/r' && clear; claude --name 'st-s2' Enter"])
+        self.assertEqual((token.parent, token.read_text()), (self.b.STATE.parent / "typed", ""), "the line's token, there until it runs")
+        self.assertEqual(self.calls()[-2:], [
+            "tmux send-keys -t %7 C-u",
+            f"tmux send-keys -t %7 cd '/r' && clear; command rm -- '{token}' 2>/dev/null && claude --name 'st-s2' Enter"])
         self.assertEqual((self.t.story("%7"), self.calls()), ("st", []), "the file answers, tmux is not asked")
         self.b.keep(lambda doc: doc["places"]["tmux %7"].update(parked=5))
-        self.t.typed("%7", "look", "--name 'look'", self.asked(story="adhoc", adhoc=True))
+        old = time.time() - 2 * 86400
+        os.utime(token, (old, old))
+        again = self.t.typed("%7", "look", "--name 'look'", self.asked(story="adhoc", adhoc=True))
         self.assertEqual({k: v for k, v in self.record().items() if k != "born"},
                          {"story": "", "adhoc": True, "name": "look", "by": os.getpid()},
                          "a one-off has no story, and the dialog seen for the pane's last session is not this one's")
+        self.assertEqual(list(token.parent.iterdir()), [again], "a token a day old is of a line that never ran")
 
     def claim(self, pane, name, by, age=0):
         """A place's record as another launch (pid `by`) wrote it `age` seconds ago."""

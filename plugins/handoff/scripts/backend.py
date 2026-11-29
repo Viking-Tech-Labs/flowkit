@@ -74,6 +74,7 @@ sees what the first made.
 This file imports nothing of the plugin, so a command copied out of it loads it by path.
 """
 import collections
+import contextlib
 import fcntl
 import json
 import os
@@ -227,8 +228,9 @@ class Refused(Exception):
     (this process runs outside the backend and names no target), nowhere (the target has nothing
     to launch in), busy (the place asked for runs something, or is another launch's), untrusted
     (Claude Code was never started in the folder), start (the session's program refused the
-    start), exited (it exited at its start, twice), failed (the backend's program refused a
-    step)."""
+    start), exited (it exited at its start, twice), unstarted (the line typed for it never ran
+    and was taken back: nothing of it can start any more), failed (the backend's program refused
+    a step)."""
 
     def __init__(self, why, said=""):
         super().__init__(said)
@@ -805,9 +807,9 @@ class Tmux(Backend):
         """Makes the panes the plan names and types the reporter's line and the session's into
         them, then waits for each in turn. A pane is this launch's from the moment it is made or
         picked (launched()), before anything is typed into it; a pane another launch claimed
-        first is Refused as busy. A reporter that did not start (it exited twice) is a warning:
-        the session's line is typed by then, so the launch is the session's to answer for, and
-        the story's next launch starts a reporter."""
+        first is Refused as busy. A reporter that did not start (its line never ran, it exited
+        twice) is a warning: the session's line is typed by then, so the launch is the session's
+        to answer for, and the story's next launch starts a reporter."""
         pane, win, reporter, created = plan.pane, plan.win, "", 0
         if plan.tab:
             # after the last tab, wherever tmux finds it then: an index counted here is one two stories can both take
@@ -830,42 +832,56 @@ class Tmux(Backend):
         for made, name in ([(reporter, launch.reporter)] if reporter else []) + ([(pane, launch.name)] if created else []):
             launched(self.name, made, launch.story, launch.adhoc, name)
         tab = self.ask("display-message", "-p", "-t", pane, "#{window_name}")
-        if reporter:
-            self.typed(reporter, launch.reporter, launch.reporter_args, launch)
-        self.typed(pane, launch.name, launch.args, launch)
+        tokens = [self.typed(reporter, launch.reporter, launch.reporter_args, launch)] if reporter else []
+        tokens.append(self.typed(pane, launch.name, launch.args, launch))
         if launch.unlock:
             launch.unlock()
         # The reporter's answer comes before the session's: a session that exits twice still
         # leaves a caller knowing that a reporter runs.
         if reporter:
             try:
-                yield self.start(reporter, launch.reporter, launch.reporter_args, tab, launch, 1, say, again, dialog)
+                yield self.start(reporter, launch.reporter, launch.reporter_args, tab, launch, 1, say, again, dialog, tokens[0])
             except Refused as e:
                 if say:
                     say(f"warning: {e}; the story's next launch starts its reporter")
-        yield self.start(pane, launch.name, launch.args, tab, launch, created, say, again, dialog)
+        yield self.start(pane, launch.name, launch.args, tab, launch, created, say, again, dialog, tokens[-1])
 
     def typed(self, pane, name, args, launch):
-        """The launch, typed into the pane's shell. The stamp in the pane is for a tick of 0.15.0,
-        which reads the launch from there; what an older tick kept of the pane's last session
-        goes with it."""
+        """The launch, typed into the pane's shell, and its token: a file the typed line removes
+        before it starts the session, and starts nothing without. So a token that is gone says
+        the line ran, and a launcher that removes it first has taken the line back for good. The
+        stamp in the pane is for a tick of 0.15.0, which reads the launch from there; what an
+        older tick kept of the pane's last session goes with it."""
         launched(self.name, pane, launch.story, launch.adhoc, name)
+        tokens = STATE.parent / "typed"
+        tokens.mkdir(parents=True, exist_ok=True)
+        for old in tokens.iterdir():  # of a line that never ran: it starts nothing later either
+            with contextlib.suppress(OSError):
+                if time.time() - old.stat().st_mtime > GONE:
+                    old.unlink()
+        token = tokens / f"{os.getpid()}-{pane.lstrip('%')}-{os.urandom(4).hex()}"
+        token.write_text("")
         self.ask("set-option", "-p", "-t", pane, "@flowkit_born", str(int(time.time())),
                  ";", "set-option", "-p", "-u", "-t", pane, "@flowkit_parked")
         self.ask("send-keys", "-t", pane, "C-u")  # anything half-typed would prefix the command
-        self.ask("send-keys", "-t", pane, f"cd '{launch.cwd}' && clear; {launch.program} {args}", "Enter")
+        self.ask("send-keys", "-t", pane,
+                 f"cd '{launch.cwd}' && clear; command rm -- '{token}' 2>/dev/null && {launch.program} {args}", "Enter")
+        return token
 
-    def start(self, pane, name, args, tab, launch, created, say, again, dialog):
-        """Waits for the launch typed into a pane, up to 15 s, until Claude Code lists a session of
-        that name under the pane's shell and Remote Control has printed its link, 30 s more for the
-        link alone. A pane that is a bare shell again within the 15 s with no session of the name
-        listed means claude exited at start-up, so the launch is typed once more into that pane,
-        once `again` let it; a second exit is Refused, the output left in the pane. A pane still
-        running something unlisted at 15 s (a prompt, a slow start) gets the warning, never a
-        second launch; when its screen ends on a dialog the warning and `parked` carry the
-        dialog's first line. A dialog is never answered here: what it asks is the user's to
-        decide. Never types /remote-control: with the flag passed that opens the Remote Control
-        panel, which holds back background-task results while open."""
+    def start(self, pane, name, args, tab, launch, created, say, again, dialog, token):
+        """Waits for the launch typed into a pane (`token`: its line's), up to 15 s, until Claude
+        Code lists a session of that name under the pane's shell and Remote Control has printed
+        its link, 30 s more for the link alone. A pane that is a bare shell again within the 15 s,
+        its line run and no session of the name listed, means claude exited at start-up, so the
+        launch is typed once more into that pane, once `again` let it; a second exit is Refused,
+        the output left in the pane. A pane with nothing listed at 15 s is a launch all the same
+        (`up` False) when its line ran or a process sits under its shell (a prompt, a slow start):
+        it gets the warning, never a second launch; when its screen ends on a dialog the warning
+        and `parked` carry the dialog's first line. Else the line is taken back: with its token
+        removed here nothing can start any more, so a pane made for it is closed, the claim given
+        back and the launch Refused as unstarted. A dialog is never answered here: what it asks is
+        the user's to decide. Never types /remote-control: with the flag passed that opens the
+        Remote Control panel, which holds back background-task results while open."""
         def shown(*more):
             return tmux("capture-pane", "-p", "-J", *more, "-t", pane).stdout
 
@@ -887,12 +903,12 @@ class Tmux(Backend):
             if up:
                 continue
             # The shell again, once claude was seen running or from the third second on (right after
-            # Enter the pane can still read as the shell), and the launch no longer on the screen (a
-            # shell slow to start has it typed ahead, unread; `clear` wipes it once it runs).
+            # Enter the pane can still read as the shell), and the line run (a shell slow to start
+            # has it typed ahead, unread).
             if self.ask("display-message", "-p", "-t", pane, "#{pane_current_command}") not in SHELLS:
                 seen = True
                 continue
-            if not (seen or i >= 3) or f"--name '{name}'" in shown():
+            if not (seen or i >= 3) or token.exists():
                 continue
             if tried == 2:
                 raise Refused("exited", f"session '{name}' exited twice at start-up in pane {pane}; its output is in the pane")
@@ -901,7 +917,7 @@ class Tmux(Backend):
             if say:
                 say(f"warning: session '{name}' exited at start-up in {pane}; typed again")
             tried, i, seen = 2, 0, False
-            self.typed(pane, name, args, launch)
+            token = self.typed(pane, name, args, launch)
         if up and launch.rc and not link:
             for _ in range(LINKING):
                 time.sleep(1)
@@ -910,6 +926,20 @@ class Tmux(Backend):
                     break
         parked = ""
         if not up:
+            try:
+                under = shell in map(str, parents().values())
+            except (OSError, ValueError, subprocess.SubprocessError):
+                under = False
+            if token.exists() and not under:
+                try:
+                    token.unlink()
+                except OSError:  # gone just now: the line ran after all
+                    pass
+                else:
+                    if created:
+                        self.close(pane)
+                    released(self.name, pane)
+                    raise Refused("unstarted", f"the line typed for '{name}' into pane {pane} never ran and was taken back")
             parked = dialog(tmux("capture-pane", "-p", "-t", pane).stdout) if dialog else ""
             if say and parked:
                 say(f"warning: session '{name}' is parked at a start-up prompt in {pane} ({parked}); answer it in the pane")
@@ -1241,8 +1271,9 @@ class Driver(Backend):
         driver no longer lists within the 15 s, from the third second on and with no session of
         the name listed, means claude exited at start-up: a place is opened once more, once
         `again` let it; a second exit is Refused. A place that is still there at 15 s with nothing
-        listed gets the warning, with the first line of the dialog its screen ends on. A dialog is
-        never answered here."""
+        listed is a launch all the same (`up` False: the driver started the command, no line was
+        typed that could be taken back) and gets the warning, with the first line of the dialog
+        its screen ends on. A dialog is never answered here."""
         def under(pid, top, above):
             for _ in range(ABOVE):
                 if pid == top:
