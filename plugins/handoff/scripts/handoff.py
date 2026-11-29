@@ -807,6 +807,19 @@ def session_file(pid, sid=None):
     return data if isinstance(data, dict) and (sid is None or data.get("sessionId") == sid) else {}
 
 
+def session_left(pid, sid):
+    """Whether ~/.claude/sessions/<pid>.json is no longer that session's: gone, or another's. None
+    when it is there and does not parse: Claude Code writes it in place, so a read can meet it
+    half-written, and then it says neither."""
+    try:
+        data = json.loads((CLAUDE / "sessions" / f"{pid}.json").read_text())
+    except ValueError:
+        return None
+    except OSError:
+        return True
+    return not isinstance(data, dict) or data.get("sessionId") != sid
+
+
 def retry_record(sid):
     try:
         return json.loads((RETRY / f"{sid}.json").read_text())
@@ -1432,9 +1445,14 @@ def limit_wait(sid):
     try:
         while True:
             rec = retry_record(sid)
-            if not rec or rec.get("kind") != "rate_limit" or not rec.get("pid") or not alive(rec["pid"]) or \
-                    not session_file(rec["pid"], sid):
+            if not rec or rec.get("kind") != "rate_limit" or not rec.get("pid") or not alive(rec["pid"]):
                 return
+            left = session_left(rec["pid"], sid)
+            if left:
+                return
+            if left is None:  # met half-written: read again at the next nap
+                time.sleep(nap)
+                continue
             if claimed(rec):
                 stood = True
                 time.sleep(nap)
