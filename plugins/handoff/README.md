@@ -92,6 +92,15 @@ spawned by a session kept that one's `bin/` directories ahead of its own, releas
 and the other commands of an older release answered there (`command -v flowkit-capacity` naming
 an old version is the sign). A pane created before 0.10.2 keeps that PATH until it is closed.
 
+New in 0.19.0: launches that meet no longer collide. A story takes one launch at a time, so two at
+once start one reporter and never share a pane: the second waits for its turn, 60 seconds at most,
+and is then queued (exit 11). A pane another launch has taken is busy (exit 5), a session another
+launch is starting runs already (exit 4), and a story's new tab goes after the last one, so two
+stories that open tabs at once both get one. The reporter and the session start side by side. Every
+`SPAWNED` and `REPORTER` line says `listed=0|1`, before `parked=` where there is one, and in tmux a
+typed line that never ran is no longer reported as `SPAWNED`: it is taken back and the launch
+queued (a one-off exits 1).
+
 The background driver (`driver=background`) starts the session with `claude --bg`, Claude's own
 background sessions, so no tmux is needed (and one account only, see "Two logins on one config
 folder"):
@@ -169,6 +178,11 @@ hook, because the plugin's own directory moves with every version; the hook does
 you install the kit or the timer. Since 0.8.1 the copy only goes forward (a session on an older plugin leaves a newer kit alone; `~/.config/flowkit/kit-version` names the version it came from) and finds the plugin's scripts through the newest handoff in `installed_plugins.json`; `~/.local/scripts/capacity.py` does the same for a 0.8.0 tick, whose drain looked there. The status bar prints the line the tick kept (see "The tick"), since tmux reruns a `#()` job at
 every redraw that falls in a new second, not every 15 seconds. Put your own changes below the `source-file` line: a setting there wins.
 Sessions started in the background have no pane and are not counted; `prefix a` lists them.
+
+New in 0.19.0: the tmux driver and the kit work with tmux 3.5a, the one Debian 13 ships. It prints a
+control character in command output escaped, so the separator between the fields flowkit asks tmux
+for was read as part of them: no pane was listed and no label was written. The separator is
+printable now.
 
 The tab's word is its most urgent session's state, in this order: **needs you** (a question or a
 permission, or a pane left at a start-up prompt, see "Start-up prompts"), **error** (the last turn
@@ -1095,7 +1109,9 @@ way: at its own give-back, or, when it died without one, at the next look at the
 its pid gone. A launch in flight is not started twice and nothing waits behind it. What the
 give-back says follows the launch's own output in `capacity/launched/<id>.log`, and a give-back
 that finds the entry gone from the queue, with nothing to put back, writes `> launch lost <name> ·
-<time> · <why>` into the story file: that one is yours to launch by hand.
+<time> · <why>` into the story file: that one is yours to launch by hand. A launch the gate let
+through that then could not start joins the queue too (see "The gate"), and a drained launch
+refused because a session of its name runs already counts as launched, no longer as a failed try.
 
 **Waves.** `waves` and every queued ETA replay the drain's rules forward in time: the running
 chains end after their current slice and the `Left:` count of their latest launch, the queue goes
@@ -1211,6 +1227,15 @@ flowkit-watch add --story <slug> --check '<command>' --name <n>
 flowkit-watch list [--json]
 flowkit-watch drop <name>
 ```
+
+New in 0.19.0: a merge that takes days no longer loses its watch. `--until merged` waits up to seven
+days from the green, and a conflict, or on GitLab an auto-merge that is off, is reported while the
+watch goes on as `<name>#2` with its `--on-green` (the log's `op` is `blocked`). The six hours that
+used to run from `add` now count from the watch's last move and stand still while it waits for the
+merge. A watch with `--until merged`, `--ready` or an on-green that ends before the merge prints the
+`flowkit-watch add` line that registers it again, a merge request that waits for a red base starts
+its merge slice on the base's green pipeline, and an `--on-green` session the story file shows
+launched since the watch was registered is not started twice.
 
 **Registering.** `add` runs in the tree that was pushed and arms the sha of `@{u}`, not `HEAD`: a
 close commits its docs after the push. It asks the code host nothing, so a close never waits for the
