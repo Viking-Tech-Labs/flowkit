@@ -537,6 +537,10 @@ Off with `autoContinueAtUsageLimit: false` in your `settings.json`, or with `lim
 `handoff.conf` (`handoff.py conf limitresume off`); the stop is still recorded and the tab labelled.
 New in 0.17.0: a hook of your own can take a stopped session over, and the waiter then stands
 down and types nothing (`flowkit-session claim`, see "Sessions from outside").
+New in 0.20.0: a waiter that meets the session's file half written (Claude Code writes it in place)
+reads it again. It took that for a session that is gone and ended, so nothing was typed until the
+tick started another.
+
 The record (`~/.claude/flowkit/retry/<session id>.json`) keeps what the waiter knows: `reset`,
 `due`, `continues`, a `state` (`waiting`, `continued`, `moved`, `native`, `unreachable`, or what is
 in the way: `not idle`, `copy mode`, `draft`, `dialog`, `no prompt box`), the session's status
@@ -1249,6 +1253,11 @@ merge. A watch with `--until merged`, `--ready` or an on-green that ends before 
 its merge slice on the base's green pipeline, and an `--on-green` session the story file shows
 launched since the watch was registered is not started twice.
 
+New in 0.20.0: the fix slice a red starts re-arms a watch registered with a `--name` of its own by
+that name (it made a second watch and left the red one `fixing`), and an update no longer leaves the
+older version's poller running while a watch is open: the next `add`, recorded close or
+`flowkit-spawn` ends it.
+
 **Registering.** `add` runs in the tree that was pushed and arms the sha of `@{u}`, not `HEAD`: a
 close commits its docs after the push. It asks the code host nothing, so a close never waits for the
 network. It keeps `glab`'s path (`gh`'s for GitHub) from the session's PATH, the tree and its
@@ -1300,7 +1309,7 @@ environment so that nothing it starts passes for a session, and keeps the comput
 for its merge is asked every five minutes from then, every ten after six hours, and keeps the
 computer awake no longer: a merge can be days away. The tick, every recorded close and every `flowkit-spawn` that ends start
 it again when it is gone or its heartbeat is older than three minutes. Since 0.18.0 a poller
-writes the kinds of watch it asks into `poller.kinds`, and one newer than 0.19.0 its version; one
+writes the kinds of watch it asks into `poller.kinds`, and since 0.20.0 its version; one
 that cannot ask an open watch (see GitHub above), or whose version is older than that of the
 session calling (an update leaves it running while a watch is open), is ended by the next `add`,
 recorded close or `flowkit-spawn`, and the poller that starts finishes whatever it was in the
@@ -1434,7 +1443,7 @@ Append one line to `~/notes/sessions.log`:
 
 ## Starting a session by hand: `flowkit-launch`
 
-New after 0.19.0. A close picks the next session's model and effort from your ladder; a session
+New in 0.20.0. A close picks the next session's model and effort from your ladder; a session
 you start yourself got whatever your settings say. `flowkit-launch` starts Claude Code in the
 terminal you type it in, at the rung of the kind of work you name:
 

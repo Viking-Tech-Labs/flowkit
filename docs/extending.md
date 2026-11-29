@@ -231,7 +231,7 @@ it.
 
 ## `flowkit-launch`: a session at its kind's rung
 
-New after `handoff` 0.19.0. A launcher of your own (a shell function, an alias, a menu) calls this
+New in `handoff` 0.20.0. A launcher of your own (a shell function, an alias, a menu) calls this
 instead of working out a model and an effort itself:
 
 ```text
