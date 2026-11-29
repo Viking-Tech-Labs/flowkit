@@ -112,6 +112,21 @@ class Launch(Case):
         self.assertEqual(self.was_started(), {"args": ["--model", "opus", "--effort", "medium", "--name", "s2"],
                                               "cwd": str(self.repo), "kind": None})
 
+    def test_claude_gets_the_folder_as_its_pwd_and_the_default_sigpipe(self):
+        """What a shell's `cd` and `exec` hand over: a program that is no shell reads PWD as it gets
+        it, and what it starts dies of a closed pipe in silence."""
+        self.ladder.write_text(TABLE)
+        other, said = self.tmp / "other", self.tmp / "said"
+        other.mkdir()
+        stub = self.tmp / "bin" / "claude"
+        stub.write_text(f"#!{sys.executable}\nimport os, sys\nopen({str(said)!r}, 'w').write(os.environ.get('PWD', ''))\n"
+                        "sys.exit(7)\n")
+        self.assertEqual(self.launch("impl", str(other), tty=True, PWD=str(self.repo))[0], 7)
+        self.assertEqual(said.read_text(), str(other))
+        stub.write_text(f"#!/bin/sh\nsh -c 'kill -PIPE $$; echo ignored' > {said}\nexit 7\n")
+        self.assertEqual(self.launch("impl", str(other), tty=True)[0], 7)
+        self.assertEqual(said.read_text(), "", "SIGPIPE is the default again")
+
     def test_without_a_rung_claude_starts_at_the_users_own_defaults(self):
         no_row = f"no row for implementation in the `## Rung` table of {self.ladder}"
         for text, why in ((None, f"no ladder file at {self.ladder}"),

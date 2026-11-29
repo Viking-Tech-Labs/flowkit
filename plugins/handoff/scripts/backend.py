@@ -85,13 +85,14 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import time
 import types
 from pathlib import Path
 
-Place =collections.namedtuple("Place", "id copy row")
+Place = collections.namedtuple("Place", "id copy row")
 
 # how a line is typed
 LINE = "line"        # the text, then Enter
@@ -186,9 +187,16 @@ def by_hand(model="", effort="", compact="", orders="", args=()):
 
 
 def become(line, cwd):
-    """This process turns into that command, in `cwd` and in the terminal it runs in. Returns only
-    by raising OSError: the folder or the program is not there."""
+    """This process turns into that command, in `cwd` and in the terminal it runs in, with what a
+    shell's `cd` and `exec` hand over: PWD names the folder, and the signals Python ignores for
+    itself are the default again, as subprocess restores them for what it starts (an ignored
+    SIGPIPE is inherited, and a pipeline under the command would then say "Broken pipe"). Returns
+    only by raising OSError: the folder or the program is not there."""
     os.chdir(cwd)
+    os.environ["PWD"] = str(cwd)
+    for name in ("SIGPIPE", "SIGXFSZ"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), signal.SIG_DFL)
     sys.stdout.flush()
     sys.stderr.flush()
     os.execvp(line[0], line)
