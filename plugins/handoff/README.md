@@ -146,7 +146,8 @@ executable of your own, `flowkit-driver-<name>`, for another multiplexer or term
   offers the two built-in drivers; write this line into the file yourself.
 
 The settings are plain `key=value` lines in `~/.config/flowkit/handoff.conf`, outside the plugin
-so an update or an uninstall keeps them, and readable by the scripts that run outside Claude:
+so an update or an uninstall keeps them, and readable by the scripts that run outside Claude. The
+file is UTF-8: `handoff.py conf` writes it so and reads it so, whatever the locale:
 
 | Key | Default | Means |
 |---|---|---|
