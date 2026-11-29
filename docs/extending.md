@@ -196,6 +196,13 @@ recorded for it. Your `StopFailure` hook runs beside flowkit's, which writes tha
 continued it` or `flowkit is typing its continue`: a continued session that stops again keeps the
 record of the stop before until flowkit's hook has written the new one.
 
+Exit 3 has two meanings, told apart by what is printed. With no record of a stop, so no waiter of
+flowkit's that could type, the first line printed is the word `no-stop` (since 0.19.0); with no
+session of that name, or two, nothing is printed. Read the first line alone: in 0.19.0 a second
+one repeats the sentence that also goes to stderr, `flowkit-session: no usage-limit stop is
+recorded for <session>`, which was all that 0.18.0 said, and a later release drops that second
+line.
+
 The shape of a hook that uses it (a `StopFailure` hook with the matcher `rate_limit`; keep the
 hook itself short and do the work in a process it starts):
 
@@ -210,7 +217,7 @@ fi
 A session whose process ended (you stopped it to start it elsewhere) needs no release: its waiter
 ends with the process. Sessions that started before `handoff` 0.17.0 was installed still run the
 older waiter, which knows no claim, until they are restarted. Stable: the two commands, their
-output lines and exit codes, and the `> limit` line's first word. The record a stop leaves
+output lines and exit codes, the word `no-stop`, and the `> limit` line's first word. The record a stop leaves
 (`~/.claude/flowkit/retry/<session id>.json`) is flowkit's own: read it if you must, never write
 it.
 

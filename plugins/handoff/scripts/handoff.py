@@ -1605,11 +1605,13 @@ not continue it meanwhile`.
 
 Exit 5 when it is not yours to take, with one line: `flowkit continued it at <HH:MM>`, `flowkit is
 typing its continue`, or `claimed by <other> until <HH:MM>`. Exit 3 when no usage-limit stop is
-recorded for the session. A StopFailure hook of your own runs beside flowkit's, which writes that
-record: `claim` waits --wait seconds for it (5 without it, 86400 at most), and as long before it
-says that flowkit continued the session or is typing, which until then may be said of the stop
-before this one. Of a claim and flowkit's continue that come at the same moment exactly one wins:
-a claim that printed `claimed` means nothing was typed.
+recorded for the session: the first line printed is then the word `no-stop` (a second one repeats
+the sentence on stderr, for a reader of 0.18.0's answer, and goes in a later release), while exit
+3 for no session of that name, or two, prints nothing. A StopFailure hook of your own runs beside
+flowkit's, which writes that record: `claim` waits --wait seconds for it (5 without it, 86400 at
+most), and as long before it says that flowkit continued the session or is typing, which until
+then may be said of the stop before this one. Of a claim and flowkit's continue that come at the
+same moment exactly one wins: a claim that printed `claimed` means nothing was typed.
 """,
     "release": """flowkit-session release <session> --by <name>
 
@@ -1623,6 +1625,7 @@ CLAIM = 15  # minutes a claim on a usage-limit stop holds when its claimer names
 CLAIM_MOST = 24 * 60  # the most minutes one claim holds; in seconds, the longest `claim` waits
 ROWS_MOST = 10000  # more rows than a place shows
 CLAIM_WAIT = 5  # seconds `claim` waits for the stop's record: the claimer's hook and flowkit's run side by side
+NO_STOP = "no-stop"  # the first line `claim` prints, with exit 3, where no usage-limit stop is recorded
 TYPING = 180  # seconds a waiter's word that it is typing counts: more than its slowest continue takes
 
 
@@ -1740,8 +1743,11 @@ def session_cmd(argv):
             if verb == "claim":
                 code, said = session_claim(row, opts["--by"], float(opts.get("--for", CLAIM)),
                                            float(opts.get("--wait", CLAIM_WAIT)))
-                print(said or f"flowkit-session: no usage-limit stop is recorded for {row.get('name') or row['sessionId']}",
-                      file=sys.stdout if said else sys.stderr)
+                if not said:  # no record of a stop: the word, then 0.18.0's sentence where its readers look for it
+                    sentence = f"flowkit-session: no usage-limit stop is recorded for {row.get('name') or row['sessionId']}"
+                    print(sentence, file=sys.stderr)
+                    said = f"{NO_STOP}\n{sentence}"
+                print(said)
                 return code
             if verb == "release":
                 if not limit_unclaim(row["sessionId"], opts["--by"], f"{opts['--by']} gave it back"):
