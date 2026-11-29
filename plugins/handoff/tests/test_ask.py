@@ -597,6 +597,61 @@ class Hook(unittest.TestCase):
             self.assertIs(json.loads(self.handoff("ask", "version", "--json").stdout)["ask"]["listener"], False)
         self.assertEqual(self.handoff("conf", "driver", "tmux").returncode, 0)
 
+    plain = {"LC_ALL": "C", "PYTHONCOERCECLOCALE": "0", "PYTHONUTF8": "0"}  # a process that knows of no UTF-8
+
+    def raw(self, *args, **env):
+        """handoff.py with arguments as bytes where a test needs them so; what it printed as bytes."""
+        return subprocess.run([sys.executable, str(HANDOFF), *args], capture_output=True, env={**self.env, **env}, timeout=20)
+
+    def listens(self, **env):
+        """Whether a reader that runs under `env` finds a listener's line."""
+        out = self.raw("ask", "version", "--json", **env)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return json.loads(out.stdout)["ask"]["listener"]
+
+    def test_no_command_sets_the_listener_under_another_locale(self):
+        """The check and the readers read the same bytes the same way: text that is no line break in
+        a Latin-1 locale is none for a reader in a UTF-8 one either."""
+        names = [n for n in ("en_US.ISO8859-1", "en_US.iso88591", "en_US.ISO-8859-1") if subprocess.run(
+            [sys.executable, "-c", f"import locale; locale.setlocale(locale.LC_ALL, {n!r})"], capture_output=True).returncode == 0]
+        if not names:
+            self.skipTest("no Latin-1 locale on this system")
+        latin, tail = {"LC_ALL": names[0], "PYTHONUTF8": "0"}, f"ask_listener={REQUIREMENT}".encode()
+        # three characters that a Latin-1 writer turns into the bytes of a line separator (how macOS
+        # reads an argument), and those three bytes themselves (how Linux reads one)
+        for value in (b"true\xc3\xa2\xc2\x80\xc2\xa8" + tail, b"true\xe2\x80\xa8" + tail):
+            self.raw("conf", "notify", value, **latin)
+            for reader in ({"PYTHONUTF8": "1"}, latin):
+                self.assertIs(self.listens(**reader), False, (value, reader))
+            self.assertNotIn(b"\xe2\x80\xa8", self.conf.read_bytes() if self.conf.exists() else b"", value)
+            self.conf.unlink(missing_ok=True)
+
+    def test_conf_writes_utf8_whatever_the_locale(self):
+        before = b"# gr\xc3\xb6\xc3\x9fe\ndriver=tmux\n"
+        self.conf.write_bytes(before)
+        out = self.raw("conf", "chain_end", b"na\xc3\xafve \xe2\x80\x94 words", **self.plain)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.conf.read_bytes(), before + b"chain_end=na\xc3\xafve \xe2\x80\x94 words\n")
+
+    def test_a_value_that_is_no_utf8_is_refused_and_the_file_stays_as_it_was(self):
+        before = b"driver=tmux\nchain_end=words\n"
+        self.conf.write_bytes(before)
+        for env in ({}, self.plain):
+            for value in (b"x\xffy", b"true\xe2\x80\xa8ask_listener=" + REQUIREMENT.encode()):  # and bytes that are a line break
+                out = self.raw("conf", "notify", value, **env)
+                self.assertEqual(out.returncode, 1, (value, env))
+                self.assertIn(b"not a handoff.conf setting: notify=", out.stderr)
+                self.assertEqual(self.conf.read_bytes(), before, (value, env))
+                self.assertIs(self.listens(**env), False, (value, env))
+
+    def test_a_byte_that_is_no_utf8_in_the_conf_is_no_error(self):
+        mine = b"note=caf\xe9\nask_listener=" + REQUIREMENT.encode() + b"\n"
+        self.conf.write_bytes(mine)
+        for env in ({}, self.plain):
+            self.assertIs(self.listens(**env), True, env)
+        self.assertEqual(self.handoff("conf", "driver", "tmux").returncode, 0)
+        self.assertEqual(self.conf.read_bytes(), mine + b"driver=tmux\n", "the lines written by hand stay byte for byte")
+
 
 class Looks(unittest.TestCase):
     """One question's wait, asked look by look."""
