@@ -990,7 +990,7 @@ esac
         """The SessionStart hook: the pane the session's process runs in and what its tab was opened for."""
         stub = self.tmp / "bin" / "tmux"
         stub.write_text(f"#!/bin/sh\ncase \"$1\" in\nlist-panes) echo '{os.getppid()} %7 0';;\n"
-                        "display-message) printf 'my-story\\037\\n';;\nesac\n")
+                        "display-message) printf 'my-story<|fk|>\\n';;\nesac\n")
         stub.chmod(0o755)
         self.env.update(HOME=str(self.tmp / "home"), XDG_CONFIG_HOME=str(self.tmp / "xdg"), CLAUDE_PID=str(os.getpid()))
         state = self.tmp / "claude" / "flowkit" / "sessions.json"
@@ -2154,7 +2154,7 @@ esac
         self.assertEqual(self.said("locate", "s4"), (0, "\n".join(
             f"{k}: {'no' if k == 'copy' else '-' if v is None else v}" for k, v in seen.items())))
         stub = self.tmp / "bin" / "tmux"  # the list of every pane, as places() asks for it: the pane's shell is 4242
-        whole = "\\037".join(["4242", "%%7", "main", "@1", "1", "st", "0", "2.1.330", "st", "st", "", "", "", "", "s4"])
+        whole = "<|fk|>".join(["4242", "%%7", "main", "@1", "1", "st", "0", "2.1.330", "st", "st", "", "", "", "", "s4"])
         stub.write_text(stub.read_text().replace(
             "case \"$1\" in", f"case \"$*\" in *pane_current_command*) printf '{whole}\\n'; exit;; esac\ncase \"$1\" in", 1))
         self.assertEqual(json.loads(self.reach("locate", "s4", "--json").stdout), {**seen, "place_pid": 4242})

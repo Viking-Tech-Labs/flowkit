@@ -20,7 +20,7 @@ PLUGIN = Path(__file__).resolve().parent.parent
 BACKEND = PLUGIN / "scripts" / "backend.py"
 PANES = "tmux list-panes -a -F #{pane_pid} #{pane_id} #{pane_in_mode}"
 RULE = "─" * 20
-SEP = "\x1f"
+SEP = "<|fk|>"
 SID = "0a1b2c3d-0000-4000-8000-000000000001"
 
 
@@ -252,6 +252,10 @@ class TmuxBackend(Case):
         keys = ("pid", "id", "sess", "wid", "widx", "wname", "pidx", "cmd", "story", "slug", "hold", "born", "rung", "parked")
         self.assertEqual(self.t.places(), [dict(zip(keys, row))])
         self.assertEqual(len(self.calls()), 1)
+        # a pane's title is the user's, or a program's: the last field, whole whatever it holds
+        title = f"vim | notes  \x1f {SEP} a{SEP}"
+        (self.tmp / "panes").write_text(SEP.join(["900", "%1", "work", "@1", "1", "my tab", *row[6:], title]) + "\n")
+        self.assertEqual(self.t.places(), [{**dict(zip(keys, row)), "wname": "my tab", "title": title}])
 
     def test_label_writes_what_differs_from_what_is_shown_in_one_call(self):
         shown = [("p", "%1", "idle"), ("p", "%2", "waiting"), ("p", "%3", ""), ("p", "%4", "idle"),
