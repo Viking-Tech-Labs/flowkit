@@ -916,14 +916,17 @@ A kind is a word of your own (letters, digits, `.`, `_`, `-`; case does not matt
 `unmarked` are machine lines, above the first section; `kind <resource> = <kind>` belongs to a
 section, holds machine-wide like the resource's name, and names a kind that has a `weight` line.
 A launch says its kind in its prompt's header, `Kind: implementation`, and the gate keeps it as
-`work` on the log line, the `launching/` marker and the queue entry.
+`work` on the log line, the `launching/` marker and the queue entry. A queued launch is read
+again when its turn comes (since 0.19.0), so a `Kind:` line written into the prompt meanwhile
+counts; the prompt is the one the launch starts with, your file when it lies in
+`~/.claude/spawned/`, else the copy made of it there.
 
 - A chain counts the largest of: its sessions' kinds (each session's latest start in the log, a
   marker's own) and the kinds that the resources it holds imply. Sessions of one story sharing
   a tree count once, at the largest.
-- A session in neither the log nor a marker is unmarked, and so is a kind with no `weight` line
-  (one stderr line at the gate). Unmarked counts as the `unmarked` line's kind, or 1 without that
-  line.
+- A session in neither the log nor a marker is unmarked, and so are a kind with no `weight` line
+  and, since 0.19.0, a prompt with no `Kind:` line while weights are set (one stderr line at the
+  gate for either). Unmarked counts as the `unmarked` line's kind, or 1 without that line.
 - Your own test hold on a resource that implies a kind counts that kind's weight once, however
   many such resources it holds, until it runs out.
 - `used` is the sum, for the machine and for a repo with its own `slots` (a `limit` moves that

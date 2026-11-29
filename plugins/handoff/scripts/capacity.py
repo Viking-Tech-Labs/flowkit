@@ -1046,6 +1046,8 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
     work = prompt_kind(prompt) if prompt else ""
     if work and cfg["weights"] and work not in cfg["weights"]:
         print(f"capacity: Kind: {work} has no weight line in {config_path()}: counted as unmarked", file=sys.stderr)
+    elif prompt and not work and cfg["weights"]:
+        print(f"capacity: {prompt} has no Kind: line in its header: counted as unmarked", file=sys.stderr)
     sid = me.get("sessionId")
     cont = continues(me, story, tree)
     by = "watch" if watch else "chain" if cont else "coordinator" if me.get("name") and (
@@ -1230,7 +1232,8 @@ def drain(rows, t=None, ending=()):
             if (e.get("retry") or 0) > t:
                 continue
             needs = set(e.get("needs", []))
-            work = e.get("work") or ""
+            # the kind as the prompt says it now, a line added or changed since the gate included
+            work = prompt_kind(e["prompt"]) if os.path.isfile(e.get("prompt") or "") else e.get("work") or ""
             kind, weight = weigh(cfg, work, needs)
             room = e.get("continuation") or e.get("over_cap") or (
                 found is not None and not slot_wait and full(cfg, found, e["tree"], e.get("story", ""), kind, weight) is None)

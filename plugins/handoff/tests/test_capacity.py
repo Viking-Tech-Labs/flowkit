@@ -1237,6 +1237,38 @@ class Capacity(unittest.TestCase):
         self.assertEqual(len(err.getvalue().splitlines()), 1, err.getvalue())
         self.assertIn("Kind: reveiw has no weight line", err.getvalue())
 
+    def test_a_queued_launch_counts_as_its_prompt_says_when_its_turn_comes(self):
+        """A brief queued with no `Kind:` line stayed unmarked whatever was written into it later."""
+        self.conf.write_text("slots = 3\nweight review = 1\nweight implementation = 2\nunmarked = implementation\n")
+        rows, err = [], io.StringIO()
+        self.assertEqual(self.launch(rows, "a", "Kind: implementation"), (0, "new chain"))
+        brief = self.prompt("Repo: /r   Left: 0")
+        with contextlib.redirect_stderr(err):
+            code, msg = capacity.gate(rows, str(self.sleeper()), self.repo("b"), "b", "b-s1", brief, ["b"], {})
+        self.assertEqual(code, capacity.QUEUED)
+        self.assertRegex(msg, r" · id=1 · slots 2/3, implementation needs 2$")
+        self.assertEqual(err.getvalue(), f"capacity: {brief} has no Kind: line in its header: counted as unmarked\n")
+        self.assertEqual(capacity.entries()[0]["work"], "")
+        launched = []
+        with mock.patch.object(capacity, "spawn", side_effect=lambda e: launched.append(e["name"]) or self.sleeper()):
+            self.assertEqual(capacity.drain(rows), [], "unmarked is an implementation: no room for 2 more")
+            Path(brief).write_text("Repo: /r   Left: 0\nKind: review\n\nToday: the slice.\n")
+            capacity.drain(rows)
+            self.assertEqual(launched, ["b-s1"], "a review fits")
+            self.assertEqual([(e["event"], e["work"]) for e in self.log_events()][-1], ("dequeue", "review"))
+            self.assertEqual([(c["story"], c["kind"], c["weight"]) for c in capacity.chains(rows)],
+                             [("a", "implementation", 2), ("b", "review", 1)])
+            # a brief that is gone when its turn comes: the kind the gate read
+            gone = self.prompt("Kind: review")
+            self.assertEqual(capacity.gate(rows, str(self.sleeper()), self.repo("c"), "c", "c-s1", gone, ["c"], {})[0],
+                             capacity.QUEUED)
+            Path(gone).unlink()
+            rows.clear()
+            self.agents(rows)
+            capacity.drain(rows)
+        self.assertEqual(launched, ["b-s1", "c-s1"])
+        self.assertEqual([(e["event"], e["work"]) for e in self.log_events()][-1], ("dequeue", "review"))
+
     def test_sessions_sharing_a_tree_count_once_at_the_largest_weight(self):
         self.weighted()
         rows = []
