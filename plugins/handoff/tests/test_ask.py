@@ -1042,6 +1042,27 @@ class Served(unittest.TestCase):
         self.assertIsNone(channel.sock)
         self.assertIsNone(listener.accept().hear())
 
+    def test_an_end_that_is_gone_once_it_was_checked_is_shunned_only_when_codesign_refused_it(self):
+        def gone(verdict):
+            def signed(pid, requirement):
+                self.checks.append((pid, requirement))
+                self.pid = None  # the listener closed its end while codesign ran: the system no longer says who it was
+                return verdict, ""
+            return mock.patch.object(self.ask, "signed", signed)
+
+        channel, listener = self.channel(), self.listener()
+        with gone(True):
+            channel.turn(0)
+        self.assertEqual((channel.sock, channel.shunned), (None, None))
+        self.assertIsNone(listener.accept().hear())  # hung up on, without a word
+        self.pid = 4242  # the same process serves again: it is checked again and gets the question
+        self.assertEqual(self.asked(channel, listener)["type"], "question")
+        self.assertEqual(self.checks, [(4242, REQUIREMENT)] * 2)
+        channel.close()
+        with gone(False):
+            channel.turn(0)
+        self.assertEqual((channel.sock, channel.shunned), (None, 4242))
+
     def test_another_process_on_a_checked_connection_ends_it(self):
         channel, listener = self.channel(), self.listener()
         nonce = self.asked(channel, listener)["nonce"]
