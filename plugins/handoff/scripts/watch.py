@@ -1204,6 +1204,7 @@ def brief(arm, model, effort):
         elif name:
             blocks[name].append(line)
     f, was = arm["fix"], arm["red"]
+    own = re.sub(r"[^A-Za-z0-9._+-]", "-", os.path.basename(arm["repo"])) + f"!{arm['iid']}"
     jobs = failed(arm, was)
     hub = github(arm)
     try:
@@ -1221,6 +1222,8 @@ def brief(arm, model, effort):
         "url": arm["url"], "sha": arm["sha"][:12], "what": was["what"], "link": was["link"] or arm["url"],
         "project": arm["project"], "target": arm["target"] or "the target branch", "branch": arm["branch"],
         "base": f.get("merge") or "", "why": f.get("why") or "",
+        # add() finds the red arm by the name the watch was registered with: one of its own is said again
+        "named": "" if arm["base"] == own else f" --name {shlex.quote(arm['base'])}",
         "push": f"git push origin HEAD:refs/heads/{arm['branch']}" if f["worktree"] else "git push",
         "request": "pull request" if hub else "merge request",
         "log": f"gh run view --job <job id> --log-failed -R {arm['project']}" if hub else f"glab ci trace <job id> -R {arm['project']}",

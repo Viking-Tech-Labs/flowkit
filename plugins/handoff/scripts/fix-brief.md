@@ -25,7 +25,7 @@ Decide which of the three it is, and do only that:
 1. The branch caused it: fix it, validate, commit on top (never a rebase, an amend or a force-push:
    other work may branch from this branch; a rebase that is needed goes under FOR ME), push with
    `{push}`, then `/handoff:close`, which registers the watch again from this tree
-   (`flowkit-watch add --story {story} --mr {url}`). With a ladder, this grades {by} `rework`.
+   (`flowkit-watch add --story {story} --mr {url}{named}`). With a ladder, this grades {by} `rework`.
 2. Flaky (the job fails by itself, not by the branch): retry it once
    (`{retry}`), change nothing, and close with the watch registered
    again the same way.
@@ -38,7 +38,7 @@ Merge it in and push, nothing else:
 1. `git fetch origin {base}`, then `git merge origin/{base}` (a merge, never a rebase or a
    force-push); solve what conflicts, validate, commit.
 2. Push with `{push}`, then `/handoff:close`, which registers the watch again from this tree
-   (`flowkit-watch add --story {story} --mr {url}`). A second red of this {request} is
+   (`flowkit-watch add --story {story} --mr {url}{named}`). A second red of this {request} is
    reported to the user.
 
 === tree

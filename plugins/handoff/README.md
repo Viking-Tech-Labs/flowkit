@@ -1348,8 +1348,9 @@ which stands for no promise.
   since nobody approved it. The red's section says `Next: started <session>` or `queued
   <session>`, the watch stays open as `fixing`, and the fix slice's close registers the next
   watch (`app!12#2`) with a bare `flowkit-watch add --story <slug> --mr <url>`, which keeps the
-  flags of the one before. A red after one fix is reported with its failed jobs: the second is
-  yours. A red command or ref is reported too.
+  flags of the one before; a watch registered with a `--name` of its own is found by it, so the
+  brief's line carries that `--name`. A red after one fix is reported with its failed jobs: the
+  second is yours. A red command or ref is reported too.
 - **A red base.** A merge request whose target is the branch of another watch that is red waits
   for it (`waiting-base`): the base is fixed in its own story, and the base's green pipeline, not
   its merge, starts the one slice that merges the base in.
