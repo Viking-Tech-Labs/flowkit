@@ -807,6 +807,87 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.capacity_state()[1:], ([], ["queue", "queue", "dequeue", "dequeue"]))
         self.assertEqual(list((state / "queue").glob("*.json")), [], "both sessions are up: nothing is left in flight")
 
+    def slow_tmux(self, word, seconds):
+        """A tmux first on the PATH that sleeps before one subcommand: launches started together have
+        all read what is there before the first of them writes."""
+        slow = self.tmp / "bin" / "tmux"
+        slow.write_text(f"#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = {word} ] && sleep {seconds}; done\n"
+                        f"exec {shutil.which('tmux')} \"$@\"\n")
+        slow.chmod(0o755)
+
+    def launch_together(self, env, sock, repo, story, names, *more):
+        """flowkit-spawn for each name at once, into one story: [(exit code, stdout, stderr)]."""
+        prompt = self.tmp / "p.md"
+        prompt.write_text("hi\n")
+        procs = [subprocess.Popen([str(SPAWN_BIN), "--tmux-socket", sock, "--tmux-session", "main", "--no-rc", "--repo",
+                                   str(repo), "--name", name, "--story", story, *more, str(prompt)],
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env) for name in names]
+        return [(p.returncode, out, err) for p, (out, err) in ((p, p.communicate(timeout=180)) for p in procs)]
+
+    def test_two_launches_into_one_new_story_make_one_tab_and_one_reporter_and_share_no_pane(self):
+        """Both have looked for the story's tab and its reporter before either has made anything: the
+        second waits for the first, then sees what it made and typed."""
+        repo, fake, env, sock, real = self.tmux_world()
+        (self.tmp / "flowkit" / "handoff.conf").write_text("driver=tmux\nreporter=on\n")
+        self.slow_tmux("new-window", 1.5)
+        ran = self.launch_together(env, sock, repo, "demo", ["demo-s1", "demo-s2"])
+        self.assertEqual([code for code, _, _ in ran], [0, 0], ran)
+        said = "".join(out for _, out, _ in ran)
+        self.assertEqual(len(re.findall(r"(?m)^REPORTER ", said)), 1, said)
+        panes = re.findall(r"(?m)^(?:REPORTER|SPAWNED) pane=\d+ id=(%\d+) tab=demo ", said)
+        self.assertEqual((len(panes), len(set(panes))), (3, 3), said)
+        self.assertEqual(real("list-windows", "-t", "main", "-F", "#{window_name}").stdout.split()[1:], ["demo"])
+        self.assertEqual(sorted(json.loads(f.read_text())["name"] for f in fake.glob("live-*")),
+                         ["demo-report", "demo-s1", "demo-s2"])
+        self.assertEqual(sorted(real("list-panes", "-t", "main:demo", "-F", "#{pane_id}").stdout.split()), sorted(panes))
+
+    def launcher_gone(self, drained, seconds=60):
+        """Waits for the flowkit-spawn a drain started to end: its last words are in its log by then."""
+        pid = re.search(r"\(flowkit-spawn pid (\d+)\)", drained.stdout).group(1)
+        deadline = time.time() + seconds
+        while time.time() < deadline and subprocess.run(["kill", "-0", pid], capture_output=True).returncode == 0:
+            time.sleep(0.2)
+
+    def drain(self, env):
+        return subprocess.run([sys.executable, str(PLUGIN / "scripts" / "capacity.py"), "drain"], capture_output=True,
+                              text=True, env=env)
+
+    def test_a_launch_that_cannot_get_its_story_s_lock_is_queued_and_never_goes_on_without_it(self):
+        repo = self.spawn_repo()
+        state, prompt = self.tmp / "claude" / "capacity", self.tmp / "p.md"
+        prompt.write_text("hi\n")
+        locks = self.tmp / "claude" / "flowkit" / "launch"
+        locks.mkdir(parents=True)
+        held = [open(locks / f"{story}.lock", "a+") for story in ("st", "adhoc")]
+        for f in held:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            self.addCleanup(f.close)
+        env = {**self.env, "FLOWKIT_LAUNCH_LOCK_WAIT": "0.5"}
+        launch = [str(SPAWN_BIN), "--no-rc", "--repo", str(repo), "--name", "s2", "--story", "st", str(prompt)]
+        out = subprocess.run(launch, capture_output=True, text=True, env=env)
+        self.assertEqual((out.returncode, out.stderr), (11, ""))
+        self.assertRegex(out.stdout, r"^QUEUED #1, ~\d\d:\d\d · id=1 · behind a launch of st\n$")
+        entry = json.loads((state / "queue" / "1.json").read_text())
+        self.assertEqual((entry["tries"], entry["why"]), (1, "behind a launch of st"))
+        self.assertEqual(self.capacity_state(), ({}, [], ["launch", "queue"]), "what the gate gave it is back")
+        self.assertRegex((self.tmp / "claude" / "stories" / "st.md").read_text(),
+                         r"^# st\n> queued s2 · [\d :-]+ · #1, ~\d\d:\d\d · id=1 · behind a launch of st\n$")
+        # its entry, drained while the lock is still held: given back, a try counted
+        entry["retry"] = 0
+        (state / "queue" / "1.json").write_text(json.dumps(entry))
+        self.launcher_gone(self.drain(env))
+        entry = json.loads((state / "queue" / "1.json").read_text())
+        self.assertEqual((entry["tries"], entry["why"], "flight" in entry), (2, "launch failed: behind a launch of st", False))
+        self.assertRegex((state / "launched" / "1.log").read_text(), r"^behind a launch of st\nheld nothing\n$")
+        # a one-off has no queue to wait in, and a dry run takes no lock
+        single = subprocess.run([str(SPAWN_BIN), "--single", "--no-rc", "--repo", str(repo), "--name", "look"],
+                                capture_output=True, text=True, env=env)
+        self.assertEqual((single.returncode, single.stdout, single.stderr),
+                         (1, "", "not started: behind a launch of adhoc; launch it again\n"))
+        dry = subprocess.run([launch[0], "--dry-run", "--force", *launch[1:]], capture_output=True, text=True, env=env)
+        self.assertEqual((dry.returncode, dry.stderr), (0, ""))
+        self.assertFalse(self.calls.exists(), "nothing was started without the lock")
+
     def test_a_drained_launch_that_fails_says_so_where_it_is_read(self):
         """Its give-back's own words follow the launch's in capacity/launched/<id>.log, and a give-back
         that finds no entry to queue again is a line in the story file."""

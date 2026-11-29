@@ -284,17 +284,20 @@ def main(argv):
                 pass
 
     # A queued launch gives back on every exit before SPAWNED, a refusal too: its entry is queued again.
-    owed = [bool(from_queue)]
+    # lock: the story's launch lock while this launch holds it; it goes with any end.
+    owed, lock = [bool(from_queue)], []
     try:
         return launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submodel, rc, single, pane, force_new,
-                      force, dry, prompt, over_cap, from_queue, from_watch, capacity, owed)
+                      force, dry, prompt, over_cap, from_queue, from_watch, capacity, owed, lock)
     finally:
+        if lock:
+            b.unlock(lock.pop())
         if owed[0]:
             give_back()
 
 
 def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submodel, rc, single, pane, force_new, force, dry,
-           prompt, over_cap, from_queue, from_watch, capacity, owed):
+           prompt, over_cap, from_queue, from_watch, capacity, owed, lock):
     at = b.driver(driver)
     if at is None:
         fail(7, f"launch driver '{driver}' (set in {CONF}) is not available: no executable flowkit-driver-{driver} on the PATH; "
@@ -442,7 +445,8 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
     listed = [sessions()]
 
     def no_namesake(who):
-        """Exit 4 when a session of that name runs; run again before a second launch is typed."""
+        """Exit 4 when a session of that name runs or another launch is starting it; run again
+        before a second launch is typed."""
         found = "" if force else b.running(at, who, listed[0])
         if found:
             fail(4, f"a session named '{who}' is already running ({found}); pass --force to spawn another")
@@ -489,6 +493,14 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         if glob.glob(os.path.join(CLAUDE, "flowkit", "watches", "*.json")):
             subprocess.run([sys.executable, os.path.join(ME, "scripts", "watch.py"), "ensure"], env=ENV,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def queued(verdict):
+        print(verdict, flush=True)
+        why = verdict[len("QUEUED "):] if verdict.startswith("QUEUED ") else verdict
+        story_note(f"> queued {name} · {now()} · {why}")
+        watch_poller()
+        return 11
+    gate = again = None
     if not single and not from_queue:
         again = ["--repo", repo, "--name", name, "--story", slug]
         again += ["--model", model] if model else []
@@ -509,11 +521,7 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         asked_gate = capacity(*gate, "--", *again, stdout=subprocess.PIPE, text=True)
         verdict, code = asked_gate.stdout.rstrip("\n"), asked_gate.returncode
         if code == 11:
-            print(verdict, flush=True)
-            why = verdict[len("QUEUED "):] if verdict.startswith("QUEUED ") else verdict
-            story_note(f"> queued {name} · {now()} · {why}")
-            watch_poller()
-            return 11
+            return queued(verdict)
         if code:
             say(f"capacity gate failed (exit {code}); launching without it")
         elif dry:
@@ -571,6 +579,45 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
             if path and os.path.exists(path):
                 os.remove(path)
         return 0
+
+    def instead(why):
+        """A launch that could not take its turn waits in the queue: a queued one as its entry
+        again (the give-back; what it says here is the reason), any other story launch as a new
+        entry (QUEUED, exit 11), tried 5 minutes on. A one-off is not queued."""
+        if from_queue:
+            say(why)
+            return 11
+        if gate is None:
+            fail(1, f"not started: {why}; launch it again")
+        if owed[0]:
+            owed[0] = False
+            capacity("launched", "--pid", str(os.getpid()), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        forced = capacity(*gate, "--queue", why, "--", *again, stdout=subprocess.PIPE, text=True)
+        if forced.returncode != 11:
+            fail(1, f"not started: {why}; the queue did not take it either (exit {forced.returncode}): launch it again")
+        return queued(forced.stdout.rstrip("\n"))
+
+    # One launch per story at a time: from here until its lines are typed the launch holds the
+    # story's lock, so a second launch into the story waits, then sees the tab, the reporter and the
+    # panes this one made (each claimed for its session before anything is typed). The wait for the
+    # sessions to come up needs no lock. A lock that stays busy for a minute queues the launch;
+    # nothing goes on without it.
+    held_lock = b.locked(slug)
+    if not held_lock:
+        return instead(f"behind a launch of {slug}")
+    lock.append(held_lock)
+    asked.unlock = lambda: lock and b.unlock(lock.pop())
+    listed[0] = sessions()
+    if single:
+        while b.running(at, name, listed[0]):
+            name, n = f"{first}-{n}", n + 1
+        asked.name, asked.args = name, f"{flags}--name '{name}'{shared_arg}{prompt_arg}"
+    else:
+        no_namesake(name)
+    try:
+        plan = at.plan(asked, listed[0])
+    except b.Refused as e:
+        fail(EXITS.get(e.why, 1), str(e))
     story_note(f"> launched {name} · {now()}" + (f" · launched-by: watch {from_watch}" if from_watch else ""))
 
     # The reporter collects the story's closes from its story file and answers "what is going on".

@@ -42,7 +42,9 @@ same requests:
                               says so, and gives each as an Opened once it is up or its wait is
                               over. `say` takes a warning's line; `again(name)` is asked before a
                               launch is typed a second time and raises when it must not be;
-                              `dialog(text)` says which dialog a screen ends on
+                              `dialog(text)` says which dialog a screen ends on. Whatever it makes
+                              and types comes first, for the reporter too, then `launch.unlock()`,
+                              then the waiting
 
 plan() and open() raise Refused where nothing is started: `why` says which case it is.
 
@@ -63,7 +65,11 @@ What flowkit knows of a session and no backend has to keep for it is in one file
 reads it, keep(change) changes it under its lock, register() writes a session's own entry at its
 start, note() adds to one, registered() finds the entry of a place. A launch writes there what a
 place was opened for before a session runs in it (launched()), and the session takes that over as
-it registers.
+it registers. Until then the record is the launch's claim on the place (claimed()): no other
+launch types into it, and a session of that name counts as running (launching()).
+
+One launch into a story at a time makes and types (locked(), unlock()): a second one waits, then
+sees what the first made.
 
 This file imports nothing of the plugin, so a command copied out of it loads it by path.
 """
@@ -98,6 +104,8 @@ GRACE = 3  # seconds from the process going to the resume after ESCAPE: measured
 #            within a second of the stop starts a copy under a new id, one after 2 s continues
 
 STARTING = 15  # seconds a launch waits for its session to be listed
+LOCKING = 60  # seconds a launch waits for its story's lock
+CLAIMED = 180  # seconds a launch's claim on a place holds from when it was made, its launcher gone or not
 LINKING = 30  # seconds more for the Remote Control link alone
 SLOTS = 9  # sessions tiled in one tab
 ASKING = 10  # seconds an outside driver has for one request
@@ -217,9 +225,10 @@ class Typed(str):
 class Refused(Exception):
     """A launch that is not started; the text says it in the backend's own words. `why`: outside
     (this process runs outside the backend and names no target), nowhere (the target has nothing
-    to launch in), busy (the place asked for runs something), untrusted (Claude Code was never
-    started in the folder), start (the session's program refused the start), exited (it exited at
-    its start, twice), failed (the backend's program refused a step)."""
+    to launch in), busy (the place asked for runs something, or is another launch's), untrusted
+    (Claude Code was never started in the folder), start (the session's program refused the
+    start), exited (it exited at its start, twice), failed (the backend's program refused a
+    step)."""
 
     def __init__(self, why, said=""):
         super().__init__(said)
@@ -233,9 +242,12 @@ class Launch(types.SimpleNamespace):
     for; `reporter` and `reporter_args`: the name of the story's reporter, started first where the
     story has none, and its arguments; `place`: this place, an idle one, instead of the group's
     next; `fresh`: never a place that is there already; `target`: the word target() gave;
-    `program`: what is started in a terminal's place, `claude` unless a driver is being tried."""
+    `program`: what is started in a terminal's place, `claude` unless a driver is being tried;
+    `unlock`: called, when given, once every place is made and every line typed: the launcher's
+    lock on the story goes before the wait for the sessions."""
     args = reporter = reporter_args = place = target = ""
     program = "claude"
+    unlock = None
     adhoc = fresh = False
     rc = True
 
@@ -251,11 +263,14 @@ class Opened(types.SimpleNamespace):
 
 
 def running(backend, name, listed):
-    """Where a session of that name runs: "claude agents" when Claude Code lists it, the id of a
-    place that shows the name as its title when it does not, "" when nothing does. The place this
-    process runs in is never it."""
+    """Where a session of that name runs: "claude agents" when Claude Code lists it, the place
+    another launch is starting it in, the id of a place that shows the name as its title when it
+    does not, "" when nothing does. The place this process runs in is never it."""
     if any(isinstance(a, dict) and a.get("name") == name for a in listed):
         return "claude agents"
+    starting = launching(name)
+    if starting:
+        return f"being launched in {starting}"
     here = backend.here()
     for place in backend.places():
         title = re.sub(r"^[^0-9A-Za-z]+", "", (place.get("title") or "").strip())
@@ -270,7 +285,8 @@ def kept():
     `story` (the one it was started for), `adhoc` (a one-off outside any story), `pid`, `at` (its
     last write), and what was noted for it. A place's entry is what is known of a place that has
     no session yet: `story`, `adhoc` and `born` (when the launch was typed) from the launch into
-    it, `parked` (when a start-up dialog was first seen there)."""
+    it, `parked` (when a start-up dialog was first seen there), and the launch's claim: `name`
+    (the session it starts there) and `by` (the launcher's pid)."""
     try:
         doc = json.loads(STATE.read_text())
     except (OSError, ValueError):
@@ -342,16 +358,88 @@ def note(sid, **fields):
     keep(change)
 
 
-def launched(backend, place, story, adhoc=False):
+def claimed(record, other=True):
+    """Whether a place's record is a launch's claim that still holds: made less than CLAIMED
+    seconds ago, or by a launcher that still runs (ten times as long at most: a pid comes round
+    again). With `other`, a claim of this process is none."""
+    by, age = record.get("by"), time.time() - (record.get("born") or 0)
+    if not by or other and by == os.getpid():
+        return False
+    return age < CLAIMED or age < 10 * CLAIMED and alive(by)
+
+
+def launching(name):
+    """The place another launch has claimed for a session of that name, "" when none has."""
+    return next((key.partition(" ")[2] for key, record in kept()["places"].items()
+                 if record.get("name") == name and claimed(record)), "")
+
+
+def launched(backend, place, story, adhoc=False, name=""):
     """A launch into a place, written before its session runs: what the place was opened for and
-    when. It replaces what was known of the place, a start-up dialog seen for its last session
-    too. A file that cannot be written stops no launch."""
+    when, and for whom (`name`, the session, which makes the record this launcher's claim on the
+    place). It replaces what was known of the place, a start-up dialog seen for its last session
+    too. False, with nothing written, when another launch's claim holds the place: compared and
+    set under the file's lock, so of two launches that found one pane idle one gets it. A
+    background launch's record is its claim alone and goes once that holds no more. A file that
+    cannot be written stops no launch."""
+    won = []
+
     def change(doc):
-        doc["places"][f"{backend} {place}"] = {"story": "" if adhoc else story, "adhoc": bool(adhoc), "born": int(time.time())}
+        key = f"{backend} {place}"
+        if claimed(doc["places"].get(key) or {}):
+            return
+        for other, record in list(doc["places"].items()):
+            if other.startswith(f"{BACKGROUND.name} ") and not claimed(record, False):
+                del doc["places"][other]
+        doc["places"][key] = {"story": "" if adhoc else story, "adhoc": bool(adhoc), "born": int(time.time()),
+                              **({"name": name, "by": os.getpid()} if name else {})}
+        won.append(key)
+    try:
+        keep(change)
+    except OSError:
+        return True
+    return bool(won)
+
+
+def released(backend, place):
+    """A launch gives a place back: the record goes while it is still this launcher's claim."""
+    def change(doc):
+        key = f"{backend} {place}"
+        if (doc["places"].get(key) or {}).get("by") == os.getpid():
+            del doc["places"][key]
     try:
         keep(change)
     except OSError:
         pass
+
+
+def locked(story):
+    """The story's launch lock, for the launcher that makes and types now: the open file, which
+    unlock() takes, or None when other launches held it for all of FLOWKIT_LAUNCH_LOCK_WAIT
+    (60 s). The file, flowkit/launch/<story>.lock, holds the holder's pid and when it took the
+    lock; a holder that dies lets go of it."""
+    path = STATE.parent / "launch" / f"{story}.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    held = open(path, "a+")
+    deadline = time.time() + float(os.environ.get("FLOWKIT_LAUNCH_LOCK_WAIT") or LOCKING)
+    while True:
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if time.time() >= deadline:
+                held.close()
+                return None
+            time.sleep(0.1)
+    held.truncate(0)
+    held.write(f"{os.getpid()} {int(time.time())}\n")
+    held.flush()
+    return held
+
+
+def unlock(held):
+    held.truncate(0)
+    held.close()
 
 
 def registered(backend, place):
@@ -631,8 +719,9 @@ class Tmux(Backend):
     def plan(self, launch, listed=None):
         """The pane: the one given; else an idle shell or a free slot in the story's tabs, in the
         order of their parts; else a new tab `<story>[-<part>]` after the last tab. The reporter:
-        whenever the story has none running, in slot 1 of a new tab, else in a pane after the
-        last. `pane` is "new" for one still to be made."""
+        whenever the story has none running or being launched, in slot 1 of a new tab, else in a
+        pane after the last. `pane` is "new" for one still to be made. A pane another launch has
+        claimed is no idle shell, whatever it runs yet."""
         key = "@flowkit_adhoc" if launch.adhoc else "@flowkit_story"
         sess, here = launch.target.partition("/")[2], self.here()
         plan = types.SimpleNamespace(sess=sess, key=key, pane=launch.place, win="", tab="", part=1, claim="", reporter="")
@@ -640,6 +729,8 @@ class Tmux(Backend):
             cmd = self.ask("display-message", "-p", "-t", launch.place, "#{pane_current_command}")
             if cmd not in SHELLS:
                 raise Refused("busy", f"pane {launch.place} is running '{cmd}', not an idle shell")
+            if claimed(kept()["places"].get(f"{self.name} {launch.place}") or {}):
+                raise Refused("busy", f"pane {launch.place} is another launch's: its session is starting there")
             # A tab opened by hand for this one pane becomes the story's next tab: the closer may close it
             # once the story is finished, and the story's next launch finds it. A tab with other panes in
             # it stays the user's: the closer closes whole tabs.
@@ -678,12 +769,14 @@ class Tmux(Backend):
         plan.show = show
         return plan
 
-    @staticmethod
-    def idle(win, here):
-        """The first idle shell pane of a window that is not the pane this runs in."""
+    def idle(self, win, here):
+        """The first idle shell pane of a window that is not the pane this runs in, nor one another
+        launch has claimed."""
+        places = kept()["places"]
         for line in tmux("list-panes", "-t", win, "-F", "#{pane_id} #{pane_current_command} #{pane_dead} #{pane_in_mode}").stdout.splitlines():
             pane, cmd, dead, mode = (line.split() + ["", "", "", ""])[:4]
-            if pane != (here.id if here else "") and dead == "0" and mode == "0" and cmd in SHELLS:
+            if pane != (here.id if here else "") and dead == "0" and mode == "0" and cmd in SHELLS \
+                    and not claimed(places.get(f"{self.name} {pane}") or {}):
                 return pane
         return ""
 
@@ -709,9 +802,12 @@ class Tmux(Backend):
                  "#[reverse] NEEDS YOU #[noreverse],#{@flowkit_state}},} ")
 
     def open(self, launch, plan, say=None, again=None, dialog=None):
-        """Makes the panes the plan names, then starts the reporter and the session in them, one
-        after the other. A pane made here is the story's from that moment (launched()), before
-        anything is typed into it."""
+        """Makes the panes the plan names and types the reporter's line and the session's into
+        them, then waits for each in turn. A pane is this launch's from the moment it is made or
+        picked (launched()), before anything is typed into it; a pane another launch claimed
+        first is Refused as busy. A reporter that did not start (it exited twice) is a warning:
+        the session's line is typed by then, so the launch is the session's to answer for, and
+        the story's next launch starts a reporter."""
         pane, win, reporter, created = plan.pane, plan.win, "", 0
         if plan.tab:
             # after the last tab, wherever tmux finds it then: an index counted here is one two stories can both take
@@ -726,30 +822,41 @@ class Tmux(Backend):
             reporter = self.split(win, launch.cwd) if plan.reporter else ""
             pane, created = self.split(win, launch.cwd), 1
         else:
+            if not launched(self.name, pane, launch.story, launch.adhoc, launch.name):
+                raise Refused("busy", f"pane {pane} is another launch's: its session is starting there")
             if plan.claim:
                 self.mark(plan.claim, plan, launch)
             reporter = self.split(win, launch.cwd) if plan.reporter else ""
-        for made in ([reporter] if reporter else []) + ([pane] if created else []):
-            launched(self.name, made, launch.story, launch.adhoc)
-        # The reporter's answer comes before the session starts: a session that exits twice still
-        # leaves a caller knowing that a reporter runs.
+        for made, name in ([(reporter, launch.reporter)] if reporter else []) + ([(pane, launch.name)] if created else []):
+            launched(self.name, made, launch.story, launch.adhoc, name)
         tab = self.ask("display-message", "-p", "-t", pane, "#{window_name}")
         if reporter:
-            yield self.start(reporter, launch.reporter, launch.reporter_args, tab, launch, 0, say, again, dialog)
+            self.typed(reporter, launch.reporter, launch.reporter_args, launch)
+        self.typed(pane, launch.name, launch.args, launch)
+        if launch.unlock:
+            launch.unlock()
+        # The reporter's answer comes before the session's: a session that exits twice still
+        # leaves a caller knowing that a reporter runs.
+        if reporter:
+            try:
+                yield self.start(reporter, launch.reporter, launch.reporter_args, tab, launch, 1, say, again, dialog)
+            except Refused as e:
+                if say:
+                    say(f"warning: {e}; the story's next launch starts its reporter")
         yield self.start(pane, launch.name, launch.args, tab, launch, created, say, again, dialog)
 
-    def typed(self, pane, args, launch):
+    def typed(self, pane, name, args, launch):
         """The launch, typed into the pane's shell. The stamp in the pane is for a tick of 0.15.0,
         which reads the launch from there; what an older tick kept of the pane's last session
         goes with it."""
-        launched(self.name, pane, launch.story, launch.adhoc)
+        launched(self.name, pane, launch.story, launch.adhoc, name)
         self.ask("set-option", "-p", "-t", pane, "@flowkit_born", str(int(time.time())),
                  ";", "set-option", "-p", "-u", "-t", pane, "@flowkit_parked")
         self.ask("send-keys", "-t", pane, "C-u")  # anything half-typed would prefix the command
         self.ask("send-keys", "-t", pane, f"cd '{launch.cwd}' && clear; {launch.program} {args}", "Enter")
 
     def start(self, pane, name, args, tab, launch, created, say, again, dialog):
-        """Types the launch into a pane, then waits up to 15 s until Claude Code lists a session of
+        """Waits for the launch typed into a pane, up to 15 s, until Claude Code lists a session of
         that name under the pane's shell and Remote Control has printed its link, 30 s more for the
         link alone. A pane that is a bare shell again within the 15 s with no session of the name
         listed means claude exited at start-up, so the launch is typed once more into that pane,
@@ -764,7 +871,6 @@ class Tmux(Backend):
 
         shell = self.ask("display-message", "-p", "-t", pane, "#{pane_pid}")
         link, tried, up, seen, i = None, 1, False, False, 0
-        self.typed(pane, args, launch)
         while i < STARTING:
             i += 1
             time.sleep(1)
@@ -795,7 +901,7 @@ class Tmux(Backend):
             if say:
                 say(f"warning: session '{name}' exited at start-up in {pane}; typed again")
             tried, i, seen = 2, 0, False
-            self.typed(pane, args, launch)
+            self.typed(pane, name, args, launch)
         if up and launch.rc and not link:
             for _ in range(LINKING):
                 time.sleep(1)
@@ -863,20 +969,23 @@ class Background(Backend):
             known = agents("--all")
         except (OSError, ValueError, subprocess.SubprocessError):
             known = []
-        first = bool(launch.reporter) and not any(isinstance(a, dict) and a.get("name") == launch.reporter for a in known)
+        first = bool(launch.reporter) and not launching(launch.reporter) and not any(
+            isinstance(a, dict) and a.get("name") == launch.reporter for a in known)
         return types.SimpleNamespace(reporter="first" if first else "", show=lambda launch: [
             ("driver", self.name), ("run", f"cd '{launch.cwd}' && claude --bg {launch.args}")])
 
     def open(self, launch, plan, say=None, again=None, dialog=None):
-        if plan.reporter:
-            yield self.start(launch.reporter, launch.reporter_args, launch, say)
-        yield self.start(launch.name, launch.args, launch, say)
+        started = [(name, self.hand(name, args, launch)) for name, args in (
+            [(launch.reporter, launch.reporter_args)] if plan.reporter else []) + [(launch.name, launch.args)]]
+        if launch.unlock:
+            launch.unlock()
+        for name, short in started:
+            yield self.start(name, short, launch, say)
 
-    def start(self, name, args, launch, say):
-        """`claude --bg` hands the session to Claude's background service and prints its id. It
-        refuses at once in a folder never trusted; it never waits at the prompt. Confirmed when
-        Claude Code lists it, which is also when its story is written under its session id; the
-        Remote Control link shows in its log."""
+    def hand(self, name, args, launch):
+        """`claude --bg` hands the session to Claude's background service and prints its id, which
+        is a launch: the id is this launch's claim until Claude Code lists the session. It refuses
+        at once in a folder never trusted; it never waits at the prompt."""
         done = subprocess.run(["bash", "-c", f"claude --bg {args}"], cwd=launch.cwd, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT, text=True)
         said = done.stdout.rstrip("\n")
@@ -885,7 +994,14 @@ class Background(Backend):
         found = re.search(r"^backgrounded · ([0-9a-f]+)", said, re.M)
         if not found:
             raise Refused("start", f"claude --bg printed no session id:\n{said}")
-        short, row = found.group(1), None
+        launched(self.name, found.group(1), launch.story, launch.adhoc, name)
+        return found.group(1)
+
+    def start(self, name, short, launch, say):
+        """Waits for a session `claude --bg` took, by its id: confirmed (`up`) when Claude Code
+        lists it, which is also when its story is written under its session id; the Remote
+        Control link shows in its log."""
+        row = None
         for _ in range(STARTING):
             try:
                 row = next((a for a in agents() if isinstance(a, dict) and a.get("id") == short), None)
@@ -894,6 +1010,8 @@ class Background(Backend):
             if row:
                 break
             time.sleep(1)
+        if row:
+            released(self.name, short)
         if row and row.get("sessionId"):
             try:
                 register(row["sessionId"], self.name, row["sessionId"], "" if launch.adhoc else launch.story, launch.adhoc,
@@ -1086,35 +1204,44 @@ class Driver(Backend):
 
     def plan(self, launch, listed=None):
         """Nothing to pick: where a new place goes is the driver's. The reporter: whenever the
-        story has none running."""
+        story has none running or being launched."""
         first = bool(launch.reporter) and not running(self, launch.reporter, listed or [])
         return types.SimpleNamespace(reporter="first" if first else "", show=lambda launch: [
             ("driver", self.name),
             ("run", shlex.join([self.program, "open", launch.story, launch.name, launch.cwd, f"{launch.program} {launch.args}"]))])
 
     def open(self, launch, plan, say=None, again=None, dialog=None):
-        if plan.reporter:
-            yield self.start(launch.reporter, launch.reporter_args, launch, say, again, dialog)
-        yield self.start(launch.name, launch.args, launch, say, again, dialog)
+        made = [(name, args, self.make(name, args, launch)) for name, args in (
+            [(launch.reporter, launch.reporter_args)] if plan.reporter else []) + [(launch.name, launch.args)]]
+        if launch.unlock:
+            launch.unlock()
+        for name, args, place in made:
+            try:
+                yield self.start(place, name, args, launch, say, again, dialog)
+            except Refused as e:  # the reporter's: the session's place is open by then, the launch is its to answer for
+                if name == launch.name:
+                    raise
+                if say:
+                    say(f"warning: {e}; the story's next launch starts its reporter")
 
     def make(self, name, args, launch):
-        """A new place with the session's command started in it, the story's from that moment
+        """A new place with the session's command started in it, this launch's from that moment
         (launched()); Refused when the driver made none."""
         answered, said = self.ask("open", launch.story, name, launch.cwd, f"{launch.program} {args}", env=cleaned())
         place = said.strip() if answered else ""
         if not place:
             raise Refused("failed", (said if answered is False else "") or f"{self.program} open gave no place")
-        launched(self.name, place, launch.story, launch.adhoc)
+        launched(self.name, place, launch.story, launch.adhoc, name)
         return place
 
-    def start(self, name, args, launch, say, again, dialog):
-        """Opens a place, then waits up to 15 s until Claude Code lists a session of that name
-        that runs under what the driver started there and, where the driver shows a screen,
-        Remote Control has printed its link, 30 s more for the link alone. A place the driver no
-        longer lists within the 15 s, from the third second on and with no session of the name
-        listed, means claude exited at start-up: a place is opened once more, once `again` let
-        it; a second exit is Refused. A place that is still there at 15 s with nothing listed
-        gets the warning, with the first line of the dialog its screen ends on. A dialog is
+    def start(self, place, name, args, launch, say, again, dialog):
+        """Waits for the session started in a place, up to 15 s, until Claude Code lists a session
+        of that name that runs under what the driver started there and, where the driver shows a
+        screen, Remote Control has printed its link, 30 s more for the link alone. A place the
+        driver no longer lists within the 15 s, from the third second on and with no session of
+        the name listed, means claude exited at start-up: a place is opened once more, once
+        `again` let it; a second exit is Refused. A place that is still there at 15 s with nothing
+        listed gets the warning, with the first line of the dialog its screen ends on. A dialog is
         never answered here."""
         def under(pid, top, above):
             for _ in range(ABOVE):
@@ -1124,7 +1251,6 @@ class Driver(Backend):
             return False
 
         link, tried, up, i = None, 1, False, 0
-        place = self.make(name, args, launch)
         while i < STARTING:
             i += 1
             time.sleep(1)

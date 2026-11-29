@@ -1024,7 +1024,7 @@ def continues(me, story, tree):
     return bool(me.get("cwd")) and toplevel(me["cwd"]) == tree
 
 
-def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=False, t=None, held=0, watch=""):
+def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=False, t=None, held=0, watch="", forced=""):
     """flowkit-spawn's gate, before it types anything: (exit code, message). A launch that opens a
     new chain on a machine with no room for its weight (or while liveness is unknown) is queued,
     as is one whose needs are not all free, or one that would pass an earlier waiter; a chain's own
@@ -1039,7 +1039,9 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
     seconds flowkit-spawn sat in a load hold first, logged so slice medians leave them out. watch:
     the arm a watch launches this for (a red's fix slice, an on-green prompt): its story's slot is
     back at once, logged `over-cap`, and a continuation whose closer holds a resource it waits for
-    is queued behind it, so the fix runs in a one-checkout repository before the chain's next slice."""
+    is queued behind it, so the fix runs in a one-checkout repository before the chain's next slice.
+    forced: why flowkit-spawn could not start a launch the gate had let through (its story's lock
+    stayed busy): it is queued whatever the room, as an entry that was tried once, for RETRY on."""
     t = now() if t is None else t
     cfg = load_config()
     tree = toplevel(tree)
@@ -1068,8 +1070,8 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
         found = chains(rows, t, cfg=cfg)
         waiting = entries()
         leased = leases()
-        why = None
-        if not cont:
+        why = forced or None
+        if not cont and not forced:
             room = "claude agents did not answer" if found is None else full(cfg, found, tree, story, *weigh(cfg, work, needs))
             if room is None and any(not e.get("continuation") for e in waiting):
                 room = "behind the queue"
@@ -1093,6 +1095,7 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
             position = len(waiting) + 1
             start = eta(cfg, found, waiting, {"tree": tree, "story": story, "needs": needs, "left": left, "continuation": cont,
                                               "over_cap": over_cap, "work": work}, t)
+            start = max(start, t + RETRY) if forced else start
             if dry:
                 return 0, f"QUEUED #{position}, ~{clock(start)} · {why} (dry run: nothing queued)"
             if cont and mine:
@@ -1110,7 +1113,8 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
                        {"name": name, "story": story, "tree": tree, "prompt": prompt, "argv": argv,
                         "needs": sorted(needs), "left": left, "continuation": cont, "queued": t, "by": by,
                         "over_cap": over_cap, "launcher": me.get("name") or "", "why": why, "eta": start,
-                        "work": work, **({"watch": watch} if watch else {})})
+                        "work": work, **({"watch": watch} if watch else {}),
+                        **({"tries": 1, "retry": t + RETRY} if forced else {})})
             log("queue", t, id=seq, name=name, story=story, tree=tree, needs=sorted(needs), why=why, by=by,
                 repo=repo_of(tree), left=left, launcher=me.get("name") or "", held=held, eta=start, work=work,
                 chains=holders(found, leased), **({"watch": watch} if watch else {}))
@@ -2038,6 +2042,7 @@ def main(argv=None):
     p.add_argument("--from-watch", default="", help="the watch arm this launch is for: never this session's own")
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--held", type=float, default=0, help="seconds the launch sat in a load hold first")
+    p.add_argument("--queue", default="", metavar="WHY", help="queue it whatever the room: flowkit-spawn could not start it")
     p.add_argument("argv", nargs="*", help="after --: flowkit-spawn's arguments for a queued launch")
     p = sub.add_parser("launched", help="after flowkit-spawn: hand its holds to the new session, or give them back")
     p.add_argument("--pid", required=True)
@@ -2146,7 +2151,7 @@ def main(argv=None):
     if args.cmd == "gate":
         code, msg = gate(rows, args.pid, args.tree, args.story, args.name, args.prompt, args.argv,
                          {} if args.from_watch else self_session(rows), args.over_cap, args.dry_run, held=args.held,
-                         watch=args.from_watch)
+                         watch=args.from_watch, forced=args.queue)
         print(msg)
         return code
     if args.cmd == "launched":
