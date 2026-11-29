@@ -46,6 +46,13 @@
 #   --target <word>        where to launch, in the driver's own word: what a queued launch and a
 #                          watch's launch are started with, in place of the two options above
 #
+# The prompt's header (its lines before the first blank one) may carry, for the gate:
+#   Kind: <word>           what the launch counts toward the slots (a `weight` line of
+#                          capacity.conf); without it the launch counts as the `unmarked` kind.
+#                          A queued launch counts as the line reads when its turn comes
+#   Needs: <name>, …       the resources it takes, all or none, before anything waits
+#   Left: <n>              the slices left after this one, for the queue's ETAs
+#
 # Exit: 2 bad arguments · 3 no tmux to launch in (prints the command to run by hand) ·
 #       4 a session of that name runs · 5 --pane is busy · 6 the repo has uncommitted changes ·
 #       7 the driver is not available · 8 the folder is not trusted yet (background: run
