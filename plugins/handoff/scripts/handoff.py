@@ -608,7 +608,7 @@ def answer_hook():
     tool_input = data.get("tool_input")
     questions = tool_input.get("questions") if isinstance(tool_input, dict) else None
     if data.get("tool_name") == ask.TOOL and isinstance(questions, list) and questions and setting(ask.LISTENER, ""):
-        ask.wait(data, session_file)
+        ask.wait(data, session_file, setting(ask.LISTENER, ""))
 
 
 def ask_cmd(args):

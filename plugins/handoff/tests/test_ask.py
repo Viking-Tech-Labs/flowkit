@@ -1,18 +1,25 @@
 """Run with `python3 -m unittest discover plugins/handoff/tests`. The answer channel: the hook on
-PermissionRequest, its pending record, the gate's stamp and the contract's golden fixtures
-(tests/fixtures/ask/, which a listener's own tests are built from too). `Hook` runs the hook as
-Claude Code does, with a config dir of its own and a `sleep` standing in for the session's process;
-`Looks` asks one question's wait directly, with a clock of its own."""
+PermissionRequest, its pending record, the gate's stamp, the listener's socket and the contract's
+golden fixtures (tests/fixtures/ask/, which a listener's own tests are built from too). `Hook` runs
+the hook as Claude Code does, with a config dir of its own and a `sleep` standing in for the
+session's process; its listener is a program the test signs itself, since nothing switches the
+hook's check of who listens off. `Looks` asks one question's wait directly, with a clock of its
+own, and `Served` the socket's side of it turn by turn, where the test says who listens."""
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
+import select
 import shutil
 import signal
+import socket
 import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -24,6 +31,8 @@ HANDOFF = PLUGIN / "scripts" / "handoff.py"
 ASK = PLUGIN / "scripts" / "ask.py"
 ASK_BIN = PLUGIN / "bin" / "flowkit-ask"
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "ask"
+CODESIGN = "/usr/bin/codesign"
+REQUIREMENT = 'identifier "com.example.cards"'
 
 
 def fixture(name):
@@ -91,7 +100,46 @@ class Hook(unittest.TestCase):
         os.replace(path.with_suffix(".tmp"), path)
 
     def listener(self):
-        self.conf.write_text('driver=tmux\nask_listener=identifier "com.example.cards"\n')
+        self.conf.write_text(f"driver=tmux\nask_listener={REQUIREMENT}\n")
+
+    def cards(self, identifier="com.example.cards"):
+        """A listener this test signs itself, ad hoc, under `identifier`: a copy of nc that serves
+        the socket, says what the test writes to it and prints what it hears. The test is skipped
+        where that cannot be built (no codesign: not macOS)."""
+        copy, sock = self.tmp / identifier, self.claude / "flowkit" / "ask" / "listener.sock"
+        try:
+            shutil.copyfile("/usr/bin/nc", copy)
+            copy.chmod(0o700)
+            subprocess.run([CODESIGN, "--force", "-s", "-", "-i", identifier, str(copy)], check=True, capture_output=True)
+            sock.parent.mkdir(parents=True, exist_ok=True)
+            if sock.exists():
+                sock.unlink()
+            proc = subprocess.Popen([str(copy), "-lU", str(sock)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, bufsize=0)
+        except (OSError, subprocess.SubprocessError) as e:
+            self.skipTest(f"no listener can be signed here: {e}")
+        self.addCleanup(self.end, proc)
+        deadline = time.time() + 10
+        while not sock.exists():
+            if proc.poll() is not None or time.time() > deadline:
+                self.skipTest("the signed copy of nc does not serve a socket here")
+            time.sleep(0.02)
+        return proc
+
+    def say(self, cards, message):
+        cards.stdin.write((json.dumps(message) + "\n").encode())
+
+    def heard(self, cards, seconds=10):
+        """The next line the listener heard, None when the connection ended without one."""
+        line, deadline = b"", time.time() + seconds
+        while not line.endswith(b"\n"):
+            if not select.select([cards.stdout], [], [], max(0, deadline - time.time()))[0]:
+                self.fail("the listener heard nothing in time")
+            byte = os.read(cards.stdout.fileno(), 1)
+            if not byte:
+                return None
+            line += byte
+        return json.loads(line)
 
     def away(self):
         (self.claude / "away").write_text(time.strftime("%Y-%m-%d %H:%M\n", time.localtime(time.time() - 600)))
@@ -292,6 +340,84 @@ class Hook(unittest.TestCase):
         parent.kill()  # Claude Code killed outright: nothing signals the hook, and the session's file still says `waiting`
         self.until(lambda: not self.records())
         self.until(lambda: not load(self.claude).alive(hook))
+
+    # the listener's socket, with the real check of who listens
+
+    def test_an_answer_from_the_listener_the_conf_names_is_the_hooks_decision(self):
+        self.listener()
+        cards = self.cards()
+        self.say(cards, fixture("hello.json"))
+        proc = self.start()
+        record = self.published()
+        question = self.heard(cards)
+        self.assertEqual(question, {"type": "question", **record, "questions": self.input["tool_input"]["questions"]})
+        self.say(cards, {"type": "answer", "nonce": "0" * 32, "answers": fixture("answer.json")["answers"]})
+        time.sleep(0.6)
+        self.assertIsNone(proc.poll())  # another question's answer
+        self.say(cards, {**fixture("answer.json"), "nonce": record["nonce"]})
+        proc.wait(timeout=10)
+        self.assertEqual((proc.returncode, json.loads(proc.stdout.read())), (0, fixture("decision.json")))
+        self.assertEqual(list(self.pending.iterdir()), [])
+        self.assertIsNone(self.heard(cards))  # an answer that fits ends the connection without a further message
+
+    def test_an_answer_that_does_not_fit_is_refused_and_the_question_stays_the_terminals(self):
+        self.listener()
+        cards = self.cards()
+        self.say(cards, fixture("hello.json"))
+        proc = self.start()
+        nonce = self.heard(cards)["nonce"]
+        self.say(cards, {"type": "answer", "nonce": nonce, "answers": {"Where does the report go?": ["Nowhere"]}})
+        self.assertEqual(self.heard(cards), {"type": "withdraw", "nonce": nonce, "reason": "refused"})
+        self.over(proc)
+
+    def test_the_listener_hears_how_a_question_ended_elsewhere(self):
+        self.listener()
+        tool_use = fixture("pending.json")["tool_use_id"]
+        for reason in ("answered", "dismissed", "moved-on", "terminated"):
+            shutil.copyfile(FIXTURES / "transcript.jsonl", self.transcript)
+            self.status("waiting")
+            cards = self.cards()
+            self.say(cards, fixture("hello.json"))
+            proc = self.start()
+            nonce = self.heard(cards)["nonce"]
+            if reason == "terminated":
+                proc.send_signal(signal.SIGTERM)
+            elif reason == "moved-on":
+                self.status("idle")
+            else:
+                with self.transcript.open("a") as f:
+                    f.write(result(tool_use, reason == "dismissed"))
+            self.assertEqual(self.heard(cards), {"type": "withdraw", "nonce": nonce, "reason": reason})
+            self.over(proc)
+            self.end(cards)
+
+    def test_a_listener_the_conf_does_not_name_hears_nothing(self):
+        self.listener()
+        cards = self.cards("com.example.other")
+        self.say(cards, fixture("hello.json"))
+        proc = self.start()
+        self.published()
+        self.assertIsNone(self.heard(cards))  # the hook hung up on it without a word
+        time.sleep(0.5)
+        self.assertIsNone(proc.poll())  # and the question waits for the terminal
+        self.status("idle")
+        self.over(proc)
+
+    @unittest.skipIf(os.path.exists(CODESIGN), "codesign is here, so a listener can be checked")
+    def test_where_nobody_can_be_checked_the_hook_never_connects(self):
+        self.listener()
+        sock = self.claude / "flowkit" / "ask" / "listener.sock"
+        sock.parent.mkdir(parents=True)
+        served = socket.socket(socket.AF_UNIX)
+        self.addCleanup(served.close)
+        served.bind(str(sock))
+        served.listen(1)
+        served.settimeout(3)
+        proc = self.start()
+        self.published()
+        with self.assertRaises(socket.timeout):
+            served.accept()
+        self.assertIsNone(proc.poll())
 
     # the gate's stamp
 
@@ -543,6 +669,353 @@ class Looks(unittest.TestCase):
         self.assertEqual(typed["hookSpecificOutput"]["decision"]["updatedInput"]["answers"][report], "Mail it to me")
         self.assertIsNone(self.ask.decision({"questions": self.questions[:1] * 2}, {rows: ["Duplicates"]}))
         self.assertIsNone(self.ask.decision({"questions": "?"}, good))
+
+
+class Listener:
+    """A listener a test serves at the module's socket, in the test's own process."""
+
+    def __init__(self, ask):
+        ask.ASK.mkdir(parents=True, exist_ok=True)
+        with contextlib.suppress(OSError):
+            ask.SOCKET.unlink()
+        self.served, self.conn, self.lines = socket.socket(socket.AF_UNIX), None, None
+        self.served.bind(str(ask.SOCKET))
+        self.served.listen(4)
+        self.served.settimeout(5)
+
+    def accept(self):
+        if self.conn:
+            self.lines.close()
+            self.conn.close()
+        self.conn = self.served.accept()[0]
+        self.conn.settimeout(5)
+        self.lines = self.conn.makefile("rb")
+        return self
+
+    def say(self, message):
+        self.conn.sendall(message if isinstance(message, bytes) else (json.dumps(message) + "\n").encode())
+
+    def hear(self):
+        """The next message from the hook, None when it hung up."""
+        line = self.lines.readline()
+        return json.loads(line) if line else None
+
+    def close(self):
+        for mine in (self.lines, self.conn, self.served):
+            if mine:
+                mine.close()
+
+
+class Served(unittest.TestCase):
+    """The hook's side of the listener's socket. The listener is the test's, so who is on the other
+    end (`peer`) and what codesign says of it (`signed`) are the test's to say: nothing else of the
+    hook's check can be replaced, and `Hook` runs it for real."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.ask = load(self.tmp / "c")
+        self.pid, self.verdict, self.checks = 4242, True, []
+        fakes = mock.patch.multiple(self.ask, peer=lambda sock: self.pid, signed=self.signed, CODESIGN=sys.executable, RETRY=0)
+        fakes.start()
+        self.addCleanup(fakes.stop)
+        self.transcript = self.tmp / "transcript.jsonl"
+        shutil.copyfile(FIXTURES / "transcript.jsonl", self.transcript)
+        self.input = {**fixture("hook-input.json"), "transcript_path": str(self.transcript)}
+        self.file = {"sessionId": self.input["session_id"], "status": "waiting"}
+        self.tool_use = fixture("pending.json")["tool_use_id"]
+
+    def signed(self, pid, requirement):
+        self.checks.append((pid, requirement))
+        return self.verdict, ""
+
+    def session_file(self, pid, sid):
+        return self.file if str(pid) == str(os.getpid()) else {}
+
+    def channel(self, requirement=REQUIREMENT):
+        with mock.patch.dict(os.environ, {"CLAUDE_PID": str(os.getpid())}):
+            question = self.ask.Question(self.input, self.session_file)
+        question.publish()
+        self.addCleanup(question.withdraw)
+        channel = self.ask.Channel(question, requirement)
+        self.addCleanup(channel.close)
+        return channel
+
+    def listener(self):
+        listener = Listener(self.ask)
+        self.addCleanup(listener.close)
+        return listener
+
+    def asked(self, channel, listener):
+        """The listener greets and gets the question."""
+        channel.turn(0)
+        listener.accept().say(fixture("hello.json"))
+        channel.turn(1)
+        return listener.hear()
+
+    # reaching the listener
+
+    def test_a_listener_that_comes_up_late_gets_the_golden_question(self):
+        channel = self.channel()
+        for _ in range(3):
+            self.assertIsNone(channel.turn(0))  # nobody listens: the question waits in the terminal alone
+        self.assertEqual((channel.sock, self.checks), (None, []))
+        question, golden = self.asked(channel, self.listener()), fixture("question.json")
+        self.assertEqual(self.checks, [(4242, REQUIREMENT)])
+        self.assertEqual(list(question), list(golden))
+        volatile = ("nonce", "hook_pid", "session_pid", "started")
+        self.assertEqual({**question, **{k: golden[k] for k in volatile}}, golden)
+        self.assertEqual(question, self.ask.question_message(channel.question.record, self.input["tool_input"]["questions"]))
+
+    def test_a_listener_that_restarts_gets_the_question_again_with_the_same_nonce(self):
+        channel, first = self.channel(), self.listener()
+        question = self.asked(channel, first)
+        first.close()
+        self.assertIsNone(channel.turn(1))
+        self.assertIsNone(channel.sock)
+        self.assertIsNone(channel.turn(0))  # nobody listens for a while
+        self.pid = 4343
+        self.assertEqual(self.asked(channel, self.listener()), question)
+        self.assertEqual(self.checks, [(4242, REQUIREMENT), (4343, REQUIREMENT)])  # every connection is checked
+
+    def test_the_next_try_waits_its_turn(self):
+        channel = self.channel()
+        with mock.patch.object(self.ask, "RETRY", 60):
+            channel.turn(0)
+            listener = self.listener()
+            listener.served.settimeout(0.2)
+            channel.turn(0)
+            with self.assertRaises(socket.timeout):
+                listener.accept()
+            channel.again = 0
+            channel.turn(0)
+            listener.accept()
+
+    def test_without_a_requirement_or_without_codesign_the_hook_never_connects(self):
+        listener = self.listener()
+        listener.served.settimeout(0.2)
+        with mock.patch.object(self.ask, "CODESIGN", str(self.tmp / "no-codesign")):
+            nobody = self.channel()
+        for channel in (nobody, self.channel("")):
+            channel.turn(0)
+            with self.assertRaises(socket.timeout):
+                listener.accept()
+        self.assertEqual(self.checks, [])
+
+    def test_a_path_too_long_for_a_socket_is_not_tried_again(self):
+        channel = self.channel()
+        with mock.patch.object(self.ask, "SOCKET", self.tmp / ("long" * 40)):
+            channel.turn(0)
+        self.assertTrue(channel.off)
+        listener = self.listener()
+        listener.served.settimeout(0.2)
+        channel.turn(0)
+        with self.assertRaises(socket.timeout):
+            listener.accept()
+
+    # the check of who listens
+
+    def test_nothing_is_sent_to_or_read_from_a_listener_that_does_not_pass(self):
+        channel, listener = self.channel(), self.listener()
+        self.verdict = False
+        channel.turn(0)
+        self.assertIsNone(channel.sock)
+        self.assertIsNone(listener.accept().hear())  # hung up on, without a word
+        for _ in range(3):
+            channel.turn(0)
+            self.assertIsNone(listener.accept().hear())
+        self.assertEqual(self.checks, [(4242, REQUIREMENT)])  # the same process is not asked about again
+        self.pid, self.verdict = 4343, True  # another process serves the socket: checked anew
+        self.assertEqual(self.asked(channel, listener)["type"], "question")
+        self.assertEqual(self.checks[1:], [(4343, REQUIREMENT)])
+
+    def test_no_verdict_is_no_trust_and_is_asked_for_again(self):
+        channel, listener = self.channel(), self.listener()
+        self.verdict = None
+        channel.turn(0)
+        channel.turn(0)
+        self.assertEqual((channel.sock, len(self.checks)), (None, 2))
+        self.assertIsNone(listener.accept().hear())
+        self.pid = None  # the system does not say who listens
+        channel.turn(0)
+        self.assertEqual((channel.sock, len(self.checks)), (None, 2))
+
+    def test_a_process_that_changes_while_it_is_checked_does_not_pass(self):
+        channel, listener = self.channel(), self.listener()
+
+        def signed(pid, requirement):
+            self.pid = 4343
+            return True, ""
+
+        with mock.patch.object(self.ask, "signed", signed):
+            channel.turn(0)
+        self.assertIsNone(channel.sock)
+        self.assertIsNone(listener.accept().hear())
+
+    def test_another_process_on_a_checked_connection_ends_it(self):
+        channel, listener = self.channel(), self.listener()
+        nonce = self.asked(channel, listener)["nonce"]
+        self.pid = 4343  # a process that was never checked speaks on the connection
+        listener.say({**fixture("answer.json"), "nonce": nonce})
+        self.assertIsNone(channel.turn(1))
+        self.assertIsNone(channel.sock)
+        self.assertIsNone(listener.hear())
+
+    def test_the_real_check_asks_the_system_and_codesign(self):
+        real = load(self.tmp / "c")
+        ran = types.SimpleNamespace(returncode=3, stderr="4242: failed to satisfy\nspecified code requirement(s)\n")
+        requirement = 'identifier "a b" and anchor apple generic; $(true)'
+        with mock.patch.object(real.subprocess, "run", return_value=ran) as run:
+            self.assertEqual(real.signed(4242, requirement), (False, "4242: failed to satisfy specified code requirement(s)"))
+            self.assertEqual(run.call_args[0][0], [CODESIGN, "--verify", "-R=" + requirement, "4242"])  # one argument
+            ran.returncode = 0
+            self.assertIs(real.signed(4242, requirement)[0], True)
+            run.side_effect = subprocess.TimeoutExpired("codesign", 10)
+            self.assertIsNone(real.signed(4242, requirement)[0])
+            run.side_effect = FileNotFoundError(2, "No such file or directory")
+            self.assertIsNone(real.signed(4242, requirement)[0])
+        self.listener()
+        client = socket.socket(socket.AF_UNIX)
+        self.addCleanup(client.close)
+        client.connect(str(self.ask.SOCKET))
+        if not os.path.exists(CODESIGN):
+            self.assertIsNone(real.peer(client))
+            self.assertIsNone(real.signed(os.getpid(), requirement)[0])
+            return
+        self.assertEqual(real.peer(client), os.getpid())
+        self.assertIs(real.signed(os.getpid(), 'identifier "com.example.nobody"')[0], False)
+        self.assertIs(real.signed(os.getpid(), "no requirement (")[0], False)
+
+    # the messages
+
+    def test_a_hello_of_another_contract_and_a_line_that_is_no_message_get_no_question(self):
+        channel = self.channel()
+        for nr, line in enumerate(({**fixture("hello.json"), "contract": 2}, b"hello\n", b"[1]\n", b"\n",
+                                   b'{"type": "hello", "contract": 1}{"type": "hello"}\n', b"\xff\n")):
+            self.pid = 5000 + nr
+            listener = self.listener()
+            channel.turn(0)
+            listener.accept().say(line)
+            channel.turn(1)
+            self.assertIsNone(listener.hear(), line)
+            self.assertIsNone(channel.sock)
+            channel.turn(0)
+            self.assertEqual(self.checks[nr:], [(self.pid, REQUIREMENT)], line)  # left alone from then on
+            listener.close()
+
+    def test_lines_of_another_type_are_skipped_and_a_listener_that_never_greets_is_hung_up_on(self):
+        channel, listener = self.channel(), self.listener()
+        channel.turn(0)
+        listener.accept().say({"type": "weather", "contract": 7})
+        listener.say({"type": "answer", "nonce": channel.question.record["nonce"], "answers": {}})
+        self.assertIsNone(channel.turn(1))
+        self.assertFalse(channel.greeted or channel.asked)
+        channel.since -= self.ask.GREET
+        channel.turn(0)
+        self.assertIsNone(listener.hear())
+        self.assertEqual(self.asked(channel, listener)["type"], "question")  # the next try is a fresh start
+
+    def test_the_question_goes_out_with_its_tool_use_id_or_a_second_after_the_hooks_start(self):
+        lines = self.transcript.read_text().splitlines(keepends=True)
+        for late in (False, True):
+            self.transcript.write_text("".join(lines[:-2]))
+            channel, listener = self.channel(), self.listener()
+            channel.turn(0)
+            listener.accept().say(fixture("hello.json"))
+            channel.turn(1)
+            self.assertTrue(channel.greeted and not channel.asked)
+            if late:
+                channel.question.started -= self.ask.UNNAMED
+            else:
+                with self.transcript.open("a") as f:
+                    f.write("".join(lines[-2:]))
+                channel.question.look()
+            channel.turn(0)
+            self.assertEqual(listener.hear()["tool_use_id"], None if late else self.tool_use)
+            listener.close()
+
+    def test_an_answer_is_this_questions_only_after_it_was_asked(self):
+        channel, listener = self.channel(), self.listener()
+        channel.turn(0)
+        golden = fixture("answer.json")
+        answer = {**golden, "nonce": channel.question.record["nonce"]}
+        listener.accept().say(json.dumps(fixture("hello.json")).encode() + b"\n" + json.dumps(answer).encode() + b"\n")
+        self.assertIsNone(channel.turn(1))  # an answer before the question went out answers nothing
+        self.assertEqual(listener.hear()["type"], "question")
+        listener.say(golden)  # another question's
+        listener.say({"type": "weather"})
+        self.assertIsNone(channel.turn(1))
+        half = json.dumps(answer).encode()
+        listener.say(half[:40])
+        self.assertIsNone(channel.turn(1))  # half a line is no line yet
+        listener.say(half[40:] + b"\n")
+        self.assertEqual(channel.turn(1), answer)
+
+    def test_a_withdrawal_reaches_only_a_listener_that_was_asked(self):
+        channel, listener = self.channel(), self.listener()
+        nonce = self.asked(channel, listener)["nonce"]
+        channel.withdraw("answered")
+        self.assertEqual(listener.hear(), {**fixture("withdraw.json"), "nonce": nonce})
+        self.assertIsNone(listener.hear())
+        channel.turn(0)
+        listener.accept().say(fixture("hello.json"))
+        channel.withdraw("moved-on")  # greeted or not, it was never given the question
+        self.assertIsNone(listener.hear())
+
+    def test_a_listener_that_takes_nothing_loses_the_connection(self):
+        channel, listener = self.channel(), self.listener()
+        self.asked(channel, listener)
+        channel.sock.settimeout(0.2)
+        self.assertFalse(channel.send({"type": "question", "said": "x" * (1 << 22)}))
+        self.assertIsNone(channel.sock)
+
+    # the whole wait
+
+    def wait(self, serve):
+        """ask.wait() with a listener that runs `serve(listener, question)` once it has the
+        question; returns how the wait ended, what the hook printed and what `serve` returned."""
+        listener, got = self.listener(), []
+
+        def run():
+            listener.accept().say(fixture("hello.json"))
+            got.append(serve(listener, listener.hear()))
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"CLAUDE_PID": str(os.getpid())}), contextlib.redirect_stdout(out), \
+                mock.patch.object(self.ask.signal, "signal"), mock.patch.object(self.ask, "TICK", 0.02):
+            why = self.ask.wait(self.input, self.session_file, REQUIREMENT)
+        thread.join(5)
+        self.assertEqual(list(self.ask.PENDING.iterdir()), [])
+        return why, out.getvalue(), got[0]
+
+    def test_a_fitting_answer_is_printed_as_the_decision_and_ends_the_wait_without_a_withdrawal(self):
+        def serve(listener, question):
+            listener.say({**fixture("answer.json"), "nonce": question["nonce"]})
+            return listener.hear()
+
+        why, out, heard = self.wait(serve)
+        self.assertEqual((why, json.loads(out), heard), ("app", fixture("decision.json"), None))
+        self.assertEqual(out.count("\n"), 1)
+
+    def test_an_answer_that_does_not_fit_is_refused(self):
+        def serve(listener, question):
+            listener.say({"type": "answer", "nonce": question["nonce"], "answers": {"Where does the report go?": []}})
+            return listener.hear()
+
+        why, out, heard = self.wait(serve)
+        self.assertEqual((why, out, heard["reason"]), ("refused", "", "refused"))
+
+    def test_an_ending_in_the_terminal_is_told_to_the_listener(self):
+        def serve(listener, question):
+            with self.transcript.open("a") as f:
+                f.write(result(question["tool_use_id"]))
+            return listener.hear(), listener.hear()
+
+        why, out, heard = self.wait(serve)
+        self.assertEqual((why, out), ("answered", ""))
+        self.assertEqual(heard, ({"type": "withdraw", "nonce": mock.ANY, "reason": "answered"}, None))
 
 
 if __name__ == "__main__":
