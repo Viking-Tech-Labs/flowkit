@@ -18,6 +18,11 @@
 #
 # Any driver first waits while ~/.claude/load-hold exists (see "The launch hold" below).
 #
+# One launch into a story at a time finds or makes the tab, the reporter and the panes and types
+# its lines: a second one waits for it (up to 60 s, then it is queued), and what a launch has taken
+# for a session is no other launch's, whatever runs there yet. The wait for the sessions to come up
+# is every launch's own.
+#
 # Usage: flowkit-spawn [options] <prompt-file>
 #   --repo <path>          working directory of the new session (default: the current one)
 #   --name <name>          session name (default: the prompt file's name without .md)
@@ -37,7 +42,8 @@
 #   --force                spawn even when a session of that name runs or the tree is dirty
 #   --over-cap             start a new chain even when the machine's slots are all used (the gate)
 #   --from-queue <id>      set by `capacity.py drain` for a queued launch: the gate already passed,
-#                          and its entry stays in the queue until SPAWNED (any other end queues it again)
+#                          and its entry stays in the queue until SPAWNED or exit 4, a session of
+#                          that name runs (any other end queues it again)
 #   --from-watch <arm>     set by `watch.py` for a session a watch starts (a red's fix slice, an
 #                          on-green prompt): never taken for the calling session's own next slice,
 #                          its story's slot back at once, the dirty-tree refusal after the gate
@@ -55,22 +61,31 @@
 #   Left: <n>              the slices left after this one, for the queue's ETAs
 #
 # Exit: 2 bad arguments · 3 no tmux to launch in (prints the command to run by hand) ·
-#       4 a session of that name runs · 5 --pane is busy · 6 the repo has uncommitted changes ·
+#       4 a session of that name runs, or another launch is starting it · 5 --pane is busy, or
+#       another launch's · 6 the repo has uncommitted changes ·
 #       7 the driver is not available · 8 the folder is not trusted yet (background: run
 #       `claude` there once and accept the prompt) · 9 `claude --bg` failed (its output printed) ·
 #       10 claude exited twice at start-up (tmux: the launch is typed once more when the pane is
-#       a bare shell again within the 15 s; its output is in the pane) · 11 queued by the gate
-#       (see "The gate" below; its one line: QUEUED #<n>, ~<HH:MM> · id=<id> · <why>)
+#       a bare shell again within the 15 s; its output is in the pane) · 11 queued: by the gate
+#       (see "The gate" below), behind another launch of the story that held its lock for the
+#       60 s, or because the line typed for it never ran and was taken back (tmux); its one line:
+#       QUEUED #<n>, ~<HH:MM> · id=<id> · <why>. A one-off (--single) is not queued in the last
+#       two cases: exit 1
+# SPAWNED says the launch is real: in tmux its typed line ran (the line first removes a token
+# file, and starts nothing without it), or a process sits under the pane's shell, or Claude Code
+# lists the session; in the background `claude --bg` printed its id; an outside driver still
+# lists the place. listed=1 when Claude Code listed the session within the wait, listed=0 when it
+# had not yet (a slow start, a start-up prompt).
 # Last lines, machine-readable (try=2 when the launch was typed a second time; parked=, to the
 # line's end, only when the pane sits at a start-up prompt after the 15 s: its first line):
-#   REPORTER pane=<n> id=<%id> tab=<tab> name=<slug>-report rc=<url|pending> try=<1|2> [parked=<line>]   (reporter only)
-#   SPAWNED pane=<n> id=<%id> tab=<tab> story=<slug> name=<name> rc=<url|pending> prompt=<file> created=<0|1> try=<1|2> [parked=<line>]
+#   REPORTER pane=<n> id=<%id> tab=<tab> name=<slug>-report rc=<url|pending> try=<1|2> listed=<0|1> [parked=<line>]   (reporter only)
+#   SPAWNED pane=<n> id=<%id> tab=<tab> story=<slug> name=<name> rc=<url|pending> prompt=<file> created=<0|1> try=<1|2> listed=<0|1> [parked=<line>]
 # background driver, <id> being the id `claude attach`, `logs` and `stop` take:
-#   REPORTER driver=background id=<id> name=<slug>-report rc=<url|pending>   (reporter only)
-#   SPAWNED driver=background id=<id> story=<slug> name=<name> rc=<url|pending> prompt=<file>
+#   REPORTER driver=background id=<id> name=<slug>-report rc=<url|pending> listed=<0|1>   (reporter only)
+#   SPAWNED driver=background id=<id> story=<slug> name=<name> rc=<url|pending> prompt=<file> listed=<0|1>
 # an outside driver, <id> being its own for the place (try=2 when a place was opened a second time):
-#   REPORTER driver=<name> id=<id> name=<slug>-report rc=<url|pending> try=<1|2> [parked=<line>]   (reporter only)
-#   SPAWNED driver=<name> id=<id> story=<slug> name=<name> rc=<url|pending> prompt=<file> created=1 try=<1|2> [parked=<line>]
+#   REPORTER driver=<name> id=<id> name=<slug>-report rc=<url|pending> try=<1|2> listed=<0|1> [parked=<line>]   (reporter only)
+#   SPAWNED driver=<name> id=<id> story=<slug> name=<name> rc=<url|pending> prompt=<file> created=1 try=<1|2> listed=<0|1> [parked=<line>]
 #
 # Where a session runs, and everything that is made, typed or read there, is the launch driver's:
 # the plugin's scripts/backend.py answers for it, and nothing here calls tmux or Claude Code's
@@ -446,9 +461,13 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
 
     def no_namesake(who):
         """Exit 4 when a session of that name runs or another launch is starting it; run again
-        before a second launch is typed."""
+        before a second launch is typed. A queued launch refused so is launched: its session runs,
+        and its entry leaves the queue."""
         found = "" if force else b.running(at, who, listed[0])
         if found:
+            if from_queue and who == name:
+                owed[0] = False
+                capacity("launched", "--pid", str(os.getpid()), "--name", name, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             fail(4, f"a session named '{who}' is already running ({found}); pass --force to spawn another")
     if single:
         first, n = name, 2
@@ -581,9 +600,10 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         return 0
 
     def instead(why):
-        """A launch that could not take its turn waits in the queue: a queued one as its entry
-        again (the give-back; what it says here is the reason), any other story launch as a new
-        entry (QUEUED, exit 11), tried 5 minutes on. A one-off is not queued."""
+        """A launch that could not take its turn, or whose typed line never ran, waits in the queue:
+        a queued one as its entry again (the give-back; what it says here is the reason), any
+        other story launch as a new entry (QUEUED, exit 11), tried 5 minutes on. A one-off is not
+        queued."""
         if from_queue:
             say(why)
             return 11
@@ -649,7 +669,8 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         for opened in at.open(asked, plan, say, again_ok, dialog):
             if opened.parked:
                 story_note(f"> parked {opened.name} · {now()} · {opened.parked}")
-            tail = (f" try={opened.tried}" + (f" parked={opened.parked}" if opened.parked else "")) if opened.tried else ""
+            tail = (f" try={opened.tried}" if opened.tried else "") + f" listed={int(bool(opened.up))}" + (
+                f" parked={opened.parked}" if opened.parked else "")
             if opened.name == name:
                 made = f" created={opened.created}" if opened.tried else ""
                 print(f"SPAWNED {opened.where} story={slug} name={name} rc={opened.rc} prompt={prompt_copy or '-'}{made}{tail}",
@@ -657,6 +678,8 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
             else:
                 print(f"REPORTER {opened.where} name={opened.name} rc={opened.rc}{tail}", flush=True)
     except b.Refused as e:
+        if e.why == "unstarted":
+            return instead(str(e))
         fail(EXITS.get(e.why, 1), str(e))
     # after the SPAWNED line: the launch's resources go to the new session
     owed[0] = False

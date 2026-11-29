@@ -1041,7 +1041,8 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
     back at once, logged `over-cap`, and a continuation whose closer holds a resource it waits for
     is queued behind it, so the fix runs in a one-checkout repository before the chain's next slice.
     forced: why flowkit-spawn could not start a launch the gate had let through (its story's lock
-    stayed busy): it is queued whatever the room, as an entry that was tried once, for RETRY on."""
+    stayed busy, its typed line never ran): it is queued whatever the room, as an entry that was
+    tried once, for RETRY on."""
     t = now() if t is None else t
     cfg = load_config()
     tree = toplevel(tree)
