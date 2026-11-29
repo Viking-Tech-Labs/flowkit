@@ -1,0 +1,10 @@
+{
+  "handoff": "0.19.0",
+  "ask": {
+    "contract": 1,
+    "listener": true,
+    "dir": "/Users/me/.claude/flowkit/ask",
+    "socket": "/Users/me/.claude/flowkit/ask/listener.sock",
+    "timeout": 43200
+  }
+}

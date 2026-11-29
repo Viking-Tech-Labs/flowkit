@@ -1,0 +1,49 @@
+{
+  "type": "question",
+  "contract": 1,
+  "nonce": "00112233445566778899aabbccddeeff",
+  "session_id": "0a1b2c3d-0000-4000-8000-00000000000d",
+  "agent_id": null,
+  "tool_use_id": "toolu_01A2b3C4d5E6f7G8h9J0kLmN",
+  "questions_hash": "sha256:011acbcf6ab0f89d8dfb1f8e62164fa9aaf83a7eab7f76869d3e0483768db403",
+  "hook_pid": 4250,
+  "session_pid": 4242,
+  "started": 1795810056.25,
+  "said": "Two things are open before I change the importer.\n\nThe export has 14 rows without a date.",
+  "questions": [
+    {
+      "question": "Which rows should the importer skip?",
+      "header": "Rows",
+      "multiSelect": true,
+      "options": [
+        {
+          "label": "Rows without a date",
+          "description": "14 rows; they cannot be placed in a month"
+        },
+        {
+          "label": "Duplicates",
+          "description": "3 rows that repeat an earlier id"
+        },
+        {
+          "label": "Test accounts",
+          "description": "ids below 100"
+        }
+      ]
+    },
+    {
+      "question": "Where does the report go?",
+      "header": "Report",
+      "multiSelect": false,
+      "options": [
+        {
+          "label": "A file in the repo (Recommended)",
+          "description": "docs/import-report.md, committed with the change"
+        },
+        {
+          "label": "The terminal only",
+          "description": "printed once, kept nowhere"
+        }
+      ]
+    }
+  ]
+}

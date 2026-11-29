@@ -1,0 +1,50 @@
+{
+  "hookSpecificOutput": {
+    "hookEventName": "PermissionRequest",
+    "decision": {
+      "behavior": "allow",
+      "updatedInput": {
+        "questions": [
+          {
+            "question": "Which rows should the importer skip?",
+            "header": "Rows",
+            "multiSelect": true,
+            "options": [
+              {
+                "label": "Rows without a date",
+                "description": "14 rows; they cannot be placed in a month"
+              },
+              {
+                "label": "Duplicates",
+                "description": "3 rows that repeat an earlier id"
+              },
+              {
+                "label": "Test accounts",
+                "description": "ids below 100"
+              }
+            ]
+          },
+          {
+            "question": "Where does the report go?",
+            "header": "Report",
+            "multiSelect": false,
+            "options": [
+              {
+                "label": "A file in the repo (Recommended)",
+                "description": "docs/import-report.md, committed with the change"
+              },
+              {
+                "label": "The terminal only",
+                "description": "printed once, kept nowhere"
+              }
+            ]
+          }
+        ],
+        "answers": {
+          "Which rows should the importer skip?": "Rows without a date, Duplicates",
+          "Where does the report go?": "A file in the repo (Recommended)"
+        }
+      }
+    }
+  }
+}

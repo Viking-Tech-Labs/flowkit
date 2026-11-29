@@ -1,0 +1,13 @@
+{
+  "type": "answer",
+  "nonce": "00112233445566778899aabbccddeeff",
+  "answers": {
+    "Which rows should the importer skip?": [
+      "Rows without a date",
+      "Duplicates"
+    ],
+    "Where does the report go?": [
+      "A file in the repo (Recommended)"
+    ]
+  }
+}

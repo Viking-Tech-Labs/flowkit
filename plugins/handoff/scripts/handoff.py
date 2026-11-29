@@ -46,7 +46,14 @@ saved prompts and story files. The skills call this with plain arguments; nothin
                                                  longer than that stays unattended
   handoff.py question-gate                       PreToolUse hook on AskUserQuestion: denied while the flag
                                                  is in effect, unless the user typed to this session in
-                                                 the last 5 minutes
+                                                 the last 5 minutes; a question let through is stamped
+                                                 for the answer channel while it has a listener
+  handoff.py answer-hook                         PermissionRequest hook on AskUserQuestion: while handoff.conf
+                                                 names a listener (ask_listener=, set by hand), the question
+                                                 is published under flowkit/ask/ and the hook waits until
+                                                 it is over; it stands aside while the user is away (ask.py)
+  handoff.py ask version [--json]                bin/flowkit-ask: the plugin's version and the answer
+                                                 channel's contract
   handoff.py context                             UserPromptSubmit, PostToolBatch and PostToolUse (on
                                                  AskUserQuestion) hook: the context line, the away flag's
                                                  set and clear once each, the stamp of a prompt the user
@@ -219,15 +226,16 @@ LAUNCH_ASK = 30  # seconds rung_cmd and account_cmd have each
 ORDERS = CONFIG / "coordinator.md"  # a coordinator's standing orders, where coord_orders= names no other file
 
 
-def _backend():
-    """backend.py beside this file: where a session runs and how a line reaches it there."""
-    spec = importlib.util.spec_from_file_location("flowkit_backend", Path(__file__).resolve().parent / "backend.py")
+def _beside(name):
+    """A module beside this file. backend.py: where a session runs and how a line reaches it there.
+    ask.py: the answer channel, a session's question published for a listener outside the terminal."""
+    spec = importlib.util.spec_from_file_location(f"flowkit_{name}", Path(__file__).resolve().parent / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-backend = _backend()
+backend, ask = _beside("backend"), _beside("ask")
 # TMUX: where a session with a terminal of its own runs, tmux unless handoff.conf names an outside driver
 TMUX, BACKGROUND = backend.terminal(), backend.BACKGROUND
 parked, draft = TMUX.parked, TMUX.draft
@@ -561,7 +569,8 @@ def reach(*args):
 def question_gate():
     """PreToolUse on AskUserQuestion. While the away flag is in effect the question is denied, with the
     reason the session acts on, unless the user typed to this session in the last PRESENT minutes;
-    otherwise silent, and the question goes to the user."""
+    otherwise silent, and the question goes to the user, stamped (`ask.stamp`) while the answer
+    channel has a listener."""
     try:
         data = json.load(sys.stdin)
     except ValueError:
@@ -569,6 +578,11 @@ def question_gate():
     since = away_since()
     sid = str(data.get("session_id") or "") if isinstance(data, dict) else ""
     if not since or (SAFE.match(sid) and present(sid)):
+        if SAFE.match(sid) and setting(ask.LISTENER, ""):
+            try:
+                ask.stamp(data)
+            except Exception:
+                pass
         return
     reason = (f"The user is away (since {since}, {AWAY}) and has typed nothing to this session in the last "
               f"{PRESENT} minutes: questions are not asked. Take the recommended "
@@ -576,6 +590,41 @@ def question_gate():
               'on a question. A brief that forbids "(auto)" decisions stops here and lists its questions instead.')
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}))
+
+
+def answer_hook():
+    """PermissionRequest on AskUserQuestion, the answer channel's hook. While the user is away and has
+    not typed to this session in the last PRESENT minutes it stands aside at once: nobody answers, and
+    the question gate has denied the question. While handoff.conf names a listener, a question is
+    published and the hook waits until it is over (`ask.wait`). It prints nothing in either case and
+    for anything else, and a hook that prints nothing decides nothing: the terminal's dialog stays."""
+    try:
+        data = json.load(sys.stdin)
+    except ValueError:
+        return
+    sid = str(data.get("session_id") or "") if isinstance(data, dict) else ""
+    if not SAFE.match(sid) or (away_since() and not present(sid)):
+        return
+    tool_input = data.get("tool_input")
+    questions = tool_input.get("questions") if isinstance(tool_input, dict) else None
+    if data.get("tool_name") == ask.TOOL and isinstance(questions, list) and questions and setting(ask.LISTENER, ""):
+        ask.wait(data, session_file)
+
+
+def ask_cmd(args):
+    """bin/flowkit-ask."""
+    if args not in (["version"], ["version", "--json"]):
+        print("flowkit-ask version [--json]   the handoff plugin's version and the answer channel's contract",
+              file=sys.stderr)
+        return 2
+    found = ask.version(plugin_version(Path(__file__).resolve().parent.parent), setting(ask.LISTENER, ""))
+    if args[1:]:
+        print(json.dumps(found))
+    else:
+        print(f"handoff: {found['handoff'] or '-'}")
+        for key, value in found["ask"].items():
+            print(f"ask {key}: {str(value).lower() if isinstance(value, bool) else value}")
+    return 0
 
 
 def closing(data):
@@ -2549,6 +2598,9 @@ def conf(key, value):
         fail(f"{key} is run as a command ({COMMANDS[key]}): only the user writes that line, by hand, into "
              f"{SETTINGS_FILE}. No flowkit command writes it, and a session does not write it another way: it says "
              "which line is wanted and leaves the edit to the user")
+    if key == ask.LISTENER:
+        fail(f"{key} names who may answer a session's questions, so no command sets it: write the line into "
+             f"{SETTINGS_FILE} yourself")
     if (key, text) == ("idle_release", "on") and not shutil.which("ioreg"):
         fail("idle_release=on needs macOS: it tells a prompt typed at the computer from one sent from a phone by "
              "the time since the last key or mouse input (ioreg), which this system does not report")
@@ -2933,6 +2985,13 @@ def main(argv):
             print("away: off")
     elif cmd == "question-gate" and not args:
         question_gate()
+    elif cmd == "answer-hook" and not args:
+        try:
+            answer_hook()
+        except Exception:
+            pass
+    elif cmd == "ask":
+        sys.exit(ask_cmd(args))
     elif cmd == "context" and not args:
         try:
             context_hook()
