@@ -116,7 +116,14 @@ listed place at every tick, once a minute.
 
 Everything else is flowkit's own and the same for every driver: the story file, the capacity gate
 and the queue, the launch hold, the refusals before a launch (a running namesake, uncommitted
-changes), the wait for the session to be listed by `claude agents`, the reporter, the watches.
+changes), one launch into a story at a time, the wait for the session to be listed by `claude
+agents`, the reporter, the watches.
+
+When that wait is over, a place your driver still lists is a launch, whether Claude Code lists a
+session for it yet or not: the launch's line says `listed=1` or `listed=0`. Nothing is taken back
+and nothing queued, as flowkit does for a line typed into a tmux pane that never ran: your driver
+started the command itself, so flowkit has no way to keep it from starting later. A place gone
+from your list is claude exiting at start-up (above).
 
 What an outside driver does not get in this version, whatever it answers:
 
@@ -124,7 +131,7 @@ What an outside driver does not get in this version, whatever it answers:
 - The words on a story's tab (`running`, `needs you`, `done`) are tmux's: a driver is told a word
   per place, not per group.
 - A launch's line is `SPAWNED driver=<name> id=<id> story=... name=... rc=... prompt=... created=1
-  try=<1|2> [parked=<line>]`: the id is yours, there is no tab and no slot number.
+  try=<1|2> listed=<0|1> [parked=<line>]`: the id is yours, there is no tab and no slot number.
 - A queued launch and a watch's launch run your driver from a process that was not started in one
   of your places. If your driver needs to know where to open (a socket, a window), keep that
   yourself, in a file or an environment variable set for your whole login.

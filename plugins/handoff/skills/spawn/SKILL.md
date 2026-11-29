@@ -61,7 +61,8 @@ file:
    (`docs/drivers.md`): the id is the place in that driver's own words.
    `parked=<line>` at the line's end means the pane sits at the start-up prompt that begins with
    that line: tell the user the prompt, the tab and the slot; it is theirs to answer, never yours.
-   A `warning: no session … came up` means it most likely waits at a folder-trust prompt: tell the
+   `listed=0` in the line, with a `warning: no session … came up` before it, means the launch is
+   real (its typed line ran) but Claude Code did not list the session within 15 s: it most likely waits at a folder-trust prompt: tell the
    user which tab and slot to look at, then look at `claude agents --json` and the pane
    (`tmux capture-pane -p -t <id>`) yourself: a pane at a shell may be relaunched through
    `flowkit-spawn` again without `--pane` (exit 4 guards against a namesake); a pane at a prompt
@@ -71,8 +72,14 @@ file:
    typed twice and claude exited both times, nothing runs in that pane (a `REPORTER` line before
    it means the reporter came up and runs): say so, name the tab and slot, and give the user the
    launch line. Exit 3 (not inside tmux): give the user the printed launch
-   line. Exit 8 (background, a folder never trusted): the user runs `claude` there once and
-   accepts the prompt, then you launch again. Exit 4 (that name runs) or 6 (uncommitted changes):
+   line. Exit 11, `QUEUED #<n>, ~<HH:MM> · id=<id> · <why>`, is not a failure: the launch waits in
+   the machine's queue and starts by itself (no slot or resource was free, another launch of the
+   story held its turn for a minute, or the line typed for it never ran and was taken back): say
+   so with the time and the why, and never launch it again. A one-off (`single`) is not queued in
+   the last two cases: exit 1, `not started: …; launch it again`, and you launch it once more.
+   Exit 8 (background, a folder never trusted): the user runs `claude` there once and
+   accepts the prompt, then you launch again. Exit 4 (that name runs, or another launch is
+   starting it) or 6 (uncommitted changes):
    say so and stop; never add `--force`
    on your own, since two sessions on one working tree overwrite each other's work.
 

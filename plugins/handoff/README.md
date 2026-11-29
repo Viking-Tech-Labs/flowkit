@@ -37,9 +37,25 @@ executable of your own (see "An outside driver" below). The tmux driver:
 - it refuses when a session of that name already runs or the repo has uncommitted changes, since
   two sessions on one working tree overwrite each other's work (an untracked `.claude/`, where
   EnterWorktree keeps a session's worktrees, does not count);
-- it waits until `claude agents` lists the new session and prints its Remote Control link; a
-  session that does not come up in 15 seconds is most often waiting at a folder-trust prompt,
-  and a pane that sits at one is reported with the prompt's first line (see "Start-up prompts");
+- one launch into a story at a time finds or makes its tab, its reporter and its panes and types
+  its lines; a second launch into the story waits for that (seconds: the wait for a session to
+  come up is each launch's own), then sees the tab and the reporter the first one made. A pane a
+  launch has taken is no other launch's, whatever runs in it yet (`--pane` on it is refused as
+  busy, exit 5), and a session another launch is starting counts as running (exit 4). A launch
+  that waited 60 seconds for its story's turn is queued instead (`QUEUED … · behind a launch of
+  <story>`, exit 11): none goes on without it;
+- it waits 15 seconds until `claude agents` lists the new session and prints its Remote Control
+  link. `SPAWNED` says the launch is real: `listed=1` in it when Claude Code listed the session
+  within that wait, `listed=0` when it had not yet but the typed line ran (or a process sits
+  under the pane's shell). Such a session is most often waiting at a folder-trust prompt, and a
+  pane that sits at one is reported with the prompt's first line (see "Start-up prompts");
+- a line that never ran (the pane's shell read nothing in those 15 seconds) is taken back. The
+  typed line starts claude only after it removed a token file; the launcher removes that file
+  itself, and without it the line starts nothing, whenever the shell gets to it. A pane the
+  launch made is closed, and the launch is queued (`QUEUED … · the line typed for '<name>' into
+  pane <id> never ran and was taken back`, exit 11; a queued launch waits in the queue again),
+  tried 5 minutes on like a queued launch that failed. A one-off (`--single`) has no queue to
+  wait in: exit 1;
 - a claude that exits at start-up (a bad flag, a broken install: within those 15 seconds the
   pane is a bare shell again and nothing is listed) gets the launch typed once more into the
   same pane, after the same refusals, with `warning: session '<name>' exited at start-up in
@@ -85,6 +101,9 @@ folder"):
 - the same refusals as tmux (a running namesake, uncommitted changes), plus one of its own: a
   folder you never opened in Claude refuses to start until you run `claude` there once and
   accept the trust prompt;
+- one launch into a story at a time, as in tmux, so two launches at once start one reporter. An
+  id that `claude --bg` printed is a launch: `SPAWNED … listed=0` when `claude agents` did not
+  list it within 15 seconds;
 - with `reporter=on` the story's first launch also starts `<story>-report` in the background.
   Each close rings it: `handoff.py record` wakes it with `closed <session>` as its prompt
   (stopping it first when it sits idle, since a running background session cannot be typed into);
@@ -100,10 +119,12 @@ executable of your own, `flowkit-driver-<name>`, for another multiplexer or term
   into one) and up to four more (show a place's screen, label it, close it, turn your terminal to
   it); [`docs/drivers.md`](../../docs/drivers.md) has them, and what flowkit does without each
   optional one;
-- everything above that is flowkit's and the same as with tmux: the refusals, the reporter, the
-  wait until `claude agents` lists the session, one more try when claude exits at start-up (a place
-  is opened once more; exit 10 at the second exit), the story file, the gate. The launch's line is
-  `SPAWNED driver=<name> id=<the place, in the driver's words> …`;
+- everything above that is flowkit's and the same as with tmux: the refusals, the reporter, one
+  launch into a story at a time, the wait until `claude agents` lists the session, one more try
+  when claude exits at start-up (a place is opened once more; exit 10 at the second exit), the
+  story file, the gate. The launch's line is `SPAWNED driver=<name> id=<the place, in the driver's
+  words> …`; a place the driver still lists after the wait is a launch, `listed=0` in the line
+  when Claude Code lists no session for it yet;
 - the sessions in the driver's places are then the ones a close rings, the tick labels, continues
   after an API error or a usage limit and, with `autoclose=on`, closes; the tmux kit is not used;
 - `flowkit-driver test <name>` tries a driver with a harmless program in place of claude and says,
@@ -622,8 +643,8 @@ every report carries. A prompt that shows no such hints is not recognised.
 
 - `flowkit-spawn`: a pane where no session came up in the 15 seconds and whose screen ends on a
   dialog gets `warning: session '<name>' is parked at a start-up prompt in <pane> (<first
-  line>); answer it in the pane` instead of the plain warning, `parked=<first line>` at the end of
-  the `SPAWNED` line, and `> parked <name> · <time> · <first line>` in the story file. The close
+  line>); answer it in the pane` instead of the plain warning, `listed=0 parked=<first line>` at
+  the end of the `SPAWNED` line, and `> parked <name> · <time> · <first line>` in the story file. The close
   that launched it puts the prompt, the tab and the slot under FOR ME.
 - The tick, in tmux: a pane that runs claude with no session listed for it, its screen ending
   on a dialog for a minute (since `flowkit-spawn` typed the launch, or since the tick first saw
@@ -1019,6 +1040,10 @@ after the refusals and before anything is typed:
   `QUEUED #<position>, ~<HH:MM> · id=<id> · <why>`, writes `> queued <name> · …` into the story
   file and exits 11. The time is the waves forecast's (below). `--over-cap` launches it anyway,
   logged as `over-cap`.
+- A launch the gate let through that then could not start is queued the same way, whatever the
+  room: one that waited 60 seconds behind another launch of its story, and one whose typed line
+  never ran and was taken back ("Starting the next session: spawn"). Its entry is tried 5 minutes
+  on and counts as tried once.
 - A chain's **own next slice** never waits for a slot: the launching session belongs to the same
   story (or, named in no story file, runs in the tree the launch goes to: a first slice started by
   hand). A coordinator's or a reporter's launch is always a new chain, as is a launch of another
@@ -1059,7 +1084,9 @@ that died) puts its entry back under its id, so it keeps its place: tried again 
 the first line that try printed as its `why` (`launch failed: …`), logged as `requeue`, and at the
 first failure a `> launch failed <name> · … · queued again` line in the story file. After 6 failed
 tries it leaves the queue (`give-up`), the story file says to launch it by hand and a notification
-tells you.
+tells you. A drained launch refused because a session of its name runs already (exit 4) is no
+failure: the session it was queued for is there, so its entry goes and what it held is that
+session's.
 
 New in 0.19.0: a drained launch never leaves the queue before its session is up. The drain marks
 its entry in flight (`flight`, with the pid of its `flowkit-spawn`) instead of deleting it; the
