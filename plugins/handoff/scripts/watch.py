@@ -58,7 +58,9 @@ ASK = 30  # seconds one ask may take
 STALE = 3 * 60  # a heartbeat older than this no longer says a poller runs
 NO_PIPELINE = 15 * 60  # a head with no pipeline for this long is reported
 ERRORS = 15  # asks failed in a row (about 15 minutes) before the watch is reported broken
-DEADLINE = 6 * 3600  # from the last arm
+DEADLINE = 6 * 3600  # from an arm's last move into its pipeline or target phase
+UNMERGED = 7 * 24 * 3600  # the wait for a merge ends after this long, in wall time
+BRISK = 30 * 60  # a wait for a merge is asked about every minute this long, then every 5th, every 10th after DEADLINE
 TAKEOVER = 10 * 60  # a close claimed this long ago is finished by whoever polls next
 STARTING = 60  # a launch wrapper that has not claimed its arm this long after its start is started again
 BEAT = 30  # seconds between two beats of a wrapper's claim while flowkit-spawn runs (a load hold can take long)
@@ -713,7 +715,7 @@ def settle(arm, found, t):
         if new and text:
             note(new, text, t)
     elif kind == "green" and arm["until"] == "merged" and arm["phase"] == "pipeline":
-        new = commit(arm, **keep, phase="merge")
+        new = commit(arm, **keep, phase="merge", merging=t)
         if new:
             log("green", new, t, sha=new["sha"], **took(new, t))
     elif kind == "merged" and arm["until"] == "merged":
@@ -732,8 +734,25 @@ def settle(arm, found, t):
             keep["ready"] = False
         close(arm, "green" if kind in ("green", "merged") else kind, found["text"], t, link=found.get("link") or "", **keep)
         return
-    if new and t - new["armed"] > DEADLINE:
+    if new and new["phase"] == "merge":
+        if t - merging_since(new) > UNMERGED:
+            close(new, "report", f"not merged in 7 days (last answer: {found['text']})", t, op="deadline")
+    elif new and t - new["targeted"] > DEADLINE:
         close(new, "report", f"no result in 6 h (last answer: {found['text']})", t, op="deadline")
+
+
+def merging_since(arm):
+    """When the arm's wait for its merge began: its heirs wait on from there. An arm of 0.18.0 or
+    older wrote none down: its last move stands in."""
+    return arm.get("merging") or arm["targeted"]
+
+
+def pace(arm, t):
+    """How many polls apart an arm is asked: every one; a wait for a merge every 5th after its
+    first 30 minutes and every 10th after 6 hours, and from then it keeps no machine awake."""
+    if arm["state"] != "pending" or arm["phase"] != "merge" or t - merging_since(arm) <= BRISK:
+        return 1
+    return 5 if t - merging_since(arm) <= DEADLINE else 10
 
 
 def took(arm, t):
@@ -1484,9 +1503,10 @@ def ensure():
 
 
 def run():
-    """The one poller: asks every open arm once a minute, keeps the machine awake while an arm is
-    asked or ending (never for one that only waits for its fix slice or its base), touches its
-    heartbeat every loop and is gone when no arm is open."""
+    """The one poller: asks every open arm once a minute (pace(): a long wait for a merge less
+    often), keeps the machine awake while an arm is asked every minute or ending (never for one
+    that only waits for its fix slice, its base or, past its first half hour, its merge), touches
+    its heartbeat every loop and is gone when no arm is open."""
     for key in set(os.environ) - set(scrubbed()):
         del os.environ[key]
     if not take():
@@ -1504,21 +1524,21 @@ def run():
                 if not take():
                     return
             found = arms()
-            names = [arm["name"] for arm in found]
-            asking = any(arm["state"] in ("pending", "closing") or launching(arm) for arm in found)
+            gaps = {arm["name"]: every * pace(arm, now()) for arm in found}
+            asking = any((arm["state"] in ("pending", "closing") or launching(arm)) and gaps[arm["name"]] == every for arm in found)
             if asking and awake is None and shutil.which("caffeinate"):
                 awake = subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())], stdin=subprocess.DEVNULL,
                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             elif not asking and awake:
                 awake.terminate()
                 awake = None
-            if not names:
+            if not gaps:
                 pidfile().unlink(missing_ok=True)
                 if not arms() or not take():  # an add can land as the last watch goes
                     return
                 continue
-            for name in names:
-                if time.monotonic() - asked.get(name, -every) >= every:
+            for name, gap in gaps.items():
+                if time.monotonic() - asked.get(name, -gap) >= gap:
                     asked[name] = time.monotonic()
                     try:
                         poll(name)

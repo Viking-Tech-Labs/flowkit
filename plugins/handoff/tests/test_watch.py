@@ -275,6 +275,30 @@ class Poller(Watch):
         self.assertEqual(self.watch("run").stdout, f"a poller runs already (pid {self.pid()})\n",
                          "a stale heartbeat of a process that still is the poller: a Mac that slept")
 
+    def test_a_long_wait_for_a_merge_is_asked_less_often_and_keeps_nothing_awake(self):
+        self.add("--mr", MR, "--until", "merged")
+        self.poll(T0 + 60, self.mr("success"))
+        spec = importlib.util.spec_from_file_location("flowkit_watch", WATCH)
+        watch = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(watch)
+        arm = self.arm()
+        self.assertEqual([watch.pace(arm, T0 + 60 + minutes * 60) for minutes in (30, 31, 360, 361)], [1, 5, 5, 10])
+        self.assertEqual(watch.pace({**arm, "phase": "target"}, T0 + 86400), 1, "the target's pipeline is asked for every minute")
+        self.says(last=self.mr("success", merge_when_pipeline_succeeds=True))
+        beat, late = self.dir / "poller.pid", T0 + 60 + 31 * 60
+        beat.unlink()
+        poller = subprocess.Popen([sys.executable, str(WATCH), "run"], cwd=self.tmp,
+                                  env={**self.env, "FLOWKIT_WATCH_POLL": "0.2", "FLOWKIT_WATCH_NOW": str(late)})
+        self.addCleanup(poller.wait)
+        self.addCleanup(poller.terminate)
+        self.until(lambda: self.arm()["polled"] == late, "the poller's ask")
+        for _ in range(3):
+            last = beat.stat().st_mtime
+            self.until(lambda: beat.stat().st_mtime > last, "its next beat")
+        self.assertFalse((self.tmp / "caffeinate.calls").exists(), "a merge can be days away")
+        self.add("--check", "exit 2", "--name", "probe")
+        self.until((self.tmp / "caffeinate.calls").exists, "the keep-awake, once an arm is asked every minute")
+
     def test_of_two_polls_one_wins(self):
         self.add()
         self.says(last=self.mr("success"))
@@ -396,13 +420,15 @@ class Answers(Watch):
         self.assertIn(f"FOR ME - 1. watch broken: glab: 401 Unauthorized: {MR}\n", self.story())
         self.assertEqual(self.ops(), ["add", "error", "error", "report", "done"])
 
-    def test_the_deadline_is_six_hours_from_the_arm(self):
+    def test_the_deadline_is_six_hours_from_the_last_move(self):
         self.add()
-        self.poll(T0 + 6 * 3600, self.mr("running"))
-        self.assertEqual(self.story(), "")
-        self.poll(T0 + 6 * 3600 + 1, self.mr("running"))
+        moved = self.mr("running", sha="b" * 40)
+        self.poll(T0 + 3600, moved)
+        self.poll(T0 + 7 * 3600, moved)
+        self.assertNotIn("\n## ", self.story(), "six hours from the retarget, not from the arm")
+        self.poll(T0 + 7 * 3600 + 1, moved)
         self.assertIn(f"FOR ME - 1. no result in 6 h (last answer: running): {MR}\n", self.story())
-        self.assertEqual(self.ops(), ["add", "deadline", "done"])
+        self.assertEqual(self.ops(), ["add", "retarget", "deadline", "done"])
 
     def test_a_ref_arm_asks_for_the_refs_pipeline_at_its_sha(self):
         main = git(self.repo, "rev-parse", "origin/main")
@@ -573,6 +599,31 @@ class Green(Watch):
         self.assertTrue(last.startswith(f"repo!12#2 · {self.stamp(T0 + 300)}\nWatch: merged; main pipeline green "), last)
         self.assertRegex(last, r"\nNext: none\nDONE - merged; main pipeline green; .*`echo moved` exit 0: moved\nFOR ME - nothing new\n")
         self.assertEqual((self.ops("repo!12#2"), self.arm("repo!12#2")), (["add", "merged", "done"], None))
+
+    def test_a_merge_more_than_six_hours_after_the_arm_still_runs_the_on_green(self):
+        self.add("--mr", MR, "--until", "merged", "--on-green-run", "echo moved")
+        waiting = self.mr("success", merge_when_pipeline_succeeds=True, detailed_merge_status="not_approved")
+        self.poll(T0 + 60, waiting)
+        self.poll(T0 + 7 * 3600, waiting)
+        self.assertEqual((self.arm()["phase"], self.story().count("\n## ")), ("merge", 0), "no six hours run while it waits for the merge")
+        self.poll(T0 + 2 * 86400, self.merged())
+        self.assertEqual(self.arm()["phase"], "target", "the target's six hours count from the merge")
+        self.poll(T0 + 2 * 86400 + 60, [{"status": "success"}])
+        self.assertIn("`echo moved` exit 0: moved\n", self.story())
+        self.assertEqual(self.ops(), ["add", "green", "merged", "done"])
+
+    def test_the_wait_for_a_merge_ends_after_seven_days_whatever_was_reported_meanwhile(self):
+        self.add("--mr", MR, "--until", "merged")
+        self.poll(T0 + 60, self.mr("success"))
+        conflict = self.mr("success", has_conflicts=True)
+        for n in (2, 3):
+            self.poll(T0 + n * 60, conflict)
+        self.poll(T0 + 60 + 7 * 86400, conflict)
+        self.assertEqual((self.arm("repo!12#2")["merging"], self.story().count("\n## ")), (T0 + 60, 1), "seven days from the green")
+        self.poll(T0 + 61 + 7 * 86400, conflict)
+        self.assertIn(f"\nNext: none\nDONE - nothing new\nFOR ME - 1. not merged in 7 days (last answer: merge blocked: conflict): {MR}\n",
+                      self.story().split("\n## ")[-1])
+        self.assertEqual((self.ops("repo!12#2"), self.arm("repo!12#2")), (["add", "deadline", "done"], None))
 
     def test_a_hand_over_its_poller_did_not_finish_makes_one_heir(self):
         self.add("--mr", MR, "--until", "merged")
