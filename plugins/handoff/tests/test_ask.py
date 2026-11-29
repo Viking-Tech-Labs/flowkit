@@ -590,6 +590,11 @@ class Hook(unittest.TestCase):
         self.assertEqual(out.returncode, 1)
         self.assertIn("write the line into", out.stderr)
         self.assertFalse(self.conf.exists())
+        for end in "\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029":  # nor as a second line inside another key's value
+            out = self.handoff("conf", "notify", f"true{end}ask_listener={REQUIREMENT}")
+            self.assertEqual((out.returncode, self.conf.exists()), (1, False), repr(end))
+            self.assertIn("not a handoff.conf setting", out.stderr)
+            self.assertIs(json.loads(self.handoff("ask", "version", "--json").stdout)["ask"]["listener"], False)
         self.assertEqual(self.handoff("conf", "driver", "tmux").returncode, 0)
 
 
