@@ -428,6 +428,54 @@ class Hook(unittest.TestCase):
             served.accept()
         self.assertIsNone(proc.poll())
 
+    # the commands
+
+    def test_list_shows_the_questions_whose_hook_still_runs(self):
+        self.listener()
+        self.assertEqual(self.handoff("ask", "list").stdout, "no question waits\n")
+        self.assertEqual(json.loads(self.handoff("ask", "list", "--json").stdout), {"contract": 1, "pending": []})
+        proc = self.start()
+        record = self.published()
+        killed = self.start()
+        self.until(lambda: len(self.records()) == 2)
+        killed.kill()  # its record stays until the next hook starts, and is no question that waits
+        killed.wait()
+        found, golden = json.loads(self.handoff("ask", "list", "--json").stdout), fixture("list.json")
+        self.assertEqual(found, {"contract": 1, "pending": [record]})
+        self.assertEqual(golden, {"contract": 1, "pending": [fixture("pending.json")]})
+        self.assertEqual((list(found), list(found["pending"][0])), (list(golden), list(golden["pending"][0])))
+        self.assertRegex(self.handoff("ask", "list").stdout,
+                         rf"^\d{{4}}-\d\d-\d\d \d\d:\d\d:\d\d  {self.sid}  {record['tool_use_id']}\n$")
+        self.assertIsNone(proc.poll())
+
+    def test_status_says_whether_a_listener_can_answer_and_what_is_in_the_way(self):
+        out = self.handoff("ask", "status")
+        self.assertEqual((out.returncode, out.stdout.splitlines()), (1, [
+            f"cards: off: no line ask_listener=<code requirement> in {self.conf} (it is written by hand: no command sets it)"]))
+        self.listener()
+        out, sock = self.handoff("ask", "status"), self.claude / "flowkit" / "ask" / "listener.sock"
+        if not os.path.exists(CODESIGN):
+            self.assertEqual((out.returncode, out.stdout.splitlines()[:-1]), (1, [f"ask_listener: {REQUIREMENT}"]))
+            return self.assertIn("nobody is trusted", out.stdout)
+        said = [f"ask_listener: {REQUIREMENT}", f"socket: {sock}"]
+        self.assertEqual((out.returncode, out.stdout.splitlines()), (1, [
+            *said, "cards: off: nobody listens on the socket (No such file or directory)"]))
+        other = self.cards("com.example.other")
+        self.say(other, fixture("hello.json"))
+        out = self.handoff("ask", "status")
+        self.assertEqual((out.returncode, out.stdout.splitlines()[:-1]), (1, said))
+        self.assertRegex(out.stdout.splitlines()[-1],  # with codesign's own words
+                         rf"^cards: off: the listener \(process {other.pid}\) does not meet the requirement: .*requirement")
+        self.assertIsNone(self.heard(other))
+        self.end(other)
+        cards = self.cards()
+        self.say(cards, fixture("hello.json"))
+        out = self.handoff("ask", "status")
+        self.assertEqual((out.returncode, out.stdout.splitlines()), (0, [
+            *said, f"listener: process {cards.pid} meets the requirement and greets as com.example.cards 0.1.0, contract 1",
+            "questions waiting: 0", "cards: on"]))
+        self.assertIsNone(self.heard(cards))  # it asked the listener nothing
+
     # the answer log
 
     def test_the_answer_log_says_how_each_question_ended_and_the_command_counts_them(self):
@@ -515,7 +563,10 @@ class Hook(unittest.TestCase):
         self.conf.write_text("")
         out = subprocess.run([sys.executable, str(ASK_BIN), "version"], capture_output=True, text=True, env=self.env)
         self.assertEqual(out.stdout.splitlines()[1:3], ["ask contract: 1", "ask listener: false"])
-        self.assertEqual(self.handoff("ask", "list").returncode, 2)
+        for none in (["answer"], ["status", "--json"], ["list", "all"], []):  # and no command answers a question
+            out = self.handoff("ask", *none)
+            self.assertEqual((out.returncode, out.stdout), (2, ""), none)
+            self.assertIn("flowkit-ask status", out.stderr)
 
     def test_no_command_sets_the_listener(self):
         out = self.handoff("conf", "ask_listener", 'identifier "com.example.other"')
@@ -1022,6 +1073,57 @@ class Served(unittest.TestCase):
         channel.sock.settimeout(0.2)
         self.assertFalse(channel.send({"type": "question", "said": "x" * (1 << 22)}))
         self.assertIsNone(channel.sock)
+
+    # the status
+
+    def status(self, *lines, serve=True):
+        """ask.status() with a listener that says `lines` to whoever connects; what it heard back
+        lands in `self.heard`."""
+        self.heard = "nothing"
+        if serve:
+            listener = self.listener()
+
+            def run():
+                with contextlib.suppress(OSError):  # hung up on before it said a word
+                    listener.accept()
+                    for line in lines:
+                        listener.say(line)
+                    self.heard = listener.hear()
+
+            thread = threading.Thread(target=run, daemon=True)
+            thread.start()
+        found = self.ask.status(REQUIREMENT, "handoff.conf")
+        if serve:
+            thread.join(5)
+            listener.close()
+        return found
+
+    def test_status_takes_the_steps_of_a_hook_and_asks_nothing(self):
+        said = [f"ask_listener: {REQUIREMENT}", f"socket: {self.ask.SOCKET}"]
+        self.assertEqual(self.status(serve=False), ([*said, "cards: off: nobody listens on the socket (No such file or directory)"], False))
+        self.channel()
+        lines, on = self.status(fixture("hello.json"))
+        self.assertEqual((lines, on, self.heard), ([
+            *said, "listener: process 4242 meets the requirement and greets as com.example.cards 0.1.0, contract 1",
+            "questions waiting: 1", "cards: on"], True, None))
+        self.assertEqual(self.checks, [(4242, REQUIREMENT)])
+        for line, why in (({**fixture("hello.json"), "contract": 2}, "the listener is on contract 2, this plugin on contract 1"),
+                          (b"hello\n", "the listener (process 4242) meets the requirement and did not greet in 0.2 seconds"),
+                          (b"", "the listener (process 4242) meets the requirement and did not greet in 0.2 seconds")):
+            with mock.patch.object(self.ask, "PROBE", 0.2):
+                self.assertEqual(self.status(line), ([*said, f"cards: off: {why}"], False), line)
+        for verdict, why in ((False, "does not meet the requirement"), (None, "could not be checked")):
+            self.verdict = verdict
+            with mock.patch.object(self.ask, "signed", lambda pid, requirement: (verdict, "codesign's words")):
+                found = self.status(fixture("hello.json"))
+            self.assertEqual(found, ([*said, f"cards: off: the listener (process 4242) {why}: codesign's words"], False))
+        self.pid = None
+        self.assertEqual(self.status()[0][-1], "cards: off: the listener (process None) could not be checked: the system does "
+                                               "not say who listens")
+        with mock.patch.object(self.ask, "CODESIGN", "/no/codesign"):
+            lines, on = self.status(serve=False)
+        self.assertEqual((lines[:-1], on), (said[:1], False))
+        self.assertIn("nobody is trusted", lines[-1])
 
     # the whole wait
 
