@@ -1210,7 +1210,7 @@ merged`, a head that moved, a red base, `check =`, `--on-green` and the test que
 - `--until merged`: GitHub does not say whether an auto-merge was cancelled or never set, and a
   repository has auto-merge only when its settings allow it. A green pull request with auto-merge
   off gets a line (`waiting for the merge: auto-merge is off`) and the watch goes on until
-  somebody merges it or its six hours end; a conflict is reported as it is for a merge request.
+  somebody merges it or its seven days end; a conflict is reported as it is for a merge request.
   After the merge, the checks of the merge commit on the target branch are reported.
 - `--ref <branch>` asks GitHub when the tree's `origin` is on github.com; on GitHub Enterprise a
   ref is watched with `--check` and a `gh` command.
@@ -1222,7 +1222,9 @@ merged`, a head that moved, a red base, `check =`, `--on-green` and the test que
 and gone when no watch is open. It asks each watch once a minute, 30 seconds at most per ask,
 under no capacity lock, with `CLAUDE_PID`, `TMUX_PANE` and `CLAUDE_CODE_*` taken out of its
 environment so that nothing it starts passes for a session, and keeps the computer awake
-(`caffeinate`, where there is one) while a watch is pending. The tick, every recorded close and every `flowkit-spawn` that ends start
+(`caffeinate`, where there is one) while a watch is pending. A watch that has waited half an hour
+for its merge is asked every five minutes from then, every ten after six hours, and keeps the
+computer awake no longer: a merge can be days away. The tick, every recorded close and every `flowkit-spawn` that ends start
 it again when it is gone or its heartbeat is older than three minutes. Since 0.18.0 a poller
 writes the kinds of watch it asks into `poller.kinds`; one that cannot ask an open watch (an older
 version's, see GitHub above) is ended by the next `add`, recorded close or `flowkit-spawn`, and the
@@ -1247,11 +1249,29 @@ which stands for no promise.
   command in the tree (five minutes at most; its exit and last line go into DONE), and
   `--on-green` starts a session with that prompt, in `--repo`, named `--on-green-name` (the prompt
   file's name by default), recorded as `Next: started <name>` or `queued <name>`: "when this is
-  green, start that".
-- **`--until merged`** (the chain end `merge`): after green the watch waits for the merge. A
-  missing approval is a line and the wait goes on; a conflict or an auto-merge a push cancelled is
-  reported. Once merged it watches the target branch's pipeline at the merge commit and reports the
-  result; a red target is reported, never fixed (a fix there is a new merge request: your call).
+  green, start that". A session of that name which the story file shows launched (`> launched
+  <name>`) since the watch was registered is not started a second time, and DONE says so.
+- **`--until merged`** (the chain end `merge`): after green the watch waits for the merge, seven
+  days at most, counted on the wall clock from the green (`not merged in 7 days` is reported). A
+  missing approval is a line and the wait goes on. Since 0.19.0 a merge that will not come as
+  things are no longer ends the watch: a conflict, or on GitLab an auto-merge that is off
+  (`auto-merge cancelled by a push` when the head moved since the watch was registered, else
+  `auto-merge is off`: GitLab does not say whether it was cancelled or never set), is reported
+  once two asks in a row have seen it, and the watch goes on under its next name:
+  ```
+  ## app!12 · 2026-11-17 16:09
+  Watch: merge blocked: conflict 16:09 · sha abc1234 · 45 min · https://gitlab.com/g/p/-/merge_requests/12
+  Next: watching app!12#2
+  DONE - nothing new
+  FOR ME - 1. merge blocked: conflict: https://gitlab.com/g/p/-/merge_requests/12
+  OPEN - merge blocked: conflict; app!12#2 waits for the merge
+  LEFT - <the registering close's LEFT>
+  ```
+  `app!12#2` still waits for the merge, with the first watch's `--on-green` and its seven days;
+  one reason is reported once per head. Once merged it watches the target branch's pipeline at
+  the merge commit and reports the result; a red target is reported, never fixed (a fix there is a
+  new merge request: your call), with the `--on-green` that was not run printed in FOR ME as
+  your call too.
   Then, when the tree is the main checkout on that branch, clean and nobody works in it, it
   switches to the default branch, pulls and deletes the merged branch.
 - **The head moved** (someone pushed, the pipeline was cancelled for a newer one): the watch moves
@@ -1269,11 +1289,17 @@ which stands for no promise.
   flags of the one before. A red after one fix is reported with its failed jobs: the second is
   yours. A red command or ref is reported too.
 - **A red base.** A merge request whose target is the branch of another watch that is red waits
-  for it (`waiting-base`): the base is fixed in its own story.
+  for it (`waiting-base`): the base is fixed in its own story, and the base's green pipeline, not
+  its merge, starts the one slice that merges the base in.
 - **Reported**, each a section with `Next: none`: no pipeline for the armed head after 15 minutes;
   a pipeline that is `manual`, `canceled` or `skipped`; 15 asks failed in a row (`watch broken:`
-  with the error: `glab`'s login, the network, a command that cannot run); six hours since the
-  watch was armed, the time it spent `fixing` or `waiting-base` aside.
+  with the error: `glab`'s login, the network, a command that cannot run; while a watch waits for
+  its merge, only once the first of them is also six hours old); six hours with no result since
+  the watch last moved (registered, a new head, the merge), the time it spent waiting for a
+  merge, `fixing` or `waiting-base` aside. A merge request's watch that ends this way before the
+  merge, and had `--until merged`, `--ready` or an on-green, prints in FOR ME the whole
+  `flowkit-watch add` line that registers it again. An ask whose tree is gone by then (a worktree
+  removed while the merge was waited for) is made from the repository.
 - `flowkit-watch drop <name>` ends a watch with a section of its own (`Watch: dropped`).
 
 **What reads `Next: watching`.** It is a promise like `started`: the story is not complete until
@@ -1290,8 +1316,8 @@ the log has three), `fixing`, `ready to test`.
 State lives under `${CLAUDE_CONFIG_DIR:-~/.claude}/flowkit/watches/`: `<name>.json` (one watch;
 the file goes once its last section is recorded), `<name>.lock`, `poller.pid`, `poller.kinds` and
 `launched/<session>.log` (the output of a launch the watch made). Events go to capacity's
-`log.jsonl` as `watch` with an `op`: add, arm, retarget, green, red, fix, report, merged, error,
-deadline, done (how it ended, and its minutes).
+`log.jsonl` as `watch` with an `op`: add, arm, retarget, green, red, fix, report, blocked, merged,
+error, deadline, done (how it ended, and its minutes).
 
 ## Your own ladder
 
