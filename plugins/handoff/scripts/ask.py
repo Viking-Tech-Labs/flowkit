@@ -494,11 +494,17 @@ def wait(data, session_file, requirement):
     printed, the hook's whole output), or `refused` when that answer did not fit the questions. A
     signal ends the wait at once as `terminated` (Claude Code sends SIGTERM on Escape, at the hook's
     timeout and when it exits). The record goes on every way out, the listener hears `withdraw` on
-    every one but its own answer applied, and the answer log gets its line."""
+    every one but its own answer applied, and the answer log gets its line: one, since a wait that
+    is over hears no signal (Escape brings a result in the transcript and a SIGTERM behind it)."""
     question = Question(data, session_file)
     channel = Channel(question, requirement)
 
+    def deaf():
+        for sig in SIGNALS:
+            signal.signal(sig, signal.SIG_IGN)
+
     def over(*_):
+        deaf()
         channel.withdraw("terminated")
         question.withdraw()
         log(question.record, "terminated")
@@ -516,9 +522,8 @@ def wait(data, session_file, requirement):
             if answer:
                 found = decision(data["tool_input"], answer.get("answers"))
                 why = APP if found else "refused"
+        deaf()  # the decision goes out whole, and no second ending after this one
         if found:
-            for sig in SIGNALS:
-                signal.signal(sig, signal.SIG_IGN)  # the decision goes out whole, and no withdrawal after it
             print(json.dumps(found), flush=True)
         else:
             channel.withdraw(why)

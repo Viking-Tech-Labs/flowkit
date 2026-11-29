@@ -850,7 +850,7 @@ class Served(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.ask = load(self.tmp / "c")
-        self.pid, self.verdict, self.checks = 4242, True, []
+        self.pid, self.verdict, self.checks, self.handlers = 4242, True, [], {}
         fakes = mock.patch.multiple(self.ask, peer=lambda sock: self.pid, signed=self.signed, CODESIGN=sys.executable, RETRY=0)
         fakes.start()
         self.addCleanup(fakes.stop)
@@ -1170,7 +1170,8 @@ class Served(unittest.TestCase):
 
     def wait(self, serve):
         """ask.wait() with a listener that runs `serve(listener, question)` once it has the
-        question; returns how the wait ended, what the hook printed and what `serve` returned."""
+        question; returns how the wait ended, what the hook printed and what `serve` returned. The
+        handlers it sets for signals land in `self.handlers`."""
         listener, got = self.listener(), []
 
         def run():
@@ -1181,7 +1182,8 @@ class Served(unittest.TestCase):
         thread.start()
         out = io.StringIO()
         with mock.patch.dict(os.environ, {"CLAUDE_PID": str(os.getpid())}), contextlib.redirect_stdout(out), \
-                mock.patch.object(self.ask.signal, "signal"), mock.patch.object(self.ask, "TICK", 0.02):
+                mock.patch.object(self.ask.signal, "signal", self.handlers.__setitem__), \
+                mock.patch.object(self.ask, "TICK", 0.02):
             why = self.ask.wait(self.input, self.session_file, REQUIREMENT)
         thread.join(5)
         self.assertEqual(list(self.ask.PENDING.iterdir()), [])
@@ -1214,6 +1216,44 @@ class Served(unittest.TestCase):
         why, out, heard = self.wait(serve)
         self.assertEqual((why, out), ("answered", ""))
         self.assertEqual(heard, ({"type": "withdraw", "nonce": mock.ANY, "reason": "answered"}, None))
+
+    def test_a_signal_behind_an_ending_in_the_terminal_ends_nothing_twice(self):
+        def serve(listener, question):
+            with self.transcript.open("a") as f:
+                f.write(result(question["tool_use_id"], error=True))  # Escape: a result, and a SIGTERM behind it
+            return listener.hear(), listener.hear()
+
+        withdraw, landed = self.ask.Channel.withdraw, []
+
+        def signalled(channel, reason):
+            """The withdrawal, with the SIGTERM landing first: on the handler set for it by then."""
+            if not landed and callable(self.handlers[signal.SIGTERM]):
+                landed.append(reason)
+                self.handlers[signal.SIGTERM](signal.SIGTERM, None)
+            withdraw(channel, reason)
+
+        with mock.patch.object(self.ask.Channel, "withdraw", signalled), mock.patch.object(self.ask.os, "_exit"):
+            why, out, heard = self.wait(serve)  # which asserts that the log has this ending's line alone
+        self.assertEqual((why, out, landed), ("dismissed", "", []))
+        self.assertEqual(heard, ({"type": "withdraw", "nonce": mock.ANY, "reason": "dismissed"}, None))
+        self.assertEqual(set(self.handlers.values()), {signal.SIG_IGN})
+
+    def test_a_signal_that_ends_the_wait_hears_no_second_one(self):
+        seen = []
+
+        def signalled(question):
+            self.handlers[signal.SIGHUP](signal.SIGHUP, None)  # the terminal is closed, and a SIGTERM follows
+
+        def withdrawn(channel, reason):
+            seen.append((reason, *self.handlers.values()))
+
+        with mock.patch.object(self.ask.signal, "signal", self.handlers.__setitem__), \
+                mock.patch.object(self.ask.Question, "look", signalled), \
+                mock.patch.object(self.ask.Channel, "withdraw", withdrawn), \
+                mock.patch.object(self.ask.os, "_exit", side_effect=SystemExit), self.assertRaises(SystemExit):
+            self.ask.wait(self.input, self.session_file, REQUIREMENT)
+        self.assertEqual(seen, [("terminated", *[signal.SIG_IGN] * 3)])
+        self.assertEqual([json.loads(line)["how"] for line in self.ask.LOG.read_text().splitlines()], ["terminated"])
 
 
 if __name__ == "__main__":
