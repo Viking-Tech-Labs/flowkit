@@ -681,33 +681,28 @@ class Handoff(unittest.TestCase):
         self.assertEqual([(e["by"], e["watch"]) for e in log if e["event"] == "launch"][-1], ("watch", "repo!12"))
 
     @unittest.skipUnless(shutil.which("tmux"), "needs tmux")
-    def test_a_full_machine_queues_and_a_close_drains_it(self):
-        """slots = 1, held by a live chain `other`; a new chain is queued, and the close of other-s1
-        launches it into a throwaway tmux server, its simulator handed to the new session."""
+    def tmux_world(self):
+        """A throwaway tmux server with one session `main` and the tmux driver set, every pane a bare
+        bash with a fake `claude` first on its PATH. `claude agents` fails while fake/down exists,
+        else lists fake/rows.json and every session the fake started: each writes its row to
+        fake/live-<pid>.json and sleeps. Returns the repo, the fake's folder, the environment, the
+        server's name and a caller of its tmux."""
         repo = self.spawn_repo()
         (self.tmp / "flowkit" / "handoff.conf").write_text("driver=tmux\nreporter=off\n")
-        (self.tmp / "flowkit" / "capacity.conf").write_text(f"slots = 1\n[{repo}]\nresource simulator = s\n")
+        tmux = shutil.which("tmux")
         (self.tmp / "bin" / "tmux").unlink()
-        other = self.tmp / "other"
-        other.mkdir()
-        subprocess.run(["git", "init", "-q", str(other)], check=True)
-        sleeper = subprocess.Popen(["sleep", "60"])
-        self.addCleanup(sleeper.wait)
-        self.addCleanup(sleeper.kill)
-        sid = "0" * 8 + "-1111-1111-1111-" + "1" * 12
         fake = self.tmp / "fake"
         fake.mkdir()
-        (fake / "rows.json").write_text(json.dumps([{"sessionId": sid, "name": "other-s1", "pid": sleeper.pid,
-                                                      "cwd": str(other), "status": "busy", "kind": "interactive"}]))
-        stories = self.tmp / "claude" / "stories"
-        stories.mkdir(parents=True)
-        (stories / "other.md").write_text("# other\n> launched other-s1 · 2026-11-13 14:00\n")
+        (fake / "rows.json").write_text("[]")
+        (self.tmp / "claude" / "stories").mkdir(parents=True)
         claude = self.tmp / "bin" / "claude"
         claude.write_text(
             f"#!{sys.executable}\n"
             "import json, os, sys, time, uuid\n"
             f"fake = {str(fake)!r}\n"
             "if sys.argv[1:2] == ['agents']:\n"
+            "    if os.path.exists(fake + '/down'):\n"
+            "        sys.exit(1)\n"
             "    rows = json.load(open(fake + '/rows.json'))\n"
             "    for f in os.listdir(fake):\n"
             "        if f.startswith('live-'):\n"
@@ -723,13 +718,31 @@ class Handoff(unittest.TestCase):
         env = {k: v for k, v in self.env.items() if k not in ("TMUX", "TMUX_PANE", "CLAUDE_PID")}
         env["TMUX_TMPDIR"] = str(self.tmp)  # a server of its own: nothing reaches the user's tmux
         sock = f"ft-{os.getpid()}"
-        real = lambda *a: subprocess.run(["tmux", "-L", sock, *a], capture_output=True, text=True, env=env)
+        real = lambda *a: subprocess.run([tmux, "-L", sock, *a], capture_output=True, text=True, env=env)
         self.addCleanup(real, "kill-server")
         # every pane a bare bash with the fake claude first on its PATH: never the user's shell rc
         shell = f"env PATH={self.tmp / 'bin'}:/usr/bin:/bin /bin/bash --noprofile --norc"
         real("-f", "/dev/null", "new-session", "-d", "-s", "main", "-x", "200", "-y", "50", shell)
         real("set-option", "-g", "default-shell", "/bin/sh")
         real("set-option", "-g", "default-command", shell)
+        return repo, fake, env, sock, real
+
+    def test_a_full_machine_queues_and_a_close_drains_it(self):
+        """slots = 1, held by a live chain `other`; a new chain is queued, and the close of other-s1
+        launches it into a throwaway tmux server, its simulator handed to the new session."""
+        repo, fake, env, sock, _ = self.tmux_world()
+        (self.tmp / "flowkit" / "capacity.conf").write_text(f"slots = 1\n[{repo}]\nresource simulator = s\n")
+        other = self.tmp / "other"
+        other.mkdir()
+        subprocess.run(["git", "init", "-q", str(other)], check=True)
+        sleeper = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(sleeper.wait)
+        self.addCleanup(sleeper.kill)
+        sid = "0" * 8 + "-1111-1111-1111-" + "1" * 12
+        (fake / "rows.json").write_text(json.dumps([{"sessionId": sid, "name": "other-s1", "pid": sleeper.pid,
+                                                      "cwd": str(other), "status": "busy", "kind": "interactive"}]))
+        stories = self.tmp / "claude" / "stories"
+        (stories / "other.md").write_text("# other\n> launched other-s1 · 2026-11-13 14:00\n")
         prompt = self.tmp / "p.md"
         prompt.write_text("Repo: /r   Session: demo-s1\nNeeds: simulator\n\nToday: x\n")
         out = subprocess.run([str(SPAWN_BIN), "--tmux-socket", sock, "--tmux-session", "main", "--no-rc", "--repo", str(repo),
@@ -760,6 +773,37 @@ class Handoff(unittest.TestCase):
         self.assertEqual(events, ["queue", "take", "dequeue", "repoint"])
         story = (stories / "demo.md").read_text()
         self.assertRegex(story, r"> queued demo-s1 · [\d :-]+ · #1, ~\d\d:\d\d · id=1 · slots 1/1\n> launched demo-s1 · ")
+
+    def test_two_stories_drained_in_one_pass_both_get_their_tab(self):
+        """Two queued launches of two stories start in one drain pass, into one tmux session whose
+        tmux is slow to make a window: each has looked at the tabs before the other has made its own."""
+        repo, fake, env, sock, real = self.tmux_world()
+        slow = self.tmp / "bin" / "tmux"
+        slow.write_text("#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = new-window ] && sleep 1.5; done\n"
+                        f"exec {shutil.which('tmux')} \"$@\"\n")
+        slow.chmod(0o755)
+        (fake / "down").write_text("")  # `claude agents` does not answer: no new chain starts, both are queued
+        for story in ("alpha", "beta"):
+            prompt = self.tmp / f"{story}.md"
+            prompt.write_text("hi\n")
+            out = subprocess.run([str(SPAWN_BIN), "--tmux-socket", sock, "--tmux-session", "main", "--no-rc", "--repo", str(repo),
+                                  "--name", f"{story}-s1", "--story", story, str(prompt)], capture_output=True, text=True, env=env)
+            self.assertEqual(out.returncode, 11, out.stderr)
+        (fake / "down").unlink()
+        drained = subprocess.run([sys.executable, str(PLUGIN / "scripts" / "capacity.py"), "drain"], capture_output=True,
+                                 text=True, env=env)
+        self.assertRegex(drained.stdout, r"^launched #1 alpha-s1 \(flowkit-spawn pid \d+\)\nlaunched #2 beta-s1 \(flowkit-spawn pid \d+\)\n$")
+        state = self.tmp / "claude" / "capacity"
+        deadline = time.time() + 60
+        while time.time() < deadline and "requeue" not in self.capacity_state()[2] and (
+                list((state / "queue").glob("*.json")) or self.capacity_state()[1]):
+            time.sleep(0.2)
+        for n, story in ((1, "alpha"), (2, "beta")):
+            self.assertRegex((state / "launched" / f"{n}.log").read_text(),
+                             rf"^SPAWNED pane=\d+ id=%\d+ tab={story} story={story} name={story}-s1 ")
+        self.assertEqual(sorted(real("list-windows", "-t", "main", "-F", "#{window_name}").stdout.split()[1:]), ["alpha", "beta"])
+        self.assertEqual(self.capacity_state()[1:], ([], ["queue", "queue", "dequeue", "dequeue"]))
+        self.assertEqual(list((state / "queue").glob("*.json")), [], "both sessions are up: nothing is left in flight")
 
     def test_refresh_prunes_the_old_prompt_copies(self):
         self.env["XDG_CONFIG_HOME"] = str(self.tmp)  # no installed kit in the sandbox: refresh copies nothing

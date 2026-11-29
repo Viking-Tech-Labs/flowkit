@@ -714,9 +714,8 @@ class Tmux(Backend):
         anything is typed into it."""
         pane, win, reporter, created = plan.pane, plan.win, "", 0
         if plan.tab:
-            last = max((int(i) for i in self.ask("list-windows", "-t", plan.sess, "-F", "#{window_index}").split() if i.isdigit()),
-                       default=0)
-            win = self.ask("new-window", "-d", "-t", f"{plan.sess}:{last + 1}", "-n", plan.tab, "-c", launch.cwd, "-P", "-F",
+            # after the last tab, wherever tmux finds it then: an index counted here is one two stories can both take
+            win = self.ask("new-window", "-d", "-a", "-t", f"{plan.sess}:{{end}}", "-n", plan.tab, "-c", launch.cwd, "-P", "-F",
                            "#{window_id}")
             self.mark(win, plan, launch)
             pane = self.ask("list-panes", "-t", win, "-F", "#{pane_id}").splitlines()[0]
