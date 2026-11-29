@@ -21,9 +21,9 @@ jobs:
         os: [macos-latest, ubuntu-latest]
         python: ["3.14"]
         include:
-          # the floor: a user's hooks run on their own python3, and macOS ships 3.9. On Linux, since
-          # setup-python has no 3.9 for the arm64 macOS runner
-          - os: ubuntu-latest
+          # the floor: a user's hooks run on their own python3, and macOS ships 3.9. On Ubuntu
+          # 24.04, since setup-python has no 3.9 for the arm64 macOS runner or for a newer Ubuntu
+          - os: ubuntu-24.04
             python: "3.9"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20  # the suites take 4 to 7; a hung tmux test must not hold the checks for hours
