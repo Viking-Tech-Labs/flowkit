@@ -1041,7 +1041,7 @@ class Handoff(unittest.TestCase):
     def plugin_root(self, version):
         root = self.tmp / f"root-{version}"
         for rel in ("tmux/tmux.conf", "tmux/cheatsheet.md", "tmux/capacity-shim.py", "bin/flowkit-tick",
-                    "bin/flowkit-tmux", "bin/flowkit-away", "bin/flowkit-usage", "bin/flowkit-session", "bin/flowkit-launch"):
+                    "bin/flowkit-tmux", "bin/flowkit-away", "bin/flowkit-usage", "bin/flowkit-session", "bin/flowkit-launch", "bin/flowkit-ask"):
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
             (root / rel).write_text(f"{rel} {version}\n")
         (root / ".claude-plugin").mkdir(exist_ok=True)
@@ -1128,7 +1128,7 @@ esac
                 "CLAUDE_CONFIG_DIR": str(self.tmp / "claude"), "XDG_CONFIG_HOME": str(conf.parent), "LANG": "en_US.UTF-8"}})
         domain = f"gui/{os.getuid()}"
         self.assertEqual(self.launchctl_calls(), [f"bootout {domain}/flowkit.tick", f"bootstrap {domain} {plist}"])
-        for name in ("flowkit-tick", "flowkit-tmux", "flowkit-away", "flowkit-usage", "flowkit-session", "flowkit-launch"):
+        for name in ("flowkit-tick", "flowkit-tmux", "flowkit-away", "flowkit-usage", "flowkit-session", "flowkit-launch", "flowkit-ask"):
             copy = home / ".local" / "bin" / name
             self.assertEqual(copy.read_bytes(), (PLUGIN / "bin" / name).read_bytes())
             self.assertTrue(os.access(copy, os.X_OK), name)
@@ -1201,7 +1201,7 @@ esac
                          dry.stdout, "the dry run named what went")
         gone = [plist, conf / "tmux.conf", conf / "tmux-cheatsheet.md", conf / "kit-version", home / ".local" / "scripts" / "capacity.py",
                 *(home / ".local" / "bin" / n for n in ("flowkit-tick", "flowkit-tmux", "flowkit-away", "flowkit-usage",
-                                                           "flowkit-session", "flowkit-launch"))]
+                                                           "flowkit-session", "flowkit-launch", "flowkit-ask"))]
         self.assertEqual([str(p) for p in gone if p.exists()], [])
         for path in gone:
             self.assertIn(f"removed: {path}", out.stdout)

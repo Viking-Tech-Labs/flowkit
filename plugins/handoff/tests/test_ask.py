@@ -448,6 +448,23 @@ class Hook(unittest.TestCase):
                          rf"^\d{{4}}-\d\d-\d\d \d\d:\d\d:\d\d  {self.sid}  {record['tool_use_id']}\n$")
         self.assertIsNone(proc.poll())
 
+    def test_the_copy_in_local_bin_finds_the_installed_plugin(self):
+        copy = self.tmp / "home" / ".local" / "bin" / "flowkit-ask"
+        copy.parent.mkdir(parents=True)
+        shutil.copyfile(ASK_BIN, copy)
+
+        def run(*args):
+            return subprocess.run([sys.executable, str(copy), *args], capture_output=True, text=True, env=self.env)
+
+        out = run("version")
+        self.assertEqual((out.returncode, out.stdout), (1, ""))
+        self.assertIn("the handoff plugin is not installed", out.stderr)
+        (self.claude / "plugins").mkdir(parents=True)
+        (self.claude / "plugins" / "installed_plugins.json").write_text(json.dumps({"plugins": {
+            "handoff@flowkit": [{"installPath": str(self.tmp / "gone")}, {"installPath": str(PLUGIN)}]}}))
+        self.assertEqual(json.loads(run("list", "--json").stdout), {"contract": 1, "pending": []})
+        self.assertEqual(run("status").returncode, 1)
+
     def test_status_says_whether_a_listener_can_answer_and_what_is_in_the_way(self):
         out = self.handoff("ask", "status")
         self.assertEqual((out.returncode, out.stdout.splitlines()), (1, [
