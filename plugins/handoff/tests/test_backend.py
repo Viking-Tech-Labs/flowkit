@@ -565,17 +565,94 @@ class Launching(Case):
         self.assertEqual(self.b.running(self.g, "st-s2", []), "")
 
     def test_a_launch_writes_what_the_pane_was_opened_for_before_it_types(self):
-        self.t.typed("%7", "--name 'st-s2'", self.asked())
+        self.t.typed("%7", "st-s2", "--name 'st-s2'", self.asked())
         record = self.record()
-        self.assertEqual((record["story"], record["adhoc"]), ("st", False))
+        self.assertEqual((record["story"], record["adhoc"], record["name"], record["by"]), ("st", False, "st-s2", os.getpid()))
         self.assertAlmostEqual(record["born"], time.time(), delta=5)
         self.assertEqual(self.calls()[-2:], ["tmux send-keys -t %7 C-u",
                                              "tmux send-keys -t %7 cd '/r' && clear; claude --name 'st-s2' Enter"])
         self.assertEqual((self.t.story("%7"), self.calls()), ("st", []), "the file answers, tmux is not asked")
         self.b.keep(lambda doc: doc["places"]["tmux %7"].update(parked=5))
-        self.t.typed("%7", "--name 'look'", self.asked(story="adhoc", adhoc=True))
-        self.assertEqual({k: v for k, v in self.record().items() if k != "born"}, {"story": "", "adhoc": True},
+        self.t.typed("%7", "look", "--name 'look'", self.asked(story="adhoc", adhoc=True))
+        self.assertEqual({k: v for k, v in self.record().items() if k != "born"},
+                         {"story": "", "adhoc": True, "name": "look", "by": os.getpid()},
                          "a one-off has no story, and the dialog seen for the pane's last session is not this one's")
+
+    def claim(self, pane, name, by, age=0):
+        """A place's record as another launch (pid `by`) wrote it `age` seconds ago."""
+        self.b.keep(lambda doc: doc["places"].update({f"tmux {pane}": {
+            "story": "st", "adhoc": False, "born": int(time.time()) - age, "name": name, "by": by}}))
+        return self.record(pane)
+
+    def test_a_claim_holds_while_its_launcher_runs_and_some_minutes_from_when_it_was_made(self):
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        runs = os.getppid()
+        for by, age, holds in ((gone.pid, 0, True), (gone.pid, self.b.CLAIMED + 1, False), (runs, self.b.CLAIMED + 1, True),
+                               (runs, 10 * self.b.CLAIMED + 1, False)):
+            self.assertEqual(self.b.claimed(self.claim("%7", "st-s2", by, age)), holds, (by, age))
+        mine = self.claim("%7", "st-s2", os.getpid())
+        self.assertEqual((self.b.claimed(mine), self.b.claimed(mine, False)), (False, True), "a launch's own claim is not in its way")
+        self.assertFalse(self.b.claimed({"story": "st", "born": int(time.time())}), "what a release before 0.19.0 wrote claims nothing")
+
+    def test_a_place_another_launch_claimed_is_not_taken_twice(self):
+        theirs = self.claim("%7", "st-s3", os.getppid())
+        self.assertFalse(self.b.launched("tmux", "%7", "other", name="other-s1"), "compared and set: the first claim stays")
+        self.assertEqual(self.record(), theirs)
+        self.b.released("tmux", "%7")
+        self.assertEqual(self.record(), theirs, "only its own launch gives it back")
+        self.assertTrue(self.b.launched("tmux", "%8", "other", name="other-s1"))
+        self.assertTrue(self.b.launched("tmux", "%8", "other", name="other-s1"), "its own again, at each typing")
+        self.b.released("tmux", "%8")
+        self.assertIsNone(self.record("%8"))
+        self.claim("%7", "st-s3", os.getppid(), 10 * self.b.CLAIMED + 1)
+        self.assertTrue(self.b.launched("tmux", "%7", "other", name="other-s1"), "a claim that holds no more is in nobody's way")
+
+    def test_a_claimed_pane_is_no_idle_shell_and_its_session_counts_as_running(self):
+        self.claim("%6", "st-report", os.getppid())
+        self.assertEqual((self.b.launching("st-report"), self.b.launching("st-s2")), ("%6", ""))
+        self.assertEqual(self.b.running(self.t, "st-report", []), "being launched in %6", "the namesake check counts claims")
+        (self.tmp / "windows").write_text("1 @3 3 st\n")
+        (self.tmp / "panes").write_text("%6 zsh 0 0\n%8 zsh 0 0\n")
+        plan = self.t.plan(self.asked(reporter="st-report"), [])
+        self.assertEqual((plan.pane, plan.win, plan.reporter), ("%8", "@3", ""), "the next idle shell, and no second reporter")
+        (self.tmp / "panes").write_text("%6 zsh 0 0\n")
+        self.assertEqual(self.t.plan(self.asked(), []).pane, "new", "a slot of its own")
+        (self.tmp / "story").write_text("zsh\n")
+        with self.assertRaises(self.b.Refused) as busy:
+            self.t.plan(self.asked(place="%6"), [])
+        self.assertEqual((busy.exception.why, str(busy.exception)),
+                         ("busy", "pane %6 is another launch's: its session is starting there"))
+        self.assertEqual(self.g.plan(self.asked(reporter="st-report"), []).reporter, "", "in the background too")
+
+    def test_a_pane_claimed_between_the_plan_and_the_typing_is_refused_as_busy(self):
+        (self.tmp / "windows").write_text("1 @3 3 st\n")
+        (self.tmp / "panes").write_text("%6 zsh 0 0\n")
+        plan = self.t.plan(self.asked(), [])
+        self.assertEqual(plan.pane, "%6")
+        self.claim("%6", "other-s1", os.getppid())
+        self.calls()
+        with self.assertRaises(self.b.Refused) as busy:
+            list(self.t.open(self.asked(), plan))
+        self.assertEqual(busy.exception.why, "busy")
+        self.assertEqual([c for c in self.calls() if "send-keys" in c], [], "nothing is typed into it")
+
+    def test_the_story_s_lock_is_one_launcher_s_and_says_whose(self):
+        held = self.b.locked("st")
+        path = self.b.STATE.parent / "launch" / "st.lock"
+        pid, at = path.read_text().split()
+        self.assertEqual(int(pid), os.getpid())
+        self.assertAlmostEqual(int(at), time.time(), delta=5)
+        with mock.patch.dict(os.environ, {"FLOWKIT_LAUNCH_LOCK_WAIT": "0.3"}):
+            started = time.time()
+            self.assertIsNone(self.b.locked("st"), "held: nobody goes on without it")
+            self.assertGreaterEqual(time.time() - started, 0.3)
+            other = self.b.locked("other")
+            self.assertIsNotNone(other, "another story's launches do not wait")
+            self.b.unlock(other)
+        self.b.unlock(held)
+        self.assertEqual(path.read_text(), "", "nobody holds it")
+        self.b.unlock(self.b.locked("st"))
 
     def test_the_session_takes_the_record_over_as_it_registers(self):
         self.b.launched("tmux", "%7", "st")
@@ -641,6 +718,7 @@ class Launching(Case):
                           ("st-s2", "driver=background id=abc123", True, link, 0)])
         self.assertEqual((said, self.calls()), ([], [f"claude --bg --name st-report (in {self.repo.resolve()})",
                                                      f"claude --bg --name st-s2 (in {self.repo.resolve()})"]))
+        self.assertEqual(self.b.kept()["places"], {}, "listed: the id is no claim any more")
         entry = self.b.kept()["sessions"][SID]
         self.assertEqual((entry["backend"], entry["place"], entry["story"], entry["adhoc"]), ("background", SID, "st", False))
         self.assertEqual(self.g.story(self.b.Place(SID, False, None)), "st")
@@ -650,8 +728,13 @@ class Launching(Case):
     def test_a_background_launch_that_is_not_listed_or_refused_says_so(self):
         self.bg()
         said = []
-        (opened,) = self.g.open(self.asked(cwd=str(self.repo), rc=False), self.g.plan(self.asked(), []), said.append)
-        self.assertEqual((opened.up, opened.rc, self.b.kept()["sessions"]), (False, "off", {}))
+        asked, order = self.asked(cwd=str(self.repo), rc=False), []
+        asked.unlock = lambda: order.append((self.calls(), list(self.slept)))
+        (opened,) = self.g.open(asked, self.g.plan(self.asked(), []), said.append)
+        self.assertEqual((opened.up, opened.rc, self.b.kept()["sessions"]), (False, "off", {}), "a printed id is a launch")
+        self.assertEqual(order, [([f"claude --bg --name st-s2 (in {self.repo.resolve()})"], [])], "handed over, unlocked, then waited for")
+        claim = self.b.kept()["places"]["background abc123"]
+        self.assertEqual((claim["name"], claim["by"]), ("st-s2", os.getpid()), "until it is listed, the id is the launch's claim")
         self.assertEqual(said, ["warning: background session 'st-s2' (abc123) is not listed by claude agents after 15s; "
                                 "check claude logs abc123"])
         for stub, why, text in ((("workspace not trusted", 1), "untrusted", "workspace not trusted"),
@@ -795,7 +878,9 @@ class OutsideDriver(Case):
         self.assertEqual([c for c in calls if c.startswith("driver open")],
                          [f"driver open st st-report {self.tmp} claude --name 'st-report'",
                           f"driver open st st-s2 {self.tmp} claude --name 'st-s2'"])
-        self.assertEqual((said, self.slept, self.b.kept()["places"]["stub p9"]["story"]), ([], [1, 1], "st"))
+        self.assertEqual(calls[:2], [c for c in calls if c.startswith("driver open")], "both places are opened before either is waited for")
+        claim = self.b.kept()["places"]["stub p9"]
+        self.assertEqual((said, self.slept, claim["story"], claim["name"], claim["by"]), ([], [1, 1], "st", "st-s2", os.getpid()))
         self.agents([{"name": "st-s2", "pid": 999}])
         (opened,) = self.s.open(self.asked(rc=False), self.s.plan(self.asked(), []), said.append)
         self.assertEqual((opened.up, opened.rc, len(said)), (False, "off", 1), "a namesake that runs elsewhere is not the session")
@@ -817,6 +902,12 @@ class OutsideDriver(Case):
         self.assertEqual((said, again, self.slept), (["warning: session 'st-s2' exited at start-up in p9; opened again"],
                                                      ["st-s2"], [1] * 6))
         self.assertEqual(len([c for c in self.calls() if c.startswith("driver open")]), 2)
+        asked, said = self.asked(reporter="st-report", reporter_args="--name 'st-report'"), []
+        with self.assertRaises(self.b.Refused) as refused:
+            list(self.s.open(asked, self.s.plan(asked, []), said.append))
+        self.assertIn("'st-s2' exited twice", str(refused.exception), "the session's exit is the launch's answer")
+        self.assertEqual(said[1], "warning: session 'st-report' exited twice at start-up; flowkit-driver-stub kept no place "
+                                  "for it; the story's next launch starts its reporter")
 
     def test_a_place_that_stays_with_no_session_listed_gets_the_warning(self):
         (self.tmp / "places").write_text("p9\t500\n")

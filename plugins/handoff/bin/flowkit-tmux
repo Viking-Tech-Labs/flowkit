@@ -291,7 +291,8 @@ def parked(pane_list, listed, now):
     out, changes = [], {}
     places, at = backend().kept()["places"], terminal()
     for key in places if pane_list else ():  # no pane at all is tmux not answering: nothing is known to be gone
-        if key.startswith(f"{at.name} ") and key[len(at.name) + 1:] not in {p["id"] for p in pane_list}:
+        if key.startswith(f"{at.name} ") and key[len(at.name) + 1:] not in {p["id"] for p in pane_list} \
+                and not backend().claimed(places[key], False):  # a launch's claim can be newer than the list
             changes[key] = None  # the pane is gone
     for p in pane_list:
         line = ""
