@@ -451,7 +451,8 @@ def drop(name, t):
 # ---- the asks ----
 
 def answer(kind, text, **more):
-    """pending, green, red, report (an end that needs the user), retarget or merged."""
+    """pending, green, red, report (an end that needs the user), blocked (a merge that needs the
+    user, while the watch goes on), retarget or merged."""
     return {"is": kind, "text": text, **more}
 
 
@@ -499,20 +500,26 @@ def command(arm, cmd):
     raise Broken(err or last or f"the check exited {code}")
 
 
+def blocked(arm, why, more):
+    """A merge that will not come as things are: the user is told once per reason and head, at the
+    second poll in a row that sees it (the moment between green and the merge looks the same)."""
+    told = [why, arm["sha"]] in (arm.get("reported") or [])
+    return answer("blocked" if arm["blocked"] == why and not told else "pending", why, blocked=why, **more)
+
+
 def merging(arm, mr, more):
-    """A green MR that waits for its merge (--until merged): an approval keeps the watch polling, a
-    conflict or a cancelled auto-merge ends it, once two polls in a row have seen it (the moment
-    between green and the merge looks the same)."""
+    """A green MR that waits for its merge (--until merged): an approval keeps the watch polling
+    with a line, a conflict or an auto-merge that is off is the user's to lift (blocked). GitLab
+    does not say whether an auto-merge was cancelled or never set: only a push since the arm
+    says cancelled."""
     status = mr.get("detailed_merge_status") or ""
     if mr.get("has_conflicts") or status in ("conflict", "need_rebase"):
-        why = "merge blocked: conflict"
-    elif mr.get("merge_when_pipeline_succeeds") is False:
-        why = "auto-merge cancelled" + (" by a push" if arm["retargets"] else "")
-    else:
-        text = "" if status in SETTLED or not status else \
-            "waiting for approval" if status == "not_approved" else f"waiting for the merge: {status.replace('_', ' ')}"
-        return answer("pending", text or "waiting for the merge", note=text, **more)
-    return answer("report" if arm["blocked"] == why else "pending", why, blocked=why, **more)
+        return blocked(arm, "merge blocked: conflict", more)
+    if mr.get("merge_when_pipeline_succeeds") is False:
+        return blocked(arm, "auto-merge cancelled by a push" if arm["retargets"] else "auto-merge is off", more)
+    text = "" if status in SETTLED or not status else \
+        "waiting for approval" if status == "not_approved" else f"waiting for the merge: {status.replace('_', ' ')}"
+    return answer("pending", text or "waiting for the merge", note=text, **more)
 
 
 def merge_request(arm, t):
@@ -605,11 +612,10 @@ def checks_of(arm, ref, sha, t):
 def pulling(arm, pr, more):
     """merging() for a pull request. GitHub does not say whether an auto-merge was cancelled or
     never set, and many repositories allow none: a green pull request with auto-merge off waits
-    for somebody's merge, with a line, where a merge request's cancelled one ends the watch."""
+    for somebody's merge, with a line, where a merge request's is reported."""
     status = pr.get("mergeStateStatus") or ""
     if pr.get("mergeable") == "CONFLICTING" or status == "DIRTY":
-        why = "merge blocked: conflict"
-        return answer("report" if arm["blocked"] == why else "pending", why, blocked=why, **more)
+        return blocked(arm, "merge blocked: conflict", more)
     text = "waiting for approval" if pr.get("reviewDecision") == "REVIEW_REQUIRED" else \
         "waiting for the merge: changes requested" if pr.get("reviewDecision") == "CHANGES_REQUESTED" else \
         "waiting for the merge: auto-merge is off" if not pr.get("autoMergeRequest") else \
@@ -829,6 +835,10 @@ def finish(arm, t):
                              capped=capped)
         if arm is None:
             return
+    if out["kind"] == "blocked" and "heir" not in arm["did"]:
+        arm = hand_over(arm, t)
+        if arm is None:
+            return
     if arm["worktree"] and "worktree" not in arm["did"]:
         arm = commit(arm, did=arm["did"] + ["worktree"], kept=unplant(arm))
         if arm is None:
@@ -843,6 +853,29 @@ def finish(arm, t):
     log("done", arm, t, outcome=out["what"], end=out["kind"], minutes=round((out["at"] - arm["armed"]) / 60),
         **({"next": arm["next"]} if arm.get("next") else {}))
     cap.write_watches(t)
+
+
+def hand_over(arm, t):
+    """A blocked arm's heir, the next name: the watch goes on under it in the merge phase, with this
+    arm's flags and on-green and with what was reported, so one reason is told once per head. The
+    name is written down first: a poller that takes over a dead one's close makes no second heir.
+    The arm with the step done, or None once it changed."""
+    if not arm.get("heir"):
+        name = unique(arm["base"], arm["story"])
+        arm = commit(arm, heir=name, next=f"watching {name}")
+        if arm is None:
+            return None
+    name, heir = arm["heir"], None
+    with locked(name):
+        if read(name) is None and not any(ev["event"] == "watch" and ev.get("name") == name for ev in cap.events()):
+            heir = {**{k: v for k, v in arm.items() if k not in ("closer", "claimed", "outcome", "heir", "next")},
+                    "name": name, "rev": 1, "added": t, "state": "pending", "did": [], "worktree": "",
+                    "reported": (arm.get("reported") or []) + [[arm["outcome"]["what"], arm["sha"]]]}
+            cap.write_json(watches() / f"{name}.json", heir)
+    if heir:
+        log("add", heir, t, kind=heir["kind"], sha=heir["sha"], tree=heir["tree"], until=heir["until"], after=arm["name"])
+        cap.write_watches(t)
+    return commit(arm, did=arm["did"] + ["heir"])
 
 
 def record(arm, text):
@@ -928,7 +961,7 @@ def section(arm, t):
         still = f"no longer watched: {arm.get('url') or arm['name']}"
     elif arm["state"] != "fixing":
         for_me.append(f"{out['what']}: {out['link'] or arm.get('url') or arm['name']}")
-        still = out["what"]
+        still = out["what"] + (f"; {arm['heir']} waits for the merge" if out["kind"] == "blocked" else "")
     if "worktree" in arm["did"]:
         done.append(arm["kept"] or "the fix worktree removed")
     left = (arm["by"]["left"] or left_of(arm) or "see the close that registered this watch").strip()

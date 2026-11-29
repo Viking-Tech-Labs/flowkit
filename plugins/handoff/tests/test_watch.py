@@ -521,22 +521,75 @@ class Green(Watch):
         self.assertEqual(self.story(), f"# st\n> watch repo!12 · merged; {self.repo} left on feature: session next-slice "
                                        f"works there · {self.stamp(T0 + 60)}\n")
 
-    def test_a_cancelled_auto_merge_and_a_conflict_end_the_watch_at_the_second_poll(self):
-        for n, (more, what) in enumerate([({"merge_when_pipeline_succeeds": False}, "auto-merge cancelled"),
-                                          ({"has_conflicts": True}, "merge blocked: conflict")]):
-            name = self.add("--mr", MR, "--until", "merged")
-            self.poll(T0 + 60, self.mr("success"))
-            self.poll(T0 + 120, self.mr("success", **more))
-            with self.subTest(what):
-                self.assertEqual(self.arm(name)["answer"], what, "the moment between green and the merge looks the same")
-                self.poll(T0 + 180, self.mr("success", **more))
-                self.assertIn(f"FOR ME - 1. {what}: {MR}\n", self.story().split("## ")[-1])
-        name = self.add("--mr", MR, "--until", "merged")
-        self.poll(T0 + 60, self.mr("success", sha="b" * 40))
-        self.poll(T0 + 120, self.mr("success", sha="b" * 40))
+    def test_a_conflict_and_an_auto_merge_that_is_off_are_reported_at_the_second_poll_and_the_watch_goes_on(self):
+        self.add("--mr", MR, "--until", "merged", "--left", "nothing left")
+        self.poll(T0 + 60, self.mr("success"))
+        conflict = self.mr("success", has_conflicts=True)
+        self.poll(T0 + 120, conflict)
+        self.assertEqual((self.arm()["answer"], self.story()), ("merge blocked: conflict", ""),
+                         "the moment between green and the merge looks the same")
+        self.poll(T0 + 180, conflict)
+        self.assertEqual(self.story(), "\n".join([
+            "# st", "", f"## repo!12 · {self.stamp(T0 + 180)}",
+            f"Watch: merge blocked: conflict {self.stamp(T0 + 180, '%H:%M')} · sha {self.pushed[:7]} · 3 min · {MR}",
+            "Next: watching repo!12#2", "DONE - nothing new", f"FOR ME - 1. merge blocked: conflict: {MR}",
+            "OPEN - merge blocked: conflict; repo!12#2 waits for the merge", "LEFT - nothing left", ""]))
+        heir = self.arm("repo!12#2")
+        self.assertEqual((self.arm(), heir["state"], heir["phase"], heir["until"], heir["armed"], heir["reported"]),
+                         (None, "pending", "merge", "merged", T0, [["merge blocked: conflict", self.pushed]]))
+        self.assertEqual((self.ops("repo!12"), self.ops("repo!12#2")), (["add", "green", "blocked", "done"], ["add"]))
+        for n in (4, 5):
+            self.poll(T0 + n * 60, conflict)
+        self.assertEqual((self.story().count("\n## "), self.arm("repo!12#2")["answer"]), (1, "merge blocked: conflict"),
+                         "one reason is told once per head")
+        for n in (6, 7):
+            self.poll(T0 + n * 60, self.mr("success", merge_when_pipeline_succeeds=False))
+        self.assertIn(f"\nNext: watching repo!12#3\nDONE - nothing new\nFOR ME - 1. auto-merge is off: {MR}\n",
+                      self.story().split("\n## ")[-1], "GitLab does not say cancelled or never set: nothing was pushed since the arm")
+        moved = "b" * 40
+        self.poll(T0 + 480, self.mr("running", sha=moved))
+        self.poll(T0 + 540, self.mr("success", sha=moved))
+        for n in (10, 11, 12):
+            self.poll(T0 + n * 60, self.mr("success", sha=moved, has_conflicts=True))
+        heir = self.arm("repo!12#4")
+        self.assertEqual((heir["sha"], heir["reported"][1:], self.story().count("\n## ")),
+                         (moved, [["auto-merge is off", self.pushed], ["merge blocked: conflict", moved]], 3), "told again for the new head")
+        other = self.add("--mr", "https://gitlab.com/g/p/-/merge_requests/13", "--until", "merged")
+        for n in (1, 2):
+            self.poll(T0 + n * 60, self.mr("success", sha=moved), name=other)
         for n in (3, 4):
-            self.poll(T0 + n * 60, self.mr("success", sha="b" * 40, merge_when_pipeline_succeeds=False))
-        self.assertIn("\nOPEN - auto-merge cancelled by a push\n", self.story().split("## ")[-1])
+            self.poll(T0 + n * 60, self.mr("success", sha=moved, merge_when_pipeline_succeeds=False), name=other)
+        self.assertIn("\nOPEN - auto-merge cancelled by a push; repo!13#2 waits for the merge\n", self.story().split("\n## ")[-1])
+
+    def test_a_blocked_merge_request_that_merges_later_runs_its_on_green(self):
+        self.add("--mr", MR, "--until", "merged", "--on-green-run", "echo moved")
+        self.poll(T0 + 60, self.mr("success"))
+        for n in (2, 3):
+            self.poll(T0 + n * 60, self.mr("success", has_conflicts=True))
+        self.assertEqual((self.arm("repo!12#2")["on_green"]["run"], self.story().count("moved")), ("echo moved", 0))
+        self.poll(T0 + 240, self.merged())
+        self.poll(T0 + 300, [{"status": "success"}])
+        last = self.story().split("\n## ")[-1]
+        self.assertTrue(last.startswith(f"repo!12#2 · {self.stamp(T0 + 300)}\nWatch: merged; main pipeline green "), last)
+        self.assertRegex(last, r"\nNext: none\nDONE - merged; main pipeline green; .*`echo moved` exit 0: moved\nFOR ME - nothing new\n")
+        self.assertEqual((self.ops("repo!12#2"), self.arm("repo!12#2")), (["add", "merged", "done"], None))
+
+    def test_a_hand_over_its_poller_did_not_finish_makes_one_heir(self):
+        self.add("--mr", MR, "--until", "merged")
+        self.poll(T0 + 60, self.mr("success"))
+        dead = subprocess.Popen(["true"])
+        dead.wait()
+        half = {**self.arm(), "state": "closing", "closer": dead.pid, "claimed": time.time(), "blocked": "merge blocked: conflict",
+                "heir": "repo!12#3", "next": "watching repo!12#3",
+                "outcome": {"kind": "blocked", "what": "merge blocked: conflict", "at": T0 + 180, "link": ""}}
+        (self.dir / "repo!12.json").write_text(json.dumps(half))
+        conflict = self.mr("success", has_conflicts=True)
+        for n in (4, 5, 6):
+            self.poll(T0 + n * 60, conflict)
+        self.assertEqual((sorted(p.stem for p in self.dir.glob("repo*.json")), self.story().count("\n## ")), (["repo!12#3"], 1),
+                         "the name the dead poller had written down, and no other")
+        self.assertIn("\nNext: watching repo!12#3\n", self.story())
+        self.assertEqual(self.arm("repo!12#3")["reported"], [["merge blocked: conflict", self.pushed]])
 
 
 if __name__ == "__main__":
