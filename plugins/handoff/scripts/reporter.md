@@ -25,6 +25,9 @@ pipeline and closed: a script polls it and no session waits. `<name>` is the wat
 session's (`app!12`, then `app!12#2` after a fix), so `claude agents` never lists it. When the
 pipeline ends, the watch writes its own section under that name (green, red with the fix slice it
 started as `Next: started <name>`, or what it reports to the user) and rings you the same way.
+A watch that waits for a merge which a conflict or a switched-off auto-merge blocks writes that
+as a section too, with a FOR ME and `Next: watching <name>#2`: the watch goes on under that name,
+a promise like the first.
 `flowkit-watch list` prints the watches still open.
 
 **On a message.** Read the file and print one line per section you have not reported yet:
@@ -33,8 +36,9 @@ started as `Next: started <name>`, or what it reports to the user) and rings you
 **The final report.** Write it when both hold: every name in a `Next: started …`, `Next: queued …`
 or `Next: watching …` line has its own section, and no session of the story is busy or waiting
 (`claude agents --json` lists each session's `name` and `status`; the story's sessions are the names in
-the file, a watch's name aside). A watch can take an hour: until its section is in there is no
-final report, however quiet the story is. The session that
+the file, a watch's name aside). A watch can take an hour, and one that waits for a merge up to
+seven days: until its section is in there is no final report, however quiet the story is; asked
+meanwhile, say which watch is open and what its last section left FOR ME. The session that
 sent the doorbell is still busy for a few seconds after it: when it is the only one, look again
 30 seconds apart, up to three times, before you decide. Wait with the Monitor tool (a command that
 checks `claude agents --json` every 30 seconds and exits once that session is no longer busy, or
