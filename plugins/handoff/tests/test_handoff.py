@@ -2801,6 +2801,20 @@ esac
         self.api_error("rate_limit")
         self.assertEqual(self.rec_when(lambda r: r.get("due"))["reset"], base + 7200, "its own account's reading is taken")
 
+    def test_limit_a_sessions_file_met_half_written_does_not_end_the_waiter(self):
+        self.limit_setup(reset=time.time() + 3600)
+        self.api_error("rate_limit")
+        self.rec_when(lambda r: r.get("due"))
+        lock = self.tmp / "claude" / "flowkit" / "retry" / f"{self.SID}.lock"
+        waiter = int(lock.read_text())
+        path = self.tmp / "claude" / "sessions" / f"{self.pid}.json"
+        whole = path.read_text()
+        path.write_text(whole[:20])  # as a read meets it while Claude Code writes it, in place
+        time.sleep(0.5)  # ten of the waiter's naps
+        self.assertTrue(lock.exists(), "half a file says nothing of the session: the waiter reads it again")
+        os.kill(waiter, 0)
+        path.write_text(whole)
+
     def test_limit_an_account_change_is_a_reset(self):
         one = self.login("acct-1")
         self.limit_setup(reset=time.time() + 3600)
