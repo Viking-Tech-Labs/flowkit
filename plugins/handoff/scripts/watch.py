@@ -1516,7 +1516,8 @@ def take():
         if poller() not in (None, os.getpid()):
             return False
         pidfile().unlink(missing_ok=True)
-        cap.write_json(watches() / "poller.kinds", {"pid": os.getpid(), "kinds": KINDS})  # before the pid: never a pid without them
+        cap.write_json(watches() / "poller.kinds",  # before the pid: never a pid without them
+                       {"pid": os.getpid(), "kinds": KINDS, "version": ".".join(map(str, version()))})
         fd = os.open(pidfile(), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
         os.write(fd, str(os.getpid()).encode())
         os.close(fd)
@@ -1533,6 +1534,21 @@ def asks(pid):
         return set(KINDS[:3])
 
 
+def version(pid=None):
+    """A flowkit version as numbers, () for none: this script's (the plugin.json above it), or the
+    one the poller that runs wrote into poller.kinds, which one of 0.19.0 or older did not."""
+    try:
+        if pid is None:
+            said = json.loads((HERE.parent / ".claude-plugin" / "plugin.json").read_text())
+        else:
+            said = json.loads((watches() / "poller.kinds").read_text())
+            if said["pid"] != pid:
+                return ()
+        return tuple(int(n) for n in said["version"].split("."))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return ()
+
+
 def start():
     subprocess.Popen([sys.executable, str(HERE / "watch.py"), "run"], stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, env=scrubbed(),
@@ -1541,11 +1557,11 @@ def start():
 
 def ensure():
     """The tick, every `handoff.py record`, every flowkit-spawn end and every add call this: a
-    watch that is open with no poller gets one. A poller that cannot ask an open arm's kind (an
-    older flowkit's, still running after an update) is ended first: the one that starts takes over
-    whatever it was in the middle of, as it would a dead poller's."""
+    watch that is open with no poller gets one. A poller of an older flowkit than this script's
+    (still running after an update), or one that cannot ask an open arm's kind, is ended first: the
+    one that starts takes over whatever it was in the middle of, as it would a dead poller's."""
     found, pid = arms(), poller()
-    if pid and not {arm["kind"] for arm in found} <= asks(pid) \
+    if pid and (version(pid) < version() or not {arm["kind"] for arm in found} <= asks(pid)) \
             and re.search(r"watch\.py run\s*$", sh(["ps", "-o", "command=", "-p", str(pid)], None)[1]):
         with contextlib.suppress(OSError):
             os.kill(pid, signal.SIGTERM)

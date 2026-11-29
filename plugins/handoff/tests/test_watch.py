@@ -275,6 +275,46 @@ class Poller(Watch):
         self.assertEqual(self.watch("run").stdout, f"a poller runs already (pid {self.pid()})\n",
                          "a stale heartbeat of a process that still is the poller: a Mac that slept")
 
+    def test_a_poller_of_an_older_version_makes_way_for_this_one(self):
+        own = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text())["version"]
+        script = self.tmp / "old" / "watch.py"
+        script.parent.mkdir()
+        script.write_text("import time\ntime.sleep(60)\n")
+        # nobody's child, as a poller is: one that ended would stay a zombie of this test, and count as alive
+        old = int(subprocess.run(["sh", "-c", f'"{sys.executable}" "{script}" run > /dev/null 2>&1 & echo $!'],
+                                 capture_output=True, text=True, check=True).stdout)
+        self.addCleanup(lambda: alive() and os.kill(old, signal.SIGKILL))
+
+        def alive():
+            try:
+                os.kill(old, 0)
+                return True
+            except OSError:
+                return False
+
+        def says(**version):
+            (self.dir / "poller.kinds").write_text(json.dumps({"pid": old, "kinds": ["gitlab-mr", "gitlab-ref", "command"], **version}))
+
+        (self.dir / "poller.pid").write_text(str(old))
+        says(version="999.0.0")
+        self.add("--check", "exit 2", "--name", "probe")
+        self.assertTrue(alive(), "a newer one is left: a session started before the update ends nothing")
+        says(version=own)
+        self.watch("ensure")
+        self.assertTrue(alive(), "this version's own")
+        says()  # as one of 0.19.0 or older wrote it
+        self.watch("ensure", env={"FLOWKIT_WATCH_POLL": "0.2"})
+        self.assertFalse(alive(), "an update left it running: a fix in this script would wait for its last watch")
+
+        def taken():
+            try:
+                said = json.loads((self.dir / "poller.kinds").read_text())
+                return said["pid"] == self.pid() != old and said["version"] == own
+            except (OSError, ValueError, KeyError):
+                return False
+
+        self.until(taken, "the poller that ensure started in its place, which says its version")
+
     def test_a_long_wait_for_a_merge_is_asked_less_often_and_keeps_nothing_awake(self):
         self.add("--mr", MR, "--until", "merged")
         self.poll(T0 + 60, self.mr("success"))
