@@ -161,8 +161,11 @@ process gets no question again.
    hook checks it against the questions it was asked and hands Claude Code those answers and
    nothing else from the listener. An answer that fits ends the connection without a further
    message. One that does not fit is not applied: the hook sends `withdraw` with the reason
-   `refused` and ends, and the question stays the terminal's. An `answer` with another `nonce`, or
-   one that comes before the `question` went out, is skipped.
+   `refused` and ends, and the question stays the terminal's. A listener keeps its connection
+   open after `answer` until the hook ends it: the hook asks the system who wrote a line once it
+   has read it, and of an end that is gone the system says nothing. So an `answer` followed by
+   the listener's own close is not applied, and the question comes again. An `answer` with
+   another `nonce`, or one that comes before the `question` went out, is skipped.
 4. The hook may send **`withdraw`** at any time: the `nonce` and a `reason` from the table above.
    The card is gone; a reason the listener does not know means the same. It is sent on every
    ending but an applied answer, to the listener that was sent the `question`.
