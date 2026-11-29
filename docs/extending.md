@@ -68,7 +68,7 @@ per event, each starting with `> `:
 | Line | Written when |
 |---|---|
 | `> launched <name> · <time>` | `flowkit-spawn` started a session for the story |
-| `> queued <name> · …`, `> launch failed <name> · …` | the capacity gate held a launch, or a queued one failed |
+| `> queued <name> · …`, `> launch failed <name> · …` | the capacity gate held a launch, a launch could not start (its story's turn did not come, its typed line never ran), or a queued one failed |
 | `> launch lost <name> · <time> · <why>` | a queued launch failed and its entry was gone from the queue: nothing starts it again |
 | `> held <name> · <time> · <reason>` | a launch waited in the launch hold |
 | `> parked <name> · <time> · <first line>` | a launched session sits at a start-up prompt |
@@ -93,14 +93,16 @@ keep for it:
 ```json
 {"sessions": {"<session id>": {"backend": "tmux", "place": "%12", "story": "billing", "adhoc": false,
                                "pid": 4242, "at": 1795810056, "born": 1795810054}},
- "places": {"tmux %14": {"story": "billing", "adhoc": false, "born": 1795810100}}}
+ "places": {"tmux %14": {"story": "billing", "adhoc": false, "born": 1795810100, "name": "billing-s3", "by": 4301}}}
 ```
 
 A session's entry is written at its start and kept for a day after its process went: `backend`
 (`tmux`, `background`, or an outside driver's name) and `place` (the place's id there) say where it
 runs, `story` which story it was started for (`""` outside one, and for a one-off, which has
 `"adhoc": true`), `born` when its launch was typed. `places` holds what a launch wrote for a place
-no session has registered in yet. Stable to read: those keys, with those meanings. Never write it:
+no session has registered in yet; since 0.19.0 with `name`, the session it starts there, and `by`,
+the launcher's pid, which make the place that launch's while the launcher runs and for three
+minutes from `born`. Stable to read: those keys, with those meanings. Never write it:
 flowkit replaces the file whole under a lock of its own, and a writer beside it loses entries. To
 ask about one session, `flowkit-session locate` reads it for you and checks it against what runs
 now.

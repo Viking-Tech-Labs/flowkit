@@ -157,10 +157,11 @@ other session still uses them, and ends with what is ready for the user to try i
         start-up in <pane>; typed again`, and the second launch came up) that line adds
         "launched at the second try". A `REPORTER` line before it means the story had no
         `<slug>-report` running and one was started (slot 1 of a new tab, else a pane of its
-        own; its slot is in the line). Step 10 writes `Next: started <name>`. A `warning: no
-        session … came up` before it means the command was typed but the session did not
-        confirm within 15 s, most often a folder-trust prompt waiting for a yes: still
-        `started`, plus a FOR ME step to look at that tab and slot. `parked=<line>` at the
+        own; its slot is in the line). Step 10 writes `Next: started <name>`. `listed=0` in
+        the line, with a `warning: no session … came up` before it, means the typed line ran but
+        Claude Code did not list the session within 15 s, most often a folder-trust prompt
+        waiting for a yes: still `started`, plus a FOR ME step to look at that tab and slot
+        (`listed=1`: it was listed). `parked=<line>` at the
         line's end (stderr: `warning: session '<name>' is parked at a start-up prompt …`) means
         the pane sits at the start-up prompt that begins with that line: still `started`, and
         the FOR ME step names the prompt, the tab and the slot; never answer it yourself, what
@@ -177,22 +178,27 @@ other session still uses them, and ends with what is ready for the user to try i
         under OPEN, put the launch line under FOR ME naming the tab and slot ("tab <tab> slot
         <n> is at a shell: claude exited twice, its output is in the pane"), and step 10 writes
         `Next: pending <name>`.
-      - `SPAWNED driver=background id=<id> … rc=<url|pending>`: started in the background.
-        DONE gets one line: the session's name, `claude attach <name>` to open it, its Remote
-        Control link. A `REPORTER driver=background` line before it means the story's reporter
-        was started too. Step 10 writes `Next: started <name>`.
+      - `SPAWNED driver=background id=<id> … rc=<url|pending> listed=<0|1>`: started in the
+        background. DONE gets one line: the session's name, `claude attach <name>` to open it,
+        its Remote Control link; with `listed=0` (`claude agents` did not list it within 15 s)
+        add `claude logs <id>` as where to look. A `REPORTER driver=background` line before it
+        means the story's reporter was started too. Step 10 writes `Next: started <name>`.
       - `SPAWNED driver=<name> id=<id> … rc=<url|pending> … try=<1|2>`, with any other name:
         started through an outside driver (`docs/drivers.md`). DONE gets one line: the
         session's name, the driver and the id, which is the place in that driver's own words,
-        and its Remote Control link; `try=2` and `parked=<line>` mean what they mean for a pane,
-        the place standing in for the pane. Step 10 writes `Next: started <name>`.
-      - exit 11, `QUEUED #<n>, ~<HH:MM> · id=<id> · <why>`: the capacity gate queued the
-        launch (the machine's slots are all used by other chains, or a resource in its `Needs:`
-        is held); it starts by itself when a slot or the resource frees, and this close's own
-        record is one of the moments that checks. Nothing is held for it meanwhile. DONE gets
-        one line: the session's name, `queued #<n>, starts ~<HH:MM>`, and why. Step 10 writes
-        `Next: queued <name>`. Never relaunch with `--over-cap` unless the user says "over cap".
-      - exit 3 (not inside tmux), 4 (a session of that name runs), 6 (uncommitted changes),
+        and its Remote Control link; `try=2`, `listed=0` and `parked=<line>` mean what they
+        mean for a pane, the place standing in for the pane. Step 10 writes `Next: started <name>`.
+      - exit 11, `QUEUED #<n>, ~<HH:MM> · id=<id> · <why>`: the launch is queued. Either the
+        capacity gate queued it (the machine's slots are all used by other chains, or a resource
+        in its `Needs:` is held): it starts by itself when a slot or the resource frees, and this
+        close's own record is one of the moments that checks. Or it could not start, and the
+        queue tries it 5 minutes on: `behind a launch of <story>` (another launch of the story
+        held its turn for a minute) or `the line typed for … never ran and was taken back` (the
+        pane's shell read nothing in 15 s; that line starts nothing later, so never type it
+        again by hand). Nothing is held for it meanwhile. DONE gets one line: the session's
+        name, `queued #<n>, starts ~<HH:MM>`, and why. Step 10 writes `Next: queued <name>`.
+        Never relaunch a queued launch, and never with `--over-cap` unless the user says "over cap".
+      - exit 3 (not inside tmux), 4 (a session of that name runs, or another launch is starting it), 6 (uncommitted changes),
         7 (driver not available), 8 (the folder was never trusted: FOR ME is to run `claude` in
         the repo once and accept the prompt, then the launch line) or 9 (`claude --bg` failed,
         its output printed): nothing launched. Say why under OPEN, put the launch line
@@ -254,7 +260,7 @@ other session still uses them, and ends with what is ready for the user to try i
     This session's name is the `Session:` of its prompt; with none, `<repo>-<branch>`. `Next` says
     what follows:
     - `started <name>` when a session was launched;
-    - `queued <name>` when the capacity gate queued it (exit 11): it starts by itself;
+    - `queued <name>` when the launch was queued (exit 11): it starts by itself;
     - `pending <name>` when step 5 drafted a prompt and nothing launched it. The prompt must be
       saved: if step 9 did not save it, run `handoff.py save-prompt <name>` now, and add the
       `Prompt:` line with the path it printed and the launch line of step 9.1;
