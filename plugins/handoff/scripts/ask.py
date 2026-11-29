@@ -363,7 +363,10 @@ class Channel:
         if self.pid is None or self.pid == self.shunned:
             return self.close()
         passes = signed(self.pid, self.requirement)[0]
-        if not passes or peer(sock) != self.pid:
+        who = peer(sock)
+        if passes and who is None:
+            return self.close()  # the end went away while it was checked: nobody to blame, the next try checks again
+        if not passes or who != self.pid:
             self.close(shun=passes is not None)  # no verdict is no refusal: the next try asks again
 
     def send(self, message):
