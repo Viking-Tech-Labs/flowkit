@@ -1,0 +1,5 @@
+{
+  "type": "withdraw",
+  "nonce": "00112233445566778899aabbccddeeff",
+  "reason": "answered"
+}

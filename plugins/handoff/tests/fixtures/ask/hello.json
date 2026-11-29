@@ -1,0 +1,6 @@
+{
+  "type": "hello",
+  "contract": 1,
+  "app": "com.example.cards",
+  "version": "0.1.0"
+}
