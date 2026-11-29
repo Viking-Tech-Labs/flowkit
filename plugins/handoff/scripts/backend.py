@@ -493,9 +493,10 @@ class Tmux(Backend):
 
     def type(self, place, text, how=LINE, settled=None):
         """The text and Enter go in one tmux call, so nothing else typing into panes lands in
-        between. Why not: copy mode and parked's (FREE, COMMAND), not settled (ESCAPE, when
-        `settled` is given and, called after the Escape, does not answer True), not typed (tmux
-        refused the keys)."""
+        between. A `;` that ends the text goes as its key: tmux takes one that ends an argument for
+        the end of a command and types the text without it. Why not: copy mode and parked's (FREE,
+        COMMAND), not settled (ESCAPE, when `settled` is given and, called after the Escape, does
+        not answer True), not typed (tmux refused the keys)."""
         pane = self.pane(place)
         if how in (FREE, COMMAND):
             why = "copy mode" if isinstance(place, Place) and place.copy else self.parked(place)
@@ -507,8 +508,10 @@ class Tmux(Backend):
                 return "not settled"
             time.sleep(PAUSE)
         clear = ("send-keys", "-t", pane, "C-u", ";") if how in (OVER, ESCAPE) else ()
-        sent = tmux(*clear, "send-keys", "-t", pane, "-l", "--", text, ";", "run-shell", f"sleep {PAUSE}",
-                    ";", "send-keys", "-t", pane, "Enter")
+        body = text.rstrip(";")
+        literal = ("send-keys", "-t", pane, "-l", "--", body, ";") if body or not text else ()
+        last = ("send-keys", "-t", pane, "-H", *["3b"] * (len(text) - len(body)), ";") if body != text else ()
+        sent = tmux(*clear, *literal, *last, "run-shell", f"sleep {PAUSE}", ";", "send-keys", "-t", pane, "Enter")
         return "" if sent.returncode == 0 else "not typed"
 
     def escape(self, place):

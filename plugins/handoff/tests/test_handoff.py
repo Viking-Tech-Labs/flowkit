@@ -2315,6 +2315,12 @@ esac
         while time.time() < deadline and real("capture-pane", "-p").stdout.count("-x --dashes") < 2:
             time.sleep(0.05)
         self.assertEqual(self.said("read", "s4", "--rows", "1"), (0, "-x --dashes"))
+        for text in ("done;", ";"):  # tmux takes a last `;` for the end of its command: it goes as a key
+            self.assertEqual(self.said("type", "s4", "--how", "over", text), (0, pane))
+            deadline = time.time() + 5
+            while time.time() < deadline and real("capture-pane", "-p").stdout.splitlines().count(text) < 2:
+                time.sleep(0.05)
+            self.assertEqual(self.said("read", "s4", "--rows", "1"), (0, text))
         self.assertEqual(self.said("read", "--place", pane, "--box"), (0, "free"))
         real("copy-mode")
         self.assertEqual((self.said("type", "s4", "not this"), self.said("read", "s4", "--box")), ((5, "copy mode"), (5, "copy mode")))

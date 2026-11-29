@@ -596,6 +596,9 @@ after the command, so `type <session> --help` is exit 2; so are `--for` 0 or abo
 above 86400 and `--rows` above 10000. `--place` says `copy mode` for a pane in copy mode, and a
 typed text that starts with `-` is typed.
 
+New in 0.19.0: a typed text that ends in `;` is typed whole: tmux took that `;` for the end of its
+command, so `done;` arrived as `done`.
+
 [`docs/extending.md`](../../docs/extending.md) lists every place where something of yours meets
 flowkit (the flag files, the launch hold, the story file's lines, the sessions file, these
 commands, the board's JSON, a launch driver) and says which of it is promised to stay.
