@@ -69,6 +69,7 @@ per event, each starting with `> `:
 |---|---|
 | `> launched <name> · <time>` | `flowkit-spawn` started a session for the story |
 | `> queued <name> · …`, `> launch failed <name> · …` | the capacity gate held a launch, or a queued one failed |
+| `> launch lost <name> · <time> · <why>` | a queued launch failed and its entry was gone from the queue: nothing starts it again |
 | `> held <name> · <time> · <reason>` | a launch waited in the launch hold |
 | `> parked <name> · <time> · <first line>` | a launched session sits at a start-up prompt |
 | `> retry <session> · <time> · <error> · <details>` | a turn ended on an API error or a usage limit |

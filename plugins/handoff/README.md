@@ -1061,6 +1061,15 @@ first failure a `> launch failed <name> · … · queued again` line in the stor
 tries it leaves the queue (`give-up`), the story file says to launch it by hand and a notification
 tells you.
 
+New in 0.19.0: a drained launch never leaves the queue before its session is up. The drain marks
+its entry in flight (`flight`, with the pid of its `flowkit-spawn`) instead of deleting it; the
+entry goes once that `flowkit-spawn` has printed `SPAWNED`, and waits again when it ends any other
+way: at its own give-back, or, when it died without one, at the next look at the queue that finds
+its pid gone. A launch in flight is not started twice and nothing waits behind it. What the
+give-back says follows the launch's own output in `capacity/launched/<id>.log`, and a give-back
+that finds the entry gone from the queue, with nothing to put back, writes `> launch lost <name> ·
+<time> · <why>` into the story file: that one is yours to launch by hand.
+
 **Waves.** `waves` and every queued ETA replay the drain's rules forward in time: the running
 chains end after their current slice and the `Left:` count of their latest launch, the queue goes
 first, then the batch in order; a new chain waits for a slot (for room for its weight, each running
@@ -1133,7 +1142,8 @@ pass it as `--against` to the battle test's report.
 
 State lives under `${CLAUDE_CONFIG_DIR:-~/.claude}/capacity/`: `resources/<name>.json` (the
 leases), `launching/<pid>.json` (an in-flight launch, counted while its pid lives), `queue/<id>.json`
-(a queued launch: its arguments, prompt, story, tree, needs, left, work, by, queued-at), `log.jsonl`
+(a queued launch: its arguments, prompt, story, tree, needs, left, work, by, queued-at, and
+`flight` from the drain that starts it until its session is up), `log.jsonl`
 (one line per take, release, free, reclaim, hold, stop, launch, queue, dequeue, requeue, give-up, gone,
 repoint, over-cap, test, limit, waves, audit, note and watch; `reclaim` when the holder died; `stop`
 is one try of a `stop` command, with the `resource`, `since` (what its free minutes were counted from), `minutes`,
