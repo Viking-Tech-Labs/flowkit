@@ -10,7 +10,8 @@ Under ~/.claude/flowkit/ask/ (CLAUDE_CONFIG_DIR's when that is set), readable by
                            question's tool_use_id once the transcript shows it, removed when the hook
                            ends, whichever way it ends
   asked/<session id>.json  the gate's stamp of a session's last question: a stamp with no pending
-                           record soon after it says the hook did not run
+                           record soon after it and no line of that session in answers.jsonl since
+                           says the hook did not run
   listener.sock            where the listener serves
   answers.jsonl            one line per question that ended: when, whose, and how (`log`)
 
