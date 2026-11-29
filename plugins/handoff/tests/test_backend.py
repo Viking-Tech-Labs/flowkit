@@ -180,6 +180,18 @@ class TmuxBackend(Case):
         self.assertEqual([self.t.type(self.pane, "x", how) for how in (self.b.LINE, self.b.OVER)], ["not typed"] * 2)
         self.assertEqual(self.slept, [], "the pause before Enter is tmux's")
 
+    def test_a_last_semicolon_is_sent_as_its_key(self):
+        """tmux takes a `;` that ends an argument for the end of a command: `done;` was typed as `done`."""
+        enter = "; run-shell sleep 0.5 ; send-keys -t %7 Enter"
+        for text, sent in (("done;", "send-keys -t %7 -l -- done ; send-keys -t %7 -H 3b"),
+                           (";", "send-keys -t %7 -H 3b"),
+                           ("a;b;;", "send-keys -t %7 -l -- a;b ; send-keys -t %7 -H 3b 3b"),
+                           ("in;side", "send-keys -t %7 -l -- in;side")):
+            self.assertEqual(self.t.type(self.pane, text), "")
+            self.assertEqual(self.calls(), [f"tmux {sent} {enter}"], text)
+        self.assertEqual(self.t.type(self.pane, ";", self.b.OVER), "")
+        self.assertEqual(self.calls(), [f"tmux send-keys -t %7 C-u ; send-keys -t %7 -H 3b {enter}"])
+
     def test_a_line_for_a_free_box_is_refused_where_something_is_in_its_way(self):
         for how in (self.b.FREE, self.b.COMMAND):
             self.box("\x1b[39m❯\xa0")
