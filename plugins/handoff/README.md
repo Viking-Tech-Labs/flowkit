@@ -590,6 +590,12 @@ the new stop. Unclaimed, a stop is continued as before. A session that started b
 installed runs the older waiter, which knows no claim, until it is restarted. `handoff.conf` has
 no key that runs a command at a stop: what yours does there is your hook's.
 
+New in 0.18.0: `claim` answers `flowkit continued it` only once `--wait` is over (5 seconds
+without it), and `release` is exit 3 when the claim was already gone. Help is only the word right
+after the command, so `type <session> --help` is exit 2; so are `--for` 0 or above 1440, `--wait`
+above 86400 and `--rows` above 10000. `--place` says `copy mode` for a pane in copy mode, and a
+typed text that starts with `-` is typed.
+
 [`docs/extending.md`](../../docs/extending.md) lists every place where something of yours meets
 flowkit (the flag files, the launch hold, the story file's lines, the sessions file, these
 commands, the board's JSON, a launch driver) and says which of it is promised to stay.
