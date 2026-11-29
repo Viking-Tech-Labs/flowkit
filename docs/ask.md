@@ -82,7 +82,10 @@ while a listener is configured: `contract`, `session_id`, `tool_use_id`, `questi
 (seconds since 1970). One file per session, replaced by its next question, removed after a day.
 
 A stamp with no pending record of the same `session_id` and `questions_hash` three seconds after
-`at` means the hook did not run: the listener's cards are off, and it should say so.
+`at` is the first look, and it takes a second: a question answered in the terminal inside those
+three seconds had a record that came and went. When the listener saw no such record and
+`answers.jsonl` has no line of that `session_id` at or after `at` either, the hook did not run:
+the listener's cards are off, and it should say so.
 
 ### `answers.jsonl`: the answer log
 
@@ -122,8 +125,9 @@ The listener serves a Unix stream socket at `socket`. Each waiting hook connects
 it reads or writes a byte it checks who is on the other end: it asks the system for that process
 (`LOCAL_PEERPID`) and runs `codesign --verify -R=<the ask_listener value> <pid>`, the value passed
 as one argument. A process that does not meet the requirement hears nothing and is read nothing
-from: the hook hangs up, and leaves the socket alone until another process serves it. No setting,
-environment variable or flag skips the check.
+from: the hook hangs up, and says and reads nothing on the socket until another process serves it
+(it still connects, to ask the system who does). No setting, environment variable or flag skips
+the check.
 
 Three things follow for a listener:
 
@@ -136,16 +140,17 @@ Three things follow for a listener:
   and hangs up.
 
 What the check is worth: it keeps a session, a script or another app from answering a question by
-serving the socket, and a file from being taken for an answer. It identifies the listener by its
-process id, so it is no boundary against a program that already runs as the user and sets out to
-defeat it by racing the listener's own start; such a program can also type into the session's
-terminal.
+serving the socket, and a file from being taken for an answer. The process is checked once per
+connection, and after that only its process id is compared, for as long as the connection stands.
+So it is no boundary against a program that already runs as the user and sets out to defeat it;
+such a program can also type into the session's terminal, and it can write the `ask_listener` line
+itself.
 
 ## The socket's messages
 
 A message is one JSON object on one line, UTF-8, ended by a newline, at most 1 MiB; a line whose
 `type` is unknown is skipped. A line that is no JSON object ends the connection, and that listener
-process gets no question again.
+process gets nothing more of this question.
 
 1. The listener greets: **`hello`** with its `contract`, and `app` and `version` saying who it is.
    A listener on another contract gets no question, and one that has not greeted after 5 seconds is
@@ -158,17 +163,23 @@ process gets no question again.
 3. The listener may send **`answer`**: the `nonce`, and `answers`, an object with every question's
    text as a key and a list as its value: the labels picked, in the options' order, exactly one
    unless the question is `multiSelect`; or one string the user typed in place of an option. The
-   hook checks it against the questions it was asked and hands Claude Code those answers and
-   nothing else from the listener. An answer that fits ends the connection without a further
-   message. One that does not fit is not applied: the hook sends `withdraw` with the reason
-   `refused` and ends, and the question stays the terminal's. A listener keeps its connection
-   open after `answer` until the hook ends it: the hook asks the system who wrote a line once it
-   has read it, and of an end that is gone the system says nothing. So an `answer` followed by
-   the listener's own close is not applied, and the question comes again. An `answer` with
-   another `nonce`, or one that comes before the `question` went out, is skipped.
+   hook checks that every question is there once, each with a list of non-empty strings, one
+   unless the question is `multiSelect`; the labels and their order are the listener's to get
+   right. It hands Claude Code those answers and nothing else from the listener. An answer that
+   fits ends the connection without a further message. One that does not fit is not applied: the
+   hook sends `withdraw` with the reason `refused` and ends, and the question stays the
+   terminal's. A listener keeps its connection open after `answer` until the hook ends it: the
+   hook asks the system who wrote a line once it has read it, and of an end that is gone the
+   system says nothing. So an `answer` followed by the listener's own close is not applied, and
+   the question comes again. An `answer` with another `nonce`, or one that is read before the
+   `question` went out, is skipped.
 4. The hook may send **`withdraw`** at any time: the `nonce` and a `reason` from the table above.
    The card is gone; a reason the listener does not know means the same. It is sent on every
    ending but an applied answer, to the listener that was sent the `question`.
+
+A connection that ends takes its card with it, with or without `withdraw`: a hook that is killed
+outright sends none, and neither does a signal in the instant after the `question` went out. A hook
+that still waits sends its `question` again on its next connection, as below.
 
 While nobody listens, a waiting hook tries the socket again every 2 seconds. A listener that
 restarts loses its connections: the hooks that still wait connect again, check it again and send

@@ -104,8 +104,9 @@ def alive(pid):
 def stamp(data):
     """The question gate's stamp of a question it let through (its PreToolUse input): the tripwire.
     Claude Code's docs do not promise the PermissionRequest event for a question, so a listener
-    that finds a stamp and, three seconds on, no pending record of the same session and
-    fingerprint knows that the hook did not run and that its cards are off."""
+    that finds a stamp, three seconds on no pending record of the same session and fingerprint,
+    and no line of that session in the answer log since the stamp knows that the hook did not run
+    and that its cards are off."""
     put(ASKED / f"{data['session_id']}.json", {
         "contract": CONTRACT, "session_id": data["session_id"], "tool_use_id": data.get("tool_use_id"),
         "questions_hash": digest((data.get("tool_input") or {}).get("questions")), "at": round(time.time(), 3)})
