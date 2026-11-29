@@ -71,6 +71,10 @@ launch types into it, and a session of that name counts as running (launching())
 One launch into a story at a time makes and types (locked(), unlock()): a second one waits, then
 sees what the first made.
 
+A session its user starts by hand, in the terminal they type in, is no backend's: by_hand() gives
+Claude Code's command line for it, resumes(args) says whether arguments take a session up again,
+and become(line, cwd) turns this process into that command.
+
 This file imports nothing of the plugin, so a command copied out of it loads it by path.
 """
 import collections
@@ -82,11 +86,12 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import time
 import types
 from pathlib import Path
 
-Place = collections.namedtuple("Place", "id copy row")
+Place =collections.namedtuple("Place", "id copy row")
 
 # how a line is typed
 LINE = "line"        # the text, then Enter
@@ -111,6 +116,7 @@ LINKING = 30  # seconds more for the Remote Control link alone
 SLOTS = 9  # sessions tiled in one tab
 ASKING = 10  # seconds an outside driver has for one request
 ABOVE = 8  # processes looked through from a session up to the one an outside driver started in its place
+RESUMES = ("--resume", "-r", "--continue", "-c")  # what takes a session up again on Claude Code's command line
 
 SEP = "<|fk|>"  # between the fields of a tmux -F line: printable, since tmux 3.5a prints a control character escaped
 STATE = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "flowkit" / "sessions.json"
@@ -154,6 +160,38 @@ def agents(*args):
     return json.loads(
         subprocess.run(["claude", "agents", "--json", *args], capture_output=True, text=True, timeout=15).stdout
     )
+
+
+def resumes(args):
+    """These arguments of Claude Code's take a session up again, with the model it has."""
+    return any(a in RESUMES or a.startswith("--resume=") for a in args)
+
+
+def by_hand(model="", effort="", compact="", orders="", args=()):
+    """Claude Code's command line for a session started by hand: its model and effort where given,
+    `compact` (a percent of the window) as the point at which it compacts itself, `orders` (a file)
+    added to the end of its system prompt, then the caller's own arguments as they are. The percent
+    goes in through --settings: an `env` of the user's settings would win over a variable of the
+    launch's own."""
+    line = ["claude"]
+    if model:
+        line += ["--model", model]
+    if effort:
+        line += ["--effort", effort]
+    if compact:
+        line += ["--settings", json.dumps({"env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": str(compact)}}, separators=(",", ":"))]
+    if orders:
+        line += ["--append-system-prompt-file", str(orders)]
+    return line + list(args)
+
+
+def become(line, cwd):
+    """This process turns into that command, in `cwd` and in the terminal it runs in. Returns only
+    by raising OSError: the folder or the program is not there."""
+    os.chdir(cwd)
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os.execvp(line[0], line)
 
 
 def mode(row):

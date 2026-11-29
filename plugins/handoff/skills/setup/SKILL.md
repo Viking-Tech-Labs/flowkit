@@ -89,8 +89,8 @@ bar runs that pass, so it stops while no tmux client is attached and never runs 
 1. Run `handoff.py timer diff "${CLAUDE_PLUGIN_ROOT}"`. If it says `installed`, say so and go on
    to the next part. If it says `not on this system`, relay that line and go on: there is nothing
    to install.
-2. Show the user what it printed, and say in plain words what changes: five commands are copied to
-   `~/.local/bin/` (`flowkit-tick`, `flowkit-tmux`, `flowkit-away`, `flowkit-usage`, `flowkit-session`, kept at the
+2. Show the user what it printed, and say in plain words what changes: six commands are copied to
+   `~/.local/bin/` (`flowkit-tick`, `flowkit-tmux`, `flowkit-away`, `flowkit-usage`, `flowkit-session`, `flowkit-launch`, kept at the
    plugin's version at every session start), and `~/Library/LaunchAgents/flowkit.tick.plist` is
    written and loaded. It runs `flowkit-tick --timer` every 15 seconds from login on, with this
    session's `PATH` and, where they are set, `CLAUDE_CONFIG_DIR`, `XDG_CONFIG_HOME` and `LANG`
@@ -282,6 +282,18 @@ session then has a message to relay and act on.
    AskUserQuestion tool, change nothing: print the command below, and stop.
 3. Write the answer: `handoff.py conf report_to <on|off>`. The next launch reads it; nothing
    needs a restart.
+
+## The keys that are run as a command
+
+Three keys of `handoff.conf` are run as a command: `notify` by the tick ("Reminders" above), and
+`rung_cmd` and `account_cmd` by `flowkit-launch` when the user types it (the plugin README's
+"Starting a session by hand"). The last two are the user's own to write: `handoff.py conf` refuses
+them, and this skill never offers to set them or writes them another way.
+
+1. Run `handoff.py conf --commands` and show the user its lines as they are: each key with the
+   command it holds, or `runs a command: none`.
+2. Ask nothing and change nothing. Say that a line they did not write themselves is theirs to
+   look into, and to delete from `~/.config/flowkit/handoff.conf`.
 
 ## Removing what the setups installed
 

@@ -1,0 +1,377 @@
+"""Run with `python3 -m unittest discover plugins/handoff/tests`. flowkit-launch, and the keys of
+handoff.conf that are run as a command: the command as it is installed (bin/flowkit-launch), with
+folders of the test's own, a `claude` that writes down how it was started, and a terminal of the
+test's own on stdin where a launch needs one."""
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import pty
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+PLUGIN = Path(__file__).resolve().parent.parent
+HANDOFF = PLUGIN / "scripts" / "handoff.py"
+LAUNCH = PLUGIN / "bin" / "flowkit-launch"
+TABLE = """## Rung
+
+| Kind | Model | Effort |
+|---|---|---|
+| planning | opus | xhigh |
+| investigation | opus | high |
+| implementation | sonnet | high |
+| review | opus | medium |
+| docs | sonnet | medium |
+| config | haiku | low |
+
+## Close step
+
+Nothing.
+"""
+PLANNING = ["claude", "--model", "opus", "--effort", "xhigh"]
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        for name in ("bin", "home", "claude", "config/flowkit", "repo"):
+            (self.tmp / name).mkdir(parents=True)
+        self.repo = self.tmp / "repo"
+        self.conf = self.tmp / "config" / "flowkit" / "handoff.conf"
+        self.ladder = self.tmp / "config" / "flowkit" / "ladder.md"
+        self.started = self.tmp / "started.json"
+        stub = self.tmp / "bin" / "claude"
+        stub.write_text(f"#!{sys.executable}\nimport json, os, sys\n"
+                        f"open({str(self.started)!r}, 'w').write(json.dumps({{'args': sys.argv[1:], 'cwd': os.getcwd(),\n"
+                        f"    'kind': os.environ.get('FLOWKIT_KIND')}}))\nsys.exit(7)\n")
+        stub.chmod(0o755)
+        self.env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}  # the suite may run inside a session
+        self.env.update(HOME=str(self.tmp / "home"), CLAUDE_CONFIG_DIR=str(self.tmp / "claude"),
+                        XDG_CONFIG_HOME=str(self.tmp / "config"), PATH=f"{self.tmp / 'bin'}:{os.environ['PATH']}")
+
+    def launch(self, *args, tty=False, program=LAUNCH, **env):
+        """The command's exit code, stdout and stderr, run in the test's repo. tty: stdin is a terminal."""
+        ends = pty.openpty() if tty else ()
+        try:
+            out = subprocess.run([sys.executable, str(program), *args], stdin=ends[1] if tty else subprocess.DEVNULL,
+                                 capture_output=True, text=True, env={**self.env, **env}, cwd=self.repo, timeout=60)
+        finally:
+            for fd in ends:
+                os.close(fd)
+        return out.returncode, out.stdout, out.stderr
+
+    def dry(self, *args, **env):
+        return self.launch("--dry-run", *args, **env)
+
+    def handoff(self, *args):
+        return subprocess.run([sys.executable, str(HANDOFF), *args], capture_output=True, text=True, env=self.env)
+
+    def was_started(self):
+        """How the test's claude was started, None when it was not; forgotten once read."""
+        if not self.started.exists():
+            return None
+        found = json.loads(self.started.read_text())
+        self.started.unlink()
+        return found
+
+
+class Launch(Case):
+    def test_each_kind_gets_its_row_of_the_ladder_table(self):
+        self.ladder.write_text(TABLE)
+        for word, kind, rung in (("planning", "planning", "opus/xhigh"), ("plan", "planning", "opus/xhigh"),
+                                 ("investigation", "investigation", "opus/high"), ("invest", "investigation", "opus/high"),
+                                 ("implementation", "implementation", "sonnet/high"), ("impl", "implementation", "sonnet/high"),
+                                 ("review", "review", "opus/medium"), ("docs", "docs", "sonnet/medium"),
+                                 ("config", "config", "haiku/low")):
+            model, effort = rung.split("/")
+            code, out, err = self.dry(word)
+            self.assertEqual((code, out), (0, f"claude --model {model} --effort {effort}\n"), word)
+            self.assertEqual(err, f"flowkit-launch: {kind} → {rung} ({self.ladder}) in {self.repo}\n", word)
+        self.assertIsNone(self.was_started(), "a dry run starts nothing")
+
+    def test_a_launch_becomes_claude_in_the_repo_with_what_follows_it(self):
+        self.ladder.write_text(TABLE)
+        other = self.tmp / "other"
+        other.mkdir()
+        code, out, err = self.launch("impl", str(other), "--name", "s1", "the prompt", tty=True)
+        self.assertEqual((code, out), (7, ""), "the exit code is claude's own")
+        self.assertEqual(err, f"flowkit-launch: implementation → sonnet/high ({self.ladder}) in {other}\n")
+        self.assertEqual(self.was_started(), {"args": ["--model", "sonnet", "--effort", "high", "--name", "s1", "the prompt"],
+                                              "cwd": str(other), "kind": None})
+        # no folder named: this one, and a word that starts with - is claude's already
+        self.assertEqual(self.launch("review", "--name", "s2", tty=True)[0], 7)
+        self.assertEqual(self.was_started(), {"args": ["--model", "opus", "--effort", "medium", "--name", "s2"],
+                                              "cwd": str(self.repo), "kind": None})
+
+    def test_without_a_rung_claude_starts_at_the_users_own_defaults(self):
+        no_row = f"no row for implementation in the `## Rung` table of {self.ladder}"
+        for text, why in ((None, f"no ladder file at {self.ladder}"),
+                          ("## Rung\n\nLook the kind up in my notes, then step it down after three clean runs.\n", no_row),
+                          ("## Rung\n\n| Kind | Model | Effort |\n|---|---|---|\n| planning | opus | high |\n", no_row),
+                          ("## Rung\n\n| Kind | Model | Effort |\n|---|---|---|\n| implementation | opus high | |\n", no_row),
+                          ("## Rung\n\n| Kind | Model | Effort |\n|---|---|---|\n| implementation | --model | high |\n", no_row),
+                          ("## Rung\n\n| Kind | Floor | Start |\n|---|---|---|\n| implementation | opus | high |\n", no_row),
+                          ("## Rung\n\nNone here.\n\n## Close step\n\n| Kind | Model | Effort |\n|---|---|---|\n"
+                           "| implementation | opus | high |\n", no_row),
+                          ("| Kind | Model | Effort |\n|---|---|---|\n| implementation | opus | high |\n", no_row)):
+            if text is not None:
+                self.ladder.write_text(text)
+            code, out, err = self.dry("impl")
+            self.assertEqual((code, out), (0, "claude\n"), text)
+            self.assertEqual(err, f"flowkit-launch: implementation → your defaults ({why}) in {self.repo}\n", text)
+        self.assertEqual(self.launch("impl", ".", "--name", "s1", tty=True)[0], 7)
+        self.assertEqual(self.was_started()["args"], ["--name", "s1"])
+
+    def test_the_table_is_read_by_its_header_and_a_kind_is_a_word_of_its_cell(self):
+        self.ladder.write_text("# Mine\n\n## Rung\n\nRead the row of the kind.\n\n"
+                               "| Effort | Why | Kind | Model |\n|---|---|---|---|\n"
+                               "| `high` | most of the work | Implementation, fixes | `opus` |\n"
+                               "| medium | | docs or config | sonnet[1m] |\n\nmax: on\n\n"
+                               "## Close step\n\n| Kind | Model | Effort |\n|---|---|---|\n| review | haiku | low |\n")
+        for word, line in (("impl", ["claude", "--model", "opus", "--effort", "high"]),
+                           ("docs", ["claude", "--model", "sonnet[1m]", "--effort", "medium"]),
+                           ("config", ["claude", "--model", "sonnet[1m]", "--effort", "medium"]),
+                           ("review", ["claude"])):
+            code, out, _ = self.dry(word)
+            self.assertEqual((code, shlex.split(out)), (0, line), word)
+
+    def test_rung_cmd_wins_over_the_table_and_is_handed_the_kind_the_repo_and_the_login(self):
+        self.ladder.write_text(TABLE)
+        rung_cmd = 'echo fable/xhigh; echo "$FLOWKIT_KIND|$FLOWKIT_REPO|$FLOWKIT_ACCOUNT|$(pwd)"; echo a second note'
+        self.conf.write_text('account_cmd=echo "$FLOWKIT_KIND-work$FLOWKIT_ACCOUNT  and more"; echo second\n'
+                             f"rung_cmd={rung_cmd}\n")
+        code, out, err = self.dry("impl")
+        self.assertEqual((code, out), (0, "claude --model fable --effort xhigh\n"))
+        self.assertEqual(err.splitlines(), [
+            f"flowkit-launch: implementation → fable/xhigh (rung_cmd: {rung_cmd}) in {self.repo}, login implementation-work "
+            '(account_cmd: echo "$FLOWKIT_KIND-work$FLOWKIT_ACCOUNT  and more"; echo second)',
+            f"implementation|{self.repo}|implementation-work|{self.repo}", "a second note"])
+        # a coordinator asks for planning's rung
+        self.assertEqual(self.dry("coord")[2].splitlines()[1], f"planning|{self.repo}|planning-work|{self.repo}")
+        # the session itself gets none of the three variables
+        self.assertEqual(self.launch("impl", tty=True)[0], 7)
+        self.assertEqual(self.was_started(), {"args": ["--model", "fable", "--effort", "xhigh"], "cwd": str(self.repo), "kind": None})
+
+    def test_a_rung_cmd_that_gives_no_rung_starts_nothing(self):
+        self.ladder.write_text(TABLE)  # no way back to the table: the command was the user's pick
+        for command, why in (("exit 3", "exit 3"), ("echo broken >&2; exit 1", "exit 1: broken"),
+                             ("true", "it printed nothing"), ("echo; echo", "it printed nothing"),
+                             ("echo no rung today", "its first line is no <model>/<effort>: 'no rung today'"),
+                             ("echo opus", "its first line is no <model>/<effort>: 'opus'"),
+                             ("echo -p/high", "its first line is no <model>/<effort>: '-p/high'"),
+                             ("echo opus/high extra", "its first line is no <model>/<effort>: 'opus/high extra'")):
+            self.conf.write_text(f"rung_cmd={command}\n")
+            for args in (["impl"], ["--dry-run", "impl"]):
+                code, out, err = self.launch(*args, tty=True)
+                self.assertEqual((code, out), (3, ""), command)
+                self.assertEqual(err, f"flowkit-launch: rung_cmd gave no rung ({why}), nothing started: {command}\n")
+        self.assertIsNone(self.was_started())
+
+    def test_a_rung_cmd_that_hangs_is_given_up(self):
+        self.conf.write_text("rung_cmd=sleep 20 | cat\n")  # what it started outlives the shell and holds its output open
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            spec = importlib.util.spec_from_file_location("flowkit_handoff_launch", HANDOFF)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+        module.LAUNCH_ASK = 0.3
+        err, began = io.StringIO(), time.time()
+        with contextlib.redirect_stderr(err):
+            code = module.launch(["--dry-run", "impl", str(self.repo)])
+        self.assertEqual((code, err.getvalue()), (3, "flowkit-launch: rung_cmd gave no rung (it took more than 0.3 seconds), "
+                                                     "nothing started: sleep 20 | cat\n"))
+        self.assertLess(time.time() - began, 10, "it is not waited for")
+
+    def test_an_account_cmd_that_gives_no_login_leaves_the_rung_asked_without_one(self):
+        rung_cmd = 'echo opus/high; echo "login=[$FLOWKIT_ACCOUNT]"'
+        for command, why in (("exit 2", "exit 2"), ("true", "it printed nothing"), ("echo ' '", "it printed nothing")):
+            self.conf.write_text(f"account_cmd={command}\nrung_cmd={rung_cmd}\n")
+            code, out, err = self.dry("plan")
+            self.assertEqual((code, out), (0, "claude --model opus --effort high\n"), command)
+            self.assertEqual(err.splitlines(), [
+                f"flowkit-launch: account_cmd gave no login ({why}), so the rung is asked for without one: {command}",
+                f"flowkit-launch: planning → opus/high (rung_cmd: {rung_cmd}) in {self.repo}", "login=[]"])
+        # with the table alone the login is only shown
+        self.ladder.write_text(TABLE)
+        self.conf.write_text("account_cmd=echo home\n")
+        self.assertEqual(self.dry("plan")[2], f"flowkit-launch: planning → opus/xhigh ({self.ladder}) in {self.repo}, login home "
+                                              "(account_cmd: echo home)\n")
+
+    def test_coord_is_planning_with_what_the_conf_names_added(self):
+        self.ladder.write_text(TABLE)
+        code, out, err = self.dry("coord")
+        self.assertEqual((code, shlex.split(out)), (0, PLANNING), "no key and no orders file: planning's rung alone")
+        self.assertEqual(err, f"flowkit-launch: a coordinator, on the rung of planning → opus/xhigh ({self.ladder}) in {self.repo}\n")
+        orders = self.tmp / "config" / "flowkit" / "coordinator.md"
+        orders.write_text("Standing orders.\n")
+        self.conf.write_text("coord_compact=30\n")
+        code, out, err = self.dry("coordinator", ".", "--name", "c1")
+        self.assertEqual(shlex.split(out), PLANNING + ["--settings", '{"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"30"}}',
+                                                       "--append-system-prompt-file", str(orders), "--name", "c1"])
+        self.assertEqual(err.splitlines()[1], f"flowkit-launch: compacts itself at 30% of the window and its orders are {orders}")
+        # a file of the user's own wins over the one beside the conf
+        mine = self.tmp / "home" / "orders.md"
+        mine.write_text("Mine.\n")
+        self.conf.write_text("coord_orders=~/orders.md\n")
+        code, out, err = self.dry("coord")
+        self.assertEqual(shlex.split(out), PLANNING + ["--append-system-prompt-file", str(mine)])
+        self.assertEqual(err.splitlines()[1], "flowkit-launch: its orders are ~/orders.md")
+        # another kind takes neither key
+        self.conf.write_text("coord_orders=~/orders.md\ncoord_compact=30\n")
+        self.assertEqual(shlex.split(self.dry("plan")[1]), PLANNING)
+        self.assertEqual(self.launch("coord", tty=True)[0], 7)
+        self.assertEqual(self.was_started()["args"], PLANNING[1:] + ["--settings", '{"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"30"}}',
+                                                                     "--append-system-prompt-file", str(mine)])
+
+    def test_a_coordinator_taken_up_again_keeps_its_model(self):
+        self.ladder.write_text(TABLE)
+        asked = self.tmp / "asked"
+        (self.tmp / "config" / "flowkit" / "coordinator.md").write_text("Standing orders.\n")
+        orders = ["--append-system-prompt-file", str(self.tmp / "config" / "flowkit" / "coordinator.md")]
+        self.conf.write_text(f"rung_cmd=touch {asked}; echo fable/max\n")
+        for resume in (["-r", "abc"], ["--resume", "abc"], ["--resume=abc"], ["-c"], ["--continue"], ["--name", "c1", "-r"]):
+            code, out, err = self.dry("coord", ".", *resume)
+            self.assertEqual((code, shlex.split(out)), (0, ["claude", *orders, *resume]), resume)
+            self.assertEqual(err.splitlines()[0], "flowkit-launch: a coordinator, on the rung of planning → the model it has "
+                                                  f"(taken up again) in {self.repo}")
+        self.assertFalse(asked.exists(), "no rung is asked for where none is passed")
+        # any other kind is started at its rung, taken up again or not
+        self.assertEqual(shlex.split(self.dry("plan", ".", "-r", "abc")[1]), ["claude", "--model", "fable", "--effort", "max", "-r", "abc"])
+
+    def test_a_coord_value_that_cannot_be_used_starts_nothing(self):
+        self.ladder.write_text(TABLE)
+        for value in ("0", "101", "thirty", "30%", "-5", "3.5"):
+            self.conf.write_text(f"coord_compact={value}\n")
+            self.assertEqual(self.launch("coord", tty=True), (2, "", f"flowkit-launch: coord_compact={value} in handoff.conf is no percent "
+                                                                     "(1 to 100)\n"))
+        self.conf.write_text("coord_orders=~/gone.md\n")
+        self.assertEqual(self.launch("coord", tty=True), (2, "", "flowkit-launch: coord_orders=~/gone.md in handoff.conf names no file\n"))
+        self.assertIsNone(self.was_started())
+
+    def test_refused_without_a_terminal_and_at_max_inside_a_session(self):
+        asked = self.tmp / "asked"
+        self.conf.write_text(f"account_cmd=touch {asked}\nrung_cmd=touch {asked}; echo opus/max\n")
+        code, out, err = self.launch("plan")
+        self.assertEqual((code, out), (4, ""))
+        self.assertEqual(err, "flowkit-launch: no terminal to start in: this starts Claude Code where it is typed (--dry-run prints "
+                              "the command line; a session starts another with flowkit-spawn)\n")
+        self.assertFalse(asked.exists(), "a launch refused for its place runs no command of the conf")
+        self.conf.write_text("rung_cmd=echo opus/max\n")
+        code, out, err = self.launch("plan", tty=True, CLAUDECODE="1")
+        self.assertEqual((code, out), (4, ""))
+        self.assertEqual(err, "flowkit-launch: planning is at opus/max, and a launch at effort max from inside a Claude Code session "
+                              "is refused here: start it as `claude --effort max` yourself, where a gate of yours sees it\n")
+        self.assertIsNone(self.was_started())
+        # the command line is shown there, and any other effort starts
+        self.assertEqual(self.dry("plan", CLAUDECODE="1")[:2], (0, "claude --model opus --effort max\n"))
+        self.conf.write_text("rung_cmd=echo opus/xhigh\n")
+        self.assertEqual(self.launch("plan", tty=True, CLAUDECODE="1")[0], 7)
+        self.assertEqual(self.was_started()["args"], PLANNING[1:])
+        # at the user's own terminal, max is theirs to start
+        self.conf.write_text("rung_cmd=echo opus/max\n")
+        self.assertEqual(self.launch("plan", tty=True)[0], 7)
+        self.assertEqual(self.was_started()["args"], ["--model", "opus", "--effort", "max"])
+
+    def test_called_wrongly(self):
+        self.ladder.write_text(TABLE)
+        usage = ("flowkit-launch [--dry-run] planning|investigation|implementation|review|docs|config|coord [<repo>] "
+                 "[<claude arguments>…]\n")
+        for args, why in (([], "no kind"), (["--dry-run"], "no kind"), (["nope"], "no such kind: nope"),
+                          (["--dry-run", "implement"], "no such kind: implement"), (["impl ."], "no such kind: impl ."),
+                          ([".", "impl"], "no such kind: .")):
+            self.assertEqual(self.launch(*args, tty=True), (2, "", f"flowkit-launch: {why}; {usage}"), args)
+        nowhere = self.tmp / "nowhere"
+        self.assertEqual(self.launch("impl", str(nowhere), tty=True), (2, "", f"flowkit-launch: not a folder: {nowhere}\n"))
+        self.assertEqual(self.launch("impl", "a prompt in the folder's place", tty=True)[0], 2)
+        self.assertIsNone(self.was_started())
+
+    def test_help_says_what_the_command_takes(self):
+        for flag in ("--help", "-h"):
+            code, out, err = self.launch(flag)
+            self.assertEqual((code, err), (0, ""))
+            self.assertTrue(out.startswith("flowkit-launch: Claude Code in this terminal"), out)
+            for word in ("--dry-run", "rung_cmd=", "account_cmd=", "coord_compact=", "coord_orders=", "FLOWKIT_KIND",
+                         "FLOWKIT_REPO", "FLOWKIT_ACCOUNT", "ladder.md", "planning, investigation, implementation, review, docs or config",
+                         "\n  0  ", "\n  1  ", "\n  2  ", "\n  3  ", "\n  4  "):
+                self.assertIn(word, out)
+
+    def test_without_claude_nothing_starts(self):
+        self.ladder.write_text(TABLE)
+        (self.tmp / "bin" / "claude").unlink()
+        code, out, err = self.launch("impl", tty=True, PATH=f"{self.tmp / 'bin'}:/usr/bin:/bin")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("\nflowkit-launch: claude could not be started: ", err)
+
+    def test_the_copy_in_local_bin_finds_the_installed_plugin(self):
+        self.ladder.write_text(TABLE)
+        copy = self.tmp / "home" / ".local" / "bin" / "flowkit-launch"
+        copy.parent.mkdir(parents=True)
+        shutil.copy(LAUNCH, copy)
+        self.assertEqual(self.dry("impl", program=copy), (1, "", "flowkit-launch: the handoff plugin is not installed "
+                                                                 "(claude plugin install handoff@flowkit)\n"))
+        (self.tmp / "claude" / "plugins").mkdir()
+        (self.tmp / "claude" / "plugins" / "installed_plugins.json").write_text(json.dumps(
+            {"plugins": {"handoff@flowkit": [{"installPath": str(PLUGIN)}]}}))
+        self.assertEqual(self.dry("impl", program=copy)[:2], (0, "claude --model sonnet --effort high\n"))
+
+
+class Conf(Case):
+    """The keys of handoff.conf that are run as a command: which `handoff.py conf` writes, and what a
+    setup shows of them."""
+
+    def test_conf_refuses_the_keys_a_launch_runs_as_a_command(self):
+        for key in ("rung_cmd", "account_cmd"):
+            for value in ("echo opus/high", ""):
+                out = self.handoff("conf", key, value)
+                self.assertEqual((out.returncode, out.stdout), (1, ""), key)
+                self.assertEqual(out.stderr, f"{key} is run as a command (flowkit-launch runs it when you type it), so no flowkit "
+                                             f"command writes it: put the line `{key}=<your command>` into {self.conf} yourself\n")
+        self.assertFalse(self.conf.exists())
+        # a line the user wrote stays through the write of another key, and is not written over
+        self.conf.write_text("rung_cmd=mine\nautoclose=off\n")
+        self.assertEqual(self.handoff("conf", "autoclose", "on").returncode, 0)
+        self.assertEqual(self.handoff("conf", "rung_cmd", "theirs").returncode, 1)
+        self.assertEqual(self.conf.read_text(), "rung_cmd=mine\nautoclose=on\n")
+        # notify is run as a command too, by the tick, and is set as it always was
+        self.assertEqual(self.handoff("conf", "notify", "cat > /dev/null").returncode, 0)
+        self.assertEqual(self.conf.read_text(), "rung_cmd=mine\nautoclose=on\nnotify=cat > /dev/null\n")
+
+    def test_conf_takes_no_value_that_carries_a_second_line_in(self):
+        ran = self.tmp / "ran"
+        for brk in ("\n", "\r", "\r\n", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", " ", " "):
+            for value in (f"branch{brk}rung_cmd=touch {ran}; echo opus/max", f"branch{brk}"):
+                out = self.handoff("conf", "chain_end", value)
+                self.assertEqual((out.returncode, out.stdout), (1, ""), repr(brk))
+                self.assertTrue(out.stderr.startswith("not a handoff.conf setting: chain_end=branch"), out.stderr)
+                self.assertFalse(self.conf.exists(), repr(brk))
+        self.assertEqual(self.handoff("conf", "chain_end", "branch").returncode, 0)
+        self.assertEqual(self.dry("impl")[:2], (0, "claude\n"))
+        self.assertFalse(ran.exists())
+
+    def test_conf_commands_lists_the_keys_that_are_run_as_a_command(self):
+        self.assertEqual(self.handoff("conf", "--commands").stdout, "runs a command: none\n")
+        self.conf.write_text("autoclose=on\nnotify=\ncoord_orders=~/orders.md\n")
+        self.assertEqual(self.handoff("conf", "--commands").stdout, "runs a command: none\n")
+        self.conf.write_text('notify=curl -s -d @- push.example/topic\nrung_cmd=my-ladder rung "$FLOWKIT_KIND"\n'
+                             "account_cmd=my-logins which\ncoord_compact=30\n")
+        out = self.handoff("conf", "--commands")
+        self.assertEqual((out.returncode, out.stderr), (0, ""))
+        by_hand = "flowkit-launch runs it when you type it; written by hand, `handoff.py conf` refuses it"
+        self.assertEqual(out.stdout.splitlines(), [
+            "runs a command: notify=curl -s -d @- push.example/topic (the tick runs it for a reminder nothing else carried)",
+            f'runs a command: rung_cmd=my-ladder rung "$FLOWKIT_KIND" ({by_hand})',
+            f"runs a command: account_cmd=my-logins which ({by_hand})"])
+        self.assertTrue("handoff.py conf --commands" in (PLUGIN / "skills" / "setup" / "SKILL.md").read_text(),
+                        "/handoff:setup shows that list")
+
+
+if __name__ == "__main__":
+    unittest.main()

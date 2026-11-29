@@ -17,7 +17,14 @@ saved prompts and story files. The skills call this with plain arguments; nothin
                                                  value or your own words, write it into the header
   handoff.py wake <slug> <name>                  ring a busy background reporter once it is idle (5 min)
   handoff.py wake --id <session id> <text>       resume a background session with <text> once it is idle
-  handoff.py conf <key> <value>                  set a key of ~/.config/flowkit/handoff.conf
+  handoff.py conf <key> <value>                  set a key of ~/.config/flowkit/handoff.conf; never one of
+                                                 the two a launch runs as a command (rung_cmd, account_cmd):
+                                                 those lines are the user's own to write
+  handoff.py conf --commands                     the keys of handoff.conf that are run as a command, as
+                                                 they are set, one line each, or `runs a command: none`
+  handoff.py launch [--dry-run] <kind> [<repo>] [<claude arguments>…]
+                                                 bin/flowkit-launch: Claude Code in this terminal, at the
+                                                 model and effort of the session's kind (`launch --help`)
   handoff.py settings diff|install <key=json>…   values for the user's settings.json (a.b nests)
   handoff.py away [--by <session>]               the ~/.claude/away flag: in effect 5 minutes from now (its
                                                  first line), for 12 hours; names who set it and when; a
@@ -120,6 +127,7 @@ SHIMS = {  # the commands a tmux.conf and the timer call: copies with no version
     "bin/flowkit-away": HOME / ".local" / "bin" / "flowkit-away",
     "bin/flowkit-usage": HOME / ".local" / "bin" / "flowkit-usage",
     "bin/flowkit-session": HOME / ".local" / "bin" / "flowkit-session",
+    "bin/flowkit-launch": HOME / ".local" / "bin" / "flowkit-launch",
 }
 KIT = {  # the tmux kit: where each file of the plugin is copied, so a tmux.conf never points at a version
     **SHIMS,
@@ -197,6 +205,18 @@ CHAIN_ENDS = {  # a chain's end: what its slices do about pushing, the MR and th
              "Draft, sets auto-merge, registers the watch and closes: the watch reports the merge and the target "
              "branch's pipeline",
 }
+COMMANDS = {  # the keys of handoff.conf whose value is run as a command, and when
+    "notify": "the tick runs it for a reminder nothing else carried",
+    "rung_cmd": "flowkit-launch runs it when you type it",
+    "account_cmd": "flowkit-launch runs it when you type it",
+}
+BY_HAND = ("rung_cmd", "account_cmd")  # of those, the lines only the user writes: `conf` refuses them
+KINDS = {"planning": "planning", "plan": "planning", "investigation": "investigation", "invest": "investigation",
+         "implementation": "implementation", "impl": "implementation", "review": "review", "docs": "docs",
+         "config": "config", "coord": "coord", "coordinator": "coord"}  # what flowkit-launch takes: a ladder's kinds
+RUNG = re.compile(r"([A-Za-z0-9][\w.:\[\]-]*)/([a-z]+)")  # <model>/<effort>, as a ladder's row and rung_cmd give it
+LAUNCH_ASK = 30  # seconds rung_cmd and account_cmd have each
+ORDERS = CONFIG / "coordinator.md"  # a coordinator's standing orders, where coord_orders= names no other file
 
 
 def _backend():
@@ -2302,10 +2322,205 @@ def chain_end(story, text=None):
     print(line)
 
 
+LAUNCH = """flowkit-launch: Claude Code in this terminal, at the model and effort of the session's kind.
+
+  flowkit-launch [--dry-run] <kind> [<repo>] [<claude arguments>…]
+
+<kind>  planning, investigation, implementation, review, docs or config (plan, invest and impl for
+        short), or coord: a coordinator, which runs on planning's rung
+<repo>  the folder the session starts in: this one, when the word after <kind> is missing or
+        starts with `-`
+What follows goes to claude as it is, so a prompt of yours comes after the folder
+(`flowkit-launch impl . "<prompt>"`).
+
+The rung is the first of these that is there:
+
+  rung_cmd= in handoff.conf  a command of yours, run through the shell in <repo> with FLOWKIT_KIND,
+                             FLOWKIT_REPO and FLOWKIT_ACCOUNT in its environment. The first line
+                             it prints is <model>/<effort>; more lines are shown as they are
+  the ladder file            the kind's row in the table under `## Rung` of
+                             ~/.config/flowkit/ladder.md, whose header names the columns Kind,
+                             Model and Effort
+  neither                    Claude Code starts at your own defaults, and a line says why
+
+account_cmd= in handoff.conf, when it is set, is asked first, the same way: the first word it
+prints is the login a session in <repo> gets, which FLOWKIT_ACCOUNT hands to rung_cmd (empty when
+it gave none). Both lines are yours to write: `handoff.py conf` refuses the two keys.
+
+coord adds what handoff.conf names: coord_compact=<percent>, the share of the window at which the
+session compacts itself, and coord_orders=<file> (~/.config/flowkit/coordinator.md without the
+line), added to the end of its system prompt when the file is there. With --resume, -r, --continue
+or -c among the arguments a coordinator keeps the model it has.
+
+--dry-run prints the command line on stdout and starts nothing; the two commands are asked as for
+a launch. The lines that say where the rung came from go to stderr. The exit code is claude's own
+once it has started, and before that
+
+  0  --dry-run or --help printed
+  1  claude could not be started
+  2  called wrongly, or a value of handoff.conf cannot be used (the line names it)
+  3  rung_cmd is set and gave no rung: it failed, printed nothing, took more than 30 seconds, or
+     its first line is no <model>/<effort>
+  4  refused: no terminal to start in, or effort max from inside a Claude Code session
+"""
+
+
+def asked(command, env, cwd):
+    """What a command key of handoff.conf printed, run through the shell as its line stands, and why
+    it gave nothing ("" when it did). Past its time the shell is ended and nothing more is read:
+    what it started may hold its output open for as long as it likes."""
+    try:
+        proc = subprocess.Popen(command, shell=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, errors="replace", env=env, cwd=cwd)
+    except OSError as e:
+        return "", str(e)
+    try:
+        out, err = proc.communicate(timeout=LAUNCH_ASK)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+        proc.stdout.close()
+        proc.stderr.close()
+        return "", f"it took more than {LAUNCH_ASK} seconds"
+    if proc.returncode:
+        said = (err.strip().splitlines() or [""])[-1]
+        return "", f"exit {proc.returncode}" + (f": {said}" if said else "")
+    return out, "" if out.strip() else "it printed nothing"
+
+
+def ladder_rung(kind):
+    """The kind's rung in the ladder file, and why there is none ("" when there is one): the row of
+    the table under `## Rung` whose Kind cell holds the kind as one of its words (`docs or config`),
+    read by the header's columns Kind, Model and Effort, whatever else stands beside them. A row
+    that gives no <model>/<effort> is no row."""
+    try:
+        text = LADDER.read_text()
+    except OSError:
+        return "", f"no ladder file at {home_short(LADDER)}"
+    section = re.search(r"^## Rung[ \t]*$(.*?)(?=^## |\Z)", text, re.M | re.S)
+    cols = None
+    for line in (section.group(1) if section else "").splitlines():
+        if not line.lstrip().startswith("|"):
+            cols = None
+            continue
+        cells = [c.strip().strip("`").strip() for c in line.strip().strip("|").split("|")]
+        if cols is None:
+            names = [c.lower() for c in cells]
+            cols = [names.index(n) for n in ("kind", "model", "effort")] if {"kind", "model", "effort"} <= set(names) else []
+        elif cols and len(cells) > max(cols) and kind in re.split(r"[^a-z]+", cells[cols[0]].lower()):
+            rung = f"{cells[cols[1]]}/{cells[cols[2]]}"
+            if RUNG.fullmatch(rung):
+                return rung, ""
+    return "", f"no row for {kind} in the `## Rung` table of {home_short(LADDER)}"
+
+
+def launch(argv):
+    """`handoff.py launch …`, which bin/flowkit-launch runs: the exit code where nothing was started
+    (LAUNCH has them). The two command keys are read from handoff.conf alone, never from the
+    environment or from a file of the repo: what a launch runs is what the user wrote there."""
+    def say(text):
+        print(f"flowkit-launch: {text}", file=sys.stderr)
+
+    if argv[:1] in (["--help"], ["-h"]):
+        print(LAUNCH, end="")
+        return 0
+    dry = argv[:1] == ["--dry-run"]
+    args = argv[1:] if dry else argv
+    if not args or args[0] not in KINDS:
+        say(f"{'no such kind: ' + args[0] if args else 'no kind'}; flowkit-launch [--dry-run] "
+            "planning|investigation|implementation|review|docs|config|coord [<repo>] [<claude arguments>…]")
+        return 2
+    coord = KINDS[args[0]] == "coord"
+    kind = "planning" if coord else KINDS[args[0]]
+    repo, args = (args[1], args[2:]) if args[1:] and not args[1].startswith("-") else (".", args[1:])
+    repo = os.path.abspath(os.path.expanduser(repo))
+    if not os.path.isdir(repo):
+        say(f"not a folder: {repo}")
+        return 2
+    if not dry and not os.isatty(0):
+        say("no terminal to start in: this starts Claude Code where it is typed (--dry-run prints the command line; "
+            "a session starts another with flowkit-spawn)")
+        return 4
+    env = {**os.environ, "FLOWKIT_KIND": kind, "FLOWKIT_REPO": repo, "FLOWKIT_ACCOUNT": ""}
+    account, rung_cmd = setting("account_cmd", ""), setting("rung_cmd", "")
+    login = ""
+    if account:
+        out, why = asked(account, env, repo)
+        login = env["FLOWKIT_ACCOUNT"] = (out.split() or [""])[0]
+        if why:
+            say(f"account_cmd gave no login ({why}), so the rung is asked for without one: {account}")
+    rung, notes, compact, orders = "", [], "", None
+    kept = coord and backend.resumes(args)
+    if kept:
+        source = "taken up again"
+    elif rung_cmd:
+        out, why = asked(rung_cmd, env, repo)
+        lines = out.strip().splitlines()
+        rung, notes = (lines[0].strip(), lines[1:]) if lines else ("", [])
+        if not why and not RUNG.fullmatch(rung):
+            why = f"its first line is no <model>/<effort>: {rung[:60]!r}"
+        if why:
+            say(f"rung_cmd gave no rung ({why}), nothing started: {rung_cmd}")
+            return 3
+        source = f"rung_cmd: {rung_cmd}"
+    else:
+        rung, why = ladder_rung(kind)
+        source = why or home_short(LADDER)
+    model, _, effort = rung.partition("/")
+    if effort == "max" and not dry and os.environ.get("CLAUDECODE"):
+        say(f"{kind} is at {rung}, and a launch at effort max from inside a Claude Code session is refused here: "
+            "start it as `claude --effort max` yourself, where a gate of yours sees it")
+        return 4
+    if coord:
+        compact, named = setting("coord_compact", ""), setting("coord_orders", "")
+        if compact and not (re.fullmatch(r"[0-9]{1,3}", compact) and 0 < int(compact) <= 100):
+            say(f"coord_compact={compact} in handoff.conf is no percent (1 to 100)")
+            return 2
+        path = CONFIG / os.path.expanduser(named) if named else ORDERS
+        if path.is_file():
+            orders = path
+        elif named:
+            say(f"coord_orders={named} in handoff.conf names no file")
+            return 2
+    say(f"{'a coordinator, on the rung of planning' if coord else kind} → "
+        f"{'the model it has' if kept else rung or 'your defaults'} ({source}) in {repo}" + (f", login {login} (account_cmd: {account})" if login else ""))
+    for line in notes:
+        print(line, file=sys.stderr)
+    if compact or orders:
+        say(" and ".join(filter(None, [compact and f"compacts itself at {compact}% of the window",
+                                        orders and f"its orders are {home_short(orders)}"])))
+    line = backend.by_hand(model, effort, compact, orders, args)
+    if dry:
+        print(shlex.join(line))
+        return 0
+    try:
+        backend.become(line, repo)
+    except OSError as e:
+        say(f"claude could not be started: {e}")
+        return 1
+
+
+def conf_commands():
+    """`conf --commands`: every key of handoff.conf that is run as a command, as it is set, so a
+    setup shows the user a line they did not write."""
+    found = [(key, setting(key, "")) for key in COMMANDS]
+    for key, value in found:
+        if value:
+            print(f"runs a command: {key}={value} ({COMMANDS[key]}{'; written by hand, `handoff.py conf` refuses it' if key in BY_HAND else ''})")
+    if not any(value for _, value in found):
+        print("runs a command: none")
+
+
 def conf(key, value):
-    """Set one key=value line of handoff.conf, keeping every other line as it is."""
-    if not re.fullmatch(r"[a-z_]+", key) or "\n" in value:
+    """Set one key=value line of handoff.conf, keeping every other line as it is. Never a key a
+    launch runs as a command (BY_HAND): a session may call this, and such a line is the user's own
+    to write. A value is one line by every line break the readers split at, so none carries a
+    second key in."""
+    if not re.fullmatch(r"[a-z_]+", key) or value.splitlines() not in ([], [value]):
         fail(f"not a handoff.conf setting: {key}={value}")
+    if key in BY_HAND:
+        fail(f"{key} is run as a command ({COMMANDS[key]}), so no flowkit command writes it: put the line "
+             f"`{key}=<your command>` into {SETTINGS_FILE} yourself")
     if (key, value) == ("idle_release", "on") and not shutil.which("ioreg"):
         fail("idle_release=on needs macOS: it tells a prompt typed at the computer from one sent from a phone by "
              "the time since the last key or mouse input (ioreg), which this system does not report")
@@ -2719,6 +2934,10 @@ def main(argv):
             {"api-error": api_error_hook, "api-ok": api_ok_hook, "retry-wait": retry_wait}[cmd](*args)
         except Exception:
             pass
+    elif cmd == "launch":
+        sys.exit(launch(args))
+    elif cmd == "conf" and args == ["--commands"]:
+        conf_commands()
     elif cmd == "conf" and len(args) == 2:
         conf(*args)
     elif cmd == "settings" and len(args) >= 2 and args[0] in ("diff", "install"):
