@@ -30,6 +30,7 @@ STOPPING = "stop"  # why the minute pass holds a resource (as launch:<its pid>) 
 STOP_TIMEOUT = 60  # seconds a stop command gets before its process group is killed
 STOP_TRIES = 5  # failed stops in one free spell, a pass apart, before the user is told
 QUEUED = 11  # the gate's exit code when a launch is queued, which flowkit-spawn exits with
+LOST = 12  # launched's exit code when a drained launch's entry is gone from the queue and nothing queued it again
 RETRY = 5 * 60  # a drained launch that ended with no session is tried again this long after
 RETRY_TRIES = 6  # failed tries of one queued launch before it leaves the queue and the user is told
 HOLD_STALE = 2 * 3600  # a load hold this old is ignored, as flowkit-spawn ignores it
@@ -549,6 +550,7 @@ def why_free(lease, rows, closed, t):
 def refresh(rows, t):
     """Under the lock: drop the leases that are over and the markers whose flowkit-spawn is gone. A
     dead holder's lease and a dead marker are logged as `reclaim`, the rest as `free`. A queued
+    launch in flight whose flowkit-spawn is gone is queued again (requeue). A queued
     launch that status.json lists and the queue no longer holds, with no `dequeue` in the log, left
     the queue by hand: logged as `gone`, once (the log is read only when one is missing)."""
     _, closed = stories()
@@ -562,12 +564,16 @@ def refresh(rows, t):
         if not mark["alive"]:
             mark["path"].unlink(missing_ok=True)
             log("reclaim", t, launching=mark["pid"], tree=mark.get("tree", ""), story=mark.get("story", ""))
-            requeue(mark, t)
+            requeue(mark.get("entry"), t)  # the copy a drain of 0.18.0 or older left there
+    flown = entries(True)
+    for e in flown:
+        if not pid_alive(e["flight"].get("pid")):
+            requeue(e, t)
     try:
         listed = json.loads((state_dir() / "status.json").read_text())["queue"]
     except (OSError, ValueError, KeyError, TypeError):
         listed = []
-    here = {e["id"] for e in entries()}
+    here = {e["id"] for e in entries() + flown}
     missing = [q for q in listed if isinstance(q, dict) and q.get("id") not in here]
     over = {e.get("id") for e in events() if e["event"] in ("dequeue", "gone")} if missing else set()
     for q in missing:
@@ -802,15 +808,18 @@ def prompt_kind(path):
     return kind.group(1).lower() if kind else ""
 
 
-def entries():
-    """The queued launches, oldest first: queue/<id>.json with its id."""
+def entries(flying=False):
+    """The queued launches, oldest first: queue/<id>.json with its id. One the drain has started
+    stays there in flight, its `flight` naming its launcher's pid, until `launched` deletes it or
+    queues it again; such a one waits for nothing and is left out, and with flying those are the
+    ones returned."""
     out = []
     for path in (state_dir() / "queue").glob("*.json"):
         try:
             data = json.loads(path.read_text())
         except (OSError, ValueError):
             continue
-        if path.stem.isdigit() and isinstance(data, dict):
+        if path.stem.isdigit() and isinstance(data, dict) and isinstance(data.get("flight"), dict) == flying:
             out.append({**data, "id": int(path.stem)})
     return sorted(out, key=lambda e: e["id"])
 
@@ -1095,7 +1104,7 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
             try:
                 seq = int(seq_path.read_text()) + 1
             except (OSError, ValueError):
-                seq = max([e["id"] for e in waiting], default=0) + 1
+                seq = max([e["id"] for e in waiting + entries(True)], default=0) + 1
             write_json(seq_path, seq)
             write_json(state_dir() / "queue" / f"{seq}.json",
                        {"name": name, "story": story, "tree": tree, "prompt": prompt, "argv": argv,
@@ -1118,12 +1127,10 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
     return 0, kind
 
 
-def reserve(pid, tree, story, name, needs, t, closer=None, work="", entry=None):
-    """Under the lock: the launching/<pid>.json marker (with the launch's kind of work, and a drained
-    launch's queue entry for requeue), and needs leased to launch:<pid> (the closer's own leases
-    among them handed over)."""
-    write_json(state_dir() / "launching" / f"{pid}.json", {"tree": tree, "story": story, "name": name, "work": work,
-                                                          **({"entry": entry} if entry else {})})
+def reserve(pid, tree, story, name, needs, t, closer=None, work=""):
+    """Under the lock: the launching/<pid>.json marker (with the launch's kind of work), and needs
+    leased to launch:<pid> (the closer's own leases among them handed over)."""
+    write_json(state_dir() / "launching" / f"{pid}.json", {"tree": tree, "story": story, "name": name, "work": work})
     for n in sorted(needs):
         write_json(state_dir() / "resources" / f"{n}.json",
                    {"session": f"{LAUNCH}{pid}", "name": name, "story": story, "tree": tree, "taken": t, "why": "launch"})
@@ -1131,18 +1138,34 @@ def reserve(pid, tree, story, name, needs, t, closer=None, work="", entry=None):
             **({"from": closer} if closer else {}))
 
 
-def launched(rows, pid, name=None, t=None):
+def launched(rows, pid, name=None, t=None, queued=None):
     """After flowkit-spawn: with the new session's name (it printed SPAWNED), what launch:<pid>
     holds goes to that session's id; without, or when `claude agents` does not list it, it goes
-    back. The launching/ marker goes either way: the session, once listed, holds its own slot."""
+    back. The launching/ marker goes either way: the session, once listed, holds its own slot. A
+    drained launch's queue entry, in flight under that pid, goes with the name and is queued again
+    without (requeue). queued: the id of the entry a drained launch gives back; when that entry is
+    in the queue no longer and nothing queued it again, the launch is lost: exit code LOST, the
+    reason the message's last line."""
     t = now() if t is None else t
     holder_id = f"{LAUNCH}{pid}"
     row = next((r for r in sorted(rows or [], key=lambda r: r.get("startedAt") or 0, reverse=True)
                 if name and r.get("name") == name and r.get("pid")), None)
+    lost = ""
     with lock():
-        if not name:
-            with contextlib.suppress(OSError, ValueError):
-                requeue(json.loads((state_dir() / "launching" / f"{pid}.json").read_text()), t)
+        e = next((e for e in entries(True) if str(e["flight"].get("pid")) == str(pid)), None)
+        if name and e:
+            (state_dir() / "queue" / f"{e['id']}.json").unlink(missing_ok=True)
+        elif not name:
+            if e is None:  # a drain of 0.18.0 or older deleted the entry and left a copy in the marker
+                with contextlib.suppress(OSError, ValueError):
+                    e = json.loads((state_dir() / "launching" / f"{pid}.json").read_text()).get("entry")
+            back = False
+            try:
+                back = requeue(e, t)
+            except OSError as err:  # still in flight: refresh() tries again once this launcher is gone
+                print(f"capacity: queue entry {e['id']} not queued again: {err}", file=sys.stderr)
+            if queued is not None and not back and not (state_dir() / "queue" / f"{queued}.json").exists():
+                lost = f"\nqueue entry {queued} is gone: not queued again"
         held = {n: lease for n, lease in leases().items() if lease["session"] == holder_id}
         for n, lease in sorted(held.items()):
             if row:
@@ -1154,38 +1177,41 @@ def launched(rows, pid, name=None, t=None):
                     since=lease.get("taken"), why="launch failed" if not name else "session not listed")
         (state_dir() / "launching" / f"{pid}.json").unlink(missing_ok=True)
         write_status(rows, t)
-    return 0, (f"{'handed ' + ', '.join(sorted(held)) + ' to ' + name if row else 'released ' + ', '.join(sorted(held))}"
-               if held else "held nothing")
+    msg = (f"{'handed ' + ', '.join(sorted(held)) + ' to ' + name if row else 'released ' + ', '.join(sorted(held))}"
+           if held else "held nothing")
+    return LOST if lost else 0, msg + lost
 
 
-def requeue(mark, t):
-    """Under the lock: a drained launch whose flowkit-spawn ended with no session (its marker holds
-    the queue entry) goes back in the queue under its id, keeping its place, tried again RETRY on;
+def requeue(e, t):
+    """Under the lock: a drained launch whose flowkit-spawn ended with no session (e: its entry, in
+    flight) waits in the queue again under its id, keeping its place, tried again RETRY on;
     the first line that try printed is the reason, in the log and, at the first failure, the story
     file. After RETRY_TRIES failed tries it leaves the queue, the story file says so and the user
-    is told."""
-    e = mark.get("entry")
+    is told. Returns whether there was an entry to do that with."""
     if not isinstance(e, dict) or not isinstance(e.get("id"), int):
-        return
+        return False
+    flight = e.get("flight") if isinstance(e.get("flight"), dict) else e
     why = ""
     with contextlib.suppress(OSError):
         with open(state_dir() / "launched" / f"{e['id']}.log", errors="replace") as f:
-            f.seek(e.get("log_at") or 0)
+            f.seek(flight.get("log_at") or 0)
             why = next((line.strip() for line in f if line.strip()), "")
     why = why or "no session came up"
     tries = (e.get("tries") or 0) + 1
     name, story, when = e.get("name", ""), e.get("story", ""), time.strftime("%Y-%m-%d %H:%M", time.localtime(t))
     if tries >= RETRY_TRIES:
+        (state_dir() / "queue" / f"{e['id']}.json").unlink(missing_ok=True)
         log("give-up", t, id=e["id"], name=name, story=story, why=why, tries=tries)
         story_note(story, f"> launch failed {name} · {when} · {why} · {tries} tries, not queued again: launch it by hand")
         tell(f"{name}: its launch failed {tries} times ({why}); not queued again")
-        return
-    entry = {k: v for k, v in e.items() if k not in ("id", "log_at")}
+        return True
+    entry = {k: v for k, v in e.items() if k not in ("id", "log_at", "flight")}
     write_json(state_dir() / "queue" / f"{e['id']}.json",
                {**entry, "tries": tries, "retry": t + RETRY, "why": f"launch failed: {why}"})
     log("requeue", t, id=e["id"], name=name, story=story, why=why, tries=tries, retry=t + RETRY)
     if tries == 1:
         story_note(story, f"> launch failed {name} · {when} · {why} · queued again, tried every {RETRY // 60} min")
+    return True
 
 
 def story_note(story, line):
@@ -1213,7 +1239,9 @@ def drain(rows, t=None, ending=()):
     """Under the lock, a watch's launches first, then oldest first: launches every queued entry
     whose slot (a continuation needs none) and needs are free, unless a load hold is set. An entry
     never passes an earlier one that waits for a slot, or for a resource it needs too. Its marker and leases are written for the
-    new flowkit-spawn's pid before the lock goes, so the next gate counts them. ending: session
+    new flowkit-spawn's pid before the lock goes, so the next gate counts them, and its entry stays
+    in the queue in flight under that pid (entries) until `launched` has the session's name: a
+    launcher that ends any other way leaves it to be queued again. ending: session
     ids whose close is being recorded right now (still busy). Returns the launched entries."""
     t = now() if t is None else t
     if not queued():
@@ -1241,9 +1269,10 @@ def drain(rows, t=None, ending=()):
                 out = state_dir() / "launched" / f"{e['id']}.log"
                 at = out.stat().st_size if out.exists() else 0
                 pid = spawn(e)
-                reserve(pid, e["tree"], e.get("story", ""), e.get("name", ""), needs, t, work=work,
-                        entry={**e, "log_at": at})
-                (state_dir() / "queue" / f"{e['id']}.json").unlink(missing_ok=True)
+                # retry: a drain of 0.18.0 or older, which knows no flight, leaves it alone as well
+                write_json(state_dir() / "queue" / f"{e['id']}.json",
+                           {**{k: v for k, v in e.items() if k != "id"}, "flight": {"pid": pid, "log_at": at}, "retry": t + DAY})
+                reserve(pid, e["tree"], e.get("story", ""), e.get("name", ""), needs, t, work=work)
                 log("dequeue", t, id=e["id"], name=e.get("name", ""), story=e.get("story", ""), pid=pid,
                     waited=round(t - (e.get("queued") or t)), tree=e["tree"], repo=repo_of(e["tree"]),
                     left=e.get("left"), gap=None if gap is None else round(min(gap, t - (e.get("queued") or t))),
@@ -2013,6 +2042,7 @@ def main(argv=None):
     p = sub.add_parser("launched", help="after flowkit-spawn: hand its holds to the new session, or give them back")
     p.add_argument("--pid", required=True)
     p.add_argument("--name", help="the session it started (it printed SPAWNED); without: give back")
+    p.add_argument("--from-queue", type=int, help="the queue entry a drained launch gives back: exit 12 when it is lost")
     p = sub.add_parser("drain", help="launch every queued launch that can start now")
     p.add_argument("--closed", action="append", default=[], help="a session whose close is being recorded")
     p = sub.add_parser("waves", help="plan a batch: each item's wave, start and ready times, and the plan line")
@@ -2120,7 +2150,7 @@ def main(argv=None):
         print(msg)
         return code
     if args.cmd == "launched":
-        code, msg = launched(rows, args.pid, args.name)
+        code, msg = launched(rows, args.pid, args.name, queued=args.from_queue)
         print(msg, file=sys.stderr)
         drain(rows)
         return code

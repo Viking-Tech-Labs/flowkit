@@ -36,7 +36,8 @@
 #   --new                  always split a new pane instead of reusing an idle shell (tmux)
 #   --force                spawn even when a session of that name runs or the tree is dirty
 #   --over-cap             start a new chain even when the machine's slots are all used (the gate)
-#   --from-queue <id>      set by `capacity.py drain` for a queued launch: the gate already passed
+#   --from-queue <id>      set by `capacity.py drain` for a queued launch: the gate already passed,
+#                          and its entry stays in the queue until SPAWNED (any other end queues it again)
 #   --from-watch <arm>     set by `watch.py` for a session a watch starts (a red's fix slice, an
 #                          on-green prompt): never taken for the calling session's own next slice,
 #                          its story's slot back at once, the dirty-tree refusal after the gate
@@ -261,7 +262,26 @@ def main(argv):
         return subprocess.run([sys.executable, CAPACITY, *more], env=ENV, **how)
 
     def give_back():
-        capacity("launched", "--pid", str(os.getpid()), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        """What the launch took goes back. A queued launch's give-back says what it did on stderr,
+        which the drain made capacity/launched/<id>.log, and one that finds its entry gone from the
+        queue (exit 12: nothing starts the launch again) is a line in the story file."""
+        if not from_queue:
+            capacity("launched", "--pid", str(os.getpid()), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return
+        try:
+            back = capacity("launched", "--pid", str(os.getpid()), "--from-queue", from_queue, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.PIPE, text=True)
+            code, said = back.returncode, back.stderr.strip()
+        except OSError as e:
+            code, said = 1, str(e)
+        if said:
+            say(said)
+        if code == 12 and story:
+            try:
+                with open(os.path.join(CLAUDE, "stories", f"{slugify(story)}.md"), "a") as f:
+                    f.write(f"> launch lost {name} · {now()} · {said.splitlines()[-1]}\n")
+            except OSError:
+                pass
 
     # A queued launch gives back on every exit before SPAWNED, a refusal too: its entry is queued again.
     owed = [bool(from_queue)]

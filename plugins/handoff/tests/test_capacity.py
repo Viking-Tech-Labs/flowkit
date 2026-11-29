@@ -841,6 +841,90 @@ class Capacity(unittest.TestCase):
         self.assertEqual(self.log_events()[-1]["why"], "no session came up")
         self.assertIn("2 tries, not queued again", (self.claude / "stories" / "demo.md").read_text())
         told.assert_called_once()
+        self.assertEqual(self.queue_files(), [], "given up: its entry is gone, in flight or not")
+
+    def queue_files(self):
+        return sorted(p.name for p in (self.claude / "capacity" / "queue").glob("*.json"))
+
+    def test_a_drained_entry_stays_in_flight_until_launched_names_its_session(self):
+        app = self.repo("app")
+        self.assertEqual(capacity.gate(None, "4242", app, "demo", "demo-s1", "", ["demo"], {})[0], capacity.QUEUED)
+        pid, t = self.sleeper(), float(int(time.time()))
+        with mock.patch.object(capacity, "spawn", side_effect=lambda e: pid) as spawned:
+            self.assertEqual([e["name"] for e in capacity.drain([], t=t)], ["demo-s1"])
+            kept = json.loads((self.claude / "capacity" / "queue" / "1.json").read_text())
+            self.assertEqual((kept["flight"]["pid"], kept["argv"]), (pid, ["demo"]), "marked with its launcher's pid, not deleted")
+            self.assertEqual((capacity.entries(), [e["id"] for e in capacity.entries(True)]), ([], [1]))
+            self.assertEqual(capacity.drain([], t=t + 30), [], "a launch in flight is not started again")
+            self.assertEqual(spawned.call_count, 1)
+        self.assertEqual(json.loads((self.claude / "capacity" / "status.json").read_text())["queue"], [], "nor shown as waiting")
+        self.assertEqual(capacity.launched([], pid, t=t + 35, queued=1)[0], 0)  # a first try that failed gives it back
+        self.assertEqual(([e["tries"] for e in capacity.entries()], capacity.entries(True)), ([1], []))
+        with mock.patch.object(capacity, "spawn", side_effect=lambda e: pid):
+            self.assertEqual(len(capacity.drain([], t=t + 35 + capacity.RETRY)), 1)
+        self.assertEqual(capacity.launched([], pid, "demo-s1", t=t + 40 + capacity.RETRY)[0], 0)
+        self.assertEqual(self.queue_files(), [], "its session is up: the entry goes")
+        self.assertEqual([e["event"] for e in self.log_events()], ["queue", "dequeue", "requeue", "dequeue"])
+
+    def test_nothing_waits_behind_a_launch_in_flight(self):
+        app, lib = self.repo("app"), self.repo("lib")
+        self.assertEqual(capacity.gate(None, "4242", app, "demo", "demo-s1", "", ["demo"], {})[0], capacity.QUEUED)
+        with mock.patch.object(capacity, "spawn", side_effect=lambda e: self.sleeper()):
+            self.assertEqual(len(capacity.drain([])), 1)
+        pid = str(self.sleeper())
+        self.assertEqual(capacity.gate([], pid, lib, "side", "side-s1", "", ["side"], {}), (0, "new chain"),
+                         "the gate's `behind the queue` is for launches that wait")
+        (self.claude / "capacity" / "queue" / ".seq").unlink()
+        self.assertEqual(capacity.gate(None, "4243", lib, "more", "more-s1", "", ["more"], {})[0], capacity.QUEUED)
+        self.assertEqual(self.queue_files(), ["1.json", "2.json"], "an id in flight is never given out again")
+
+    def test_a_launcher_that_dies_before_its_session_is_up_leaves_its_entry_in_the_queue(self):
+        """What a queued launch looked like when it was lost: started by the drain, its launcher gone,
+        no marker and no line in the log. The entry itself says who had it, so it comes back."""
+        app = self.repo("app")
+        self.story("demo", "")
+        self.assertEqual(capacity.gate(None, "4242", app, "demo", "demo-s1", "", ["demo"], {})[0], capacity.QUEUED)
+        launcher = subprocess.Popen(["sleep", "60"])
+        t = float(int(time.time()))
+        with mock.patch.object(capacity, "spawn", side_effect=lambda e: launcher.pid):
+            self.assertEqual(len(capacity.drain([], t=t)), 1)
+        capacity.take([], "nobody", set(), t=t + 5)
+        self.assertEqual((capacity.entries(), len(capacity.entries(True))), ([], 1), "its launcher lives: in flight")
+        launcher.kill()
+        launcher.wait()
+        for mark in capacity.markers():
+            mark["path"].unlink()  # whatever became of its marker
+        capacity.take([], "nobody", set(), t=t + 20)  # any refresh
+        (entry,) = capacity.entries()
+        self.assertEqual((entry["id"], entry["tries"], entry["retry"], entry["why"], entry["argv"], "flight" in entry),
+                         (1, 1, t + 20 + capacity.RETRY, "launch failed: no session came up", ["demo"], False))
+        self.assertEqual([e["event"] for e in self.log_events()], ["queue", "dequeue", "requeue"])
+        self.assertIn("> launch failed demo-s1 · ", (self.claude / "stories" / "demo.md").read_text())
+
+    def test_a_give_back_that_cannot_queue_says_the_launch_is_lost(self):
+        app = self.repo("app")
+        self.assertEqual(capacity.gate(None, "4242", app, "demo", "demo-s1", "", ["demo"], {})[0], capacity.QUEUED)
+        pid = self.sleeper()
+        with mock.patch.object(capacity, "spawn", side_effect=lambda e: pid):
+            self.assertEqual(len(capacity.drain([])), 1)
+        (self.claude / "capacity" / "queue" / "1.json").unlink()  # gone, by hand or by a fault
+        code, msg = capacity.launched([], pid, queued=1)
+        self.assertEqual((code, msg), (capacity.LOST, "held nothing\nqueue entry 1 is gone: not queued again"))
+        self.assertEqual(capacity.markers(), [], "the rest of the give-back is done")
+        self.assertEqual(capacity.launched([], pid), (0, "held nothing"), "a launch the gate let through has no entry to lose")
+        # an entry that is somebody else's by now (put back and started again) is not this launcher's to lose
+        self.assertEqual(capacity.gate(None, "4243", app, "demo", "demo-s2", "", ["demo"], {})[0], capacity.QUEUED)
+        other = self.sleeper()
+        with mock.patch.object(capacity, "spawn", side_effect=lambda e: other):
+            self.assertEqual(len(capacity.drain([])), 1)
+        self.assertEqual(capacity.launched([], pid, queued=2), (0, "held nothing"))
+        self.assertEqual(len(capacity.entries(True)), 1, "and stays in flight under its own launcher")
+        # one that could not be written back is still in flight: it comes back once its launcher is gone
+        with mock.patch.object(capacity, "requeue", side_effect=OSError("No space left on device")), \
+                contextlib.redirect_stderr(io.StringIO()) as said:
+            self.assertEqual(capacity.launched([], other, queued=2), (0, "held nothing"))
+        self.assertIn("No space left on device", said.getvalue())
+        self.assertEqual(len(capacity.entries(True)), 1)
 
     def test_spawn_runs_the_entry_detached(self):
         self.assertTrue(capacity.queued() is False)

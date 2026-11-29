@@ -773,6 +773,7 @@ class Handoff(unittest.TestCase):
         self.assertEqual(events, ["queue", "take", "dequeue", "repoint"])
         story = (stories / "demo.md").read_text()
         self.assertRegex(story, r"> queued demo-s1 · [\d :-]+ · #1, ~\d\d:\d\d · id=1 · slots 1/1\n> launched demo-s1 · ")
+        self.assertEqual(list((self.tmp / "claude" / "capacity" / "queue").glob("*.json")), [], "in flight until its session was up")
 
     def test_two_stories_drained_in_one_pass_both_get_their_tab(self):
         """Two queued launches of two stories start in one drain pass, into one tmux session whose
@@ -804,6 +805,39 @@ class Handoff(unittest.TestCase):
         self.assertEqual(sorted(real("list-windows", "-t", "main", "-F", "#{window_name}").stdout.split()[1:]), ["alpha", "beta"])
         self.assertEqual(self.capacity_state()[1:], ([], ["queue", "queue", "dequeue", "dequeue"]))
         self.assertEqual(list((state / "queue").glob("*.json")), [], "both sessions are up: nothing is left in flight")
+
+    def test_a_drained_launch_that_fails_says_so_where_it_is_read(self):
+        """Its give-back's own words follow the launch's in capacity/launched/<id>.log, and a give-back
+        that finds no entry to queue again is a line in the story file."""
+        repo = self.spawn_repo()
+        down, state = self.tmp / "down", self.tmp / "claude" / "capacity"
+        (self.tmp / "bin" / "claude").write_text(
+            f"#!/bin/sh\nif [ \"$1\" = agents ]; then [ -e {down} ] && exit 1; echo '[]'; else echo boom; exit 1; fi\n")
+        down.write_text("")
+        prompt = self.tmp / "p.md"
+        prompt.write_text("hi\n")
+        launch = [str(SPAWN_BIN), "--no-rc", "--repo", str(repo), "--name", "s2", "--story", "st", str(prompt)]
+        out = subprocess.run(launch, capture_output=True, text=True, env=self.env)
+        self.assertEqual(out.returncode, 11, out.stderr)
+        down.unlink()
+        drained = subprocess.run([sys.executable, str(PLUGIN / "scripts" / "capacity.py"), "drain"], capture_output=True,
+                                 text=True, env=self.env)
+        pid = int(re.search(r"^launched #1 s2 \(flowkit-spawn pid (\d+)\)\n$", drained.stdout).group(1))
+        deadline = time.time() + 30
+        while time.time() < deadline and subprocess.run(["kill", "-0", str(pid)], capture_output=True).returncode == 0:
+            time.sleep(0.2)
+        self.assertRegex((state / "launched" / "1.log").read_text(), r"^claude --bg failed:\nboom\nheld nothing\n$")
+        entry = json.loads((state / "queue" / "1.json").read_text())
+        self.assertEqual((entry["tries"], entry["why"], "flight" in entry), (1, "launch failed: claude --bg failed:", False))
+        self.assertEqual(self.capacity_state()[1:], ([], ["queue", "dequeue", "requeue"]))
+        story = self.tmp / "claude" / "stories" / "st.md"
+        self.assertNotIn("> launch lost", story.read_text())
+        # the same launch once its entry is gone from the queue: nothing to queue again
+        (state / "queue" / "1.json").unlink()
+        out = subprocess.run([launch[0], "--from-queue", "1", *launch[1:]], capture_output=True, text=True, env=self.env)
+        self.assertEqual((out.returncode, out.stderr),
+                         (9, "claude --bg failed:\nboom\nheld nothing\nqueue entry 1 is gone: not queued again\n"))
+        self.assertRegex(story.read_text(), r"\n> launch lost s2 · \d{4}-\d\d-\d\d \d\d:\d\d · queue entry 1 is gone: not queued again\n$")
 
     def test_refresh_prunes_the_old_prompt_copies(self):
         self.env["XDG_CONFIG_HOME"] = str(self.tmp)  # no installed kit in the sandbox: refresh copies nothing
