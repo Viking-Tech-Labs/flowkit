@@ -685,7 +685,7 @@ class Handoff(unittest.TestCase):
         self.assertEqual(old, new)
         self.assertIn("story:  st (starts st-report in slot 1)\ntab:    new tab st after the last one\n", new[0])
         self.assertTrue(new[1] and all(call.startswith("tmux -L srv ") for call in new[1]), new[1])
-        self.assertTrue([call for call in new[1] if " list-windows -t =main " in call], new[1])
+        self.assertTrue([call for call in new[1] if " list-windows -t =main: " in call], new[1])
         none = subprocess.run([str(SPAWN_BIN), "--dry-run", "--repo", str(repo), "--name", "st-s2", str(prompt)],
                               capture_output=True, text=True, env=env)
         self.assertEqual((none.returncode, none.stdout), (3, ""), "neither named nor inside tmux")
@@ -923,7 +923,7 @@ class Handoff(unittest.TestCase):
             self.assertEqual(out.returncode, 0, out.stderr)
             self.assertIn(f"{where}:{story}", tabs(), story)
         self.assertEqual((tabs(), sessions()), (["main:one", "stud:three", "studio:two"], ["main", "stud", "studio"]))
-        self.assertEqual(real("list-windows", "-t", "=stud", "-F", "#{window_name}").stdout.split(), ["three"],
+        self.assertEqual(real("list-windows", "-t", "=stud:", "-F", "#{window_name}").stdout.split(), ["three"],
                          "the story's tab is the new session's one window")
         out = spawn("four", "--workspace", "web", "--from-watch", "repo!1", "--target", f"{sock}/main")
         self.assertEqual(out.returncode, 0, out.stderr)
@@ -932,6 +932,25 @@ class Handoff(unittest.TestCase):
         self.assertIn(f"target: {sock}/main; {sock}/gone, which the watch handed back, is gone\n", out.stderr)
         self.assertEqual((tabs(), sessions()), (["main:five", "main:one", "stud:three", "studio:four", "studio:two"],
                                                ["main", "stud", "studio"]))
+
+    def test_a_tmux_session_with_a_dot_in_its_name_is_found_and_not_made_again(self):
+        """A workspace's session whose name holds a `.` is there: a launch goes into it and makes
+        none, the story's next launch joins the tab of its first, and a name that only starts it
+        still gets a session of its own."""
+        env, sock, real, spawn, tabs, sessions = self.workspace_world("[web]\ntarget = {sock}/my.proj\n[side]\ntarget = {sock}/my.pro\n")
+        real("new-session", "-d", "-s", "my.proj")
+        if "my.proj" not in sessions():
+            self.skipTest("this tmux keeps no `.` in a session's name")
+        real("set-option", "-g", "@flowkit_restored", "1")
+        dry = spawn("dot", "--workspace", "web", "--dry-run")
+        self.assertIn("tab:    new tab dot after the last one\n", dry.stdout, dry.stderr)
+        for name in ("dot-s1", "dot-s2"):
+            out = spawn("dot", "--workspace", "web", "--name", name)
+            self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual((tabs(), sessions()), (["my.proj:dot"], ["main", "my.proj"]), "found, none made, one tab for the story")
+        out = spawn("near", "--workspace", "side")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual((tabs(), sessions()), (["my.pro:near", "my.proj:dot"], ["main", "my.pro", "my.proj"]))
 
     def test_a_launch_waits_untried_for_a_tmux_session_that_may_not_be_made_yet(self):
         """The workspace's session is not there and the server started a moment ago: whatever

@@ -358,7 +358,8 @@ the new name; the last one counts. A name that is listed no more names nothing.
 
 So a story's sessions open in its workspace's tmux session whichever session launches them, a
 watch's fix slice included. `--pane` names the place itself and none of this applies. A session is
-asked for by its exact name: `stud` never reaches `studio`.
+asked for by its exact name: `stud` never reaches `studio`, and a `.` in a name is part of the
+name.
 
 A target that a queued launch or a watch kept and whose tmux session is gone since is resolved
 again by steps 2 and 3. A session that is missing still (a workspace's, never opened or closed
