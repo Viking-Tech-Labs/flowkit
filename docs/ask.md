@@ -105,7 +105,10 @@ terminal, and the log has no line for that answer.
 The hook runs as long as its question waits, up to `timeout` (12 hours); the terminal's dialog stays
 usable the whole time, and the first answer wins. It stands aside at once, publishing nothing, while
 the user is away (the away flag, [extending.md](extending.md#the-flag-files)) and has not just typed
-to that session. It ends, and removes its record, when a listener's answer was applied, or for one
+to that session. A hook that already waits when the flag takes effect goes on: its question is
+still open in the terminal, so its record stays true and a listener's answer still counts, and it
+ends when the question does (in a tmux pane the away nudge ends the question with Escape, and the
+hook with it). It ends, and removes its record, when a listener's answer was applied, or for one
 of these reasons:
 
 | Reason | |

@@ -248,6 +248,30 @@ class Hook(unittest.TestCase):
         self.silent({**self.input, "session_id": "../x"})
         self.assertEqual(self.handoff("answer-hook", stdin="not json").stdout, "")
 
+    def test_a_hook_that_already_waits_goes_on_when_the_away_flag_takes_effect(self):
+        self.listener()
+        proc = self.start()
+        record = self.published()
+        self.away()
+        time.sleep(1.5)
+        self.assertIsNone(proc.poll())  # the question is still open in the terminal, so its record stays true
+        self.assertEqual(self.records(), [record])
+        self.status("idle")  # the away nudge ended the question's turn
+        self.over(proc)
+
+    def test_an_answer_still_counts_for_a_question_that_was_open_when_the_away_flag_took_effect(self):
+        self.listener()
+        cards = self.cards()
+        self.say(cards, fixture("hello.json"))
+        proc = self.start()
+        record = self.published()
+        self.heard(cards)
+        self.away()
+        time.sleep(0.6)
+        self.say(cards, {**fixture("answer.json"), "nonce": record["nonce"]})
+        proc.wait(timeout=10)
+        self.assertEqual((proc.returncode, json.loads(proc.stdout.read())), (0, fixture("decision.json")))
+
     # the night gate: the same hook, for every tool but a question
 
     def night(self, wait="0.2"):
