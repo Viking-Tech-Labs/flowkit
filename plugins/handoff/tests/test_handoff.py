@@ -2817,6 +2817,8 @@ esac
                          "in copy mode a key would move tmux's own cursor")
         self.assertEqual((self.said("type", "--place", "%7", "carry on"), self.said("read", "--place", "%7", "--box")),
                          ((5, "copy mode"), (5, "copy mode")), "a place given by its id is asked for its copy mode")
+        self.assertEqual((self.said("type", "s4", "--how", "line", "one\ntwo"), self.said("type", "--place", "%7", "--how", "over", "one\ntwo")),
+                         ((5, "copy mode"),) * 2, "several lines are a paste, which no `--how` sends into copy mode")
         self.assertFalse(self.calls.exists())
         self.assertEqual(self.said("type", "s4", "--how", "line", "typed anyway"), (0, "%7"))
         self.calls.unlink()  # help is the word after the command; further on it is a text like any other
@@ -3041,6 +3043,11 @@ esac
         self.assertEqual(sent(b"2"), b"2")
         real("copy-mode")
         self.assertEqual((self.said("key", "s4", "enter"), self.said("key", "--place", pane, "enter")), ((5, "copy mode"),) * 2)
+        for how in ("free", "line", "over", "escape", "command"):  # there a paste would arrive without its brackets and its Enter
+            self.assertEqual((self.said("type", "s4", "--how", how, "one\ntwo"), self.said("type", "--place", pane, "--how", how, "one\ntwo")),
+                             ((5, "copy mode"),) * 2, how)
+        self.assertEqual((real("display-message", "-p", "-t", pane, "#{pane_in_mode}").stdout, real("list-buffers").stdout, sent(b"!", 1)),
+                         ("1\n", "", b""), "the pane is in copy mode still, and nothing reached its program")
         real("send-keys", "-X", "cancel")
         self.assertEqual((self.said("key", "s4", "F5")[0], sent(b"!", 1)), (6, b""), "nothing reached the pane")
 
