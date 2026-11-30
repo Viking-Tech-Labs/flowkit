@@ -124,10 +124,12 @@ Claude Code's Remote Control bridge (`claude remote-control`, which runs a Proje
 session with no terminal of its own). Its `place` is its own session id, and its `story` is `""`:
 a thread is started by no launch, and its story is the one its first close records. No key
 changed and none was added for it, so a reader of the release before sees a well-formed entry
-with a backend it does not know: flowkit's own older code looks an entry up by backend and place
-together and so never takes one for a pane or for a place of your driver, and a reader of yours
-should skip a backend it does not know the same way. `remote` is therefore no name for an outside
-driver: `driver=remote` finds none. Never write it:
+with a backend it does not know. flowkit's own older code looks an entry up by backend and place
+together and so takes none for a pane or for a place of your driver, but for the tmux tick of the
+release before, which goes by a session's processes: it still takes a thread for the session of
+its bridge's pane, as it always did, and with a `remote` entry shows that pane without its story.
+A reader of yours should skip a backend it does not know. `remote` is therefore no name for an
+outside driver: `driver=remote` finds none. Never write it:
 flowkit replaces the file whole under a lock of its own, and a writer beside it loses entries. To
 ask about one session, `flowkit-session locate` reads it for you and checks it against what runs
 now.

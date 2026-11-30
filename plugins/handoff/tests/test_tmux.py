@@ -45,7 +45,7 @@ class Labels(unittest.TestCase):
         self.b = backend(self.ft, self.tmp)
         self.b.tmux = lambda *cmd: types.SimpleNamespace(stdout=self.run_stub("tmux", *cmd), returncode=0)
         self.b.agents = lambda *cmd: json.loads(self.run_stub("claude", "agents", "--json"))
-        self.b.parents = dict
+        self.b.processes = dict
         self.rows, self.pane_list, self.windows, self.writes = [], [], {}, []
         self.later, self.listed, self.asked = None, 0, 0  # a second pane list, served from the second list-panes on
         self.screens = {}  # pane id → what capture-pane shows
@@ -259,7 +259,7 @@ class Outside(unittest.TestCase):
         sid = "00000001-0000-0000-0000-000000000000"
         b.agents = lambda *cmd: [{"kind": "interactive", "pid": 700, "sessionId": sid, "status": "waiting", "name": "st-s1",
                                   "startedAt": time.time() * 1000}]
-        b.parents = lambda: {700: 600, 600: 500}
+        b.processes = lambda: {700: (600, "claude"), 600: (500, "-zsh")}
         b.tmux = lambda *cmd: self.fail(f"tmux {cmd}")
         said = io.StringIO()
         with mock.patch.dict(os.environ, {"PATH": f"{tmp / 'bin'}{os.pathsep}{os.defpath}"}):
@@ -456,7 +456,7 @@ class Asks(Labels):
 
         def missing(*cmd):
             raise FileNotFoundError("flowkit-no-such-program")
-        b.tmux = b.agents = b.parents = missing  # what every call does on a computer with neither
+        b.tmux = b.agents = b.processes = missing  # what every call does on a computer with neither
         self.assertIsNone(ft.ask(b.TMUX.places))
         ft.CLAUDE = ft.CONFIG = self.tmp
         with contextlib.redirect_stdout(io.StringIO()) as out:
@@ -757,6 +757,45 @@ class PaneCloser(Closer):
             self.ft.closable()
         self.assertEqual(out.getvalue(), "would close work:w.1 %1 s1 (successor s2 runs)\n")
         self.assertEqual((self.killed, [a for a in self.writes if a[0] == "kill-pane"]), ([], []))
+
+    def test_a_thread_of_a_remote_control_bridge_is_the_session_of_no_pane(self):
+        """A Projects thread runs under `claude remote-control`, and that bridge in a pane: the
+        tick took the thread for the pane's session, counted it there, listed it there and, once
+        its close was recorded, ended it and closed the pane of its bridge. Staged as `ps` shows
+        it: the pane's shell, the bridge under it, the thread under the bridge, and beside them a
+        session that is no thread, found through its shell as before."""
+        bridge, sdk = "claude remote-control --name demo", "claude --print --sdk-url wss://example.test/v1/session/abc"
+        thread = self.slice_done(1, nxt="s2", name="demo")
+        self.pane_list[-1][0] = "9000"  # the pane's process is the shell the bridge was started in
+        self.successor()
+        self.pane_list[-1][0] = "5000"
+        table = {9000: (1, "-zsh"), 9001: (9000, bridge), 1001: (9001, sdk), 5000: (1, "-zsh"), 1002: (5000, "claude --model x")}
+        read = []
+        self.b.processes = lambda: read.append(1) or table
+
+        def placed():
+            panes = self.ft.panes()
+            return [(p["id"], r["name"]) for p, r in self.ft.placed(self.rows, panes)], {p["id"]: p["slug"] for p in panes}
+
+        self.assertEqual((self.closes(), self.killed), ([], []), "its close is recorded and its successor runs: neither it nor the pane goes")
+        self.assertEqual(len(read), 1, "the processes are read once a pass, not once a session")
+        self.assertEqual(placed(), ([("%2", "s2")], {"%1": "st", "%2": "st"}))
+        self.b.keep(lambda doc: doc["sessions"].update({thread: {"backend": "remote", "place": thread, "story": "", "pid": 1001}}))
+        self.assertEqual(placed(), ([("%2", "s2")], {"%1": "st", "%2": "st"}), "its own entry takes no story from the pane")
+        for above, own, why in (("node server.js", sdk, "the bridge's flag alone"), (bridge, "claude -p hi", "a bridge above it alone")):
+            table.update({9001: (9000, above), 1001: (9001, own)})
+            self.assertEqual(placed()[0], [("%2", "s2")], why)
+        table.update({9001: (9000, bridge), 1001: (9001, sdk)})
+        self.rows[0]["status"] = "waiting"  # at a prompt of its own, which is answered in the app
+        self.assertEqual(self.label("@1"), "running", "the tab's word is its other session's")
+        self.ft.input = lambda prompt="": ""
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.ft.main(["marks"])
+            self.ft.list_sessions()
+        self.assertFalse(out.getvalue().startswith("#[reverse]"), "it adds nothing to the count of those that need you")
+        self.assertEqual([line.split()[1:3] for line in out.getvalue().splitlines() if line.strip()[:1].isdigit()], [["work:w.2", "s2"]])
+        table.update({9001: (9000, "/bin/zsh -c claude"), 1001: (9001, "claude --remote-control --model x")})
+        self.assertEqual(placed()[0], [("%1", "demo"), ("%2", "s2")], "no sign: a session in a pane is found as before")
 
 
 if __name__ == "__main__":
