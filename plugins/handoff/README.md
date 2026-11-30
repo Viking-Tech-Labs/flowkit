@@ -181,7 +181,7 @@ they are.
 ## The tmux kit
 
 `/handoff:setup-tmux` copies a small tmux setup to `~/.config/flowkit/tmux.conf` (and
-`flowkit-away`, `flowkit-usage`, `flowkit-session`, `flowkit-launch` and `flowkit-ask`, see "Being away", "Sessions from outside", "Starting a session by hand" and "A question outside the terminal") and adds one line to your tmux.conf: `source-file
+`flowkit-away`, `flowkit-usage`, `flowkit-session`, `flowkit-launch` and `flowkit-ask`, see "Being away", "Sessions from outside", "Starting a session by hand" and "A question outside the terminal"; and `flowkit-board`, which runs the `board` plugin's command where that plugin is installed) and adds one line to your tmux.conf: `source-file
 ~/.config/flowkit/tmux.conf`. It keeps tmux's Ctrl-b prefix
 and adds: mouse on, tabs and panes counted from 1, **⚑ n need you** in the status bar with ⚑n on
 each tab that has sessions waiting on you, a one-word state after each story or adhoc tab's
@@ -316,9 +316,9 @@ the session in that word is asked for by its exact name, and a launch with no `-
 its workspace's (see [Workspaces](#workspaces)).
 
 `~/.local/bin/flowkit-tick` is a copy with no version in its path, like `flowkit-tmux`,
-`flowkit-away`, `flowkit-usage`, `flowkit-session`, `flowkit-launch` and `flowkit-ask` beside it: moved forward at every session start once the timer
+`flowkit-away`, `flowkit-usage`, `flowkit-session`, `flowkit-launch`, `flowkit-ask` and `flowkit-board` beside it: moved forward at every session start once the timer
 or the kit is installed, and finding the plugin's scripts through the newest handoff in
-`installed_plugins.json`.
+`installed_plugins.json` (`flowkit-board` finds the newest `board` the same way).
 
 **Taking it away.** `/handoff:setup remove` (`handoff.py setup remove`; `--dry-run` shows it
 first) unloads and deletes the timer and deletes the commands in `~/.local/bin`, the kit's
