@@ -17,7 +17,7 @@ the words of its warnings.
 | [The launch hold](#the-launch-hold) | make every launch wait while the machine is short of something | stable |
 | [The story file's lines](#the-story-files-lines) | read what happened in a story, and add a line of your own | stable |
 | [The sessions file](#the-sessions-file) | read where each session runs and which story it is filed under | stable to read, never to write |
-| [`flowkit-session`](#flowkit-session-a-session-from-outside) | find a session, read its screen, type a line into it | stable |
+| [`flowkit-session`](#flowkit-session-a-session-from-outside) | find a session, read its screen, type a line into it, press a key, turn the terminal to it, read its last text | stable; `key`, `pick`, `last` and a text of several lines not yet |
 | [The hand-off at a usage limit](#the-hand-off-at-a-usage-limit) | take a session over that a usage limit stopped | stable |
 | [`flowkit-launch`](#flowkit-launch-a-session-at-its-kinds-rung) | start a session by hand at the rung your own ladder gives its kind | stable |
 | [Workspaces](#workspaces) | group stories and sessions by line of work, and say which group a launch joins | new, not yet stable |
@@ -119,7 +119,15 @@ minutes from `born`. Stable to read: those keys, with those meanings. New after 
 yet stable: `workspace`, the [workspace](#workspaces) a session is filed under, absent when
 nothing named one (read that as `default`), and `role`, `coordinator` for a session started as
 one or tagged so, and `""` once `flowkit-session tag --role -` took it away (read that as none,
-like a missing one). Never write it:
+like a missing one). Also new and not yet stable: a third `backend`, `remote`, for a thread of
+Claude Code's Remote Control bridge (`claude remote-control`, which runs a Projects thread as a
+session with no terminal of its own). Its `place` is its own session id, and its `story` is `""`:
+a thread is started by no launch, and its story is the one its first close records. No key
+changed and none was added for it, so a reader of the release before sees a well-formed entry
+with a backend it does not know: flowkit's own older code looks an entry up by backend and place
+together and so never takes one for a pane or for a place of your driver, and a reader of yours
+should skip a backend it does not know the same way. `remote` is therefore no name for an outside
+driver: `driver=remote` finds none. Never write it:
 flowkit replaces the file whole under a lock of its own, and a writer beside it loses entries. To
 ask about one session, `flowkit-session locate` reads it for you and checks it against what runs
 now.
@@ -138,6 +146,9 @@ flowkit-session type <session> <text> [--how free|line|over|escape|command]
                                                 one line as its next prompt
 flowkit-session tag <session> [--workspace <name>] [--role <word>]
                                                 its workspace and its role (new after 0.20.0)
+flowkit-session key <session> <key>...          keys pressed where it runs (new, not yet stable)
+flowkit-session pick <session>                  the terminal turns to its place (new, not yet stable)
+flowkit-session last <session> [--json]         the last text it wrote (new, not yet stable)
 ```
 
 `<session>` is a session id, a name as `claude agents` lists it, or a process id (digits alone).
@@ -159,6 +170,7 @@ copy: no
 story: billing
 workspace: billing
 role: -
+rc: https://claude.ai/code/session_01AbCdEf
 ```
 
 `status` is Claude Code's own word, passed on from the session's file: `idle`, `busy`, `waiting`
@@ -168,6 +180,17 @@ session ends. `-` (JSON `null`) stands for what is not known. It exits 4, with t
 no place, for a session that runs where flowkit cannot reach it. `workspace` and `role` are new
 after 0.20.0: what the session's own entry says ([Workspaces](#workspaces)), `default` when
 nothing named a workspace.
+
+New, not yet stable: `rc`, the session's Remote Control link, the one `flowkit-spawn` prints as
+`rc=` at a launch, `-` (JSON `null`) while the session has none. It is read from the file Claude
+Code keeps of the session, so it is the link as it is now, also after it went and came back. And
+`backend: remote` with the session's own id as `place`, for a thread of the Remote Control bridge
+(`claude remote-control`, a Projects thread). Such a session has no terminal of its own, and the
+pane above its process is its bridge's, where a typed line would reach the bridge. flowkit knows
+one by two signs: a bridge among the processes above it, and the bridge's `--sdk-url` on its own
+command line. With both it is `remote`; with one it has no place and `locate` exits 4; with either
+it is never found in the pane. `read` says `no screen` for a thread, `type` and `read --box` say
+`no prompt box`, and `key` and `pick` exit 4.
 
 **`type`** types only into a free prompt box unless told otherwise: on screen, empty, no dialog
 below it, not in copy mode; a background session that is neither at work nor waiting on a prompt is
@@ -180,6 +203,60 @@ the configured driver with no session in it: a shell that should start one, say.
 ```sh
 flowkit-session type --place %12 --how line "claude --resume 0a1b2c3d-0000-4000-8000-00000000000d"
 ```
+
+New, not yet stable: a text of several lines is one prompt. It is pasted, not typed, so that no
+line's end is an Enter of its own, and Enter follows once: tmux puts the paste in brackets where
+the program in the pane asked for them, as Claude Code does (a shell that did not ask gets the
+lines one by one, as from a terminal's paste); an outside driver gets the text in those brackets
+in one `type` request; a background session takes it as it is.
+
+```sh
+flowkit-session type billing-coord "Import last month's export.
+Rows without a date get the file's own."
+```
+
+**`key`** (new, not yet stable) presses keys where the session runs, with no look at the screen
+first: the answer to a dialog, which `type` refuses.
+
+```sh
+flowkit-session key billing-s2 down enter    # a permission prompt: one row down, and confirmed
+flowkit-session key --place %12 1            # a start-up prompt, in a pane where no session runs yet
+```
+
+One to eight keys, pressed in the order given, half a second apart (keys that arrive together are
+read as a paste). The keys: `enter`, `escape`, `tab`, `space`, `backspace`, `up`, `down`, `left`,
+`right` and `0` to `9`. It prints the place's id, or why not (exit 5): `copy mode`, `not typed`.
+A key that is not in the list is exit 6, with the word on standard error and no key pressed, so a
+caller written for a later list can tell "this flowkit does not know that key" from a call that
+is wrong. Exit 4 also for a session no terminal shows: a background session, a thread.
+
+**`pick`** (new, not yet stable) turns your terminal to the session's place:
+
+```sh
+flowkit-session pick billing-s2
+flowkit-session pick --place %12
+```
+
+In tmux the client you used last goes to the pane's tmux session, its window and the pane, from
+whichever tmux session it shows; an outside driver is asked with its `pick` request. It prints the
+place's id, or why not (exit 5): `no client` when tmux runs and no terminal is attached to it,
+`not picked` when the driver refused. Exit 4 as for `key`. It does not bring the terminal's own
+window to the front: that is the caller's to do.
+
+**`last`** (new, not yet stable) prints the last text the session wrote, read from its
+transcript: its last run of text with no tool call in between, whatever came after it, of which
+the last 8000 characters are kept, from the start of a line. `--json` prints one object:
+
+```sh
+flowkit-session last billing-s2 --json
+```
+
+```json
+{"session": "0a1b2c3d-0000-4000-8000-00000000000d", "text": "The export has 14 rows without a date."}
+```
+
+`text` is `null`, and the plain form prints nothing, for a session that has written none, both
+with exit 0. Only the transcript's last megabyte is read. Later versions may add keys.
 
 **`tag`** files a running session under a [workspace](#workspaces), gives it a role, or both:
 `flowkit-session tag billing-coord --workspace billing --role coordinator`. The name is `default`
@@ -194,7 +271,9 @@ installed), 2 when called wrongly, 3 when no session answers to the word or more
 when the session runs in no place flowkit reaches, and 5 when it was not done, with the reason as
 the one line it prints. `flowkit-session <command> --help` has each command's output in full.
 Stable: the commands, their arguments, the keys `locate` prints, the reason words and the exit
-codes.
+codes. Not yet stable, and so not in that promise: `key`, `pick` and `last`, their reason words
+(`no client`, `not picked`) and `key`'s exit 6, `rc` and the backend `remote` in what `locate`
+prints, and what `type` does with a text of several lines.
 
 A line that a script types counts as typed by you unless it starts the way flowkit's own lines do.
 Start yours with `wake: ` and flowkit reads it as a script's: it does not clear the away flag
