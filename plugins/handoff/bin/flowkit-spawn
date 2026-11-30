@@ -28,6 +28,10 @@
 #   --name <name>          session name (default: the prompt file's name without .md)
 #   --story <slug>         the story; names the tab (default: the story tab this pane is in,
 #                          else the session name)
+#   --workspace <name>     the workspace the session is filed under, `default` or one of
+#                          workspaces.conf. A story that has one keeps it. Without the option:
+#                          the story's, else the calling session's, else the one workspace that
+#                          lists the repo's folder, else `default`
 #   --model <id>           passed to claude as --model (default: none, the user's default)
 #   --effort <level>       passed as --effort, as given (default: none)
 #   --subagent-model <id>  the model for this session's subagents that name none
@@ -108,6 +112,8 @@ CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.
 CAPACITY = os.path.join(ME, "scripts", "capacity.py")
 ENV = dict(os.environ)  # what the gate and the watch are run with: where this launch goes is not theirs to inherit
 EXITS = {"outside": 3, "nowhere": 3, "busy": 5, "untrusted": 8, "start": 9, "exited": 10}  # why a driver refused
+SOURCES = {"story": "the story's own", "asked": "--workspace", "spawner": "the calling session's",
+           "folder": "it lists the repo's folder"}  # what named a launch's workspace, as a dry run says it
 
 
 def say(line):
@@ -233,8 +239,9 @@ def main(argv):
 
     repo, name, story, model, effort, submodel = os.getcwd(), "", "", "", "", ""
     rc, single, pane, force_new, force, dry, prompt, over_cap, from_queue, from_watch = True, False, "", False, False, False, "", False, "", ""
+    workspace = None
     valued = {"--repo", "--name", "--story", "--model", "--effort", "--subagent-model", "--permission", "--pane",
-              "--from-queue", "--from-watch", "--tmux-socket", "--tmux-session", "--target"}
+              "--from-queue", "--from-watch", "--tmux-socket", "--tmux-session", "--target", "--workspace"}
     args = list(argv)
     while args:
         arg = args.pop(0)
@@ -255,6 +262,7 @@ def main(argv):
             elif arg == "--tmux-socket": os.environ["FLOWKIT_TMUX_SOCKET"] = value
             elif arg == "--tmux-session": os.environ["FLOWKIT_TMUX_SESSION"] = value
             elif arg == "--target": os.environ["FLOWKIT_TARGET"] = value
+            elif arg == "--workspace": workspace = value
         elif arg == "--no-rc": rc = False
         elif arg == "--single": single = True
         elif arg == "--new": force_new = True
@@ -303,7 +311,7 @@ def main(argv):
     owed, lock = [bool(from_queue)], []
     try:
         return launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submodel, rc, single, pane, force_new,
-                      force, dry, prompt, over_cap, from_queue, from_watch, capacity, owed, lock)
+                      force, dry, prompt, over_cap, from_queue, from_watch, capacity, owed, lock, workspace)
     finally:
         if lock:
             b.unlock(lock.pop())
@@ -312,7 +320,7 @@ def main(argv):
 
 
 def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submodel, rc, single, pane, force_new, force, dry,
-           prompt, over_cap, from_queue, from_watch, capacity, owed, lock):
+           prompt, over_cap, from_queue, from_watch, capacity, owed, lock, workspace):
     at = b.driver(driver)
     if at is None:
         fail(7, f"launch driver '{driver}' (set in {CONF}) is not available: no executable flowkit-driver-{driver} on the PATH; "
@@ -400,6 +408,23 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         with open(path, "a") as f:
             f.write(line + "\n")
 
+    # The workspace: the story's own, as its file's last `> workspace` line names it; else the one
+    # asked for, the calling session's, the one workspace that lists the repo's folder, and `default`
+    # when nothing names one. A launch started apart from a session (a queued one, a watch's) has no
+    # calling session, whatever process drains the queue. A launch that finds no line in the story's
+    # file writes one before its first line there, unless nothing named a workspace.
+    known = b.workspaces(say)
+    if workspace is not None and workspace not in known:
+        fail(2, f"no workspace named '{workspace}' in {b.WORKSPACES}, which lists: {', '.join(sorted(known))}")
+    filed, named = b.workspace("" if single else slug, workspace or "", "" if from_queue or from_watch else b.spawner(), repo,
+                               known)
+    if workspace and workspace != filed:
+        say(f"workspace: {filed}, the story's own; --workspace {workspace} is not taken")
+
+    def workspace_note():
+        if named and named != "story":
+            story_note(f"> workspace {name} · {now()} · {filed}")
+
     # The launch hold: a guard outside flowkit writes ~/.claude/load-hold (an ISO time, then the reason)
     # while the machine is short of memory and removes it on recovery. A launch waits for it to go,
     # checking every 30 s (FLOWKIT_HOLD_POLL), and says once, on stderr and in the story file, that it
@@ -478,7 +503,7 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
 
     # The place: the driver's pick, nothing made yet. The reporter: whenever the story has none.
     asked = b.Launch(story=slug, name=name, cwd=repo, adhoc=single, rc=rc, reporter=reporter, place=pane, fresh=force_new,
-                     target=target)
+                     target=target, workspace=filed if named else "")
     try:
         plan = at.plan(asked, listed[0])
     except b.Refused as e:
@@ -516,6 +541,7 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
     def queued(verdict):
         print(verdict, flush=True)
         why = verdict[len("QUEUED "):] if verdict.startswith("QUEUED ") else verdict
+        workspace_note()
         story_note(f"> queued {name} · {now()} · {why}")
         watch_poller()
         return 11
@@ -586,14 +612,15 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         told = {"copy": os.path.join(ME, "bin", "flowkit-spawn") + (
                     " (the installed release, in place of the copy called)" if os.environ.get("FLOWKIT_SPAWN_REEXEC") else ""),
                 "story": slug + (f" (starts {reporter} {plan.reporter})" if plan.reporter else ""),
+                **({"workspace": f"{filed} ({SOURCES[named]})"} if named else {}),
                 "repo": repo, "prompt": prompt_copy or "none", **({"shared": others} if others else {})}
         try:
             told.update(plan.show(asked))
         except b.Refused as e:
             fail(EXITS.get(e.why, 1), str(e))
-        for label in ("copy", "driver", "story", "tab", "pane", "repo", "prompt", "shared", "send", "run"):
+        for label in ("copy", "driver", "story", "workspace", "tab", "pane", "repo", "prompt", "shared", "send", "run"):
             if label in told:
-                print(f"{label}:".ljust(8) + told[label])
+                print(f"{label}: ".ljust(8) + told[label])
         for path in (copied, shared_file):
             if path and os.path.exists(path):
                 os.remove(path)
@@ -638,6 +665,7 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         plan = at.plan(asked, listed[0])
     except b.Refused as e:
         fail(EXITS.get(e.why, 1), str(e))
+    workspace_note()
     story_note(f"> launched {name} · {now()}" + (f" · launched-by: watch {from_watch}" if from_watch else ""))
 
     # The reporter collects the story's closes from its story file and answers "what is going on".

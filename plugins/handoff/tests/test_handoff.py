@@ -463,7 +463,7 @@ class Handoff(unittest.TestCase):
         self.assertRegex(out.stderr, r"^launch held: free memory 9%; a launch would wait until \S+ is gone\n$")
         self.assertFalse((self.tmp / "claude" / "stories" / "st.md").exists())
 
-    def spawn_in_tmux(self, exits, dialog="", stopped=False):
+    def spawn_in_tmux(self, exits, dialog="", stopped=False, more=()):
         """A throwaway tmux server whose one pane runs bash with a fake `claude` first on its PATH:
         the first `exits` launches exit 1 at once, the next writes its pid and sleeps; `claude
         agents --json` lists that pid once the file is there. With `dialog` the launch prints it
@@ -510,7 +510,7 @@ class Handoff(unittest.TestCase):
         prompt = self.tmp / "p.md"
         prompt.write_text("hi\n")
         out = subprocess.run([str(SPAWN_BIN), "--tmux-socket", sock, "--pane", pane, "--no-rc", "--repo", str(repo),
-                              "--name", "s2", str(prompt)], capture_output=True, text=True, env=self.env)
+                              "--name", "s2", *more, str(prompt)], capture_output=True, text=True, env=self.env)
         return pane, out, launches
 
     @unittest.skipUnless(shutil.which("tmux"), "needs tmux")
@@ -594,6 +594,75 @@ class Handoff(unittest.TestCase):
         record = kept["places"][f"tmux {pane}"]
         self.assertEqual((record["story"], record["adhoc"], kept["sessions"]), ("s2", False, {}))
         self.assertAlmostEqual(record["born"], time.time(), delta=60)
+
+    def test_spawn_files_a_launch_under_its_workspace(self):
+        """The five that can name it, in their order, as a dry run says them; the line a real launch
+        writes into the story's file, once, and again when the file has none; the session's entry."""
+        repo = self.spawn_repo()
+        listed = self.tmp / "flowkit" / "workspaces.conf"
+        listed.write_text(f"[studio]\nfolder = {repo}\n[mobile]\n[brain]\n")
+        stub = self.tmp / "bin" / "claude"
+        sid = "abc12300-0000-0000-0000-000000000000"
+        stub.write_text(f"#!/bin/sh\nif [ \"$1\" = agents ]; then echo '[{{\"id\":\"abc123\",\"sessionId\":\"{sid}\"}}]'; "
+                        f"else echo \"$@\" >> {self.calls}; echo 'backgrounded · abc123'; fi\n")
+        prompt = self.tmp / "p.md"
+        prompt.write_text("hi\n")
+        state = self.tmp / "claude" / "flowkit"
+        state.mkdir()
+        (state / "sessions.json").write_text(json.dumps({"sessions": {"me": {"pid": os.getpid(), "workspace": "mobile"}}}))
+        story = self.tmp / "claude" / "stories" / "st.md"
+
+        def spawn(*more, env=None):
+            return subprocess.run([str(SPAWN_BIN), "--no-rc", "--repo", str(repo), "--story", "st", *more, str(prompt)],
+                                  capture_output=True, text=True, env={**self.env, **(env or {})})
+
+        def said(*more, env=None):
+            out = spawn("--dry-run", "--name", "st-s1", *more, env=env)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            return next((line for line in out.stdout.splitlines() if line.startswith("workspace: ")), ""), out.stderr
+
+        inside = {"CLAUDE_PID": str(os.getpid())}
+        self.assertEqual(said(), ("workspace: studio (it lists the repo's folder)", ""))
+        self.assertEqual(said(env=inside), ("workspace: mobile (the calling session's)", ""))
+        self.assertEqual(said("--workspace", "brain", env=inside), ("workspace: brain (--workspace)", ""))
+        self.assertEqual(said("--from-watch", "repo!12", env=inside)[0], "workspace: studio (it lists the repo's folder)",
+                         "a watch's launch has no calling session, whatever process starts it")
+        out = spawn("--dry-run", "--name", "st-s1", "--workspace", "nope")
+        self.assertEqual((out.returncode, out.stdout, out.stderr),
+                         (2, "", f"no workspace named 'nope' in {listed}, which lists: brain, default, mobile, studio\n"))
+        self.assertFalse(story.exists(), "a dry run writes nothing")
+        # a real launch writes the story's line before its own, and the session is filed with it
+        out = spawn("--name", "st-s1", env=inside)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertRegex(story.read_text(), r"^# st\n> workspace st-s1 · \d{4}-\d\d-\d\d \d\d:\d\d · mobile\n> launched st-s1 · [^\n]*\n$")
+        self.assertEqual(json.loads((state / "sessions.json").read_text())["sessions"][sid]["workspace"], "mobile")
+        # from then on the story's own wins, and no launch writes the line again
+        self.assertEqual(said("--workspace", "brain"), ("workspace: mobile (the story's own)",
+                                                        "workspace: mobile, the story's own; --workspace brain is not taken\n"))
+        self.assertEqual(spawn("--name", "st-s2", "--workspace", "brain").returncode, 0)
+        self.assertEqual(story.read_text().count("> workspace "), 1)
+        self.assertEqual(json.loads((state / "sessions.json").read_text())["sessions"][sid]["workspace"], "mobile")
+        # a file that has lost the line gets it again from the next launch
+        story.write_text("".join(line for line in story.read_text().splitlines(True) if not line.startswith("> workspace ")))
+        self.assertEqual(spawn("--name", "st-s3").returncode, 0)
+        self.assertRegex(story.read_text(), r"\n> workspace st-s3 · [^\n]* · studio\n> launched st-s3 · [^\n]*\n$")
+        # nothing names one: no line, and a one-off has no story file to write it in
+        listed.write_text("[studio]\n[mobile]\n")
+        self.assertEqual(said("--story", "other"), ("", ""))
+        self.assertEqual(spawn("--name", "ot-s1", "--story", "other").returncode, 0)
+        self.assertNotIn("workspace", (self.tmp / "claude" / "stories" / "other.md").read_text())
+        out = subprocess.run([str(SPAWN_BIN), "--dry-run", "--single", "--repo", str(repo), "--name", "one", "--workspace", "mobile"],
+                             capture_output=True, text=True, env=self.env)
+        self.assertEqual((out.returncode, [l for l in out.stdout.splitlines() if l.startswith("workspace: ")]),
+                         (0, ["workspace: mobile (--workspace)"]), out.stderr)
+
+    @unittest.skipUnless(shutil.which("tmux"), "needs tmux")
+    def test_spawn_writes_the_workspace_with_what_the_pane_was_opened_for(self):
+        pane, out, _ = self.spawn_in_tmux(exits=0, more=("--workspace", "default"))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        kept = json.loads((self.tmp / "claude" / "flowkit" / "sessions.json").read_text())
+        self.assertEqual(kept["places"][f"tmux {pane}"]["workspace"], "default")
+        self.assertRegex((self.tmp / "claude" / "stories" / "s2.md").read_text(), r"\n> workspace s2 · [^\n]* · default\n> launched s2 · ")
 
     def test_a_launch_queued_by_0_15_0_and_one_queued_today_go_to_the_same_place(self):
         """A queue entry of 0.15.0 or older replays with the tmux server and session by name, one of
