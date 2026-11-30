@@ -251,20 +251,24 @@ class TmuxBackend(Case):
         """tmux writes a change of attributes once: a block of two rows as wide as the screen has
         its colour on the first row alone, and a row is erased with the attributes off."""
         shot = self.b.Shot(4, 4, 2, 3, True, ("\x1b[1m\x1b[44mAAAA", "BBBB", "\x1b[0;2m\x1b[31mdim\x1b[0m", "> "))
-        self.assertEqual(self.b.drawn(shot), "\x1b[?25l\x1b[H"
+        self.assertEqual(self.b.drawn(shot), "\x1b[?25l\x1b)0\x0f\x1b[H"
                                              "\x1b[0m\x1b[2K\x1b[1m\x1b[44mAAAA\r\n"
                                              "\x1b[0m\x1b[2K\x1b[1;44mBBBB\r\n"
                                              "\x1b[0m\x1b[2K\x1b[1;44m\x1b[0;2m\x1b[31mdim\x1b[0m\r\n"
                                              "\x1b[0m\x1b[2K> "
                                              "\x1b[0m\x1b[4;3H\x1b[?25h")
-        self.assertEqual(self.b.drawn(self.b.Shot(4, 1, 0, 0, False, ("",))), "\x1b[?25l\x1b[H\x1b[0m\x1b[2K\x1b[0m\x1b[1;1H",
+        self.assertEqual(self.b.drawn(self.b.Shot(4, 1, 0, 0, False, ("",))), "\x1b[?25l\x1b)0\x0f\x1b[H\x1b[0m\x1b[2K\x1b[0m\x1b[1;1H",
                          "a hidden cursor stays hidden")
+        link = "\x1b]8;;https://example.test/5:3\x1b\\5:3\x1b]8;;\x1b\\"
+        self.assertEqual(self.b.drawn(self.b.Shot(4, 2, 0, 0, False, ("\x1b[1;5:3mover", "\x1b[4:3mline" + link))),
+                         "\x1b[?25l\x1b)0\x0f\x1b[H\x1b[0m\x1b[2K\x1b[1;53mover\r\n\x1b[0m\x1b[2K\x1b[1;53m\x1b[4:3mline" + link + "\x1b[0m\x1b[1;1H",
+                         "overline is written 53, on the row and where the next row puts it back; a text and a link's address stay")
         for row, left in (("\x1b[1m\x1b[31mred", "1;31"), ("\x1b[1;31;44mx", "1;31;44"), ("\x1b[31mred\x1b[39m", ""),
                           ("\x1b[1mbold\x1b[0m", ""), ("\x1b[1mbold\x1b[m", ""), ("\x1b[31m\x1b[32mgreen", "32"),
                           ("\x1b[38;5;196m\x1b[48;2;1;2;3mx", "38;5;196;48;2;1;2;3"), ("\x1b[38;5;196;1mx", "38;5;196;1"),
                           ("\x1b[38:5:196mx\x1b[91my", "91"), ("\x1b[4:3m\x1b[58;5;9mx", "4:3;58;5;9"),
                           ("\x1b[58;2;1;2;3m\x1b[59mx", ""), ("\x1b[1m\x1b[2m\x1b[1mx", "2;1"), ("\x1b[1;22mx", "1;22"),
-                          ("\x1b[44m\x1b[49m\x1b[104mx", "104"), ("\x1b[7m\x1b[0;3mx", "3"),
+                          ("\x1b[44m\x1b[49m\x1b[104mx", "104"), ("\x1b[7m\x1b[0;3mx", "3"), ("\x1b[53m\x1b[4:2mx", "53;4:2"),
                           ("\x1b]8;;https://example.test\x1b\\link\x1b]8;;\x1b\\ \x1b[2Kx", "")):
             paint = {}
             self.b.carry(paint, row)
