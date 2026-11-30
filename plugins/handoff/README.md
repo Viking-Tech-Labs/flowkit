@@ -1567,13 +1567,16 @@ name to `~/.claude/stories/<story>.md`: the last one counts.
 
 With a `target`, a workspace's sessions open in its own tmux session, whichever session launches
 them: `flowkit-spawn --target` comes first, then the workspace's `target`, then the session the
-launch runs in. A session is found by its exact name, and one that is not there is made with the
-story's tab in it. flowkit waits with that while tmux may still be bringing your sessions back: on
+launch runs in. A session is found by its exact name (one with a `:` in its name cannot be a
+target), and one that is not there is made with the story's tab in it, which takes tmux 3.2 or
+newer. flowkit waits with that while tmux may still be bringing your sessions back: on
 a server that started under two minutes ago the launch is queued instead (`QUEUED`, exit 11) and
 looked at again every 5 minutes, unless whatever restores your sessions has said it is done (`tmux
 set-option -g @flowkit_restored 1` at its end). With no tmux server running the launch waits the
 same way until you start one: flowkit starts none. Neither wait counts as a failed try, and
-`flowkit-capacity status` shows the reason beside the launch. A queued launch or a watch whose
+`flowkit-capacity status` shows the reason beside the launch; a launch that waits for a server
+stays queued until that server runs, and removing its `queue/<id>.json` under
+`~/.claude/capacity/` is the one way to drop it. A queued launch or a watch whose
 tmux session is gone since (renamed, closed) goes to the workspace's, else to the session it is
 started from.
 
@@ -1585,6 +1588,9 @@ flowkit-session tag <session> --workspace billing --role coordinator
                                                 the same for a session that runs already
 flowkit-session locate <session>                shows both: workspace: billing, role: coordinator
 ```
+
+`flowkit-launch` files the session it starts when that starts in a tmux pane, the one place a
+session started by hand registers; anywhere else, `flowkit-session tag` does it.
 
 What a tagged session spawns goes to its workspace (step 3), so a coordinator's stories land in
 its workspace without an option on any launch. `--role -` takes a role away; `--workspace default`

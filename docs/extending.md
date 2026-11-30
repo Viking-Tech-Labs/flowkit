@@ -361,15 +361,18 @@ the new name; the last one counts. A name that is listed no more names nothing.
 So a story's sessions open in its workspace's tmux session whichever session launches them, a
 watch's fix slice included. `--pane` names the place itself and none of this applies. A session is
 asked for by its exact name: `stud` never reaches `studio`, and a `.` in a name is part of the
-name.
+name. One with a `:` in its name cannot be a target: for tmux the colon ends a session's name. And
+where tmux rewrites a name itself (3.4 makes `my.proj` into `my_proj`), the target is the name
+`tmux list-sessions` shows.
 
 A target that a queued launch or a watch kept and whose tmux session is gone since is resolved
 again by steps 2 and 3. A session that is missing still (a workspace's, never opened or closed
-since) is made by the launch, with the story's tab as its window, but only on a tmux server that
-has settled: one that started two minutes ago or longer, or one whose restore says it is over.
-Whatever brings your sessions back after a restart (a restore plugin, a script of your own) says
-so by setting the server option `@flowkit_restored` to anything at its end, and takes it away
-when it starts on a server that runs already:
+since) is made by the launch, with the story's tab as its window (by `tmux -N new-session`, which
+takes tmux 3.2 or newer), but only on a tmux server that has settled: one that started two minutes
+ago or longer, or one whose restore says it is over. Whatever brings your sessions back after a
+restart (a restore plugin, a script of your own) says so by setting the global option
+`@flowkit_restored` (`set-option -g`: that one is read) to anything but an empty value at its end,
+and takes it away when it starts on a server that runs already:
 
 ```
 tmux set-option -g @flowkit_restored "$(date +%s)"     # the restore is over
@@ -383,15 +386,19 @@ made, the launch is queued (`QUEUED`, exit 11) and its entry says what it waits 
 server runs: this one is yours to start), with the sentence as its `why`. Both are in
 `capacity/queue/<id>.json` and in the `queue` rows of `capacity/status.json`. Such an entry is
 looked at again every 5 minutes and counts no try, however long the wait: the 6 tries of a queued
-launch are for launches that were started and failed.
+launch are for launches that were started and failed. So a launch that waits for a tmux server
+stays queued until that server runs, and the one way to drop it is to remove its
+`capacity/queue/<id>.json`.
 
 **What a session is filed under** is in its entry of [the sessions file](#the-sessions-file):
-`workspace`, and `role` for a coordinator. A session `flowkit-spawn` starts gets its launch's
-workspace. One you start yourself gets, as it registers, its story's (in a story's tab), else what
-`flowkit-launch --workspace` named, else the one workspace that lists its folder; `flowkit-launch
-coord` adds `"role": "coordinator"`. `flowkit-session tag` sets both for a session that runs
-already, and a session that registers again in the same process (after `/clear`, after a
-compaction) keeps them, a role taken away with `--role -` too.
+`workspace`, and `role` for a coordinator. A session `flowkit-spawn` starts in a tmux pane or in
+the background gets its launch's workspace; one an outside driver starts is not filed by its
+launch. One you start yourself registers in a tmux pane and nowhere else, and gets, as it does,
+its story's (in a story's tab), else what `flowkit-launch --workspace` named, else the one
+workspace that lists its folder; `flowkit-launch coord` adds `"role": "coordinator"`.
+`flowkit-session tag` sets both for a session that runs already, wherever it runs, and a session
+that registers again in the same process (after `/clear`, after a compaction) keeps them, a role
+taken away with `--role -` too.
 
 ## The board's JSON
 
