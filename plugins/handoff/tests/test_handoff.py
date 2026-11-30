@@ -1121,7 +1121,7 @@ esac
         job = plistlib.loads(plist.read_bytes())
         self.assertEqual(job, {
             "Label": "flowkit.tick", "ProgramArguments": [str(home / ".local" / "bin" / "flowkit-tick"), "--timer"],
-            "StartInterval": 15, "RunAtLoad": True, "ProcessType": "Background",
+            "StartInterval": 15, "RunAtLoad": True, "ProcessType": "Standard",
             "StandardOutPath": "/dev/null", "StandardErrorPath": "/dev/null",
             "EnvironmentVariables": {
                 "PATH": kept(),  # no folder that is gone, none of the plugin cache, none twice
@@ -1136,6 +1136,11 @@ esac
         self.assertIn("timer: installed; flowkit-tick runs every 15 seconds", out.stdout)
         out = self.handoff("timer", "diff", str(PLUGIN))
         self.assertEqual(out.stdout, f"timer: installed ({plist} runs ~/.local/bin/flowkit-tick every 15 seconds)\n")
+        plist.write_bytes(plistlib.dumps({**job, "ProcessType": "Background"}))  # as 0.20.0 wrote it
+        out = self.handoff("timer", "diff", str(PLUGIN))
+        self.assertTrue(out.stdout.startswith("timer: installed with other values; "), out.stdout)
+        self.assertIn("-\t<string>Background</string>\n+\t<string>Standard</string>\n", out.stdout)
+        plist.write_bytes(plistlib.dumps(job))
         (self.tmp / "loaded").unlink()  # booted out by hand
         self.assertTrue(self.handoff("timer", "diff", str(PLUGIN)).stdout.startswith("timer: written, not loaded; "))
         self.launchctl_calls()
