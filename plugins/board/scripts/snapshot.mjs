@@ -44,7 +44,7 @@ const loadStories = () => {
   for (const name of names.filter(n => n.endsWith('.md') && !n.endsWith(TESTS))) {
     const body = text(`${dir}/${name}`)
     const mtimeMs = soft(() => statSync(`${dir}/${name}`).mtimeMs)
-    const story = body === undefined || mtimeMs === undefined ? undefined : parseStory(name.slice(0, -3), body, mtimeMs)
+    const story = body === undefined || mtimeMs === undefined ? undefined : parseStory(name.slice(0, -3), body, mtimeMs, true)
     if (story === undefined) continue
     const tests = text(`${dir}/${story.name}${TESTS}`)
     if (tests !== undefined) story.tests = parseTests(tests)

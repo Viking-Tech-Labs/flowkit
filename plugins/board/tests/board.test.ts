@@ -534,6 +534,40 @@ test('a story is in the workspace its last `> workspace` line names, and so is e
   expect(of(line('st-s1', 'studio').replace('\n', ' \r\n') + closed)?.workspace).toBe('studio')
 })
 
+test('a story with no close yet has a card in the export once a launch started it, and its why says so', () => {
+  const text = `> workspace new-s1 · ${stamp(3 * HOUR)} · studio\n> launched new-report · ${stamp(3 * HOUR)}\n> launched new-s1 · ${stamp(3 * HOUR)}\n`
+  // the Pane keeps to the stories that have a close, and a draft nobody launched is no story anywhere
+  expect(parseStory('new', text, NOW - HOUR)).toBeUndefined()
+  expect(parseStory('draft', 'a prompt draft, no launch and no close\n', NOW, true)).toBeUndefined()
+  const of = (agents: Agent[], body = text) => {
+    const story = parseStory('new', body, NOW - HOUR, true)
+    const all = story === undefined ? [] : [story]
+    return exportOf(all, buildSnapshot(all, agents, new Map(), NOW), { workspaces: ['default', 'studio'] }).stories[0]
+  }
+  const session = (status: string, more: Partial<Agent> = {}): Agent[] => [
+    { kind: 'interactive', status: 'idle', name: 'new-report', sessionId: 'n0' },
+    { kind: 'interactive', status, name: 'new-s1', sessionId: 'n1', cwd: '/w/app', ...more },
+  ]
+  const working = of(session('busy'))
+  expect(working).toMatchObject({ story: 'new', state: 'running', why: 'new-s1 working, no close yet', closes: 0, next: '', workspace: 'studio' })
+  expect(working).toMatchObject({ steps: [], links: [], forMeFrom: null, members: ['new-report', 'new-s1'] })
+  expect(working?.sessions.map(s => [s.name, s.isReporter, s.workspace])).toEqual([['new-report', true, 'studio'], ['new-s1', false, 'studio']])
+  expect([of(session('idle'))?.state, of(session('idle'))?.why]).toEqual(['stalled', 'new-s1 sits idle, no close'])
+  expect(of(session('waiting', { waitingFor: 'permission prompt' }))?.why).toBe('new-s1 waits (permission prompt)')
+  expect([of([])?.state, of([])?.why]).toEqual(['stalled', 'new-s1: no session, no close'])
+  // inside the grace of its newest launch it is starting; a line without a time counts from the file's change
+  const again = `${text}> launched new-s1 · ${stamp(2 * MIN)}\n`
+  expect([of([], again)?.state, of([], again)?.why, of([], again)?.members]).toEqual(['running', 'new-s1 starting', ['new-report', 'new-s1']])
+  expect(of([], '> launched new-s1\n')?.why).toBe('new-s1: no session, no close')
+  // only its reporter was launched: nobody owes a close
+  const reporter = of([], `> launched new-report · ${stamp(3 * HOUR)}\n`)
+  expect([reporter?.state, reporter?.why]).toEqual(['running', 'launched, no close yet'])
+  // a story that has closes is read as before, whatever was launched
+  const closed = `> launched c-s9 · ${stamp(HOUR)}\n${CHAIN}`
+  expect(parseStory('chain', closed, NOW, true)).toEqual(parseStory('chain', CHAIN, NOW))
+  expect(parseStory('chain', closed, NOW, true)?.launched).toBeUndefined()
+})
+
 test('a session of no story is in the workspace its own entry names, default without one', () => {
   const entries = { s8: { backend: 'tmux', place: '%3', workspace: 'studio' }, s9: { backend: 'tmux' }, s5: { workspace: 'studio' }, x: null, y: { workspace: 3 } }
   const filed = filedOf({ sessions: entries, places: {} })
