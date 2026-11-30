@@ -626,6 +626,8 @@ flowkit-session key <session> <key>...          keys pressed where it runs
 flowkit-session pick <session>                  the terminal turns to its place
 flowkit-session last <session> [--json]         the last text it wrote
 flowkit-session watch <session>                 its screen as frames, while it is read
+flowkit-session read <session> --above <n>      the rows that scrolled off it
+flowkit-session key <session> --hex <bytes>     one key by a terminal's bytes for it
 flowkit-session claim <session> --by <name> [--for <minutes>] [--wait <seconds>]
 flowkit-session release <session> --by <name>
 ```
