@@ -537,7 +537,7 @@ class Launching(Case):
         tabs = "#{@flowkit_story_part} #{window_id} #{window_panes} #{@flowkit_story}"
         plan = self.t.plan(self.asked(reporter="st-report"), [])
         self.assertEqual((plan.tab, plan.pane, plan.part, plan.reporter), ("st", "new", 1, "in slot 1"))
-        self.assertEqual(self.calls()[0], f"tmux list-windows -t main -F {tabs}")
+        self.assertEqual(self.calls()[0], f"tmux list-windows -t =main -F {tabs}", "the session of exactly that name")
         self.assertEqual(plan.show(self.asked()), [("tab", "new tab st after the last one"), ("pane", "<new, tiled after the last pane>"),
                                                    ("send", "cd '/r' && clear; claude --name 'st-s2'")])
         (self.tmp / "windows").write_text("2 @4 3 st\n1 @3 9 st\n1 @9 1 other\n @1 1\n")

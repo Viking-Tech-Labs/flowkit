@@ -685,7 +685,7 @@ class Handoff(unittest.TestCase):
         self.assertEqual(old, new)
         self.assertIn("story:  st (starts st-report in slot 1)\ntab:    new tab st after the last one\n", new[0])
         self.assertTrue(new[1] and all(call.startswith("tmux -L srv ") for call in new[1]), new[1])
-        self.assertTrue([call for call in new[1] if " list-windows -t main " in call], new[1])
+        self.assertTrue([call for call in new[1] if " list-windows -t =main " in call], new[1])
         none = subprocess.run([str(SPAWN_BIN), "--dry-run", "--repo", str(repo), "--name", "st-s2", str(prompt)],
                               capture_output=True, text=True, env=env)
         self.assertEqual((none.returncode, none.stdout), (3, ""), "neither named nor inside tmux")
