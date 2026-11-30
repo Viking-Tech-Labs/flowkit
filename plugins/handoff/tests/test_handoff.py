@@ -1237,7 +1237,8 @@ class Handoff(unittest.TestCase):
     def plugin_root(self, version):
         root = self.tmp / f"root-{version}"
         for rel in ("tmux/tmux.conf", "tmux/cheatsheet.md", "tmux/capacity-shim.py", "bin/flowkit-tick",
-                    "bin/flowkit-tmux", "bin/flowkit-away", "bin/flowkit-usage", "bin/flowkit-session", "bin/flowkit-launch", "bin/flowkit-ask"):
+                    "bin/flowkit-tmux", "bin/flowkit-away", "bin/flowkit-usage", "bin/flowkit-session", "bin/flowkit-launch", "bin/flowkit-ask",
+                    "shims/flowkit-board"):
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
             (root / rel).write_text(f"{rel} {version}\n")
         (root / ".claude-plugin").mkdir(exist_ok=True)
@@ -1255,6 +1256,41 @@ class Handoff(unittest.TestCase):
         tick.write_text("bin/flowkit-tmux 0.8.0\n")  # a pre-stamp release's refresh put its copy back
         self.assertEqual(refresh("0.8.1"), ("bin/flowkit-tmux 0.8.1\n", "0.8.1\n"), "the same version copies again")
         self.assertEqual(refresh("0.10.0"), ("bin/flowkit-tmux 0.10.0\n", "0.10.0\n"), "versions compare as numbers")
+
+    def test_refresh_keeps_a_copy_of_flowkit_board_that_runs_the_newest_installed_board(self):
+        """The board plugin's command is no file of this plugin: the copy in ~/.local/bin finds it."""
+        tick, _ = self.installed_kit()
+        copy = tick.parent / "flowkit-board"
+        self.assertEqual(self.handoff("refresh", str(PLUGIN)).returncode, 0)
+        self.assertEqual(copy.read_bytes(), (PLUGIN / "shims" / "flowkit-board").read_bytes())
+        self.assertTrue(os.access(copy, os.X_OK))
+
+        def board(*args):
+            out = subprocess.run([str(copy), *args], capture_output=True, text=True, env=self.env)
+            return out.returncode, out.stdout, out.stderr
+
+        missing = (1, "", "flowkit-board: the board plugin is not installed (claude plugin install board@flowkit)\n")
+        self.assertEqual(board("version", "--json"), missing)
+        roots = {}
+        for version in ("0.2.0", "0.10.0", "0.9.0"):
+            roots[version] = self.tmp / "cache" / "board" / version
+            (roots[version] / "bin").mkdir(parents=True)
+            (roots[version] / "bin" / "flowkit-board").write_text(f'#!/bin/sh\necho "{version} $# $*"\nexit 7\n')
+            (roots[version] / "bin" / "flowkit-board").chmod(0o755)
+            (roots[version] / ".claude-plugin").mkdir()
+            (roots[version] / ".claude-plugin" / "plugin.json").write_text(json.dumps({"version": version}))
+        (self.tmp / "claude" / "plugins").mkdir()
+        listed = self.tmp / "claude" / "plugins" / "installed_plugins.json"
+        listed.write_text(json.dumps({"plugins": {"handoff@flowkit": [{"installPath": str(PLUGIN)}]}}))
+        self.assertEqual(board("snapshot"), missing, "the handoff plugin alone")
+        listed.write_text(json.dumps({"plugins": {"board@flowkit": [
+            {"installPath": str(self.tmp / "gone")}, *({"installPath": str(root)} for root in roots.values())]}}))
+        self.assertEqual(board("tick", "a|s|two words", "b|s|x"), (7, "0.10.0 3 tick a|s|two words b|s|x\n", ""),
+                         "versions compare as numbers, and the arguments and the exit code pass through")
+        # in the repository the copy's own file runs the board beside this plugin
+        out = subprocess.run([str(PLUGIN / "shims" / "flowkit-board"), "version"], capture_output=True, text=True, env=self.env)
+        self.assertEqual((out.returncode, out.stderr), (0, ""))
+        self.assertIn("\nsnapshot version: ", out.stdout)
 
     def test_the_kit_hands_a_0_8_0_tick_drain_to_the_installed_capacity(self):
         """A 0.8.0 tick starts ~/.local/scripts/capacity.py: the kit puts a resolver there."""
@@ -1324,9 +1360,10 @@ esac
                 "CLAUDE_CONFIG_DIR": str(self.tmp / "claude"), "XDG_CONFIG_HOME": str(conf.parent), "LANG": "en_US.UTF-8"}})
         domain = f"gui/{os.getuid()}"
         self.assertEqual(self.launchctl_calls(), [f"bootout {domain}/flowkit.tick", f"bootstrap {domain} {plist}"])
-        for name in ("flowkit-tick", "flowkit-tmux", "flowkit-away", "flowkit-usage", "flowkit-session", "flowkit-launch", "flowkit-ask"):
+        for name in ("flowkit-tick", "flowkit-tmux", "flowkit-away", "flowkit-usage", "flowkit-session", "flowkit-launch", "flowkit-ask",
+                     "flowkit-board"):
             copy = home / ".local" / "bin" / name
-            self.assertEqual(copy.read_bytes(), (PLUGIN / "bin" / name).read_bytes())
+            self.assertEqual(copy.read_bytes(), (PLUGIN / ("shims" if name == "flowkit-board" else "bin") / name).read_bytes())
             self.assertTrue(os.access(copy, os.X_OK), name)
         self.assertFalse((conf / "tmux.conf").exists() or (home / ".tmux.conf").exists(), "the timer needs no tmux kit")
         self.assertIn("timer: installed; flowkit-tick runs every 15 seconds", out.stdout)
@@ -1402,7 +1439,7 @@ esac
                          dry.stdout, "the dry run named what went")
         gone = [plist, conf / "tmux.conf", conf / "tmux-cheatsheet.md", conf / "kit-version", home / ".local" / "scripts" / "capacity.py",
                 *(home / ".local" / "bin" / n for n in ("flowkit-tick", "flowkit-tmux", "flowkit-away", "flowkit-usage",
-                                                           "flowkit-session", "flowkit-launch", "flowkit-ask"))]
+                                                           "flowkit-session", "flowkit-launch", "flowkit-ask", "flowkit-board"))]
         self.assertEqual([str(p) for p in gone if p.exists()], [])
         for path in gone:
             self.assertIn(f"removed: {path}", out.stdout)
