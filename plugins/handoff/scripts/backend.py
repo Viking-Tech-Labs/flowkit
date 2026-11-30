@@ -173,8 +173,9 @@ def tmux(*args, env=None):
 
 def only(sess):
     """The tmux session of exactly this name, where tmux takes a session: a bare name also finds
-    the one it is only the start of."""
-    return f"={sess}"
+    the one it is only the start of, and without the colon a `.` in the name is read as the end
+    of a window's."""
+    return f"={sess}:"
 
 
 def within(sess, part=""):
