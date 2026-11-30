@@ -947,11 +947,14 @@ def repo_of(tree):
 
 def starts(log_events):
     """Every slice start in the log, oldest first: a launch through the gate or a drained one, with
-    its name, story, tree, repo, `Left:`, `Kind:` (logged as `work`) and the launcher that called the gate."""
+    its name, story, tree, repo, `Left:`, `Kind:` (logged as `work`) and the launcher that called the gate.
+    A queued launch is drained again at every look while it waits or after a try that failed: the
+    last `dequeue` of its id is its start."""
     queues = {ev.get("id"): ev for ev in log_events if ev["event"] == "queue"}
+    last = {ev.get("id"): ev for ev in log_events if ev["event"] == "dequeue"}
     out = []
     for ev in log_events:
-        if ev["event"] not in ("launch", "dequeue"):
+        if ev["event"] not in ("launch", "dequeue") or ev["event"] == "dequeue" and last[ev.get("id")] is not ev:
             continue
         q = queues.get(ev.get("id"), {}) if ev["event"] == "dequeue" else {}
         tree = ev.get("tree") or q.get("tree") or ""

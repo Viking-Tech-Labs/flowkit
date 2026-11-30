@@ -1203,6 +1203,17 @@ class Capacity(unittest.TestCase):
         self.assertEqual(capacity.medians(log), {str(r): 30 * self.M})
         self.assertEqual(capacity.medians(log[:3]), {}, "two spans: slice_minutes stands in")
 
+    def test_a_launch_drained_again_and_again_while_it_waits_is_one_start(self):
+        r = self.repo("r")
+        ev = lambda m, event, **kw: {"t": self.T + m * self.M, "event": event, "story": "r", **kw}
+        log = [ev(0, "queue", id=7, name="r-s1", tree=str(r), by="user", left=2),
+               *(ev(m, "dequeue", id=7, name="r-s1") for m in (5, 10, 15, 20)),  # three looks while it waited, then its start
+               ev(50, "launch", name="r-s2", tree=str(r), by="chain", launcher="r-s1")]
+        self.assertEqual([(s["t"], s["name"], s["left"]) for s in capacity.starts(log)],
+                         [(self.T + 20 * self.M, "r-s1", 2), (self.T + 50 * self.M, "r-s2", None)])
+        with mock.patch.object(capacity, "MIN_SPANS", 1):
+            self.assertEqual(capacity.medians(log), {str(r): 30 * self.M}, "one span, from its last dequeue")
+
     def test_the_gate_queues_with_the_forecast_eta(self):
         app, rows, _ = self.full_machine()
         code, msg = capacity.gate(rows, "4242", app, "demo", "demo-s1", self.prompt("Left: 1"), [], {}, t=self.T)
