@@ -7,6 +7,7 @@ import {
   capacityLines,
   capacityParts,
   exportOf,
+  filedOf,
   formeLines,
   isShown,
   openSteps,
@@ -21,6 +22,7 @@ import {
   usageLines,
   watchLines,
   watchesOf,
+  workspacesOf,
 } from '../hooks/model'
 import type { Agent, Story } from '../hooks/model'
 import type { CapacityStatus } from '../types'
@@ -461,7 +463,7 @@ test('the export for scripts names each card\'s sessions, the section of its new
   expect(out.stories.map(s => s.story)).toEqual(snap().cards.map(c => c.story))
   const needy = out.stories.find(s => s.story === 'needy')
   expect(Object.keys(needy ?? {}).sort()).toEqual(
-    ['closes', 'forMeFrom', 'links', 'members', 'next', 'sessions', 'state', 'steps', 'story', 'tests', 'touchedMs', 'why'].sort(),
+    ['closes', 'forMeFrom', 'links', 'members', 'next', 'sessions', 'state', 'steps', 'story', 'tests', 'touchedMs', 'why', 'workspace'].sort(),
   )
   expect(needy).toMatchObject({ state: 'needs-you', why: 'n-s2 waits (permission prompt)', closes: 1, forMeFrom: null })
   expect(needy?.members).toEqual(['needy-report', 'n-s1', 'n-s2'])
@@ -475,7 +477,9 @@ test('the export for scripts names each card\'s sessions, the section of its new
       cost: 141.2,
       startedAt: NOW - 20 * MIN,
       repo: 'a-repository-with-a-long-name',
+      cwd: '/w/a-repository-with-a-long-name',
       isReporter: false,
+      workspace: 'default',
     },
   ])
   const chain = out.stories.find(s => s.story === 'chain')
@@ -494,6 +498,54 @@ test('the export for scripts names each card\'s sessions, the section of its new
     stories: [],
     loose: [],
   })
+})
+
+test('the listed workspaces are read as handoff reads them: default always, a header with nothing after its ]', () => {
+  expect(workspacesOf('')).toEqual(['default'])
+  const conf = ['# mine', '[studio]', 'target = srv/studio', 'folder=/a', '', '[ mobile ]', 'colour = red', '[default]', '[Studio]']
+  const refused = ['[studio]', 'just words', '[notes] # my notes', 'target = srv/notes', '[my notes]', '[notes', '[]', '  [billing]\r']
+  expect(workspacesOf([...conf, ...refused].join('\n'))).toEqual(['default', 'studio', 'mobile', 'billing'])
+  // a byte-order mark is no white space to handoff, so the line it leads is no header
+  expect(workspacesOf('\ufeff[studio]\n[notes]\n')).toEqual(['default', 'notes'])
+})
+
+test('a story is in the workspace its last `> workspace` line names, and so is each of its sessions', () => {
+  const beside = { workspaces: workspacesOf('[studio]\n[mobile]\n'), filed: filedOf({ sessions: { w1: { workspace: 'mobile' } } }) }
+  const agents: Agent[] = [{ kind: 'interactive', status: 'busy', name: 'st-s1', sessionId: 'w1', cwd: '/w/app' }]
+  const of = (text: string) => {
+    const story = parseStory('st', text, NOW)
+    const all = story === undefined ? [] : [story]
+    return exportOf(all, buildSnapshot(all, agents, new Map(), NOW), beside).stories[0]
+  }
+  const line = (session: string, name: string): string => `> workspace ${session} · ${stamp(2 * HOUR)} · ${name}\n`
+  const closed = close('st-s1', HOUR, 'none')
+  expect(of(`> launched st-s1 · ${stamp(2 * HOUR)}\n${closed}`)?.workspace).toBe('default')
+  // the session's own entry says mobile: a story's session is where its story is
+  const studio = of(line('st-s1', 'studio') + closed)
+  expect([studio?.workspace, studio?.sessions.map(s => [s.name, s.workspace, s.cwd])]).toEqual(['studio', [['st-s1', 'studio', '/w/app']]])
+  // moved: the later line counts, wherever it stands
+  expect(of(`${line('st-s1', 'studio')}${closed}${line('st-s2', 'mobile')}> launched st-s2 · ${stamp(HOUR)}\n`)?.workspace).toBe('mobile')
+  expect(of(line('st-s1', 'studio') + line('st-s2', 'gone') + closed)?.workspace).toBe('default')
+  expect(of(`${line('st-s1', 'studio')}> workspace st-s2 mobile\n${closed}`)?.workspace).toBe('default')
+  // what a line quotes (a dialog's text) starts no line of its own
+  const quoted = `> parked st-s2 · ${stamp(HOUR)} · a dialog\u2028> workspace st-s2 · x · mobile\n`
+  expect(of(line('st-s1', 'studio') + quoted + closed)?.workspace).toBe('studio')
+  expect(of(line('st-s1', 'default') + closed)?.workspace).toBe('default')
+  expect(of(line('st-s1', 'studio').replace('\n', ' \r\n') + closed)?.workspace).toBe('studio')
+})
+
+test('a session of no story is in the workspace its own entry names, default without one', () => {
+  const entries = { s8: { backend: 'tmux', place: '%3', workspace: 'studio' }, s9: { backend: 'tmux' }, s5: { workspace: 'studio' }, x: null, y: { workspace: 3 } }
+  const filed = filedOf({ sessions: entries, places: {} })
+  expect([...filed]).toEqual([['s8', 'studio'], ['s5', 'studio']])
+  const out = exportOf(stories(), snap(), { workspaces: ['default', 'studio'], filed })
+  expect(out.loose.map(c => [c.name, c.workspace, c.cwd])).toEqual([['brain-55', 'studio', '/w/brain'], ['loose-idle', 'default', '/w/app']])
+  // needy's file has no line, and its session's entry does not file the story
+  expect(out.stories.find(s => s.story === 'needy')?.sessions.map(s => s.workspace)).toEqual(['default'])
+  // a name that is listed no more names nothing, and with nothing read everything is in default
+  expect(exportOf(stories(), snap(), { workspaces: ['default'], filed }).loose.map(c => c.workspace)).toEqual(['default', 'default'])
+  expect(exportOf(stories(), snap()).loose.map(c => c.workspace)).toEqual(['default', 'default'])
+  for (const file of [undefined, null, 'x', { sessions: null }, { sessions: 'x' }]) expect(filedOf(file).size).toBe(0)
 })
 
 const stubWorld = (on: On, agentsOut: string = JSON.stringify(AGENTS), capacity: CapacityStatus = STATUS, parked?: string) => {

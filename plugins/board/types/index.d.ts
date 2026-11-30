@@ -9,6 +9,7 @@ export type Chip = {
   cost?: number
   startedAt?: number
   repo?: string
+  cwd?: string
   isReporter: boolean
 }
 
