@@ -47,8 +47,11 @@ a step of theirs is still open), fold into one line that unfolds.
   at a start-up prompt (its README's "Start-up prompts"), by story. The kit rewrites the file
   every few seconds while a pane waits and removes it after, so the card goes back once the
   prompt is answered; a file older than five minutes is ignored.
+- `~/.claude/flowkit/board-ticks.json`, when it exists: the FOR ME ticks (below, "`flowkit-board tick`
+  and `untick`: the ticks' file").
 
-Nothing is written outside the plugin's own store (the ticks).
+The Pane writes one thing, a tick, and that through `flowkit-board tick` and `untick`. For this
+release it keeps a copy of the ticks in the plugin's own store too (the same section says why).
 
 ## The test queue
 
@@ -143,16 +146,20 @@ New in 0.2.0, for a script of your own (a queue, a morning digest) that wants wh
 knows without reading the plugin's files: the format below is the promise, the code behind it is
 not. It is a shell command, not a slash command: on `PATH` inside a session, and from a shell at
 `bin/flowkit-board` under the plugin's install folder (`installPath` in `claude plugin list
---json`). The board's model is TypeScript, so it needs `bun`, or Node 22.18 or newer.
+--json`). With the `handoff` plugin's tmux kit or timer set up it is in `~/.local/bin` too
+([extending.md](../../docs/extending.md#where-the-commands-are)). The board's model is
+TypeScript, so it needs `bun`, or Node 22.18 or newer.
 
 ```sh
 flowkit-board snapshot              # asks `claude agents --json --all` itself
 flowkit-board snapshot --agents -   # reads that command's JSON from stdin instead
 ```
 
-It reads what the board reads ("What it reads"), and two files the Pane does not: the list of
-[workspaces](../../docs/extending.md#workspaces), `~/.config/flowkit/workspaces.conf`, and the
-sessions' entries, `~/.claude/flowkit/sessions.json`. It prints one JSON object:
+It reads what the board reads ("What it reads"), and three things the Pane does not: the list of
+[workspaces](../../docs/extending.md#workspaces), `~/.config/flowkit/workspaces.conf`, the
+sessions' entries, `~/.claude/flowkit/sessions.json`, and the pending records of `handoff`'s
+[answer channel](../../docs/ask.md), `~/.claude/flowkit/ask/pending/`. It starts no command but
+`claude agents`. It prints one JSON object:
 
 | Field | Holds |
 |---|---|
@@ -161,6 +168,8 @@ sessions' entries, `~/.claude/flowkit/sessions.json`. It prints one JSON object:
 | `isAgentsKnown`, `isStoriesKnown` | `false` when the sessions, or the stories folder, could not be read; the rest still prints |
 | `stories` | one object per story file, in the board's order: needs you, stalled, running, done, the newest first within each |
 | `loose` | the live sessions of no story, each as a session below |
+| `workspaces` | new, not yet stable: the names of the listed workspaces, `default` first, then in the file's order: also those with no story and no session |
+| `needsYou` | new, not yet stable: everything that waits for you, one object each, as below |
 | `watches` | new, not yet stable: the open watches, each as a watch below |
 | `capacity` | new, not yet stable: the capacity gate's slots, queue and resources, as below |
 
@@ -178,7 +187,7 @@ A story:
 | `touchedMs` | the file's change time, epoch milliseconds |
 | `next` | the last close's `Next:` text, at most 60 characters |
 | `sessions` | the story's sessions that `claude agents` lists |
-| `steps` | the FOR ME steps, newest first: `text`, `from` (the section that lists it), `key` (what a tick is stored under) |
+| `steps` | the FOR ME steps, newest first, ticked or not: `text`, `from` (the section that lists it), `key` (what a tick is stored under) and, new and not yet stable, `ticked`: whether the ticks' file holds its key, left out when that file is not one this version reads |
 | `forMeFrom` | the newest section that lists FOR ME steps, or `null` |
 | `links` | up to six merge-request URLs, newest first |
 | `tests` | the test queue's lines: `item`, `mr`, `device`, `state`, `eta`, `notes`, `gate` |
@@ -218,14 +227,81 @@ a red started, `name` and `state`, or `null`) and `waits` (the watch whose green
 | `resources` | each declared resource: `name`, `session` (the id of the session that holds it, `me` for a test hold of your own, `null` when free), `holder` (that session's name), `story`, `why`, `since`, `until` |
 | `stalled` | the names of the sessions the gate counts as stalled |
 
+`needsYou` (new, not yet stable) lists what waits for you: first the questions, the oldest first,
+then the sessions at a prompt in the order of `stories` and `loose`, the parked panes, the
+launches, and the stories. Every item has:
+
+| Field | Holds |
+|---|---|
+| `kind` | `question`, `prompt`, `parked`, `launch` or `next`, as below |
+| `story` | the story it belongs to, or `null` |
+| `workspace` | its story's workspace; of a session of no story, the one its entry names; `default` where neither is known |
+| `session`, `name` | the session's id and its name, `null` where there is none or `claude agents` does not list it; a `launch` has the name of the session it starts |
+| `text` | what to show |
+| `at` | since when it waits, or `null` where nobody knows |
+
+| `kind` | Is | Its `text` | Its own key |
+|---|---|---|---|
+| `question` | a question a session asked that waits in the answer channel: a pending record whose hook still runs | what the session wrote before it asked (the record's `said`), empty without | `nonce`, the record's: the key of the socket's messages |
+| `prompt` | a session that waits at a prompt (a permission, a dialog); left out when a `question` of that session is listed, which is what it waits for | what it waits for, as the session's `detail`; empty when not known | none: its `session` |
+| `parked` | a pane that sits at a start-up prompt, before a session exists | the prompt's first line | `place`: the pane, as `flowkit-session read --place` takes it, or `null` |
+| `launch` | a launch that waits because no tmux server runs: a `capacity.queue` row whose `waits` is `server` | the row's `why` | `queueId`: the row's `id` |
+| `next` | a story that needs you for none of these: its last close left a launch pending, or a free-text `Next:` | the story's `why` | none |
+
+Every story whose `state` is `needs-you` has an item. A story's reporter that waits at a prompt has
+one too, though it does not turn its story's card. A kind whose source cannot be read (no pending
+record, no `status.json`, no sessions) is not listed, and the others still are.
+
 One whole export, with every key above, is `tests/fixtures/snapshot.json`: the plugin's tests
 build a small world and assert that the command prints that file, so a reader's own tests can be
 built from it.
 
-The ticks stay in the plugin's own store, so `steps` lists every step, ticked or not.
+### `flowkit-board tick` and `untick`: the ticks' file
+
+New, and not yet stable. The FOR ME ticks are a file, `~/.claude/flowkit/board-ticks.json` (under
+`$CLAUDE_CONFIG_DIR` where that is set):
+
+```json
+{"version": 1, "ticks": {"my-story|my-story-s2|merge the branch.": true}}
+```
+
+A key is a step's `key` in the snapshot; a step that is not ticked has none. `version` is raised
+when this form changes, and a key added beside `ticks` raises nothing. Read the file as you like.
+Write it only through the command, which takes a lock so that two writers lose nothing:
+
+```sh
+flowkit-board tick "<key>" ["<key>" ...]            # set the tick of each step
+flowkit-board untick "<key>" ["<key>" ...]          # take it off
+echo '["<key>", "<key>"]' | flowkit-board tick -    # the keys as a JSON list on stdin
+```
+
+Each prints the file as it is after and exits 0. It exits 2 for anything that is not a list of
+keys, and 1, with a line on stderr and the file as it was, when the file is not one this version
+reads (another `version`, another shape) or its lock stays held for five seconds.
+
+The Pane ticks through the same command. **For this one release** it also keeps the copy of the
+ticks it had before, in the plugin's own store: a session that still runs the release before reads
+and writes that copy alone. At a session's start and at every refresh of the Pane the two are
+brought together, by what the copy gained and lost since the last time, so a tick or an untick
+made on either side holds on both. The release after reads the file alone. Where the command cannot run (neither `bun` nor a fitting Node
+on the session's `PATH`), a tick is kept in the store and reaches the file at the first refresh
+that can run it. The ticks of a story whose file is gone are dropped at a refresh.
+
+### `flowkit-board version`
+
+New, and not yet stable. It prints the plugin's version, the versions of the snapshot and of the
+ticks' file, and the runtime it found, a line each; with `--json`:
+
+```json
+{"board": "0.2.0", "snapshot": {"version": 1}, "ticks": {"version": 1}, "runtime": "bun", "needs": "bun, or Node 22.18 or newer"}
+```
+
+`runtime` is `bun`, `node` or `null`. This is the one verb that needs no runtime: with neither on
+`PATH` it still answers, exit 0, with `"runtime": null`, and `needs` says what the other verbs
+need (they exit 127 then, with that sentence on stderr).
 
 ## Tests
 
 `claude plugin test plugins/board` runs `tests/board.test.ts`, and `python3 -m unittest discover
 plugins/board/tests` drives `bin/flowkit-board` (skipped without bun or a Node that runs
-TypeScript).
+TypeScript, but for `version`).
