@@ -1639,7 +1639,7 @@ started from.
 A session carries its workspace in flowkit's sessions file, and a coordinator its role:
 
 ```text
-flowkit-launch coord --workspace billing        a coordinator for billing, noted as one
+flowkit-launch --workspace billing coord        a coordinator for billing, noted as one
 flowkit-session tag <session> --workspace billing --role coordinator
                                                 the same for a session that runs already
 flowkit-session locate <session>                shows both: workspace: billing, role: coordinator

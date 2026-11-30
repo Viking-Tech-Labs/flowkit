@@ -316,6 +316,15 @@ class Launch(Case):
         self.assertEqual(self.dry("impl"), (0, "claude --model sonnet --effort high\n", said + "studio\n"), "by its folder")
         for args in (["--dry-run", "--workspace", "mobile", "impl"], ["--workspace", "mobile", "--dry-run", "impl"]):
             self.assertEqual(self.launch(*args), (0, "claude --model sonnet --effort high\n", said + "mobile\n"), args)
+        # a coordinator's line names its workspace as any other kind's does, whatever its orders file is
+        coordinator = f"flowkit-launch: a coordinator, on the rung of planning → opus/xhigh ({self.ladder}) in "
+        self.assertEqual(self.dry("--workspace", "mobile", "coord")[2], f"{coordinator}{self.repo}, workspace mobile\n")
+        (self.tmp / "home" / "orders.md").write_text("Mine.\n")
+        self.conf.write_text("coord_orders=~/orders.md\n")
+        self.assertEqual(self.dry("coord", str(self.tmp))[2].splitlines()[0], f"{coordinator}{self.tmp}", "nothing named one")
+        self.assertEqual(self.dry("--workspace", "mobile", "coord")[2].splitlines(),
+                         [f"{coordinator}{self.repo}, workspace mobile", "flowkit-launch: its orders are ~/orders.md"])
+        self.conf.unlink()
         self.assertEqual(self.dry("--workspace", "nope", "impl"),
                          (2, "", f"flowkit-launch: no workspace named 'nope' in {listed}, which lists: default, mobile, studio\n"))
         self.assertEqual(self.launch("--workspace", tty=True), (2, "", "flowkit-launch: --workspace needs a name\n"))
