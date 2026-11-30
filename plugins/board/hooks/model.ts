@@ -393,8 +393,9 @@ export const filedOf = (file: unknown): Map<string, string> => {
   return filed
 }
 
-// What the export reads beside the board's own: the listed workspaces and the sessions' entries.
-export type Beside = { workspaces?: readonly string[]; filed?: ReadonlyMap<string, string> }
+// What the export reads beside the board's own: the listed workspaces, the sessions' entries, and
+// status.json as it was parsed, whatever it holds.
+export type Beside = { workspaces?: readonly string[]; filed?: ReadonlyMap<string, string>; status?: unknown }
 
 // What `flowkit-board snapshot` prints, for scripts: every card with its sessions, the section its
 // newest FOR ME list is in, and each session name the story file gives. A field named here is a
@@ -428,6 +429,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
       }
     }),
     loose: snap.loose.map(c => ({ ...c, workspace: named(beside.filed?.get(c.id)) })),
+    ...gateOf(beside.status),
   }
 }
 
@@ -606,6 +608,60 @@ export const capacityLines = (parts: readonly string[], width: number): string[]
 
 // The open watches of a status.json this board reads; of another version, none.
 export const watchesOf = (status: CapacityStatus): Watch[] => (status.version === STATUS_VERSION ? status.watches : [])
+
+// The open watches and the capacity gate's state as the export carries them: the rows of
+// status.json under the export's own names, every time in epoch milliseconds like the export's
+// others. Of a file of another version, or of a shape this reader does not know, neither key.
+const msOf = (seconds: number | null): number | null => (typeof seconds === 'number' ? Math.round(seconds * 1000) : null)
+const gateRows = (status: CapacityStatus) => ({
+  watches: status.watches.map(w => ({
+    name: w.name,
+    story: w.story,
+    state: w.state,
+    phase: w.phase,
+    url: w.url,
+    armedAt: msOf(w.armed),
+    polledAt: msOf(w.polled),
+    answer: w.answer,
+    fix: w.fix === null ? null : { name: w.fix.name, state: w.fix.state },
+    waits: w.waits,
+  })),
+  capacity: {
+    at: msOf(status.at),
+    slots: status.slots,
+    used: status.agents === 'known' ? status.used : null,
+    queue: status.queue.map(q => ({
+      id: q.id,
+      name: q.name,
+      story: q.story,
+      tree: q.tree,
+      needs: [...q.needs],
+      by: q.by,
+      why: q.why,
+      queuedAt: msOf(q.queued),
+      eta: msOf(q.eta),
+      waits: q.waits ?? null,
+    })),
+    resources: status.resources.map(r => ({
+      name: r.name,
+      session: r.session,
+      holder: r.holder,
+      story: r.story,
+      why: r.why,
+      since: msOf(r.since),
+      until: msOf(r.until),
+    })),
+    stalled: status.chains.flatMap(c => c.sessions.filter(s => s.stalled).map(s => s.name)),
+  },
+})
+export const gateOf = (file: unknown): Partial<ReturnType<typeof gateRows>> => {
+  try {
+    const status = file as CapacityStatus
+    return status.version === STATUS_VERSION ? gateRows(status) : {}
+  } catch {
+    return {}
+  }
+}
 
 // flowkit/parked.json, kept by handoff's tmux tick: the panes parked at a start-up prompt. The tick
 // writes it again every few seconds while there is one and removes it with the last, so a file
