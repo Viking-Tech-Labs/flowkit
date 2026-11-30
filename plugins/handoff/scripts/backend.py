@@ -419,7 +419,8 @@ def register(sid, backend, place, story="", adhoc=False, pid=None, inside=(), wo
     session's from here on: its story, its launch stamp and its workspace, in place of the ones
     given. Without a launch the `workspace` and the `role` given are the session's, unless the
     same process registers once more (a /clear gives it a new session id): then what it was
-    filed under since its start stays, a tag set from outside too."""
+    filed under since its start stays, a tag set from outside too, and a role taken away, which
+    the entry keeps as an empty one."""
     now = time.time()
 
     def change(doc):
@@ -431,7 +432,7 @@ def register(sid, backend, place, story="", adhoc=False, pid=None, inside=(), wo
                 if entry.get("pid") in inside:
                     return
                 if pid and entry.get("pid") == pid:
-                    was = {key: entry[key] for key in ("workspace", "role") if entry.get(key)}
+                    was = {key: entry[key] for key in ("workspace", "role") if key in entry}
                 del entries[other]
             elif now - (entry.get("at") or 0) > GONE and not alive(entry.get("pid")):
                 del entries[other]
@@ -445,7 +446,7 @@ def register(sid, backend, place, story="", adhoc=False, pid=None, inside=(), wo
             tags = {"workspace": record.get("workspace")}
         stays = bool(was) or bool(pid) and before.get("pid") == pid
         for key, value in tags.items():
-            if value and not (stays and entry.get(key)):
+            if value and not (stays and key in entry):
                 entry[key] = value
     return keep(change)["sessions"].get(sid)
 

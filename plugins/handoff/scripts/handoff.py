@@ -1853,7 +1853,9 @@ def session_claim(row, by, minutes, wait):
 def session_tag(row, workspace, role):
     """`flowkit-session tag`: the workspace and the role go into the session's entry of the sessions
     file, which a session not registered there gets by this, with its process so that the entry
-    lives as long as the session does. `role` `-` takes the role away. (exit code, what to print)."""
+    lives as long as the session does. `role` `-` takes the role away: the entry keeps an empty
+    one, so the session's next registration does not put back the role it was started with.
+    (exit code, what to print)."""
     if workspace is not None and workspace not in backend.workspaces():
         return 5, f"no workspace named {workspace} in {home_short(backend.WORKSPACES)}"
     sid = row["sessionId"]
@@ -1863,7 +1865,7 @@ def session_tag(row, workspace, role):
         entry.update({k: v for k, v in (("workspace", workspace), ("role", role), ("pid", row.get("pid"))) if v},
                      at=int(time.time()))
         if role == "-":
-            del entry["role"]
+            entry["role"] = ""
     try:
         entry = backend.keep(change)["sessions"][sid]
     except OSError as e:

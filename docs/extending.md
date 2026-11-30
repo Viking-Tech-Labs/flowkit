@@ -114,7 +114,8 @@ the launcher's pid, which make the place that launch's while the launcher runs a
 minutes from `born`. Stable to read: those keys, with those meanings. New after 0.20.0, and not
 yet stable: `workspace`, the [workspace](#workspaces) a session is filed under, absent when
 nothing named one (read that as `default`), and `role`, `coordinator` for a session started as
-one or tagged so. Never write it:
+one or tagged so, and `""` once `flowkit-session tag --role -` took it away (read that as none,
+like a missing one). Never write it:
 flowkit replaces the file whole under a lock of its own, and a writer beside it loses entries. To
 ask about one session, `flowkit-session locate` reads it for you and checks it against what runs
 now.
@@ -390,7 +391,8 @@ launch are for launches that were started and failed.
 workspace. One you start yourself gets, as it registers, its story's (in a story's tab), else what
 `flowkit-launch --workspace` named, else the one workspace that lists its folder; `flowkit-launch
 coord` adds `"role": "coordinator"`. `flowkit-session tag` sets both for a session that runs
-already, and a session that registers again in the same process (after `/clear`) keeps them.
+already, and a session that registers again in the same process (after `/clear`, after a
+compaction) keeps them, a role taken away with `--role -` too.
 
 ## The board's JSON
 
