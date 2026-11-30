@@ -20,6 +20,7 @@ the words of its warnings.
 | [`flowkit-session`](#flowkit-session-a-session-from-outside) | find a session, read its screen, type a line into it | stable |
 | [The hand-off at a usage limit](#the-hand-off-at-a-usage-limit) | take a session over that a usage limit stopped | stable |
 | [`flowkit-launch`](#flowkit-launch-a-session-at-its-kinds-rung) | start a session by hand at the rung your own ladder gives its kind | stable |
+| [Workspaces](#workspaces) | group stories and sessions by line of work, and say which group a launch joins | new, not yet stable |
 | [The board's JSON](#the-boards-json) | get the stories and their states as data | stable, versioned |
 | [A launch driver](#a-launch-driver) | run sessions in another multiplexer or terminal than tmux | experimental |
 | [The answer channel](#the-answer-channel) | show a session's question outside its terminal, and answer it | experimental, not yet stable |
@@ -82,6 +83,7 @@ per event, each starting with `> `:
 | `> limit <session> · <time> · <what>` | what the usage-limit waiter does: `continues at …`, `not continued: …`, an account change, a claim |
 | `> remote <session> · <time> · <what>` | Remote Control did not come back after an account change |
 | `> watch <name> · … · <time>` | a watch opened, changed or ended |
+| `> workspace <session> · <time> · <name>` | a launch found no workspace named in the file and wrote the one it belongs to ([Workspaces](#workspaces)); the last such line is the story's workspace |
 
 Stable: the file's place, the section heading, the `Next:` line of a close, and for each line above
 its first word and that a name follows it. The text after that is for people and may be reworded.
@@ -98,7 +100,8 @@ keep for it:
 
 ```json
 {"sessions": {"<session id>": {"backend": "tmux", "place": "%12", "story": "billing", "adhoc": false,
-                               "pid": 4242, "at": 1795810056, "born": 1795810054}},
+                               "pid": 4242, "at": 1795810056, "born": 1795810054,
+                               "workspace": "billing"}},
  "places": {"tmux %14": {"story": "billing", "adhoc": false, "born": 1795810100, "name": "billing-s3", "by": 4301}}}
 ```
 
@@ -108,7 +111,10 @@ runs, `story` which story it was started for (`""` outside one, and for a one-of
 `"adhoc": true`), `born` when its launch was typed. `places` holds what a launch wrote for a place
 no session has registered in yet; since 0.19.0 with `name`, the session it starts there, and `by`,
 the launcher's pid, which make the place that launch's while the launcher runs and for three
-minutes from `born`. Stable to read: those keys, with those meanings. Never write it:
+minutes from `born`. Stable to read: those keys, with those meanings. New after 0.20.0, and not
+yet stable: `workspace`, the [workspace](#workspaces) a session is filed under, absent when
+nothing named one (read that as `default`), and `role`, `coordinator` for a session started as
+one or tagged so. Never write it:
 flowkit replaces the file whole under a lock of its own, and a writer beside it loses entries. To
 ask about one session, `flowkit-session locate` reads it for you and checks it against what runs
 now.
@@ -125,6 +131,8 @@ flowkit-session read <session> [--rows <n>]     the rows its place shows now, as
 flowkit-session read <session> --box            one word: free, or what is in a typed line's way
 flowkit-session type <session> <text> [--how free|line|over|escape|command]
                                                 one line as its next prompt
+flowkit-session tag <session> [--workspace <name>] [--role <word>]
+                                                its workspace and its role (new after 0.20.0)
 ```
 
 `<session>` is a session id, a name as `claude agents` lists it, or a process id (digits alone).
@@ -144,13 +152,17 @@ place: %12
 place_pid: 4100
 copy: no
 story: billing
+workspace: billing
+role: -
 ```
 
 `status` is Claude Code's own word, passed on from the session's file: `idle`, `busy`, `waiting`
 or `shell` today, so test for the one you need. `place_pid` is the process the place itself started
 (a pane's shell): when it is the parent of `pid`, the shell takes the keyboard back once the
 session ends. `-` (JSON `null`) stands for what is not known. It exits 4, with the same lines and
-no place, for a session that runs where flowkit cannot reach it.
+no place, for a session that runs where flowkit cannot reach it. `workspace` and `role` are new
+after 0.20.0: what the session's own entry says ([Workspaces](#workspaces)), `default` when
+nothing named a workspace.
 
 **`type`** types only into a free prompt box unless told otherwise: on screen, empty, no dialog
 below it, not in copy mode; a background session that is neither at work nor waiting on a prompt is
@@ -163,6 +175,14 @@ the configured driver with no session in it: a shell that should start one, say.
 ```sh
 flowkit-session type --place %12 --how line "claude --resume 0a1b2c3d-0000-4000-8000-00000000000d"
 ```
+
+**`tag`** files a running session under a [workspace](#workspaces), gives it a role, or both:
+`flowkit-session tag billing-coord --workspace billing --role coordinator`. The name is `default`
+or one of `workspaces.conf`; the role is a word of your own, `coordinator` being the one flowkit
+writes itself, and `--role -` takes it away. It prints `workspace: <name>` and `role: <word>` as
+they are now, and exits 5 with `no workspace named <name> in <file>` for one that is not listed.
+What the session spawns from then on goes to its workspace. Not yet stable, like the rest of
+workspaces.
 
 Every command exits 0 when done, 1 when the driver's program did not answer (or the plugin is not
 installed), 2 when called wrongly, 3 when no session answers to the word or more than one does, 4
@@ -236,7 +256,7 @@ New in `handoff` 0.20.0. A launcher of your own (a shell function, an alias, a m
 instead of working out a model and an effort itself:
 
 ```text
-flowkit-launch [--dry-run] <kind> [<repo>] [<claude arguments>…]
+flowkit-launch [--dry-run] [--workspace <name>] <kind> [<repo>] [<claude arguments>…]
 ```
 
 It starts Claude Code in the terminal it is typed in, in `<repo>` (this folder without one), at
@@ -245,7 +265,8 @@ the rung of `<kind>`: `planning`, `investigation`, `implementation`, `review`, `
 README, "Starting a session by hand", has the whole of it. Stable:
 
 - **The arguments**: the kinds and their short forms, the folder as the word after the kind
-  unless it starts with `-`, everything after it handed to `claude` untouched, `--dry-run` first.
+  unless it starts with `-`, everything after it handed to `claude` untouched, `--dry-run` before
+  the kind.
 - **Where the rung comes from**, in this order: `rung_cmd=` of `handoff.conf`; the kind's row in
   the table under `## Rung` of `~/.config/flowkit/ladder.md`, read by its header's columns `Kind`,
   `Model` and `Effort`; neither, and Claude Code starts with no `--model` and no `--effort`.
@@ -266,7 +287,11 @@ README, "Starting a session by hand", has the whole of it. Stable:
   terminal on standard input or for effort `max` inside a Claude Code session.
 
 Not stable: the words of the lines it writes to stderr (the kind, the rung and where it came
-from), and how Claude Code is told the compaction percent and the orders file.
+from), and how Claude Code is told the compaction percent and the orders file. Nor, yet,
+`--workspace <name>` (new after 0.20.0, before the kind like `--dry-run`, in either order): it
+files the session under that [workspace](#workspaces), exit 2 for one that is not listed, and
+the session reads it, and a coordinator's role, from `FLOWKIT_WORKSPACE` and `FLOWKIT_ROLE` in its
+environment as it registers.
 
 **Who writes the two keys.** They are read from `handoff.conf` alone: never from the environment,
 never from a file of the repository a session is started in. `handoff.py conf`, which the skills
@@ -276,6 +301,56 @@ part of the promise. It is no wall: a session that may write any file can write 
 shows you such a line is `/handoff:setup`, which lists every key that is run as a command
 (`handoff.py conf --commands`), and the first line of every launch, which prints each of the two
 commands it ran.
+
+## Workspaces
+
+New after `handoff` 0.20.0, and not yet stable: the file's form and the keys below may still change
+until a release's notes say they stay. A workspace groups the stories and sessions of one line of
+work (a product, a client, your own notes), so that whatever shows them can show one group at a
+time. Everyone has the workspace `default`, and with no list everything is in it: nothing below
+asks you to make one.
+
+The list is `~/.config/flowkit/workspaces.conf` (under `$XDG_CONFIG_HOME` when that is set), yours
+to write:
+
+```
+[billing]
+target = main/billing
+folder = /Users/me/billing
+folder = /Users/me/billing-api
+
+[notes]
+folder = /Users/me/notes
+```
+
+A `[<name>]` line (lowercase letters, digits, `-`) starts a workspace; `folder = <path>` names a
+folder it works in, one line each, `~` allowed; `target = <word>` says where its launches go, in
+the launch driver's own word (what `flowkit-spawn --target` takes). A line that starts with `#` is
+a comment, and a line that does not parse is skipped with one line on stderr. `[default]` may be
+listed too, for a target or folders of its own.
+
+**Which workspace a launch belongs to** is the first of these that names a listed one:
+
+1. the story's own: the last `> workspace` line of its story file;
+2. `--workspace <name>` on `flowkit-spawn` or `flowkit-launch`;
+3. the workspace of the session that spawns it;
+4. the launch's folder, when exactly one workspace lists it or a folder above it (a folder two
+   workspaces list decides nothing);
+5. `default`.
+
+So a story stays in the workspace its first launch gave it, whoever launches its next slice, and
+a launch started apart from a session (a queued one, a watch's fix slice) has no step 3. A launch
+whose story file has no such line appends `> workspace <session> · <time> · <name>` before its own
+line, unless step 5 was the one: `default` by lack of anything else is never written down, so the
+next launch that knows better files the story. To move a story, append a line of that form with
+the new name; the last one counts. A name that is listed no more names nothing.
+
+**What a session is filed under** is in its entry of [the sessions file](#the-sessions-file):
+`workspace`, and `role` for a coordinator. A session `flowkit-spawn` starts gets its launch's
+workspace. One you start yourself gets, as it registers, its story's (in a story's tab), else what
+`flowkit-launch --workspace` named, else the one workspace that lists its folder; `flowkit-launch
+coord` adds `"role": "coordinator"`. `flowkit-session tag` sets both for a session that runs
+already, and a session that registers again in the same process (after `/clear`) keeps them.
 
 ## The board's JSON
 
