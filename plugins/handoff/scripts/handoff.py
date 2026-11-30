@@ -55,10 +55,11 @@ saved prompts and story files. The skills call this with plain arguments; nothin
   handoff.py api-error | api-ok                  StopFailure and Stop hooks: the retry record and line, and
                                                  the waiter (retry-wait <session id>): after a usage limit
                                                  unless limitresume=off, after an API error with autoretry=on
-  handoff.py session locate|read|type|claim|release …
+  handoff.py session locate|read|type|tag|claim|release …
                                                  bin/flowkit-session: where a session runs, what it shows, a
-                                                 line typed into it, and a usage-limit stop taken over from
-                                                 the waiter, for a hook outside flowkit (`session --help`)
+                                                 line typed into it, its workspace and role, and a usage-limit
+                                                 stop taken over from the waiter, for a hook outside flowkit
+                                                 (`session --help`)
   handoff.py reconnect [--all | <session id>]    the tick's and the Stop hook's, after the account of a login
                                                  changed: /remote-control typed into each session that lost
                                                  its link to it, once it is idle with a free prompt box
@@ -1566,6 +1567,7 @@ SESSION = """flowkit-session: a Claude Code session from outside it, for a hook 
   flowkit-session locate <session> [--json]
   flowkit-session read <session> [--rows <n>] [--box]
   flowkit-session type <session> <text> [--how free|line|over|escape|command]
+  flowkit-session tag <session> [--workspace <name>] [--role <word>]
   flowkit-session claim <session> --by <name> [--for <minutes>] [--wait <seconds>]
   flowkit-session release <session> --by <name>
 
@@ -1597,6 +1599,8 @@ Where a session runs and which story it was started for. Prints a line each, `ke
   place_pid   the process the place itself started (a pane's shell), - where the backend names none
   copy        yes while the place is in tmux's copy mode, where typed keys reach no session
   story       the story's slug, - outside a story
+  workspace   the workspace it is filed under, default when nothing named one
+  role        its role there (coordinator), - without one
 
 --json prints the same as one object (null for -, true and false for copy). Later versions may add
 keys. Exit 0, or 4 with the same lines and no place; 3 without a session; 1 when the driver did not answer.
@@ -1631,6 +1635,19 @@ into (exit 0), or why it was not, one line (exit 5).
 `not typed` (the driver refused the keys), `not stopped` (a background session's process did not
 go) and `not settled` are reasons too. A line typed with --how free into a session at work is
 queued by Claude Code as its next prompt.
+""",
+    "tag": """flowkit-session tag <session> [--workspace <name>] [--role <word>]
+
+Files a running session under a workspace, gives it a role, or both: what `flowkit-launch
+--workspace` and `flowkit-launch coord` do for a session at its start, for one that runs already.
+<name> is `default` or a workspace of workspaces.conf; <word> is `coordinator`, or a word of your
+own (letters, digits, `.`, `_`, `-`), and `-` takes the role away. What the session spawns from
+then on goes to its workspace. Prints the two as they are now, `workspace: <name>` and
+`role: <word>` (exit 0). The tag is the session's own: a story's workspace is the last
+`> workspace` line of its story file.
+
+Exit 5 with one line when the workspace is not listed (`no workspace named <name> in <file>`) or
+the sessions file could not be written.
 """,
     "claim": """flowkit-session claim <session> --by <name> [--for <minutes>] [--wait <seconds>]
 
@@ -1736,6 +1753,27 @@ def session_claim(row, by, minutes, wait):
         time.sleep(0.1)
 
 
+def session_tag(row, workspace, role):
+    """`flowkit-session tag`: the workspace and the role go into the session's entry of the sessions
+    file, which a session not registered there gets by this, with its process so that the entry
+    lives as long as the session does. `role` `-` takes the role away. (exit code, what to print)."""
+    if workspace is not None and workspace not in backend.workspaces():
+        return 5, f"no workspace named {workspace} in {home_short(backend.WORKSPACES)}"
+    sid = row["sessionId"]
+
+    def change(doc):
+        entry = doc["sessions"].setdefault(sid, {})
+        entry.update({k: v for k, v in (("workspace", workspace), ("role", role), ("pid", row.get("pid"))) if v},
+                     at=int(time.time()))
+        if role == "-":
+            del entry["role"]
+    try:
+        entry = backend.keep(change)["sessions"][sid]
+    except OSError as e:
+        return 5, f"not written: {e}"
+    return 0, f"workspace: {entry.get('workspace') or backend.DEFAULT}\nrole: {entry.get('role') or '-'}"
+
+
 def session_cmd(argv):
     """`handoff.py session …`, which bin/flowkit-session runs: the exit code, what is printed on the
     way. The commands reach a session through what flowkit's own lines go through (session_place,
@@ -1746,7 +1784,8 @@ def session_cmd(argv):
         print(SESSION_HELP.get(verb, SESSION), end="", file=sys.stdout if asked else sys.stderr)
         return 0 if asked else 2
     takes = {"locate": {"--json": 0}, "read": {"--rows": 1, "--box": 0, "--place": 1}, "type": {"--how": 1, "--place": 1},
-             "claim": {"--by": 1, "--for": 1, "--wait": 1}, "release": {"--by": 1}}[verb]
+             "tag": {"--workspace": 1, "--role": 1}, "claim": {"--by": 1, "--for": 1, "--wait": 1},
+             "release": {"--by": 1}}[verb]
     opts, words, wrong = {}, [], False
     while args:
         word = args.pop(0)
@@ -1763,6 +1802,8 @@ def session_cmd(argv):
     placed = "--place" in opts
     if wrong or len(words) != (verb == "type") + (not placed) or opts.get("--how", "free") not in HOWS \
             or (verb in ("claim", "release") and not SAFE.match(opts.get("--by") or "")) \
+            or (verb == "tag" and (not opts or not SAFE.match(opts.get("--workspace", "x"))
+                                   or not re.fullmatch(r"-|[A-Za-z0-9][A-Za-z0-9._-]*", opts.get("--role", "-")))) \
             or not number("--rows", True) or not 1 <= float(opts.get("--rows", 1)) <= ROWS_MOST \
             or not number("--for") or not 0 < float(opts.get("--for", CLAIM)) <= CLAIM_MOST \
             or not number("--wait") or not float(opts.get("--wait", CLAIM_WAIT)) <= CLAIM_MOST * 60:
@@ -1780,6 +1821,10 @@ def session_cmd(argv):
                                                 for r in rows), file=sys.stderr)
                 return 3
             row = rows[0]
+            if verb == "tag":
+                code, said = session_tag(row, opts.get("--workspace"), opts.get("--role"))
+                print(said)
+                return code
             if verb == "claim":
                 code, said = session_claim(row, opts["--by"], float(opts.get("--for", CLAIM)),
                                            float(opts.get("--wait", CLAIM_WAIT)))
@@ -1797,10 +1842,12 @@ def session_cmd(argv):
                 return 0
             at, found = session_place(row)
         if verb == "locate":
+            entry = backend.kept()["sessions"].get(row.get("sessionId")) or {}
             known = {"session": row.get("sessionId"), "name": row.get("name"), "pid": row.get("pid"), "kind": row.get("kind"),
                      "status": backend.mode(row), "cwd": row.get("cwd"), "backend": at.name,
                      "place": found.id if found else None, "place_pid": None, "copy": bool(found and found.copy),
-                     "story": (at.story(found) if found else "") or None}
+                     "story": (at.story(found) if found else "") or None,
+                     "workspace": entry.get("workspace") or backend.DEFAULT, "role": entry.get("role") or None}
             if found and at is not BACKGROUND:
                 try:
                     top = next((p.get("pid") for p in at.places() if p.get("id") == found.id), "")

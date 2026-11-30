@@ -2503,6 +2503,34 @@ esac
         self.api_error("rate_limit")  # woken while limited: the stop is noted, without another line
         self.assertEqual(len([l for l in self.log() if l.startswith("> retry")]), 1)
 
+    def test_session_tag_files_a_running_session_under_a_workspace(self):
+        self.retry_setup(story="st", screen="│ > \n")
+        listed = self.tmp / "flowkit" / "workspaces.conf"
+        listed.write_text("[studio]\n")
+        state = self.tmp / "claude" / "flowkit" / "sessions.json"
+        self.assertEqual(self.said("tag", "s4", "--workspace", "studio", "--role", "coordinator"),
+                         (0, "workspace: studio\nrole: coordinator"))
+        entry = json.loads(state.read_text())["sessions"][self.SID]
+        self.assertEqual((entry["workspace"], entry["role"], entry["pid"]), ("studio", "coordinator", self.pid))
+        where = json.loads(self.reach("locate", "s4", "--json").stdout)
+        self.assertEqual((where["workspace"], where["role"]), ("studio", "coordinator"))
+        self.assertIn("workspace: studio\nrole: coordinator", self.reach("locate", "s4").stdout)
+        self.assertEqual(self.said("tag", self.SID, "--role", "-"), (0, "workspace: studio\nrole: -"))
+        self.assertNotIn("role", json.loads(state.read_text())["sessions"][self.SID])
+        self.assertEqual(self.said("tag", str(self.pid), "--role", "-"), (0, "workspace: studio\nrole: -"), "none to take away")
+        self.assertEqual(self.said("tag", "s4", "--workspace", "default"), (0, "workspace: default\nrole: -"))
+        self.assertEqual(self.said("tag", "s4", "--workspace", "nope"), (5, f"no workspace named nope in {listed}"))
+        self.assertEqual(json.loads(state.read_text())["sessions"][self.SID]["workspace"], "default", "a refusal changes nothing")
+        self.assertEqual(self.said("tag", "nobody", "--workspace", "studio"), (3, "flowkit-session: no session answers to 'nobody'"))
+        for wrong in (["tag", "s4"], ["tag", "s4", "--role", "a b"], ["tag", "s4", "--workspace", "x y"], ["tag", "--workspace", "studio"],
+                      ["tag", "--place", "%7", "--workspace", "studio"], ["tag", "s4", "--workspace"]):
+            out = self.reach(*wrong)
+            self.assertEqual((out.returncode, out.stdout, out.stderr.split()[0:2]), (2, "", ["flowkit-session", "tag"]), wrong)
+        # what the session spawns from then on goes to its workspace
+        self.assertEqual(self.said("tag", "s4", "--workspace", "studio")[0], 0)
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            self.assertEqual(self.module().backend.spawner(), "studio")
+
     def reach(self, *args):
         return subprocess.run([str(SESSION_BIN), *args], capture_output=True, text=True, env=self.env)
 
@@ -2513,7 +2541,8 @@ esac
     def test_session_commands_in_a_tmux_pane(self):
         self.retry_setup(story="st", screen="earlier\n│ > \n\n")
         seen = {"session": self.SID, "name": "s4", "pid": self.pid, "kind": "interactive", "status": "idle", "cwd": None,
-                "backend": "tmux", "place": "%7", "place_pid": None, "copy": False, "story": "st"}
+                "backend": "tmux", "place": "%7", "place_pid": None, "copy": False, "story": "st", "workspace": "default",
+                "role": None}
         for word in ("s4", self.SID, str(self.pid)):  # by name, by session id, by process
             out = self.reach("locate", word, "--json")
             self.assertEqual((out.returncode, json.loads(out.stdout)), (0, seen), word)
@@ -2573,7 +2602,7 @@ esac
             out = self.reach(*wrong)
             self.assertEqual((out.returncode, out.stdout, out.stderr.split()[0:2]), (2, "", ["flowkit-session", wrong[0]]), wrong)
         self.assertEqual(self.reach("nonsense").returncode, 2)
-        for verb in ("locate", "read", "type", "claim", "release"):  # each says its arguments, what it prints, its exits
+        for verb in ("locate", "read", "type", "tag", "claim", "release"):  # each says its arguments, what it prints, its exits
             text = self.reach(verb, "--help")
             self.assertEqual((text.returncode, text.stderr), (0, ""))
             self.assertRegex(text.stdout, rf"^flowkit-session {verb} (<session>|--place)")
@@ -2602,7 +2631,8 @@ esac
         out = self.reach("locate", "bg", "--json")
         self.assertEqual((out.returncode, json.loads(out.stdout)), (0, {
             "session": self.SID, "name": "bg", "pid": self.pid, "kind": "background", "status": "busy", "cwd": None,
-            "backend": "background", "place": self.SID, "place_pid": None, "copy": False, "story": None}))
+            "backend": "background", "place": self.SID, "place_pid": None, "copy": False, "story": None, "workspace": "default",
+            "role": None}))
         self.assertEqual(self.said("read", "bg"), (5, "no screen"))
         self.assertEqual(self.said("read", "bg", "--box"), (5, "busy"))
         self.assertEqual(self.said("type", "bg", "carry on"), (5, "busy"), "a session at work is never stopped for a line")
@@ -2635,7 +2665,8 @@ esac
         out = self.reach("locate", self.SID, "--json")
         self.assertEqual((out.returncode, json.loads(out.stdout)), (0, {
             "session": self.SID, "name": "s4", "pid": self.pid, "kind": "interactive", "status": "idle", "cwd": None,
-            "backend": "stub", "place": "place-1", "place_pid": self.pid, "copy": False, "story": "st"}))
+            "backend": "stub", "place": "place-1", "place_pid": self.pid, "copy": False, "story": "st", "workspace": "default",
+            "role": None}))
         self.assertEqual(self.said("read", "s4"), (0, "earlier\n❯"))
         self.assertEqual(self.said("type", "s4", "carry on"), (0, "place-1"))
         self.assertEqual(self.calls.read_text(), "type place-1 carry on\ntype place-1 R\n")
