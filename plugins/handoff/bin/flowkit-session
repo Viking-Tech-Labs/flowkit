@@ -2,12 +2,15 @@
 """flowkit-session: a Claude Code session from outside it, for a hook or a script of your own.
 
   flowkit-session locate <session> [--json]       where it runs and which story it was started for
-  flowkit-session read <session> [--rows <n>] [--box]
-                                                  what its place shows; --box: whether a line would be typed
+  flowkit-session read <session> [--rows <n>] [--box] [--above <n>]
+                                                  what its place shows; --box: whether a line would be typed;
+                                                  --above: the rows that scrolled off it
+  flowkit-session watch <session>                 its screen as frames, one a line, for as long as it is read
   flowkit-session type <session> <text> [--how free|line|over|escape|command]
                                                   a text as its next prompt, only into a free prompt box
                                                   unless --how says otherwise
   flowkit-session key <session> <key>...          keys pressed where it runs: an answer to a dialog
+  flowkit-session key <session> --hex <bytes>     one key by the bytes a terminal sends for it
   flowkit-session pick <session>                  the terminal turns to its place
   flowkit-session last <session> [--json]         the last text it wrote
   flowkit-session tag <session> [--workspace <name>] [--role <word>]
@@ -17,7 +20,7 @@
                                                   waiter stands down
   flowkit-session release <session> --by <name>   give it back
 
-<session> is a session id, a name or a process id; `read`, `type`, `key` and `pick` take
+<session> is a session id, a name or a process id; `read`, `watch`, `type`, `key` and `pick` take
 `--place <id>` in its place. `flowkit-session --help` and `flowkit-session <command> --help` have what each prints and
 the exit codes; docs/extending.md in the flowkit repository says which of it is stable.
 

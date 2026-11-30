@@ -25,6 +25,12 @@ same requests:
   escape(place)               Escape alone: it closes a dialog a typed command left open
   key(place, keys)            keys by their names in KEYS, one after the other: "" once pressed, else
                               why not
+  raw(place, data)            one key as the bytes a terminal sends for it, handed over whole: "" once
+                              sent, else why not
+  shot(place)                 one look at it for a live view, as a Shot: its size, its cursor and its
+                              rows with their colours. None where it shows no screen, or is gone
+  above(place, n)             the n rows above its screen, the oldest first, as plain text: what has
+                              scrolled off it. None where the backend keeps none
   story(place)                the story the session was started for, "" when none is known
   last_input()                when the user last used a terminal of this backend, as a time
   places()                    every place it has, a session in it or not, each as a dict
@@ -117,6 +123,9 @@ from datetime import datetime
 from pathlib import Path
 
 Place = collections.namedtuple("Place", "id copy row")
+# one look at a place for a live view: its size, the cursor's column and row from 0 and whether it is shown, and its rows
+# top to bottom as tmux's `capture-pane -e -N` prints them
+Shot = collections.namedtuple("Shot", "cols rows x y shown lines")
 
 # how a line is typed
 LINE = "line"        # the text, then Enter
@@ -172,6 +181,7 @@ SDK = re.compile(r"(?:\S*/)?claude(?:\s+[\w@%+=:,./-]+)*?\s+--sdk-url(?:=|\s+)\w
 KEYS = {"enter": ("Enter", "\r"), "escape": ("Escape", "\x1b"), "tab": ("Tab", "\t"), "space": ("Space", " "),
         "backspace": ("BSpace", "\x7f"), "up": ("Up", "\x1b[A"), "down": ("Down", "\x1b[B"), "left": ("Left", "\x1b[D"),
         "right": ("Right", "\x1b[C"), **{str(n): (str(n), str(n)) for n in range(10)}}
+PAINT = re.compile(r"\x1b\[([\d;:]*)m")  # a change of attributes, its codes
 DIALOG = re.compile(r"enter to (?:confirm|select|continue)|esc to (?!interrupt)\w+|^\s*(?:[❯>]\s*)?\d+\.\s", re.I | re.M)
 
 
@@ -344,6 +354,45 @@ def rows(capture):
                 dim = code == "2" if code in ("", "0", "2", "22") else dim
         found.append((text, typed))
     return found
+
+
+def carry(paint, line):
+    """What a row leaves set for the next one, kept in `paint`: tmux writes a change of attributes
+    where it happens and not again on the next row (see rows). A colour stands under what it
+    colours, any other code under itself, in the order they came, so that the codes joined set
+    the same once more; a colour's default and a reset take away."""
+    for codes in PAINT.findall(line):
+        todo = codes.split(";")
+        while todo:
+            code = todo.pop(0)
+            if code in ("38", "48", "58") and todo:  # a colour by its own numbers: 5;n or 2;r;g;b
+                more = {"5": 2, "2": 4}.get(todo[0], 0)
+                code, todo = ";".join([code, *todo[:more]]), todo[more:]
+            lead = code.split(";")[0].split(":")[0]
+            n = int(lead) if lead.isdigit() else 0
+            if not n:
+                paint.clear()
+                continue
+            key = "fg" if 30 <= n <= 39 or 90 <= n <= 97 else "bg" if 40 <= n <= 49 or 100 <= n <= 107 else \
+                "us" if n in (58, 59) else code
+            paint.pop(key, None)
+            if n not in (39, 49, 59):
+                paint[key] = code
+
+
+def drawn(shot):
+    """What a terminal of the Shot's size is fed to show it, whatever it showed before: the cursor
+    hidden and sent home; each row erased, then drawn, with what the rows before left set put
+    back first, since the erase needs the attributes off; then the cursor's place, and the cursor
+    again when the place shows one. A row is erased before it is drawn and not after: behind a
+    row as wide as the screen the cursor waits on the last column, which an erase to the end of
+    the line would take."""
+    paint, out = {}, ["\x1b[?25l\x1b[H"]
+    for n, line in enumerate(shot.lines):
+        out.append(("\r\n" if n else "") + "\x1b[0m\x1b[2K" + (f"\x1b[{';'.join(paint.values())}m" if paint else "") + line)
+        carry(paint, line)
+    out.append(f"\x1b[0m\x1b[{shot.y + 1};{shot.x + 1}H" + ("\x1b[?25h" if shot.shown else ""))
+    return "".join(out)
 
 
 def drafted(row):
@@ -862,6 +911,15 @@ class Backend:
     def key(self, place, keys):
         return "not typed"
 
+    def raw(self, place, data):
+        return "not typed"
+
+    def shot(self, place):
+        return None
+
+    def above(self, place, n):
+        return None
+
     def story(self, place):
         entry = registered(self.name, place.id if isinstance(place, Place) else place)
         return entry.get("story") or "" if entry else ""
@@ -1025,6 +1083,42 @@ class Tmux(Backend):
         for name in keys:
             cmds += [";", "run-shell", f"sleep {PAUSE}", ";", "send-keys", "-t", self.pane(place), KEYS[name][0]]
         return "" if tmux(*cmds[4:]).returncode == 0 else "not typed"
+
+    def raw(self, place, data):
+        """The bytes of one key in one send-keys, so that the program reads them together: an
+        arrow is three, and apart they are an Escape and two letters. Why not: as key()."""
+        if isinstance(place, Place) and place.copy:
+            return "copy mode"
+        return "" if tmux("send-keys", "-t", self.pane(place), "-H", *(f"{byte:02x}" for byte in data)).returncode == 0 else "not typed"
+
+    def shot(self, place):
+        """The pane's size, its cursor and its rows from one tmux call, so that the cursor is the
+        one of those rows. The rows keep the blanks they end on (-N): a row coloured to the
+        screen's edge ends on coloured ones. All of it is the program's own also while the pane
+        is in copy mode, which tmux draws for its clients alone. None for a pane tmux does not
+        have."""
+        pane = self.pane(place)
+        got = tmux("display-message", "-p", "-t", pane, "#{pane_width} #{pane_height} #{cursor_x} #{cursor_y} #{cursor_flag}",
+                   ";", "capture-pane", "-p", "-e", "-N", "-t", pane)
+        head, _, text = got.stdout.partition("\n")
+        size = head.split()
+        if got.returncode or len(size) != 5 or not all(n.isdigit() for n in size):
+            return None
+        cols, high, x, y, shown = map(int, size)
+        lines = text.split("\n")[:high]
+        return Shot(cols, high, min(x, cols - 1), y, bool(shown), tuple(lines + [""] * (high - len(lines))))
+
+    def above(self, place, n):
+        """What has scrolled off the pane, of which tmux keeps `history-limit` rows: the n nearest
+        the screen. tmux is asked how many it keeps in the same call: where it keeps fewer than
+        are asked for, the capture's first row is counted from the screen's top."""
+        pane = self.pane(place)
+        got = tmux("display-message", "-p", "-t", pane, "#{history_size}", ";", "capture-pane", "-p", "-t", pane, "-S", f"-{n}", "-E", "-1")
+        head, _, text = got.stdout.partition("\n")
+        if got.returncode or not head.strip().isdigit():
+            return None
+        kept = min(n, int(head))
+        return text.split("\n")[:-1][-kept:] if kept else []
 
     def story(self, place):
         """What the last launch into the pane wrote while no session has registered there since,
@@ -1666,6 +1760,13 @@ class Driver(Backend):
             if not self.ask("type", self.at(place), KEYS[name][1])[0]:
                 return "not typed"
         return ""
+
+    def raw(self, place, data):
+        """The key's bytes as the characters of one `type` request. Byte 0 is no part of an
+        argument, so a key that sends it is not typed."""
+        if 0 in data:
+            return "not typed"
+        return "" if self.ask("type", self.at(place), data.decode("utf-8", "surrogateescape"))[0] else "not typed"
 
     def story(self, place):
         """What the last launch into the place wrote while no session has registered there

@@ -12,6 +12,7 @@ import os
 import plistlib
 import pty
 import re
+import select
 import signal
 import shutil
 import struct
@@ -2864,6 +2865,10 @@ esac
         self.assertEqual(self.calls.read_text(), "tmux send-keys -t %7 Down ; run-shell sleep 0.5 ; send-keys -t %7 2 ; "
                                                  "run-shell sleep 0.5 ; send-keys -t %7 Enter\ntmux send-keys -t %9 Escape\n")
         self.calls.unlink()
+        self.assertEqual((self.said("key", "s4", "--hex", "1b5b41"), self.said("key", "--place", "%9", "--hex", "C3A9")), ((0, "%7"), (0, "%9")))
+        self.assertEqual(self.calls.read_text(), "tmux send-keys -t %7 -H 1b 5b 41\ntmux send-keys -t %9 -H c3 a9\n",
+                         "a key by its bytes: one send-keys, no pause")
+        self.calls.unlink()
         out = self.reach("key", "s4", "enter", "y", "F5")
         self.assertEqual((out.returncode, out.stdout), (6, ""), "a key it does not know: an exit code of its own")
         self.assertTrue(out.stderr.startswith("flowkit-session: no key named 'y', 'F5' (the keys: enter escape tab space backspace "
@@ -2886,6 +2891,7 @@ esac
         self.assertEqual(json.loads(self.reach("locate", "s4", "--json").stdout)["copy"], True)
         self.assertEqual((self.said("key", "s4", "enter"), self.said("key", "--place", "%7", "1")), ((5, "copy mode"),) * 2,
                          "in copy mode a key would move tmux's own cursor")
+        self.assertEqual((self.said("key", "s4", "--hex", "0d"), self.said("key", "--place", "%7", "--hex", "0d")), ((5, "copy mode"),) * 2)
         self.assertEqual((self.said("type", "--place", "%7", "carry on"), self.said("read", "--place", "%7", "--box")),
                          ((5, "copy mode"), (5, "copy mode")), "a place given by its id is asked for its copy mode")
         self.assertEqual((self.said("type", "s4", "--how", "line", "one\ntwo"), self.said("type", "--place", "%7", "--how", "over", "one\ntwo")),
@@ -2910,12 +2916,24 @@ esac
         self.assertEqual(self.said("type", str(os.getpid()), "carry on")[0], 4)
         self.assertEqual((self.said("key", str(os.getpid()), "enter"), self.said("pick", str(os.getpid()))),
                          ((4, "flowkit-session: s4 runs in no place of tmux"),) * 2)
+        self.assertEqual((self.said("watch", str(os.getpid())), self.said("read", str(os.getpid()), "--above", "3"),
+                          self.said("key", str(os.getpid()), "--hex", "0d")), ((4, "flowkit-session: s4 runs in no place of tmux"),) * 3)
+        self.assertEqual((self.said("watch", "nobody"), self.said("read", "nobody", "--above", "3")),
+                         ((3, "flowkit-session: no session answers to 'nobody'"),) * 2)
         self.calls.unlink()
         for wrong in (["type", "s4"], ["type", "s4", "a", "--how", "hard"], ["read", "s4", "--rows", "x"], ["locate"],
                       ["key", "s4"], ["key", "s4", *["1"] * 9], ["key", "--place", "%7"], ["key", "s4", "enter", "--how", "line"],
                       ["pick"], ["pick", "s4", "extra"], ["pick", "s4", "--client", "x"], ["last"], ["last", "s4", "--place", "%7"],
                       ["read", "--place", ""], ["type", "--place", "", "--how", "line", "ls"], ["key", "--place", "", "enter"],
                       ["pick", "--place", ""],  # tmux reads an empty target as its current pane
+                      ["watch"], ["watch", "s4", "extra"], ["watch", "--place", ""], ["watch", "s4", "--rows", "3"],
+                      ["watch", "--place", "%7", "s4"], ["read", "--place", "", "--above", "3"], ["key", "--place", "", "--hex", "0d"],
+                      ["read", "s4", "--above"], ["read", "s4", "--above", "0"], ["read", "s4", "--above", "x"],
+                      ["read", "s4", "--above", "10001"], ["read", "s4", "--above", "3", "--rows", "2"],
+                      ["read", "s4", "--above", "3", "--box"], ["key", "s4", "--hex"], ["key", "s4", "--hex", ""],
+                      ["key", "s4", "--hex", "1b5"], ["key", "s4", "--hex", "zz"], ["key", "s4", "--hex", "0x1b"],
+                      ["key", "s4", "--hex", "1b 5b"], ["key", "s4", "--hex", "0d", "enter"], ["key", "s4", "--hex", "41" * 257],
+                      ["type", "s4", "a", "--hex", "0d"],
                       ["type", "s4", "--help"], ["read", "s4", "--box", "-h"],
                       ["read", "s4", "--rows", "0"], ["read", "s4", "--rows", "\u00b2"], ["read", "s4", "--rows", "9" * 5000],
                       ["claim", "s4", "--by", "a", "--for", "0"], ["claim", "s4", "--by", "a", "--for", "1441"],
@@ -2926,13 +2944,14 @@ esac
             self.assertEqual((out.returncode, out.stdout, out.stderr.split()[0:2]), (2, "", ["flowkit-session", wrong[0]]), wrong)
         self.assertFalse(self.calls.exists(), "a call that is wrong reaches no pane")
         self.assertEqual(self.reach("nonsense").returncode, 2)
-        for verb in ("locate", "read", "type", "key", "pick", "last", "tag", "claim", "release"):  # each says its arguments, what it prints, its exits
+        for verb in ("locate", "read", "watch", "type", "key", "pick", "last", "tag", "claim", "release"):  # each says its arguments, what it prints, its exits
             text = self.reach(verb, "--help")
             self.assertEqual((text.returncode, text.stderr), (0, ""))
             self.assertRegex(text.stdout, rf"^flowkit-session {verb} (<session>|--place)")
             self.assertRegex(text.stdout, r"[Pp]rints")
             self.assertRegex(text.stdout, r"[Ee]xit \d")
         self.assertIn("  5  not done, and the reason is the one line it prints", self.reach("--help").stdout)
+        self.assertIn("  7  `watch` alone: the place it showed is gone", self.reach("--help").stdout)
         for key in self.module().backend.KEYS:
             self.assertRegex(self.reach("key", "--help").stdout, rf"(?m)^  .*\b{key}\b", "the help lists the keys")
         with mock.patch.dict(os.environ, self.env, clear=True):  # a tmux that hangs
@@ -2960,6 +2979,7 @@ esac
             "backend": "background", "place": self.SID, "place_pid": None, "copy": False, "story": None, "workspace": "default",
             "role": None, "rc": None}))
         self.assertEqual(self.said("read", "bg"), (5, "no screen"))
+        self.assertEqual((self.said("watch", "bg"), self.said("read", "bg", "--above", "3")), ((5, "no screen"),) * 2)
         self.assertEqual(self.said("read", "bg", "--box"), (5, "busy"))
         self.assertEqual(self.said("type", "bg", "carry on"), (5, "busy"), "a session at work is never stopped for a line")
         self.assertEqual((self.said("key", "bg", "enter"), self.said("pick", "bg")),
@@ -3008,6 +3028,12 @@ esac
         self.assertEqual((self.said("key", "s4", "1", "enter"), self.said("pick", "s4")), ((0, "place-1"), (5, "not picked")))
         self.assertEqual(self.calls.read_text(), "type place-1 1\ntype place-1 R\n", "a driver with no answer to pick")
         self.calls.unlink()
+        self.assertEqual(self.said("key", "s4", "--hex", "1b5b41"), (0, "place-1"))
+        self.assertEqual(self.calls.read_text(), "type place-1 \x1b[A\n", "a key's bytes: one request")
+        self.calls.unlink()
+        self.assertEqual((self.said("watch", "s4"), self.said("watch", "--place", "place-2"), self.said("read", "s4", "--above", "3")),
+                         ((5, "no screen"),) * 3, "a driver is asked for no frames and no history")
+        self.assertFalse(self.calls.exists())
         (self.tmp / "screen").write_text("❯ half a thought\n")
         self.assertEqual((self.said("type", "s4", "carry on"), self.said("read", "s4", "--box")), ((5, "draft"), (5, "draft")))
         self.assertFalse(self.calls.exists())
@@ -3112,8 +3138,15 @@ esac
             self.assertEqual(sent(want), want, some)
         self.assertEqual(self.said("key", "--place", pane, "2"), (0, pane))
         self.assertEqual(sent(b"2"), b"2")
+        for bytes_, why in ((b"\x1b[A", "an arrow is three bytes, and the program reads them as one key"),
+                            (b"x", "a letter, which no name stands for"), ("\u00e9".encode(), "a character of two bytes"),
+                            (b"\x1b[1;5C", "a key with Ctrl held"), (b"\x00", "Ctrl-Space"), (b"\x1b\x7f", "Alt-Backspace")):
+            for to in (["s4"], ["--place", pane]):  # by its session, by its place
+                self.assertEqual(self.said("key", *to, "--hex", bytes_.hex()), (0, pane))
+                self.assertEqual(sent(bytes_), bytes_, why)
         real("copy-mode")
         self.assertEqual((self.said("key", "s4", "enter"), self.said("key", "--place", pane, "enter")), ((5, "copy mode"),) * 2)
+        self.assertEqual((self.said("key", "s4", "--hex", "0d"), self.said("key", "--place", pane, "--hex", "0d")), ((5, "copy mode"),) * 2)
         for how in ("free", "line", "over", "escape", "command"):  # there a paste would arrive without its brackets and its Enter
             self.assertEqual((self.said("type", "s4", "--how", how, "one\ntwo"), self.said("type", "--place", pane, "--how", how, "one\ntwo")),
                              ((5, "copy mode"),) * 2, how)
@@ -3121,6 +3154,203 @@ esac
                          ("1\n", "", b""), "the pane is in copy mode still, and nothing reached its program")
         real("send-keys", "-X", "cancel")
         self.assertEqual((self.said("key", "s4", "F5")[0], sent(b"!", 1)), (6, b""), "nothing reached the pane")
+
+    def watch_world(self):
+        """handoff.py as a module, a place, and `watch`'s loop run over looks of the test's own with
+        no clock and no pane: (exit code, the frames written, standard output, standard error)."""
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            handoff = self.module()
+        place = handoff.backend.Place("%7", False, None)
+
+        def watched(looks, write=None, wait=lambda: True):
+            wrote, left = [], list(looks)
+            with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+                code = handoff.session_watch(mock.Mock(shot=lambda at: left.pop(0)), place, write=write or wrote.append, wait=wait)
+            return code, wrote, out.getvalue(), err.getvalue()
+        return handoff, watched
+
+    def test_session_watch_writes_a_frame_for_every_look_that_differs_from_the_one_before(self):
+        handoff, watched = self.watch_world()
+        one = handoff.backend.Shot(4, 2, 0, 0, True, ("one", ""))
+        two = one._replace(lines=("two", ""))
+        moved, hidden, wider = two._replace(x=3), two._replace(x=3, shown=False), handoff.backend.Shot(6, 3, 3, 0, False, ("two", "", ""))
+        code, wrote, out, err = watched([one, one, one, two, two, moved, hidden, hidden, wider, wider, None])
+        self.assertEqual((code, out, err), (7, "", "flowkit-session: the place %7 is gone\n"),
+                         "the place went: a code of its own, and nothing on the standard output but frames")
+        frames = [json.loads(line) for line in wrote]
+        self.assertEqual([(f["cols"], f["rows"], f["x"], f["y"], f["cursor"]) for f in frames],
+                         [(4, 2, 0, 0, True), (4, 2, 0, 0, True), (4, 2, 3, 0, True), (4, 2, 3, 0, False), (6, 3, 3, 0, False)],
+                         "the first look at once, then one frame per change: the rows, the cursor's place, its being shown, the size")
+        for line, frame, shot in zip(wrote, frames, (one, two, moved, hidden, wider)):
+            self.assertEqual((sorted(frame), frame["data"]), (["cols", "cursor", "data", "rows", "x", "y"], handoff.backend.drawn(shot)))
+            self.assertTrue(line.isascii() and line.endswith(b"\n") and line.count(b"\n") == 1, "a frame is one line of ASCII")
+        self.assertEqual(frames[0]["data"], "\x1b[?25l\x1b[H\x1b[0m\x1b[2Kone\r\n\x1b[0m\x1b[2K\x1b[0m\x1b[1;1H\x1b[?25h")
+        self.assertEqual(watched([None]), (5, [], "no screen\n", ""), "a place that shows nothing at the first look")
+        waits = iter([True, True, False])
+        self.assertEqual(watched([one, one, one, two], wait=lambda: next(waits))[:2], (0, wrote[:1]),
+                         "the reader went while nothing changed: over at once, with no look after it")
+
+        def closed(data):
+            raise BrokenPipeError
+        self.assertEqual(watched([one, two], write=closed), (0, [], "", ""), "a frame nobody reads")
+
+    def test_session_watch_s_recorded_stream_is_what_its_recorded_looks_give(self):
+        """tests/fixtures/watch: the looks tmux gave at a pane (a prompt box, a letter typed into it,
+        a dialog whose chosen rows are coloured to the screen's edge, the same after the pane got
+        smaller) and the stream `watch` wrote for them, which a program that shows frames is
+        built against."""
+        handoff, watched = self.watch_world()
+        recorded = PLUGIN / "tests" / "fixtures" / "watch"
+        shots = [handoff.backend.Shot(**{**shot, "lines": tuple(shot["lines"])}) for shot in json.loads((recorded / "shots.json").read_text())]
+        code, wrote, _, _ = watched([look for shot in shots for look in (shot, shot)] + [None])
+        stream = (recorded / "stream.jsonl").read_bytes()
+        self.assertEqual((code, b"".join(wrote)), (7, stream))
+        frames = [json.loads(line) for line in stream.splitlines()]
+        self.assertEqual([(f["cols"], f["rows"], f["x"], f["y"], f["cursor"]) for f in frames],
+                         [(60, 12, 2, 5, True), (60, 12, 3, 5, True), (60, 12, 49, 10, False), (50, 10, 49, 9, False)])
+        self.assertIn("\x1b[0m\x1b[2K\x1b[97;44m     Each row takes the date of its file." + " " * 19 + "\r\n", frames[2]["data"],
+                      "the second row of a block: what the first left set is put back after the erase, to the screen's edge")
+
+    @unittest.skipUnless(shutil.which("tmux"), "needs tmux")
+    def test_session_watch_in_a_real_pane(self):
+        """A throwaway tmux server with two panes of one size: one whose program draws the next of its
+        screens at every key, which is watched, and one that stands for the terminal a frame is fed
+        to. After every frame the second shows what the first does, cell for cell, with its cursor."""
+        sock = f"flowkit-watch-{os.getpid()}"
+        real = lambda *a: subprocess.run(["tmux", "-L", sock, *a], capture_output=True, text=True)
+        self.addCleanup(real, "kill-server")
+        screens = ["\x1b[2J\x1b[H\x1b[1;44m" + "A" * 30 + "B" * 30 + "\x1b[0m\r\n\x1b[32m\u25cf\x1b[0m 14 rows \u82f9\u679c\r\n"
+                   "\x1b[41m to the edge\x1b[K\x1b[0m\r\n> ",
+                   "\x1b[?25l\x1b[2J\x1b[Hshort\r\n\x1b[2mdim\x1b[0m", "\x1b[?25h\x1b[5;1H> y"]
+        (self.tmp / "draws.py").write_text("import os, tty\ntty.setraw(0)\nfor screen in %r:\n    os.write(1, screen.encode())\n"
+                                           "    os.read(0, 1)\nos.read(0, 1)\n" % (screens,))
+        (self.tmp / "shows.py").write_text("import os, sys, tty\ntty.setraw(1)\nwhile True:\n    with open(sys.argv[1], 'rb') as fed:\n"
+                                           "        os.write(1, fed.read())\n")
+        feed = self.tmp / "feed"
+        os.mkfifo(feed)
+        made = lambda *a: real(*a[:-1], "-P", "-F", "#{pane_pid} #{pane_id}", f"exec {sys.executable} {self.tmp / a[-1]}").stdout.split()
+        program, pane = made("-f", "/dev/null", "new-session", "-d", "-x", "30", "-y", "6", "draws.py")
+        _, model = made("new-window", "-d", f"shows.py {feed}")
+        (self.tmp / "bin" / "tmux").unlink()
+        self.pane_session(program, "billing-s2")
+        self.pane_session(os.getpid(), "s6", "0a1b2c3d-0000-4000-8000-00000000000e")
+        self.env.update(FLOWKIT_TMUX_SOCKET=sock, TMUX_PANE="", XDG_CONFIG_HOME=str(self.tmp))
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            b = self.module().backend
+
+        def shown(at):
+            """What a pane shows: its rows as cells, each a character with what paints it, without the
+            blank unpainted ones a row ends on, and its cursor."""
+            paint, found = {}, []
+            for line in real("capture-pane", "-p", "-e", "-N", "-t", at).stdout.split("\n")[:-1]:
+                row, parts = [], b.PAINT.split(line)
+                for part, codes in zip(parts[::2], [*parts[1::2], None]):
+                    row += [(char, frozenset(paint.items())) for char in part]
+                    if codes is not None:
+                        b.carry(paint, f"\x1b[{codes}m")
+                while row and row[-1] == (" ", frozenset()):
+                    row.pop()
+                found.append(row)
+            return found, real("display-message", "-p", "-t", at, "#{cursor_x} #{cursor_y} #{cursor_flag}").stdout
+
+        def until(what, wait=10):
+            deadline = time.time() + wait
+            while not (done := what()) and time.time() < deadline:
+                time.sleep(0.05)
+            return done
+
+        def watch(*args):
+            proc = subprocess.Popen([str(SESSION_BIN), "watch", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0, env=self.env)
+            self.addCleanup(lambda: (proc.kill(), proc.wait(), proc.stdout.close(), proc.stderr.close()))
+            return proc
+
+        def frame(proc):
+            self.assertTrue(select.select([proc.stdout], [], [], 10)[0], "no frame")
+            line = proc.stdout.readline()
+            self.assertTrue(line.endswith(b"\n"), line)
+            return json.loads(line)
+
+        def fed(frame):
+            """The frame's data goes to the second pane's program, which writes it to its terminal:
+            what that pane shows then, which is what the watched one shows."""
+            def handed():
+                try:
+                    to = os.open(feed, os.O_WRONLY | os.O_NONBLOCK)  # refused until the program waits for it
+                except OSError:
+                    return False
+                with os.fdopen(to, "wb") as out:
+                    out.write(frame["data"].encode())
+                return True
+            self.assertTrue(until(handed), "nothing reads what is fed")
+            until(lambda: shown(model) == shown(pane))
+            self.assertEqual(shown(model), shown(pane))
+            return shown(model)
+
+        self.assertTrue(until(lambda: shown(pane)[1] == "2 4 1\n"), shown(pane)[1])
+        first = watch("billing-s2")
+        got = frame(first)
+        self.assertEqual((got["cols"], got["rows"], got["x"], got["y"], got["cursor"]), (30, 6, 2, 4, True), "a first frame at once")
+        rows, cursor = fed(got)
+        blue = frozenset({("1", "1"), ("bg", "44")})
+        self.assertEqual((rows[0], rows[1], cursor), ([("A", blue)] * 30, [("B", blue)] * 30, "2 4 1\n"),
+                         "tmux writes the block's colour on its first row alone")
+        self.assertEqual((len(rows[3]), rows[3][-1]), (30, (" ", frozenset({("bg", "41")}))), "a row coloured to the screen's edge keeps its blanks")
+        real("send-keys", "-t", pane, "x")
+        got = frame(first)
+        self.assertEqual((got["x"], got["y"], got["cursor"]), (3, 1, False))
+        rows, cursor = fed(got)
+        self.assertEqual(("".join(char for char, _ in rows[0]), rows[2:], cursor), ("short", [[]] * 4, "3 1 0\n"),
+                         "what the screen showed before is gone, and the cursor is hidden")
+        real("send-keys", "-t", pane, "x")
+        got = frame(first)
+        self.assertEqual((got["x"], got["y"], got["cursor"]), (3, 4, True))
+        fed(got)
+        for window in (pane, model):
+            real("resize-window", "-t", window, "-x", "24", "-y", "5")
+        got = last = frame(first)
+        self.assertEqual((got["cols"], got["rows"]), (24, 5), "another size is a frame with that size")
+        fed(got)
+        first.send_signal(signal.SIGTERM)
+        self.assertEqual((first.wait(10), first.stdout.read(), first.stderr.read()), (0, b"", b""),
+                         "ended by a signal; and while the pane stood still not one frame more was written")
+        second = watch("--place", pane)
+        self.assertEqual(frame(second), last, "by its place: the same screen is the same frame")
+        second.stdout.close()
+        self.assertEqual((second.wait(10), second.stderr.read()), (0, b""), "its reader closed the output while nothing changed")
+        self.assertEqual((self.said("watch", "s6"), self.said("watch", "--place", "%99")),
+                         ((4, "flowkit-session: s6 runs in no place of tmux"), (5, "no screen")))
+        third = watch("billing-s2")
+        frame(third)
+        real("kill-pane", "-t", pane)
+        self.assertEqual((third.wait(10), third.stdout.read(), third.stderr.read()),
+                         (7, b"", f"flowkit-session: the place {pane} is gone\n".encode()))
+        running = subprocess.run(["ps", "-axo", "command="], capture_output=True, text=True).stdout.splitlines()
+        self.assertEqual([line for line in running if f"-L {sock} display-message" in line], [], "no look is left behind")
+
+    @unittest.skipUnless(shutil.which("tmux"), "needs tmux")
+    def test_session_read_above_gives_the_rows_that_scrolled_off_a_real_pane(self):
+        """A throwaway tmux server whose pane printed twelve rows into five."""
+        sock = f"flowkit-above-{os.getpid()}"
+        real = lambda *a: subprocess.run(["tmux", "-L", sock, *a], capture_output=True, text=True)
+        self.addCleanup(real, "kill-server")
+        program, pane = real("-f", "/dev/null", "new-session", "-d", "-x", "40", "-y", "5", "-P", "-F", "#{pane_pid} #{pane_id}",
+                             "i=1; while [ $i -le 12 ]; do echo row $i; i=$((i+1)); done; exec cat").stdout.split()
+        (self.tmp / "bin" / "tmux").unlink()
+        self.pane_session(program)
+        self.env.update(FLOWKIT_TMUX_SOCKET=sock, TMUX_PANE="", XDG_CONFIG_HOME=str(self.tmp))
+        deadline = time.time() + 5
+        while time.time() < deadline and "row 12" not in real("capture-pane", "-p").stdout:
+            time.sleep(0.05)
+        self.assertEqual(self.said("read", "s4"), (0, "row 9\nrow 10\nrow 11\nrow 12"), "the screen's own rows")
+        self.assertEqual(self.said("read", "s4", "--above", "3"), (0, "row 6\nrow 7\nrow 8"), "the three nearest the screen, the oldest first")
+        whole = "".join(f"row {n}\n" for n in range(1, 9))
+        for asked in ("8", "9", "10000"):  # all tmux keeps, and never a row of the screen
+            out = self.reach("read", "--place", pane, "--above", asked)
+            self.assertEqual((out.returncode, out.stdout, out.stderr), (0, whole, ""), asked)
+        self.assertEqual(self.said("read", "--place", "%99", "--above", "3"), (5, "no screen"), "a pane tmux does not have")
+        real("clear-history")
+        out = self.reach("read", "s4", "--above", "3")
+        self.assertEqual((out.returncode, out.stdout, out.stderr), (0, "", ""), "nothing has scrolled off: nothing, and done")
 
     @unittest.skipUnless(shutil.which("tmux"), "needs tmux")
     def test_session_pick_turns_the_terminal_to_the_pane_from_whichever_tmux_session_it_shows(self):
@@ -3284,6 +3514,7 @@ esac
                          "both signs: its own id is its place, and the tab of its bridge is not its story")
         self.assertEqual((self.said("type", "s4", "away: I am off."), self.said("read", "s4", "--box"), self.said("read", "s4")),
                          ((5, "no prompt box"), (5, "no prompt box"), (5, "no screen")))
+        self.assertEqual((self.said("watch", "s4"), self.said("read", "s4", "--above", "3")), ((5, "no screen"),) * 2)
         self.assertEqual((self.said("key", "s4", "enter"), self.said("pick", "s4")),
                          ((4, "flowkit-session: s4 is a remote session: no terminal shows it"),) * 2)
         for above, own, why in (("node server.js", sdk, "the bridge's flag alone"), (bridge, "claude -p hi", "a bridge above it alone")):
