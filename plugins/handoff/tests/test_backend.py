@@ -196,6 +196,34 @@ class TmuxBackend(Case):
         self.assertEqual(self.t.type(self.pane, ";", self.b.OVER), "")
         self.assertEqual(self.calls(), [f"tmux send-keys -t %7 C-u ; send-keys -t %7 -H 3b {enter}"])
 
+    def test_a_text_of_several_lines_is_one_paste_then_enter(self):
+        paste = (f"load-buffer -b flowkit-{os.getpid()} - ; paste-buffer -d -p -b flowkit-{os.getpid()} -t %7 ; "
+                 "run-shell sleep 0.5 ; send-keys -t %7 Enter")
+        self.assertEqual(self.t.type(self.pane, "one\ntwo;\n-three;"), "")
+        self.assertEqual(self.calls(), [f"tmux {paste}"], "the text goes in on tmux's standard input: none of it is an argument")
+        self.assertEqual(self.t.type(self.pane, "one\ntwo", self.b.OVER), "")
+        self.assertEqual(self.calls(), [f"tmux send-keys -t %7 C-u ; {paste}"])
+        self.box("\x1b[39m❯\xa0mine")
+        self.assertEqual((self.t.type(self.pane, "one\ntwo", self.b.FREE), self.calls()), ("draft", ["tmux capture-pane -p -e -t %7"]))
+        (self.tmp / "noserver").write_text("")
+        self.assertEqual(self.t.type(self.pane, "one\ntwo"), "not typed")
+        self.assertEqual(self.calls(), [f"tmux {paste}", f"tmux delete-buffer -b flowkit-{os.getpid()}"],
+                         "the paste would have taken the buffer away")
+
+    def test_keys_are_pressed_one_after_the_other_in_one_call(self):
+        self.assertEqual(sorted(self.b.KEYS), sorted([*"0123456789", "backspace", "down", "enter", "escape", "left", "right",
+                                                      "space", "tab", "up"]))
+        self.assertEqual(self.t.key(self.pane, ["2"]), "")
+        self.assertEqual(self.t.key("%7", ["down", "escape", "enter"]), "")
+        self.assertEqual(self.calls(), ["tmux send-keys -t %7 2", "tmux send-keys -t %7 Down ; run-shell sleep 0.5 ; "
+                                        "send-keys -t %7 Escape ; run-shell sleep 0.5 ; send-keys -t %7 Enter"])
+        self.assertEqual(self.t.key(self.pane, list(self.b.KEYS)), "")
+        self.assertEqual(re.findall(r"send-keys -t %7 (\S+)", self.calls()[0]),
+                         ["Enter", "Escape", "Tab", "Space", "BSpace", "Up", "Down", "Left", "Right", *"0123456789"])
+        self.assertEqual((self.t.key(self.b.Place("%7", True, None), ["enter"]), self.calls()), ("copy mode", []))
+        (self.tmp / "refuse").write_text("")
+        self.assertEqual(self.t.key(self.pane, ["enter"]), "not typed")
+
     def test_a_session_of_a_remote_control_bridge_is_never_found_in_the_bridge_s_pane(self):
         """A Projects thread runs under `claude remote-control` with no terminal of its own: the pane
         above it is the bridge's. Two signs: a bridge among the processes above it, and the bridge's
@@ -229,8 +257,8 @@ class TmuxBackend(Case):
             self.assertEqual((self.t.locate(pid=pid), self.b.REMOTE.locate(pid=pid, sid=SID)), (pane, remote), why)
         self.assertEqual((self.b.REMOTE.locate(pid=102), self.b.REMOTE.locate(sid=SID)), (None, None), "by its process and its id")
         R = self.b.REMOTE
-        self.assertEqual((R.name, R.screen(thread), R.parked(thread), R.type(thread, "a line"),
-                          R.pick(thread), R.places()), ("remote", [], "no prompt box", "no prompt box", False, []))
+        self.assertEqual((R.name, R.screen(thread), R.parked(thread), R.type(thread, "a line"), R.key(thread, ["enter"]),
+                          R.pick(thread), R.places()), ("remote", [], "no prompt box", "no prompt box", "not typed", False, []))
 
     def test_a_line_for_a_free_box_is_refused_where_something_is_in_its_way(self):
         for how in (self.b.FREE, self.b.COMMAND):
@@ -439,7 +467,7 @@ class Both(Case):
 
     def test_the_two_backends_answer_the_same_requests(self):
         requests = sorted(name for name, value in vars(self.b.Backend).items() if inspect.isfunction(value))
-        self.assertEqual(requests, ["absent", "available", "beside", "bottom", "close", "draft", "escape", "here", "label",
+        self.assertEqual(requests, ["absent", "available", "beside", "bottom", "close", "draft", "escape", "here", "key", "label",
                                     "last_input", "locate", "open", "parked", "pick", "place", "places", "plan", "screen",
                                     "story", "target", "type"])
         for backend in (self.b.TMUX, self.b.BACKGROUND, self.b.REMOTE):
@@ -533,6 +561,14 @@ class State(Case):
         self.assertEqual((self.b.registered("remote", "thread-1"), self.b.registered("tmux", "thread-1")), (entry, None))
         self.assertEqual(self.b.REMOTE.story(self.b.Place("thread-1", False, None)), "", "its story comes with its first close")
         self.assertEqual([p for p in self.b.TMUX.places()], [], "a reader that goes by backend and place meets no pane in it")
+
+    def test_a_link_is_what_the_session_s_file_says_in_the_form_a_launch_reads_from_the_screen(self):
+        self.assertEqual(self.b.link({"bridgeSessionId": "session_01AbCdEf"}), "https://claude.ai/code/session_01AbCdEf")
+        self.assertEqual(self.b.LINK.search("at https://claude.ai/code/session_01AbCdEf now").group(0),
+                         self.b.link({"bridgeSessionId": "session_01AbCdEf"}))
+        for info in ({}, {"bridgeSessionId": None}, {"bridgeSessionId": ""}, {"bridgeSessionId": "session_01 x"},
+                     {"bridgeSessionId": "cse_01AbCdEf"}):
+            self.assertIsNone(self.b.link(info), info)
 
     def test_two_writers_at_once_lose_nothing(self):
         code = ("import importlib.util as u, sys\nfrom pathlib import Path\n"
@@ -939,8 +975,13 @@ class OutsideDriver(Case):
         self.assertEqual(self.calls(), ["driver type p1 E", "driver type p1 Uhello", "driver type p1 R"])
         self.assertEqual(self.s.type("p1", "hello", self.b.ESCAPE, settled=lambda: False), "not settled")
         self.assertEqual((self.calls(), self.s.escape("p1"), self.calls()), (["driver type p1 E"], True, ["driver type p1 E"]))
+        self.slept.clear()
+        self.assertEqual(self.s.type("p1", "one\ntwo", self.b.OVER), "")
+        self.assertEqual(self.calls(), ["driver type p1 UE[200~oneRtwoE[201~", "driver type p1 R"], "several lines: one paste, then Enter")
+        self.assertEqual(self.s.key("p1", ["down", "2", "enter"]), "")
+        self.assertEqual((self.calls(), self.slept), (["driver type p1 E[B", "driver type p1 2", "driver type p1 R"], [self.b.PAUSE] * 3))
         (self.tmp / "refuse").write_text("")
-        self.assertEqual((self.s.type("p1", "hello"), self.s.escape("p1")), ("not typed", False))
+        self.assertEqual((self.s.type("p1", "hello"), self.s.escape("p1"), self.s.key("p1", ["enter"])), ("not typed", False, "not typed"))
 
     def test_a_line_for_a_free_box_looks_at_the_screen_the_driver_shows(self):
         for screen, why, draft in (("❯ \n", "", False), ("❯ half typed\n", "draft", True), ("no box here\n", "no prompt box", False),
