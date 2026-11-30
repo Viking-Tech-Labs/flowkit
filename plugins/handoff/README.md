@@ -162,7 +162,7 @@ file is UTF-8: `handoff.py conf` writes it so and reads it so, whatever the loca
 | `notify` | empty | A shell command that gets a reminder's line on its stdin when no reporter could push it (see "Reminders"); empty falls back to a macOS notification. |
 | `ask_listener` | empty | The one program that may answer a session's questions outside the terminal, as a code requirement (see "A question outside the terminal"). Written by hand: `handoff.py conf` refuses it. |
 | `permission_gate` | `off` | `on` denies a permission prompt that opens while you are away, writes it to the away log and stops a session at its third (see "The night gate"). New and not yet stable. `handoff.py conf` refuses `on` while sessions start in a permission mode that asks by default. `/handoff:setup` offers it. |
-| `permission_gate_wait` | `3` | The seconds the night gate waits before it denies, so that a hook of your own decides first (the same section). New and not yet stable. |
+| `permission_gate_wait` | `3` | The seconds the night gate waits before it denies, so that a hook of your own decides first, 1 to 600 (the same section). New and not yet stable. |
 | `chain_end` | `mr-ready` | What a story's chain ends with, proposed when its first prompt is drafted (see "Where a chain ends"): `branch`, `draft-mr`, `mr-ready` or `merge`. `/handoff:setup` offers it. |
 | `report_to` | `off` | `on` writes `Report-to: <the launching session>` into the brief of a helper (`/handoff:spawn` with a prompt, or a close's review or investigation beside the chain), so its close sends the verdict back (see "A helper reports back"); a name sends every helper's verdict to that session. `/handoff:setup` offers it. |
 | `rung_cmd` | empty | A shell command that prints the rung `flowkit-launch` starts a session at (see "Starting a session by hand"). Yours to write: `handoff.py conf` refuses it. |
@@ -458,7 +458,8 @@ effect is denied instead, and the session is told what to do. Nothing is ever ap
   session only that the step was rejected; it stays idle, as it is, for you to carry on with.
 - **A hook of your own comes first.** Claude Code takes the first decision a PermissionRequest
   hook gives and tells no other hook that one was given. So the gate waits 3 seconds before it
-  denies (`permission_gate_wait=<seconds>`, up to 600, when a hook of yours takes longer), then
+  denies (`permission_gate_wait=<seconds>`, 1 to 600, when a hook of yours takes longer; never
+  under a second, since the step reaches the transcript a moment after the hook starts), then
   looks at the session: one that no longer waits, or whose transcript has the step's result, had
   its prompt allowed or denied by your hook, or answered from the phone, and the gate says and
   writes nothing. Your list of what to approve stays your own hook. A session whose state cannot
