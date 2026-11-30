@@ -1296,6 +1296,42 @@ class Handoff(unittest.TestCase):
         self.assertEqual((out.returncode, out.stderr), (0, ""))
         self.assertIn("\nsnapshot version: ", out.stdout)
 
+    def test_refresh_puts_the_copy_of_flowkit_board_in_place_of_a_link_and_the_copy_never_runs_itself(self):
+        """~/.local/bin/flowkit-board linked to the board plugin's own command: the copy was written
+        through the link, over the board's command, which then found itself and ran itself without
+        end."""
+        tick, _ = self.installed_kit()
+        copy, shim = tick.parent / "flowkit-board", PLUGIN / "shims" / "flowkit-board"
+        root = self.tmp / "cache" / "board" / "0.2.0"
+        command = root / "bin" / "flowkit-board"
+        command.parent.mkdir(parents=True)
+        command.write_text('#!/bin/sh\necho "the board $*"\n')
+        command.chmod(0o700)
+        (root / ".claude-plugin").mkdir()
+        (root / ".claude-plugin" / "plugin.json").write_text(json.dumps({"version": "0.2.0"}))
+        (self.tmp / "claude" / "plugins").mkdir()
+        (self.tmp / "claude" / "plugins" / "installed_plugins.json").write_text(
+            json.dumps({"plugins": {"board@flowkit": [{"installPath": str(root)}]}}))
+        copy.parent.mkdir(parents=True)
+        copy.symlink_to(command)
+        gone = tick.parent / "flowkit-tick"  # and a link to a file that is no longer there
+        gone.symlink_to(self.tmp / "cache" / "gone" / "flowkit-tick")
+        self.assertEqual(self.handoff("refresh", str(PLUGIN)).returncode, 0)
+        self.assertEqual((command.read_text(), command.stat().st_mode & 0o777), ('#!/bin/sh\necho "the board $*"\n', 0o700),
+                         "what the link named is as it was")
+        self.assertEqual((copy.is_symlink(), copy.read_bytes(), os.access(copy, os.X_OK)), (False, shim.read_bytes(), True))
+        self.assertEqual((gone.is_symlink(), gone.read_bytes(), (self.tmp / "cache" / "gone").exists()),
+                         (False, (PLUGIN / "bin" / "flowkit-tick").read_bytes(), False))
+        run = lambda path: subprocess.run([str(path), "version"], capture_output=True, text=True, env=self.env, timeout=30)
+        out = run(copy)
+        self.assertEqual((out.returncode, out.stdout, out.stderr), (0, "the board version\n", ""))
+        shutil.copyfile(shim, command)  # what a copy written through the link left of the board's command
+        for path in (copy, command):
+            out = run(path)
+            self.assertEqual((out.returncode, out.stdout, out.stderr), (1, "", (
+                f"flowkit-board: {command} is this file, not the board plugin's command: install the plugin again "
+                "(claude plugin install board@flowkit)\n")), path)
+
     def test_the_kit_hands_a_0_8_0_tick_drain_to_the_installed_capacity(self):
         """A 0.8.0 tick starts ~/.local/scripts/capacity.py: the kit puts a resolver there."""
         tick, _ = self.installed_kit()
