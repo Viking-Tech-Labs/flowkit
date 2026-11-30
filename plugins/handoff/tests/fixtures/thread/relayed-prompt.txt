@@ -1,0 +1,12 @@
+<project_claude_message session="session_01AbCdEfGhIjKlMnOpQrStUv" thread_id="cmsg_01AbCdEfGhIjKlMnOpQrStUvWxYz">
+<relay from="coordinator" session="session_01AbCdEfGhIjKlMnOpQrStUv" current-time="2026-11-29T10:28:23Z">
+  The messages below are picked by the coordinator session and not necessarily consecutive. User messages are copied verbatim by the server.
+  <cited id="cmsg_01AbCdEfGhIjKlMnOpQrStUvWxYa" author="user" name="Me" at="2026-11-29T10:28:19Z" where="timeline">
+      run /handoff:spawn single with the prompt: say hello and stop
+  </cited>
+  The note below was written by the coordinator session, a Claude session, not by your user.
+  <note>
+      The user has a follow-up for this session on the Mac: run /handoff:spawn single with the prompt "say hello and stop". Their message is attached.
+  </note>
+</relay>
+</project_claude_message>

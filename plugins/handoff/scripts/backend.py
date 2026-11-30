@@ -69,6 +69,10 @@ when no name is given (tmux without the line), None when nothing answers to the 
 gives the one a session with a terminal of its own runs in, tmux unless handoff.conf names an
 outside driver.
 
+A session of Claude Code's Remote Control bridge (a Projects thread) has no terminal of its own and
+runs in none of these: REMOTE finds it by two signs (thread()) and gives it its own session id as
+its place, and neither TMUX nor an outside driver finds it in the place its bridge runs in.
+
 What flowkit knows of a session and no backend has to keep for it is in one file, STATE: kept()
 reads it, keep(change) changes it under its lock, register() writes a session's own entry at its
 start, note() adds to one, registered() finds the entry of a place. A launch writes there what a
@@ -154,6 +158,10 @@ SEQUENCE = re.compile(r"\x1b\[([\d;:]*)m|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\
 COLOUR = re.compile(r"\b[345]8;(?:5;\d*|2;\d*;\d*;\d*)")  # a colour's own numbers are no attributes
 LINK = re.compile(r"https://claude.ai/code/session_[A-Za-z0-9]*")  # a session's Remote Control link
 SHELLS = ("zsh", "bash", "fish", "sh", "-zsh", "-bash", "-fish", "-sh")  # what a pane with nothing started in it runs
+BRIDGE = re.compile(r"(?:\S*/)?claude\s+remote-control(?:\s|$)")  # the command line of Claude Code's Remote Control bridge
+# and what the bridge puts on the command line of a session it runs, after nothing but other options: such a session is
+# handed its prompts some other way, and a prompt on a command line that only quotes the flag is no sign
+SDK = re.compile(r"(?:\S*/)?claude(?:\s+[\w@%+=:,./-]+)*?\s+--sdk-url(?:=|\s+)\w+://")
 DIALOG = re.compile(r"enter to (?:confirm|select|continue)|esc to (?!interrupt)\w+|^\s*(?:[❯>]\s*)?\d+\.\s", re.I | re.M)
 
 
@@ -251,6 +259,34 @@ def parents():
     """{pid: parent pid} of every process."""
     ps = subprocess.run(["ps", "-axo", "pid=,ppid="], capture_output=True, text=True, timeout=10).stdout
     return {int(a): int(b) for a, b in (row.split() for row in ps.splitlines() if len(row.split()) == 2)}
+
+
+def processes():
+    """{pid: (parent pid, command line)} of every process."""
+    ps = subprocess.run(["ps", "-axwwo", "pid=,ppid=,command="], capture_output=True, text=True, errors="replace",
+                        timeout=10).stdout
+    found = {}
+    for row in ps.splitlines():
+        parts = row.split(None, 2)
+        if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+            found[int(parts[0])] = (int(parts[1]), parts[2] if len(parts) > 2 else "")
+    return found
+
+
+def thread(pid, table):
+    """How many of two signs say that a process is a session Claude Code's Remote Control bridge
+    runs (a Projects thread): its own command line carries the bridge's `--sdk-url`, and a bridge
+    (`claude remote-control`) is among the processes above it. Such a session has no terminal of
+    its own: the place above it is its bridge's, and a line typed there reaches the bridge. One
+    sign keeps a session out of that place; with both it is REMOTE's. `table` is processes()."""
+    signs, at = int(bool(SDK.match(table.get(pid, (None, ""))[1]))), pid
+    for _ in range(ABOVE):
+        at = table.get(at, (None, ""))[0]
+        if at is None:
+            break
+        if BRIDGE.match(table.get(at, (None, ""))[1]):
+            return signs + 1
+    return signs
 
 
 def rows(capture):
@@ -717,15 +753,19 @@ class Tmux(Backend):
     def finder(self):
         """One reading of the panes and of the processes, for any number of sessions: a function
         from a session's pid to its place. A pane's pid is the shell that started the session, so
-        the session is found through its parent processes."""
+        the session is found through its parent processes; one that shows a sign of being a
+        Remote Control bridge's (thread()) has no pane."""
         panes = {}
         for line in tmux("list-panes", "-a", "-F", "#{pane_pid} #{pane_id} #{pane_in_mode}").stdout.splitlines():
             p, pane, in_mode = (line.split() + ["", "", ""])[:3]
             if p.isdigit():
                 panes[int(p)] = (pane, in_mode)
-        above = parents()
+        table = processes()
+        above = {pid: parent for pid, (parent, _) in table.items()}
 
         def find(pid):
+            if thread(pid, table):  # the pane above it is its bridge's
+                return None
             for _ in range(4):
                 if pid in panes:
                     pane, in_mode = panes[pid]
@@ -1359,9 +1399,12 @@ class Driver(Backend):
         """As Tmux.finder: one reading of the places and of the processes, as a function from a
         session's pid to its place."""
         tops = {pid: at for at, pid in (self.listed() or {}).items() if pid}
-        above = parents()
+        table = processes()
+        above = {pid: parent for pid, (parent, _) in table.items()}
 
         def find(pid):
+            if thread(pid, table):  # the place above it is its bridge's
+                return None
             for _ in range(ABOVE):
                 if pid in tops:
                     return Place(tops[pid], False, None)
@@ -1558,7 +1601,25 @@ class Driver(Backend):
                       rc=(link.group(0) if link else "pending") if launch.rc else "off", parked=parked)
 
 
-TMUX, BACKGROUND = Tmux(), Background()
+class Remote(Backend):
+    """A session Claude Code's Remote Control bridge runs (`claude remote-control`): a Projects
+    thread. Its prompts come from claude.ai and it has no terminal of its own, so no screen, no
+    prompt box and nothing to turn to. Its place is its own session id, which keeps it out of
+    the place its bridge runs in."""
+    name, program = "remote", "claude"
+
+    def locate(self, pid=None, sid=None, name=None):
+        """The session's own id as its place, when both signs say it is the bridge's (thread())."""
+        return Place(sid, False, None) if pid and sid and thread(pid, processes()) == 2 else None
+
+    def parked(self, place):
+        return "no prompt box"
+
+    def type(self, place, text, how=LINE, settled=None):
+        return "no prompt box"
+
+
+TMUX, BACKGROUND, REMOTE = Tmux(), Background(), Remote()
 BACKENDS = {TMUX.name: TMUX, BACKGROUND.name: BACKGROUND}  # the ones built in, by the name `driver=` takes in handoff.conf
 OUTSIDE = {}  # the outside drivers asked for so far, by their executable
 
@@ -1580,11 +1641,11 @@ def driver(name=None):
     """The backend of that name, the one handoff.conf names when none is given: a built-in one,
     else an outside driver, whose executable `flowkit-driver-<name>` is looked for on the PATH,
     in ~/.local/bin (where flowkit's own copies sit) and beside flowkit's commands. None when
-    there is no such executable."""
+    there is no such executable, and for `remote`, the name a Projects thread registers under."""
     name = name or configured()
     if name in BACKENDS:
         return BACKENDS[name]
-    if not NAMED.match(name):
+    if not NAMED.match(name) or name == REMOTE.name:
         return None
     program = f"flowkit-driver-{name}"
     own = Path(__file__).resolve().parent.parent / "bin"

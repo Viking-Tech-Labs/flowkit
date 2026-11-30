@@ -2903,6 +2903,67 @@ esac
         shown = real("capture-pane", "-p").stdout
         self.assertFalse("not this" in shown or "nor this" in shown, shown)
 
+    def test_a_thread_of_a_remote_control_bridge_registers_under_remote_or_nowhere(self):
+        """The SessionStart hook in a Projects thread: a session with no terminal of its own, run by
+        `claude remote-control` in a tmux pane. With both signs (a bridge above it, the bridge's
+        `--sdk-url` on its own command line) it registers under `remote` at its own id; with one
+        it registers nothing and has no place; never is it the session of its bridge's pane."""
+        self.retry_setup()
+        state = self.tmp / "claude" / "flowkit" / "sessions.json"
+        table = self.tmp / "ps"
+        stub = self.tmp / "bin" / "tmux"
+        stub.write_text(f"#!/bin/sh\ncase \"$1\" in list-panes) echo '9000 %7 0';;\n"
+                        f"display-message) printf 'the-bridge-s-tab<|fk|>\\n';; capture-pane) printf '│ > \\n';;\n"
+                        f"*) echo tmux \"$@\" >> {self.calls};; esac\n")
+        ps = self.tmp / "bin" / "ps"  # the processes, with their command lines where those are asked for
+        ps.write_text(f"#!/bin/sh\ncase \"$*\" in *command=*) cat {table};; *) cut -d' ' -f1,2 {table};; esac\n")
+        ps.chmod(0o755)
+        self.env.update(HOME=str(self.tmp / "home"), XDG_CONFIG_HOME=str(self.tmp / "xdg"))
+        bridge, sdk = "claude remote-control --name demo", "claude --print --sdk-url wss://example.test/v1/session/abc"
+
+        def start(above, own):
+            """The session's start with those command lines above it and of its own: its entry, and what `locate` says."""
+            table.write_text(f"9000 1 -zsh\n9001 9000 {above}\n{self.pid} 9001 {own}\n")
+            state.unlink(missing_ok=True)
+            out = self.handoff("refresh", str(PLUGIN), stdin=json.dumps({"session_id": self.SID, "cwd": str(self.tmp)}))
+            self.assertEqual((out.returncode, out.stdout), (0, ""), out.stderr)
+            entry = json.loads(state.read_text())["sessions"].get(self.SID) if state.exists() else None
+            where = self.reach("locate", "s4", "--json")
+            return entry and (entry["backend"], entry["place"], entry["story"], entry["pid"]), where.returncode, \
+                tuple(json.loads(where.stdout)[key] for key in ("backend", "place", "story"))
+
+        self.assertEqual(start(bridge, sdk), (("remote", self.SID, "", self.pid), 0, ("remote", self.SID, None)),
+                         "both signs: its own id is its place, and the tab of its bridge is not its story")
+        self.assertEqual((self.said("type", "s4", "away: I am off."), self.said("read", "s4", "--box"), self.said("read", "s4")),
+                         ((5, "no prompt box"), (5, "no prompt box"), (5, "no screen")))
+        for above, own, why in (("node server.js", sdk, "the bridge's flag alone"), (bridge, "claude -p hi", "a bridge above it alone")):
+            self.assertEqual(start(above, own), (None, 4, ("tmux", None, None)), why)
+            self.assertEqual(self.said("type", "s4", "away: I am off."), (4, "flowkit-session: s4 runs in no place of tmux"), why)
+        self.assertFalse(self.calls.exists(), "nothing was typed into the pane of the bridge")
+        self.assertEqual(start("/bin/zsh -c claude", "claude --remote-control --model x"),
+                         (("tmux", "%7", "the-bridge-s-tab", self.pid), 0, ("tmux", "%7", "the-bridge-s-tab")),
+                         "no sign: a session in a pane registers as it always did")
+        self.assertEqual(self.said("type", "s4", "carry on"), (0, "%7"))
+
+    def test_the_gate_s_typed_check_on_what_a_thread_is_handed_as_a_prompt(self):
+        """What a Projects thread gets as a prompt, recorded on 2026-11-29 with the ids and names
+        replaced: its first message arrives in a `<wake>` wrapper, a later one as a coordinator
+        session's relay. The check has no rule of its own for either: the first is a first prompt,
+        which is never the user's typing, and anything later that flowkit does not know as a
+        wrapper or as a line of its own is. Held here so that a change of the check, or of what a
+        thread is handed, is seen."""
+        first, relayed = ((PLUGIN / "tests" / "fixtures" / "thread" / f"{name}-prompt.txt").read_text() for name in ("first", "relayed"))
+        self.assertTrue(first.startswith('<wake reason="mention"') and relayed.startswith("<project_claude_message "))
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            typed = self.module().typed_by_user
+        self.assertEqual((typed(first, True), typed(first, False), typed(relayed, False)), (False, True, True))
+        self.set_flag(time.time() - 60, by="coord-a")
+        denied = lambda: (self.gate("s1") or {}).get("permissionDecision") == "deny"
+        self.context(10, first)
+        self.assertTrue(denied(), "away, a thread may not ask on its first message, though the user wrote it")
+        self.context(10, relayed)
+        self.assertFalse(denied(), "a relayed follow-up opens the five minutes, as a prompt the user typed does")
+
     def claim(self, *args, by="spill"):
         return self.said("claim", "s4", "--by", by, *args)
 
