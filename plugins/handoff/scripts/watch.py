@@ -1283,18 +1283,21 @@ def dirty(tree):
 
 def sessions_in(tree):
     """Who works in the tree ("" for nobody), and the pids of the sessions there that do not count:
-    a reporter, and a slice whose close is recorded unless it is busy again. Sessions unknown
-    counts as somebody."""
+    a reporter, a coordinator (busy or not: it launches and watches from there and edits nothing),
+    and a slice whose close is recorded unless it is busy again. Sessions unknown counts as
+    somebody."""
     rows = cap.snapshot()
     if rows is None:
         return "the sessions are unknown (`claude agents` did not answer)", set()
     _, closed = cap.stories()
+    coords = cap.coordinators()
     who, idle = "", set()
     for row in rows:
         name = row.get("name") or ""
         if not row.get("pid") or not row.get("cwd") or cap.toplevel(row["cwd"]) != os.path.realpath(tree):
             continue
-        if name.endswith("-report") or row["sessionId"] in closed and row.get("status") != "busy":
+        if name.endswith("-report") or cap.COORD_NAME.search(name) or name in coords \
+                or row["sessionId"] in closed and row.get("status") != "busy":
             idle.add(row["pid"])
         else:
             who = who or f"session {name or row['sessionId'][:8]} works there"
