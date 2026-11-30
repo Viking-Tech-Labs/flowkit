@@ -2950,6 +2950,8 @@ def plugin_version(root):
 def copy_kit(root, files=KIT):
     for rel, dest in files.items():
         source = Path(root) / rel
+        if dest.is_symlink():
+            dest.unlink()  # the copy takes the link's place: written through it, it would land on the file the link names
         if not dest.is_file() or dest.read_bytes() != source.read_bytes():
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, dest)
