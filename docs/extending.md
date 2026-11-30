@@ -75,7 +75,7 @@ per event, each starting with `> `:
 | Line | Written when |
 |---|---|
 | `> launched <name> · <time>` | `flowkit-spawn` started a session for the story |
-| `> queued <name> · …`, `> launch failed <name> · …` | the capacity gate held a launch, a launch could not start (its story's turn did not come, its typed line never ran), or a queued one failed |
+| `> queued <name> · …`, `> launch failed <name> · …` | the capacity gate held a launch, a launch could not start (its story's turn did not come, its typed line never ran, the tmux session it goes to may not be made yet), or a queued one failed |
 | `> launch lost <name> · <time> · <why>` | a queued launch failed and its entry was gone from the queue: nothing starts it again |
 | `> held <name> · <time> · <reason>` | a launch waited in the launch hold |
 | `> parked <name> · <time> · <first line>` | a launched session sits at a start-up prompt |
@@ -315,7 +315,7 @@ to write:
 
 ```
 [billing]
-target = main/billing
+target = default/billing
 folder = /Users/me/billing
 folder = /Users/me/billing-api
 
@@ -325,9 +325,12 @@ folder = /Users/me/notes
 
 A `[<name>]` line (lowercase letters, digits, `-`) starts a workspace; `folder = <path>` names a
 folder it works in, one line each, `~` allowed; `target = <word>` says where its launches go, in
-the launch driver's own word (what `flowkit-spawn --target` takes). A line that starts with `#` is
-a comment, and a line that does not parse is skipped with one line on stderr. `[default]` may be
-listed too, for a target or folders of its own.
+the launch driver's own word (what `flowkit-spawn --target` takes). For the tmux driver that is
+`<server>/<session>`: the server as `tmux -L` names it, `default` unless you start tmux with `-L`,
+and the name of the session whose tabs the workspace's stories join. The background driver and an
+outside driver have no such word, and the line means nothing to them. A line that starts with `#`
+is a comment, and a line that does not parse is skipped with one line on stderr. `[default]` may
+be listed too, for a target or folders of its own.
 
 **Which workspace a launch belongs to** is the first of these that names a listed one:
 
@@ -344,6 +347,40 @@ whose story file has no such line appends `> workspace <session> · <time> · <n
 line, unless step 5 was the one: `default` by lack of anything else is never written down, so the
 next launch that knows better files the story. To move a story, append a line of that form with
 the new name; the last one counts. A name that is listed no more names nothing.
+
+**Where a launch goes** is the first of these that names a place:
+
+1. `--target <word>` on `flowkit-spawn` (or `--tmux-session`), and what a queued launch kept: that
+   was resolved by these steps when the launch was queued;
+2. its workspace's `target`;
+3. where the launch runs: the tmux session of the calling pane, and for a launch started apart
+   from one (a watch's) the session the watch was registered in.
+
+So a story's sessions open in its workspace's tmux session whichever session launches them, a
+watch's fix slice included. `--pane` names the place itself and none of this applies. A session is
+asked for by its exact name: `stud` never reaches `studio`.
+
+A target that a queued launch or a watch kept and whose tmux session is gone since is resolved
+again by steps 2 and 3. A session that is missing still (a workspace's, never opened or closed
+since) is made by the launch, with the story's tab as its window, but only on a tmux server that
+has settled: one that started two minutes ago or longer, or one whose restore says it is over.
+Whatever brings your sessions back after a restart (a restore plugin, a script of your own) says
+so by setting the server option `@flowkit_restored` to anything at its end, and takes it away
+when it starts on a server that runs already:
+
+```
+tmux set-option -g @flowkit_restored "$(date +%s)"     # the restore is over
+tmux set-option -gu @flowkit_restored                  # a restore starts
+```
+
+A new server starts without the option, so with nothing that sets it a missing session is made
+from the server's third minute on. flowkit never starts a tmux server. Until the session may be
+made, the launch is queued (`QUEUED`, exit 11) and its entry says what it waits for: `"waits":
+"restore"` (the server may still be restoring its sessions) or `"waits": "server"` (no tmux
+server runs: this one is yours to start), with the sentence as its `why`. Both are in
+`capacity/queue/<id>.json` and in the `queue` rows of `capacity/status.json`. Such an entry is
+looked at again every 5 minutes and counts no try, however long the wait: the 6 tries of a queued
+launch are for launches that were started and failed.
 
 **What a session is filed under** is in its entry of [the sessions file](#the-sessions-file):
 `workspace`, and `role` for a coordinator. A session `flowkit-spawn` starts gets its launch's

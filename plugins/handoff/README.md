@@ -311,7 +311,9 @@ mark as before, until the first minor release after 2026-12-11. `flowkit-spawn` 
 `scripts/backend.py` now; its options, its lines and its exit codes are what they were. A queued
 launch and a watch keep where to launch as one word of the launch driver's own (`--target`,
 `<server>/<session>` for tmux) in place of `--tmux-socket` and `--tmux-session`; both options
-stay, and a launch queued or a watch added by 0.15.0 still starts with them.
+stay, and a launch queued or a watch added by 0.15.0 still starts with them. New after 0.20.0:
+the session in that word is asked for by its exact name, and a launch with no `--target` goes to
+its workspace's (see [Workspaces](#workspaces)).
 
 `~/.local/bin/flowkit-tick` is a copy with no version in its path, like `flowkit-tmux`,
 `flowkit-away`, `flowkit-usage`, `flowkit-session`, `flowkit-launch` and `flowkit-ask` beside it: moved forward at every session start once the timer
@@ -1165,7 +1167,11 @@ that died) puts its entry back under its id, so it keeps its place: tried again 
 the first line that try printed as its `why` (`launch failed: …`), logged as `requeue`, and at the
 first failure a `> launch failed <name> · … · queued again` line in the story file. After 6 failed
 tries it leaves the queue (`give-up`), the story file says to launch it by hand and a notification
-tells you. A drained launch refused because a session of its name runs already (exit 4) is no
+tells you. A launch whose tmux session is not there and may not be made yet (see
+[Workspaces](#workspaces)) is no failed try either: its entry stays queued with `waits` (`restore`
+or `server`) and the reason as its `why`, logged as `wait`, looked at again 5 minutes on for as
+long as it takes, and the story file gets one `> queued` line per thing waited for. A drained
+launch refused because a session of its name runs already (exit 4) is no
 failure: the session it was queued for is there, so its entry goes and what it held is that
 session's.
 
@@ -1252,9 +1258,10 @@ pass it as `--against` to the battle test's report.
 
 State lives under `${CLAUDE_CONFIG_DIR:-~/.claude}/capacity/`: `resources/<name>.json` (the
 leases), `launching/<pid>.json` (an in-flight launch, counted while its pid lives), `queue/<id>.json`
-(a queued launch: its arguments, prompt, story, tree, needs, left, work, by, queued-at, and
+(a queued launch: its arguments, prompt, story, tree, needs, left, work, by, queued-at, `waits`
+while what it goes to is not there yet, and
 `flight` from the drain that starts it until its session is up), `log.jsonl`
-(one line per take, release, free, reclaim, hold, stop, launch, queue, dequeue, requeue, give-up, gone,
+(one line per take, release, free, reclaim, hold, stop, launch, queue, dequeue, requeue, wait, give-up, gone,
 repoint, over-cap, test, limit, waves, audit, note and watch; `reclaim` when the holder died; `stop`
 is one try of a `stop` command, with the `resource`, `since` (what its free minutes were counted from), `minutes`,
 `code` (the exit code, or `timeout`), `seconds`, `tries` and, when it failed, its last line of
@@ -1590,7 +1597,7 @@ List yours in `~/.config/flowkit/workspaces.conf`:
 
 ```
 [billing]
-target = main/billing
+target = default/billing
 folder = /Users/me/billing
 folder = /Users/me/billing-api
 
@@ -1599,7 +1606,8 @@ folder = /Users/me/notes
 ```
 
 A name in brackets (lowercase letters, digits, `-`), then the folders it works in, one `folder =`
-line each, and `target =`, where its launches go, in the launch driver's own word. A launch
+line each, and `target =`, where its launches go, in the launch driver's own word: for tmux
+`<server>/<session>`, the server being `default` unless you start tmux with `-L <name>`. A launch
 belongs to the first of these that names a listed workspace:
 
 1. its story's own, once the story has one;
@@ -1614,6 +1622,18 @@ starts it (a watch's fix slice and a queued launch have no spawning session to g
 written when only step 5 applied. `flowkit-spawn --dry-run` shows the pick as `workspace: <name>
 (<what named it>)` when something named one. To move a story, append such a line with the new
 name to `~/.claude/stories/<story>.md`: the last one counts.
+
+With a `target`, a workspace's sessions open in its own tmux session, whichever session launches
+them: `flowkit-spawn --target` comes first, then the workspace's `target`, then the session the
+launch runs in. A session is found by its exact name, and one that is not there is made with the
+story's tab in it. flowkit waits with that while tmux may still be bringing your sessions back: on
+a server that started under two minutes ago the launch is queued instead (`QUEUED`, exit 11) and
+looked at again every 5 minutes, unless whatever restores your sessions has said it is done (`tmux
+set-option -g @flowkit_restored 1` at its end). With no tmux server running the launch waits the
+same way until you start one: flowkit starts none. Neither wait counts as a failed try, and
+`flowkit-capacity status` shows the reason beside the launch. A queued launch or a watch whose
+tmux session is gone since (renamed, closed) goes to the workspace's, else to the session it is
+started from.
 
 A session carries its workspace in flowkit's sessions file, and a coordinator its role:
 
