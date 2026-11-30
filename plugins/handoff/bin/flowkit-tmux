@@ -104,8 +104,10 @@ def placed(rows, pane_list):
     """(pane, agent row) for every interactive session that runs inside a tmux pane. The pane's
     story is the one its session registered at its start, and its reporter's last ring the one
     noted for it (the backend's file); a session that registered nothing keeps what its pane
-    lists."""
-    parent = ask(backend().parents) or {}
+    lists. A session that shows a sign of being a thread of Claude Code's Remote Control bridge
+    (the backend's thread()) runs in no pane: the one above it is its bridge's. The processes are
+    read once a pass."""
+    table = ask(backend().processes) or {}
     by_pid = {p["pid"]: p for p in pane_list}
     sessions = backend().kept()["sessions"]
     found = []
@@ -113,6 +115,8 @@ def placed(rows, pane_list):
         if row.get("kind") != "interactive" or row.get("pid") is None:
             continue
         pid = row["pid"]
+        if backend().thread(pid, table):
+            continue
         for _ in range(4):
             if str(pid) in by_pid:
                 pane, entry = by_pid[str(pid)], sessions.get(row.get("sessionId")) or {}
@@ -123,7 +127,7 @@ def placed(rows, pane_list):
                     pane["rung"] = str(entry["rung"])
                 found.append((pane, row))
                 break
-            pid = parent.get(pid)
+            pid = table.get(pid, (None, ""))[0]
     return found
 
 
