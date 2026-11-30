@@ -1755,8 +1755,9 @@ queued by Claude Code as its next prompt.
 A text of several lines is one prompt: it is pasted, not typed, so that no line's end is an Enter
 of its own, and Enter follows once. tmux puts the paste in brackets where the program in the pane
 asked for them, as Claude Code does; an outside driver gets it in those brackets, in one `type`
-request; a background session takes it as it is. A thread of the Remote Control bridge has no
-prompt box on this computer: `no prompt box`.
+request; a background session takes it as it is. A pane in copy mode takes no paste, whatever
+--how says: `copy mode`. A thread of the Remote Control bridge has no prompt box on this computer:
+`no prompt box`.
 """,
     "key": """flowkit-session key <session> <key>...
 flowkit-session key --place <id> <key>...

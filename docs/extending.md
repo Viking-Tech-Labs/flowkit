@@ -211,7 +211,9 @@ New, not yet stable: a text of several lines is one prompt. It is pasted, not ty
 line's end is an Enter of its own, and Enter follows once: tmux puts the paste in brackets where
 the program in the pane asked for them, as Claude Code does (a shell that did not ask gets the
 lines one by one, as from a terminal's paste); an outside driver gets the text in those brackets
-in one `type` request; a background session takes it as it is.
+in one `type` request; a background session takes it as it is. A pane in copy mode takes no paste,
+whatever `--how` says (`copy mode`, exit 5): there it would arrive without its brackets and
+without the Enter.
 
 ```sh
 flowkit-session type billing-coord "Import last month's export.

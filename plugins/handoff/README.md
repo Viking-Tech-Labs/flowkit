@@ -665,8 +665,8 @@ second line after the word too.
 New after 0.20.0, and not yet stable (`docs/extending.md` has each in full):
 
 - `type` takes a text of several lines as one prompt: it is pasted (in brackets, where the program
-  in the pane asked for them, as Claude Code does), and Enter follows once. One line is typed as
-  before.
+  in the pane asked for them, as Claude Code does), and Enter follows once. A pane in copy mode
+  takes none, whatever `--how` says (`copy mode`). One line is typed as before.
 - `key` presses keys where a session runs, with no look at the screen: the answer to a permission
   prompt's row or a start-up prompt. `enter`, `escape`, `tab`, `space`, `backspace`, `up`, `down`,
   `left`, `right` and `0` to `9`, one to eight a call, half a second apart; `--place <id>` for a
