@@ -36,7 +36,9 @@ saved prompts and story files. The skills call this with plain arguments; nothin
   handoff.py awake [--by <session>]              the ~/.claude/awake flag, for 12 hours: out but reachable
                                                  from a phone, so the computer stays up between turns and
                                                  questions still reach the user; an away flag is cleared
-  handoff.py back [--by <session>]               clear both flags, then list the sessions waiting on the user
+  handoff.py back [--by <session>]               clear both flags, print the permission prompts the night gate
+                                                 denied since the last `back`, then list the sessions waiting
+                                                 on the user
   handoff.py away-status                         away: since <stamp> (in effect), from <stamp> (set, not
                                                  yet in effect) or off
   handoff.py away-nudge [--wait]                 once the flag is in effect, nudge the sessions parked on a
@@ -131,7 +133,7 @@ AWAY_HOURS = 12
 AWAY_DELAY = 5  # minutes from `away` to the flag taking effect: the coordinators' last call
 AWAY_NUDGED = CLAUDE / "flowkit" / "away-nudged"  # the flag the nudge ran for, nobody left for a later pass
 AWAY_CLEARED = CLAUDE / "flowkit" / "away-cleared"  # who cleared the flag last, when, and which flag it was
-AWAY_LOG = CLAUDE / "flowkit" / "away.jsonl"  # the away log: a line per permission prompt the night gate denied
+AWAY_LOG = CLAUDE / "flowkit" / "away.jsonl"  # the away log: a line per permission prompt the night gate denied, and per `back`
 GATE_KEY = "permission_gate"  # the handoff.conf key that turns the night gate on
 GATE_WAIT = 3  # seconds the gate waits before it denies, so that a hook of the user's own decides first (permission_gate_wait=)
 GATE_STOP = 3  # the denial of one session in one absence from which the denial also stops the session
@@ -428,7 +430,8 @@ def awake(by):
 
 
 def back(by):
-    """Clear the away and the awake flag, then list the sessions waiting on the user."""
+    """Clear the away and the awake flag, print what the night gate denied meanwhile, then list the
+    sessions waiting on the user."""
     clear_away(by)
     print("away: off")
     try:
@@ -436,6 +439,7 @@ def back(by):
         print("awake: off")
     except OSError:
         pass
+    away_list(by)
     sys.stdout.flush()
     reach("waiting")
 
@@ -646,6 +650,36 @@ def away_log(add):
         os.close(fd)
 
 
+def away_list(by):
+    """`back`'s list: the permission prompts the night gate denied since the last `back`, a line
+    each, saying which one stopped its session. The log then gets its `back` line, so the next list
+    starts after this one. With nothing denied it is one line while the gate is on, else nothing."""
+    denied = []
+    if AWAY_LOG.is_file():
+        def since_back(entries):
+            last = max((i for i, e in enumerate(entries) if e.get("kind") == "back"), default=-1)
+            denied.extend(e for e in entries[last + 1:] if e.get("kind") == "permission")
+            return {"kind": "back", "by": by} if denied else None
+        try:
+            away_log(since_back)
+        except OSError:
+            pass
+    if not denied:
+        if setting(GATE_KEY, "off") == "on":
+            print("denied while away: nothing")
+        return
+    print(f"denied while away: {len(denied)} permission prompt{'' if len(denied) == 1 else 's'} "
+          f"(the away log: {AWAY_LOG})")
+    for e in denied:
+        try:
+            at = time.strftime("%Y-%m-%d %H:%M", time.localtime(float(e.get("at"))))
+        except (TypeError, ValueError, OverflowError, OSError):
+            at = "?"
+        who, where, tool, what = (" ".join(str(e.get(key) or other).split()) for key, other in (
+            ("name", e.get("session_id") or "?"), ("cwd", "?"), ("tool_name", "?"), ("what", "")))
+        print(f"  {at}  {who}  {where}  {tool}: {what}" + ("  (stopped the session)" if e.get("stopped") else ""))
+
+
 def unattended(sid):
     """The away flag while it is in effect and the user has not typed to this session in the last
     PRESENT minutes, else None."""
@@ -661,6 +695,19 @@ def gate_wait():
     except ValueError:
         return GATE_WAIT
     return seconds if 0 <= seconds <= 600 else GATE_WAIT
+
+
+def launch_mode():
+    """The permission mode a session starts in, as far as the settings say: permission_mode= of
+    handoff.conf (a spawned session's), else `permissions.defaultMode` of the user's settings,
+    else `default`."""
+    mode = setting("permission_mode", "")
+    if not mode:
+        try:
+            mode = json.loads(settings_text() or "{}")["permissions"]["defaultMode"]
+        except (OSError, ValueError, KeyError, TypeError):
+            mode = ""
+    return mode if isinstance(mode, str) and mode else "default"
 
 
 def ran(data):
@@ -4138,6 +4185,11 @@ def conf(key, value):
     if key == ask.LISTENER:
         fail(f"{key} names who may answer a session's questions, so no command sets it: write the line into "
              f"{SETTINGS_FILE} yourself")
+    if (key, text) == (GATE_KEY, "on") and launch_mode() not in QUIET_MODES:
+        fail(f"{GATE_KEY}=on needs a permission mode that does not ask by default ({', '.join(QUIET_MODES)}): a session "
+             f"here starts in {launch_mode()} (permission_mode= of {SETTINGS_FILE}, else permissions.defaultMode of "
+             f"{SETTINGS}). In a mode that asks, nearly every step opens a prompt, so the gate would deny "
+             f"{GATE_STOP} of them in a session's first minutes alone and stop it")
     if (key, text) == ("idle_release", "on") and not shutil.which("ioreg"):
         fail("idle_release=on needs macOS: it tells a prompt typed at the computer from one sent from a phone by "
              "the time since the last key or mouse input (ioreg), which this system does not report")
