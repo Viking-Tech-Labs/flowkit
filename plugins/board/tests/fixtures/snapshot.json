@@ -124,12 +124,14 @@
         {
           "key": "demo|demo-s1|merge https://gitlab.com/g/p/-/merge_requests/12 once it is green.",
           "text": "Merge https://gitlab.com/g/p/-/merge_requests/12 once it is green.",
-          "from": "demo-s1"
+          "from": "demo-s1",
+          "ticked": false
         },
         {
           "key": "demo|demo-s1|say which of the two names stays.",
           "text": "Say which of the two names stays.",
-          "from": "demo-s1"
+          "from": "demo-s1",
+          "ticked": true
         }
       ],
       "links": [

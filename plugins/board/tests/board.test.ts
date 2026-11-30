@@ -11,6 +11,7 @@ import {
   filedOf,
   formeLines,
   isShown,
+  mergeTicks,
   openSteps,
   parkedOf,
   parseStory,
@@ -20,6 +21,7 @@ import {
   stepsOf,
   storyLines,
   testLines,
+  ticksOf,
   usageLines,
   watchLines,
   watchesOf,
@@ -701,9 +703,72 @@ test('the needs-you items are what waits for the user, each with its story and i
   ])
 })
 
+test('the ticks file is read by its version, and a step of the export says whether it is ticked', () => {
+  const file = (ticks: unknown, version: unknown = 1): string => JSON.stringify({ version, ticks })
+  expect(ticksOf(undefined)).toEqual({})
+  expect(ticksOf(file({ 'a|s|x': true, 'a|s|y': false, 'a|s|z': 1 }))).toEqual({ 'a|s|x': true })
+  expect(ticksOf(JSON.stringify({ version: 1, ticks: {}, later: [1] }))).toEqual({})
+  for (const text of ['', '{', 'null', '[]', file({ 'a|s|x': true }, 2), file({}, '1'), file(null), file(['a|s|x']), file('x'), '{"ticks": {}}']) {
+    expect(ticksOf(text)).toBeUndefined()
+  }
+  const steps = (ticks?: Record<string, true>) =>
+    exportOf(stories(), snap(), { ticks }).stories.find(s => s.story === 'chain')?.steps ?? []
+  const [first, second] = steps()
+  expect(Object.keys(first ?? {})).toEqual(['key', 'text', 'from'])
+  expect(steps({ [second?.key ?? '']: true, 'gone|s|x': true }).map(s => [s.key === second?.key, 'ticked' in s && s.ticked])).toEqual([
+    [false, false],
+    [true, true],
+    [false, false],
+  ])
+  expect(steps({}).every(s => 'ticked' in s && s.ticked === false)).toBe(true)
+})
+
+test('the store and the file are brought together by what the store gained and lost since the last time', () => {
+  const file = (...keys: string[]): string => JSON.stringify({ version: 1, ticks: Object.fromEntries(keys.map(k => [k, true])) })
+  const set = (...keys: string[]): Record<string, true> => Object.fromEntries(keys.map(k => [k, true as const]))
+  const told = (text: string | undefined, store: string[], base: string[]) => {
+    const { isRead, ticks, tick, untick } = mergeTicks(text, set(...store), set(...base))
+    return [isRead, Object.keys(ticks).sort(), tick, untick]
+  }
+  // no file yet: every tick of the store is new to it, whatever the base says
+  expect(told(undefined, ['a', 'b'], [])).toEqual([true, ['a', 'b'], ['a', 'b'], []])
+  expect(told(undefined, ['a'], ['a', 'b'])).toEqual([true, ['a'], ['a'], []])
+  // settled: nothing to tell
+  expect(told(file('a', 'b'), ['a', 'b'], ['a', 'b'])).toEqual([true, ['a', 'b'], [], []])
+  // the release before ticked c and unticked a
+  expect(told(file('a', 'b'), ['b', 'c'], ['a', 'b'])).toEqual([true, ['b', 'c'], ['c'], ['a']])
+  // the file gained d and lost b through the command: the store has nothing to say against it
+  expect(told(file('a', 'd'), ['a', 'b'], ['a', 'b'])).toEqual([true, ['a', 'd'], [], []])
+  // both at once, on different steps
+  expect(told(file('a', 'd'), ['b', 'c'], ['a', 'b'])).toEqual([true, ['c', 'd'], ['c'], ['a']])
+  // the same step ticked on both sides, and unticked on both
+  expect(told(file('a', 'c'), ['a', 'c'], ['a'])).toEqual([true, ['a', 'c'], [], []])
+  expect(told(file(), [], ['a'])).toEqual([true, [], [], []])
+  // a store that was never brought together: only ticks come of it, no untick
+  expect(told(file('d'), ['a'], [])).toEqual([true, ['a', 'd'], ['a'], []])
+  // a file this release cannot read: the store alone, and nothing told
+  expect(told(JSON.stringify({ version: 2, ticks: { d: true } }), ['a'], ['a', 'b'])).toEqual([false, ['a'], [], []])
+  expect(told('{', ['a'], [])).toEqual([false, ['a'], [], []])
+})
+
+const TICKS_FILE = '/home/n/.claude/flowkit/ticks.json'
+
 const stubWorld = (on: On, agentsOut: string = JSON.stringify(AGENTS), capacity: CapacityStatus = STATUS, parked?: string) => {
   const commands: CommandSpec[] = []
   const store: Record<string, unknown> = {}
+  // `flowkit-board tick` and `untick` as scripts/ticks.mjs does them, once a test says the command runs
+  const verb = { isThere: false, runs: 0 }
+  const tell = (name: string, keys: readonly string[]) => {
+    const held = ticksOf(files[TICKS_FILE])
+    if (held === undefined) return { exitCode: 1, stdout: '', stderr: 'no ticks file of version 1' }
+    const next: Record<string, true> = { ...held }
+    for (const key of keys) {
+      if (name === 'tick') next[key] = true
+      else delete next[key]
+    }
+    files[TICKS_FILE] = JSON.stringify({ version: 1, ticks: next })
+    return { exitCode: 0, stdout: files[TICKS_FILE], stderr: '' }
+  }
   const files: Record<string, string> = {
     '/home/n/.claude/stories/chain.md': CHAIN,
     '/home/n/.claude/stories/chain.tests.md': QUEUE,
@@ -743,11 +808,16 @@ const stubWorld = (on: On, agentsOut: string = JSON.stringify(AGENTS), capacity:
       rateLimits: [{ kind: 'five_hour', percentUsed: 51, resetsAt: new Date(NOW + 2 * HOUR + 14 * MIN).toISOString() }],
     },
   }))
-  on('process.run', (_, e) =>
-    e.argv.join(' ').includes('claude agents --json --all')
-      ? { value: { exitCode: 0, stdout: agentsOut, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
-      : { deny: `unexpected ${e.argv.join(' ')}` },
-  )
+  on('process.run', (_, e) => {
+    if (e.argv.join(' ').includes('claude agents --json --all')) {
+      return { value: { exitCode: 0, stdout: agentsOut, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
+    const [board, name, from] = e.argv.slice(-3)
+    if (board?.endsWith('/plugins/board/bin/flowkit-board') !== true || from !== '-') return { deny: `unexpected ${e.argv.join(' ')}` }
+    verb.runs += 1
+    if (!verb.isThere) return { value: { exitCode: 127, stdout: '', stderr: 'needs bun', isStdoutTruncated: false, isStderrTruncated: false } }
+    return { value: { ...tell(name ?? '', JSON.parse(e.init?.stdin ?? '[]') as string[]), isStdoutTruncated: false, isStderrTruncated: false } }
+  })
   on('fs.list', (_, e) =>
     e.path === '/home/n/.claude/stories'
       ? {
@@ -762,7 +832,7 @@ const stubWorld = (on: On, agentsOut: string = JSON.stringify(AGENTS), capacity:
     const text = files[e.path]
     return text === undefined ? { deny: `ENOENT ${e.path}` } : { value: text }
   })
-  return { commands, store }
+  return { commands, store, files, verb, tell }
 }
 
 const run = { args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } } as const
@@ -903,3 +973,152 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
     await ui.unmount()
   })
 }
+
+// The four steps of the stubbed world's cards, as the Pane lists them, and the Pane's boxes.
+const paneOf = async ($: Parameters<Parameters<typeof test>[1]>[0]) => {
+  await $.command.run({ ...run, command: 'board' })
+  const ui = await $.ui.mount({
+    plugin: 'board',
+    surface: 'terminal',
+    component: 'Pane',
+    requestId: 'board',
+    props: { title: 'Board', isFocused: false, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
+    viewport: { columns: 100, rows: 40, isFullscreen: true },
+  })
+  const boxes = async () => (await ui.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('step:'))
+  const keys = (await boxes()).map(b => (b.key ?? '').replace('step:', ''))
+  return {
+    keys,
+    press: (key: string) => ui.press({ key: `step:${key}` }),
+    // what a refresh of the open Pane does, every eight seconds
+    refresh: () => $.command.run({ ...run, command: 'board' }),
+    shown: async () => (await boxes()).filter(b => b.text === '[x]').map(b => keys.indexOf((b.key ?? '').replace('step:', ''))),
+  }
+}
+
+// The mod of the release before, as it read and wrote the ticks: the store's `ticks`, whole.
+const before = (store: Record<string, unknown>) => {
+  const held = (): Record<string, true> => ({ ...((store.ticks ?? {}) as Record<string, true>) })
+  return {
+    toggle: (key: string): void => {
+      const marks = held()
+      if (marks[key] === true) delete marks[key]
+      else marks[key] = true
+      store.ticks = marks
+    },
+    shown: (keys: readonly string[]): number[] => keys.flatMap((key, i) => (held()[key] === true ? [i] : [])),
+  }
+}
+
+const filed = (files: Record<string, string>, keys: readonly string[]): number[] =>
+  Object.keys(ticksOf(files[TICKS_FILE]) ?? { unread: true })
+    .map(key => keys.indexOf(key))
+    .sort()
+
+test('the release before ran first: its ticks reach the file, and what is unticked on either side stays so on both', async ($, on) => {
+  const { store, files, verb, tell } = stubWorld(on)
+  verb.isThere = true
+  const old = before(store)
+  // its ticks from before this release, one of a story whose file is gone
+  store.ticks = { 'left|l-s1|a step': true }
+  await $.session.start({ cwd: '/w/app', surface: 'terminal', isInteractive: true })
+  const pane = await paneOf($)
+  const [k0 = '', k1 = '', k2 = '', k3 = ''] = pane.keys
+  old.toggle(k0)
+  old.toggle(k1)
+  await pane.refresh()
+  expect([await pane.shown(), filed(files, pane.keys), old.shown(pane.keys)]).toEqual([[0, 1], [0, 1], [0, 1]])
+  expect(store.ticks).toEqual({ [k0]: true, [k1]: true })
+  // an untick there
+  old.toggle(k0)
+  await pane.refresh()
+  expect([await pane.shown(), filed(files, pane.keys), old.shown(pane.keys)]).toEqual([[1], [1], [1]])
+  // a tick and an untick through the command, by another reader of the file
+  tell('tick', [k2])
+  tell('untick', [k1])
+  await pane.refresh()
+  expect([await pane.shown(), filed(files, pane.keys), old.shown(pane.keys)]).toEqual([[2], [2], [2]])
+  // both sides at once, on different steps
+  old.toggle(k3)
+  tell('untick', [k2])
+  tell('tick', [k0])
+  await pane.refresh()
+  expect([await pane.shown(), filed(files, pane.keys), old.shown(pane.keys)]).toEqual([[0, 3], [0, 3], [0, 3]])
+  // nothing comes back at a later refresh, and a settled refresh starts no command
+  const ran = verb.runs
+  await pane.refresh()
+  await pane.refresh()
+  expect([await pane.shown(), filed(files, pane.keys), old.shown(pane.keys), verb.runs - ran]).toEqual([[0, 3], [0, 3], [0, 3], 0])
+  // the release after reads the file alone: it holds everything
+  expect(ticksOf(files[TICKS_FILE])).toEqual({ [k0]: true, [k3]: true })
+})
+
+test('this release ran first: its ticks are in the store for the release before, whose changes it takes back', async ($, on) => {
+  const { store, files, verb } = stubWorld(on)
+  verb.isThere = true
+  const old = before(store)
+  await $.session.start({ cwd: '/w/app', surface: 'terminal', isInteractive: true })
+  const pane = await paneOf($)
+  const [k0 = '', k1 = '', , k3 = ''] = pane.keys
+  await pane.press(k0)
+  await pane.press(k1)
+  expect([await pane.shown(), filed(files, pane.keys), old.shown(pane.keys)]).toEqual([[0, 1], [0, 1], [0, 1]])
+  // the release before unticks one and ticks another
+  old.toggle(k0)
+  old.toggle(k3)
+  await pane.refresh()
+  expect([await pane.shown(), filed(files, pane.keys), old.shown(pane.keys)]).toEqual([[1, 3], [1, 3], [1, 3]])
+  // an untick here
+  await pane.press(k3)
+  expect([await pane.shown(), filed(files, pane.keys), old.shown(pane.keys)]).toEqual([[1], [1], [1]])
+  // a tick there of what was unticked here, and back
+  old.toggle(k3)
+  await pane.refresh()
+  expect([await pane.shown(), filed(files, pane.keys)]).toEqual([[1, 3], [1, 3]])
+  old.toggle(k3)
+  await pane.refresh()
+  await pane.refresh()
+  expect([await pane.shown(), filed(files, pane.keys), old.shown(pane.keys)]).toEqual([[1], [1], [1]])
+})
+
+test('a press holds while the command cannot run, and is told to the file once it can', async ($, on) => {
+  const { store, files, verb, tell } = stubWorld(on)
+  const old = before(store)
+  await $.session.start({ cwd: '/w/app', surface: 'terminal', isInteractive: true })
+  // a tick another reader made, which the Pane shows and the store takes with no command
+  verb.isThere = true
+  tell('tick', ['chain|c-s2|run the migration.'])
+  verb.isThere = false
+  const pane = await paneOf($)
+  const [k0 = '', k1 = ''] = pane.keys
+  expect(k1).toBe('chain|c-s2|run the migration.')
+  expect([await pane.shown(), old.shown(pane.keys), verb.runs]).toEqual([[1], [1], 0])
+  await pane.press(k0)
+  await pane.press(k1)
+  expect([await pane.shown(), filed(files, pane.keys), old.shown(pane.keys)]).toEqual([[0], [1], [0]])
+  await pane.refresh()
+  expect([await pane.shown(), filed(files, pane.keys)]).toEqual([[0], [1]])
+  verb.isThere = true
+  await pane.refresh()
+  expect([await pane.shown(), filed(files, pane.keys), old.shown(pane.keys)]).toEqual([[0], [0], [0]])
+})
+
+test('a ticks file of another version is left alone and the store serves, and a file that went missing is written again', async ($, on) => {
+  const { store, files, verb } = stubWorld(on)
+  verb.isThere = true
+  const later = JSON.stringify({ version: 2, ticks: [{ key: 'chain|c-s2|run the migration.' }] })
+  files[TICKS_FILE] = later
+  await $.session.start({ cwd: '/w/app', surface: 'terminal', isInteractive: true })
+  const pane = await paneOf($)
+  const [k0 = '', k1 = ''] = pane.keys
+  await pane.press(k0)
+  await pane.press(k1)
+  await pane.press(k1)
+  await pane.refresh()
+  expect([await pane.shown(), store.ticks, files[TICKS_FILE], verb.runs]).toEqual([[0], { [k0]: true }, later, 0])
+  // the file is gone, though the store was brought together with one: its ticks are not taken for unticked
+  delete files[TICKS_FILE]
+  store.ticksBase = { [k0]: true, [k1]: true }
+  await pane.refresh()
+  expect([await pane.shown(), filed(files, pane.keys), store.ticks]).toEqual([[0], [0], { [k0]: true }])
+})

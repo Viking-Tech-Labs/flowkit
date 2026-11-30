@@ -1,18 +1,20 @@
 """Run with `python3 -m unittest discover plugins/board/tests`: drives bin/flowkit-board against a
 config folder of the test's own and a stub `claude`. Skipped where neither bun nor a Node that runs
 TypeScript is on PATH; what the JSON holds is tested in board.test.ts, and one whole export is the
-fixture tests/fixtures/snapshot.json."""
+fixture tests/fixtures/snapshot.json. The ticks' file is written here by the command itself."""
 import json
 import os
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
 
 BOARD = Path(__file__).resolve().parent.parent / "bin" / "flowkit-board"
 STORY = "## a-s1 · 2026-10-16 10:00\nNext: started a-s2\n\nFOR ME\n1. Push main.\n"
+KEY = "a|a-s1|push main."  # that step's key
 AGENTS = [{"kind": "interactive", "status": "busy", "name": "a-s2", "sessionId": "x1", "cwd": "/w/app"}]
 
 # One whole export, every key of it: what the command prints for the small world below, with `at`
@@ -123,8 +125,8 @@ class BoardCommand(unittest.TestCase):
         path.write_text("#!/bin/sh\n" + body + "\n")
         path.chmod(0o755)
 
-    def board(self, *args, agents=None):
-        return subprocess.run([str(BOARD), *args], input=None if agents is None else json.dumps(agents),
+    def board(self, *args, agents=None, stdin=None):
+        return subprocess.run([str(BOARD), *args], input=json.dumps(agents) if stdin is None and agents is not None else stdin,
                               capture_output=True, text=True, env=self.env)
 
     def snapshot(self, *args, agents=None):
@@ -148,7 +150,7 @@ class BoardCommand(unittest.TestCase):
         self.assertEqual(story["sessions"], [{"id": "x1", "name": "a-s2", "state": "working", "ctx": 34,
                                               "cost": 2.5, "repo": "app", "cwd": "/w/app", "isReporter": False,
                                               "workspace": "default"}])
-        self.assertEqual(story["steps"], [{"key": "a|a-s1|push main.", "text": "Push main.", "from": "a-s1"}])
+        self.assertEqual(story["steps"], [{"key": KEY, "text": "Push main.", "from": "a-s1", "ticked": False}])
         (self.claude / "flowkit").mkdir()
         (self.claude / "flowkit" / "parked.json").write_text(json.dumps(
             {"at": time.time(), "panes": [{"story": "a", "line": "Trust this folder?"}]}))
@@ -199,6 +201,8 @@ class BoardCommand(unittest.TestCase):
         status["queue"].append(WAITING)
         (self.claude / "capacity" / "status.json").write_text(json.dumps(status))
         (self.claude / "flowkit" / "parked.json").write_text(json.dumps({"at": int(time.time()), "panes": [PARKED]}))
+        (self.claude / "flowkit" / "ticks.json").write_text(json.dumps(
+            {"version": 1, "ticks": {"demo|demo-s1|say which of the two names stays.": True}}))
         asked = module("ask-pending.ts")
         (self.claude / "flowkit" / "ask" / "pending").mkdir(parents=True)
         (self.claude / "flowkit" / "ask" / "pending" / f"{asked['nonce']}.json").write_text(
@@ -235,6 +239,87 @@ class BoardCommand(unittest.TestCase):
         for pid in ("4250", 0, -1, None, 1.5):
             (folder / f"pid-{pid}.json").write_text(json.dumps({**asked, "nonce": f"pid-{pid}", "hook_pid": pid}))
         self.assertEqual(waiting(), [("question", asked["nonce"], asked["session_id"])])
+
+    def test_a_tick_is_set_and_taken_off_through_the_command_and_the_snapshot_says_so(self):
+        (self.claude / "stories").mkdir(parents=True)
+        (self.claude / "stories" / "a.md").write_text(STORY)
+        ticks = self.claude / "flowkit" / "ticks.json"
+
+        def ticked():
+            return self.snapshot("--agents", "-", agents=[])["stories"][0]["steps"][0].get("ticked")
+
+        def told(*args, **more):
+            out = self.board(*args, **more)
+            self.assertEqual((out.returncode, out.stderr), (0, ""))
+            self.assertEqual(json.loads(out.stdout), json.loads(ticks.read_text()), "it prints the file as it is after")
+            return json.loads(out.stdout)
+
+        self.assertEqual((ticked(), ticks.exists()), (False, False), "no file is no tick")
+        self.assertEqual(told("tick", KEY, "b|b-s1|a step: with | in it"),
+                         {"version": 1, "ticks": {KEY: True, "b|b-s1|a step: with | in it": True}})
+        self.assertIs(ticked(), True)
+        self.assertEqual(told("tick", KEY)["ticks"], {KEY: True, "b|b-s1|a step: with | in it": True})
+        self.assertEqual(told("untick", "-", stdin=json.dumps([KEY, "c|c-s1|never ticked"])),
+                         {"version": 1, "ticks": {"b|b-s1|a step: with | in it": True}})
+        self.assertIs(ticked(), False)
+        self.assertEqual(told("tick", "-", stdin=json.dumps([KEY]))["ticks"], {"b|b-s1|a step: with | in it": True, KEY: True})
+        self.assertEqual([f.name for f in ticks.parent.iterdir()], ["ticks.json"], "no lock and no half-written file stay")
+        # an untick with no file writes none
+        ticks.unlink()
+        out = self.board("untick", KEY)
+        self.assertEqual((out.returncode, json.loads(out.stdout), ticks.exists()), (0, {"version": 1, "ticks": {}}, False))
+
+    def test_a_ticks_file_of_another_version_is_left_as_it_is(self):
+        (self.claude / "stories").mkdir(parents=True)
+        (self.claude / "stories" / "a.md").write_text(STORY)
+        ticks = self.claude / "flowkit" / "ticks.json"
+        ticks.parent.mkdir()
+        for later in ('{"version": 2, "ticks": [{"key": "a|a-s1|push main."}]}', '{"version": 1, "ticks": ["a|a-s1|push main."]}', "{"):
+            ticks.write_text(later)
+            for verb in ("tick", "untick"):
+                out = self.board(verb, KEY)
+                self.assertEqual((out.returncode, out.stdout), (1, ""))
+                self.assertIn("is no ticks file of version 1: it is left as it is", out.stderr)
+            self.assertEqual(ticks.read_text(), later)
+            (step,) = self.snapshot("--agents", "-", agents=[])["stories"][0]["steps"]
+            self.assertEqual(step, {"key": KEY, "text": "Push main.", "from": "a-s1"}, "whether it is ticked is not known")
+        self.assertEqual([f.name for f in ticks.parent.iterdir()], ["ticks.json"])
+        # what a later release keeps beside the ticks stays
+        ticks.write_text('{"version": 1, "ticks": {}, "later": [1]}')
+        self.board("tick", KEY)
+        self.assertEqual(json.loads(ticks.read_text()), {"version": 1, "ticks": {KEY: True}, "later": [1]})
+
+    def test_tick_and_untick_take_keys_and_nothing_else(self):
+        for args, stdin in ((["tick"], None), (["untick"], None), (["tick", "no bars"], None), (["tick", KEY, "one|bar"], None),
+                            (["tick", KEY, ""], None), (["tick", "-"], "{}"), (["tick", "-"], "[]"),
+                            (["untick", "-"], json.dumps([KEY, 3])), (["tick", "-"], "not json"), (["tick", "-"], "")):
+            out = self.board(*args, stdin=stdin)
+            self.assertEqual((out.returncode, out.stdout), (2, ""), (args, stdin))
+            self.assertIn("flowkit-board tick <key>... | untick <key>...", out.stderr)
+        self.assertFalse((self.claude / "flowkit").exists())
+
+    def test_writers_at_once_lose_no_tick_and_a_lock_left_behind_is_taken_away(self):
+        ticks = self.claude / "flowkit" / "ticks.json"
+        lock = ticks.with_name("ticks.json.lock")
+        keys = [f"a|a-s1|step {n}" for n in range(12)]
+        writers = [subprocess.Popen([str(BOARD), "tick", key], env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                    text=True) for key in keys]
+        self.assertEqual([(w.communicate()[1], w.returncode) for w in writers], [("", 0)] * len(keys))
+        self.assertEqual(sorted(json.loads(ticks.read_text())["ticks"]), sorted(keys))
+        # a writer that was killed left its lock: after ten seconds it holds nobody up
+        lock.write_text("")
+        os.utime(lock, (time.time() - 60, time.time() - 60))
+        self.assertEqual(self.board("untick", keys[0]).returncode, 0)
+        self.assertFalse(lock.exists())
+        # a lock that is held is waited for
+        lock.write_text("")
+        threading.Timer(0.5, lock.unlink).start()
+        started = time.time()
+        out = self.board("untick", keys[1])
+        self.assertEqual((out.returncode, out.stderr), (0, ""))
+        self.assertGreater(time.time() - started, 0.4)
+        self.assertEqual(sorted(json.loads(ticks.read_text())["ticks"]), sorted(keys[2:]))
+        self.assertEqual([f.name for f in ticks.parent.iterdir()], ["ticks.json"])
 
     def test_the_sessions_come_from_claude_unless_handed_in(self):
         self.stub(f"[ \"$*\" = 'agents --json --all' ] && echo '{json.dumps(AGENTS)}'")
