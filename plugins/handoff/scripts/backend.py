@@ -1624,11 +1624,12 @@ class Driver(Backend):
         return ""
 
     def raw(self, place, data):
-        """The key's bytes as the characters of one `type` request. Byte 0 is no part of an
+        """The key's bytes as the characters of one `type` request, decoded the way an argument
+        is encoded, so that they arrive as given under every locale. Byte 0 is no part of an
         argument, so a key that sends it is not typed."""
         if 0 in data:
             return "not typed"
-        return "" if self.ask("type", self.at(place), data.decode("utf-8", "surrogateescape"))[0] else "not typed"
+        return "" if self.ask("type", self.at(place), os.fsdecode(data))[0] else "not typed"
 
     def story(self, place):
         """What the last launch into the place wrote while no session has registered there
