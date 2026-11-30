@@ -69,11 +69,12 @@ saved prompts and story files. The skills call this with plain arguments; nothin
   handoff.py api-error | api-ok                  StopFailure and Stop hooks: the retry record and line, and
                                                  the waiter (retry-wait <session id>): after a usage limit
                                                  unless limitresume=off, after an API error with autoretry=on
-  handoff.py session locate|read|type|tag|claim|release …
+  handoff.py session locate|read|type|key|pick|last|tag|claim|release …
                                                  bin/flowkit-session: where a session runs, what it shows, a
-                                                 line typed into it, its workspace and role, and a usage-limit
-                                                 stop taken over from the waiter, for a hook outside flowkit
-                                                 (`session --help`)
+                                                 line typed or keys pressed in it, the terminal turned to it,
+                                                 the last text it wrote, its workspace and role, and a
+                                                 usage-limit stop taken over from the waiter, for a hook
+                                                 outside flowkit (`session --help`)
   handoff.py reconnect [--all | <session id>]    the tick's and the Stop hook's, after the account of a login
                                                  changed: /remote-control typed into each session that lost
                                                  its link to it, once it is idle with a free prompt box
@@ -1670,13 +1671,16 @@ SESSION = """flowkit-session: a Claude Code session from outside it, for a hook 
   flowkit-session locate <session> [--json]
   flowkit-session read <session> [--rows <n>] [--box]
   flowkit-session type <session> <text> [--how free|line|over|escape|command]
+  flowkit-session key <session> <key>...
+  flowkit-session pick <session>
+  flowkit-session last <session> [--json]
   flowkit-session tag <session> [--workspace <name>] [--role <word>]
   flowkit-session claim <session> --by <name> [--for <minutes>] [--wait <seconds>]
   flowkit-session release <session> --by <name>
 
 <session> is a session id, a name as `claude agents` lists it, or a process id (digits alone).
-`read` and `type` take `--place <id>` in its place: a place of the driver handoff.conf names (a tmux
-pane's id, an outside driver's own), as `locate` printed it, a session in it or not.
+`read`, `type`, `key` and `pick` take `--place <id>` in its place: a place of the driver handoff.conf
+names (a tmux pane's id, an outside driver's own), as `locate` printed it, a session in it or not.
 `flowkit-session <command> --help` says what each prints. Every command exits
 
   0  done
@@ -1685,6 +1689,7 @@ pane's id, an outside driver's own), as `locate` printed it, a session in it or 
   3  no session answers to <session>, or more than one does (they are listed)
   4  the session runs in no place flowkit reaches: outside tmux, or outside the driver handoff.conf names
   5  not done, and the reason is the one line it prints
+  6  `key` alone: a key it does not know
 """
 SESSION_HELP = {
     "locate": """flowkit-session locate <session> [--json]
@@ -1706,6 +1711,7 @@ Where a session runs and which story it was started for. Prints a line each, `ke
   story       the story's slug, - outside a story
   workspace   the workspace it is filed under, default when nothing named one
   role        its role there (coordinator), - without one
+  rc          its Remote Control link, - while it has none
 
 --json prints the same as one object (null for -, true and false for copy). Later versions may add
 keys. Exit 0, or 4 with the same lines and no place; 3 without a session; 1 when the driver did not answer.
@@ -1746,7 +1752,41 @@ into (exit 0), or why it was not, one line (exit 5).
 go) and `not settled` are reasons too. A line typed with --how free into a session at work is
 queued by Claude Code as its next prompt.
 
-A thread of the Remote Control bridge has no prompt box on this computer: `no prompt box`.
+A text of several lines is one prompt: it is pasted, not typed, so that no line's end is an Enter
+of its own, and Enter follows once. tmux puts the paste in brackets where the program in the pane
+asked for them, as Claude Code does; an outside driver gets it in those brackets, in one `type`
+request; a background session takes it as it is. A thread of the Remote Control bridge has no
+prompt box on this computer: `no prompt box`.
+""",
+    "key": """flowkit-session key <session> <key>...
+flowkit-session key --place <id> <key>...
+
+Presses keys where the session runs, without a look at what is on screen: an answer to a dialog (a
+permission prompt's row, a start-up prompt), which `type` would refuse. One to 8 keys, pressed in
+the order given, half a second apart. The keys:
+
+  enter  escape  tab  space  backspace  up  down  left  right  0 1 2 3 4 5 6 7 8 9
+
+Prints the id of the place the keys went to (exit 0), or why they did not, one line (exit 5):
+`copy mode`, `not typed`. Exit 6 for a key that is not in the list, named on stderr, and then
+none is pressed. Exit 4 for a session with no place, and for one no terminal shows: a background
+session, a thread of the Remote Control bridge.
+""",
+    "pick": """flowkit-session pick <session>
+flowkit-session pick --place <id>
+
+The user's terminal turns to the place the session runs in: in tmux the client used last goes to the
+pane's tmux session, its window and the pane, from whichever tmux session it shows. Prints the
+place's id (exit 0), or why the terminal did not turn, one line (exit 5): `no client` (tmux runs
+and no terminal is attached to it), `not picked`. Exit 4 for a session with no place, and for
+one no terminal shows: a background session, a thread of the Remote Control bridge.
+""",
+    "last": """flowkit-session last <session> [--json]
+
+The last text the session wrote, from its transcript: its last run of text with no tool call in
+between, of which the last 8000 characters are kept, from the start of a line. Prints the text, and
+nothing for a session that has written none (in its transcript's last megabyte); --json prints one
+object, `session` (its id) and `text` (null then). Exit 0 either way; 3 without a session.
 """,
     "tag": """flowkit-session tag <session> [--workspace <name>] [--role <word>]
 
@@ -1796,6 +1836,8 @@ ROWS_MOST = 10000  # more rows than a place shows
 CLAIM_WAIT = 5  # seconds `claim` waits for the stop's record: the claimer's hook and flowkit's run side by side
 NO_STOP = "no-stop"  # the first line `claim` prints, with exit 3, where no usage-limit stop is recorded
 TYPING = 180  # seconds a waiter's word that it is typing counts: more than its slowest continue takes
+KEYED = 8  # the most keys one `key` presses: half a second apart they stay well inside the time tmux is given
+NO_KEY = 6  # `key`'s exit code for a key it does not know
 
 
 def session_named(word):
@@ -1888,6 +1930,18 @@ def session_tag(row, workspace, role):
     return 0, f"workspace: {entry.get('workspace') or backend.DEFAULT}\nrole: {entry.get('role') or '-'}"
 
 
+def session_last(sid):
+    """`flowkit-session last`: the last text a session wrote, None when it wrote none, read from its
+    transcript by the answer channel's reader (ask.Transcript): the run of text that ends at its
+    last text, as that reader gives the text before a question."""
+    path = next(CLAUDE.glob(f"projects/*/{sid}.jsonl"), None) if SAFE.match(sid) else None
+    if path is None:
+        return None
+    reader = ask.Transcript(path)
+    reader.read()
+    return reader.said(max((n + 1 for n, e in enumerate(reader.events) if e[0] == "text"), default=0))
+
+
 def session_cmd(argv):
     """`handoff.py session …`, which bin/flowkit-session runs: the exit code, what is printed on the
     way. The commands reach a session through what flowkit's own lines go through (session_place,
@@ -1898,6 +1952,7 @@ def session_cmd(argv):
         print(SESSION_HELP.get(verb, SESSION), end="", file=sys.stdout if asked else sys.stderr)
         return 0 if asked else 2
     takes = {"locate": {"--json": 0}, "read": {"--rows": 1, "--box": 0, "--place": 1}, "type": {"--how": 1, "--place": 1},
+             "key": {"--place": 1}, "pick": {"--place": 1}, "last": {"--json": 0},
              "tag": {"--workspace": 1, "--role": 1}, "claim": {"--by": 1, "--for": 1, "--wait": 1},
              "release": {"--by": 1}}[verb]
     opts, words, wrong = {}, [], False
@@ -1914,7 +1969,9 @@ def session_cmd(argv):
     number = lambda key, whole=False: key not in opts or (  # ASCII digits: others pass isdigit() and break float()
         opts[key].isascii() and (opts[key] if whole else opts[key].replace(".", "", 1)).isdigit())
     placed = "--place" in opts
-    if wrong or len(words) != (verb == "type") + (not placed) or opts.get("--how", "free") not in HOWS \
+    more = len(words) - (not placed)  # the words after the session: a text, keys
+    if wrong or not (verb in ("type", "key")) <= more <= (KEYED if verb == "key" else verb == "type") \
+            or opts.get("--how", "free") not in HOWS \
             or (verb in ("claim", "release") and not SAFE.match(opts.get("--by") or "")) \
             or (verb == "tag" and (not opts or not SAFE.match(opts.get("--workspace", "x"))
                                    or not re.fullmatch(r"-|[A-Za-z0-9][A-Za-z0-9._-]*", opts.get("--role", "-")))) \
@@ -1923,6 +1980,10 @@ def session_cmd(argv):
             or not number("--wait") or not float(opts.get("--wait", CLAIM_WAIT)) <= CLAIM_MOST * 60:
         print(SESSION_HELP[verb], end="", file=sys.stderr)
         return 2
+    unknown = [word for word in words[-more:] if word not in backend.KEYS] if verb == "key" else []
+    if unknown:
+        print(f"flowkit-session: no key named {', '.join(map(repr, unknown))} (the keys: {' '.join(backend.KEYS)})", file=sys.stderr)
+        return NO_KEY
     at = TMUX
     try:
         if placed:
@@ -1954,6 +2015,11 @@ def session_cmd(argv):
                     return 3
                 print("released")
                 return 0
+            if verb == "last":
+                text = session_last(row["sessionId"])
+                print(json.dumps({"session": row["sessionId"], "text": text}) if "--json" in opts else text or "",
+                      end="\n" if text or "--json" in opts else "")
+                return 0
             at, found = session_place(row)
         if verb == "locate":
             entry = backend.kept()["sessions"].get(row.get("sessionId")) or {}
@@ -1961,7 +2027,8 @@ def session_cmd(argv):
                      "status": backend.mode(row), "cwd": row.get("cwd"), "backend": at.name,
                      "place": found.id if found else None, "place_pid": None, "copy": bool(found and found.copy),
                      "story": (at.story(found) if found else "") or None,
-                     "workspace": entry.get("workspace") or backend.DEFAULT, "role": entry.get("role") or None}
+                     "workspace": entry.get("workspace") or backend.DEFAULT, "role": entry.get("role") or None,
+                     "rc": backend.link(row)}
             if found and at is not BACKGROUND:
                 try:
                     top = next((p.get("pid") for p in at.places() if p.get("id") == found.id), "")
@@ -1977,6 +2044,10 @@ def session_cmd(argv):
         if found is None:
             print(f"flowkit-session: {row.get('name') or row['sessionId']} runs in no place of {at.name}", file=sys.stderr)
             return 4
+        if verb in ("key", "pick") and at in (BACKGROUND, backend.REMOTE):
+            print(f"flowkit-session: {row.get('name') or row['sessionId']} is a {at.name} session: no terminal shows it",
+                  file=sys.stderr)
+            return 4
         if verb == "read" and "--box" in opts:
             why = session_box(at, found)
             print(why or "free")
@@ -1988,7 +2059,12 @@ def session_cmd(argv):
             print("\n".join(shown[-int(opts["--rows"]):] if "--rows" in opts else shown) if shown else "no screen")
             return 0 if shown else 5
         how = HOWS[opts.get("--how", "free")]
-        if placed:
+        if verb == "key":
+            place, why = found.id, at.key(found, words[-more:])
+        elif verb == "pick":
+            place, why = found.id, "" if at.pick(found) else \
+                "no client" if isinstance(at, backend.Tmux) and at.last_input() is None else "not picked"
+        elif placed:
             why = at.type(found, words[-1], how)
             place, why = (None, str(why)) if why else (found.id, "")
         else:

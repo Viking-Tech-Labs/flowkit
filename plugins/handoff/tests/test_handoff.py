@@ -10,12 +10,16 @@ import io
 import json
 import os
 import plistlib
+import pty
 import re
 import signal
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+import termios
+import threading
 import time
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -2719,7 +2723,7 @@ esac
         self.retry_setup(story="st", screen="earlier\n│ > \n\n")
         seen = {"session": self.SID, "name": "s4", "pid": self.pid, "kind": "interactive", "status": "idle", "cwd": None,
                 "backend": "tmux", "place": "%7", "place_pid": None, "copy": False, "story": "st", "workspace": "default",
-                "role": None}
+                "role": None, "rc": None}
         for word in ("s4", self.SID, str(self.pid)):  # by name, by session id, by process
             out = self.reach("locate", word, "--json")
             self.assertEqual((out.returncode, json.loads(out.stdout)), (0, seen), word)
@@ -2730,6 +2734,11 @@ esac
         stub.write_text(stub.read_text().replace(
             "case \"$1\" in", f"case \"$*\" in *pane_current_command*) printf '{whole}\\n'; exit;; esac\ncase \"$1\" in", 1))
         self.assertEqual(json.loads(self.reach("locate", "s4", "--json").stdout), {**seen, "place_pid": 4242})
+        file = self.tmp / "claude" / "sessions" / f"{self.pid}.json"  # its Remote Control link, as Claude Code keeps it
+        file.write_text(json.dumps({**json.loads(file.read_text()), "bridgeSessionId": "session_01AbCdEf"}))
+        linked = self.reach("locate", "s4", "--json")
+        self.assertEqual(json.loads(linked.stdout), {**seen, "place_pid": 4242, "rc": "https://claude.ai/code/session_01AbCdEf"})
+        self.assertEqual(self.said("locate", "s4")[1].splitlines()[-1], "rc: https://claude.ai/code/session_01AbCdEf")
         self.assertEqual(self.said("read", "s4"), (0, "earlier\n│ >"))
         self.assertEqual(self.said("read", "s4", "--rows", "1"), (0, "│ >"))
         self.assertEqual(self.said("read", "s4", "--box"), (0, "free"))
@@ -2738,6 +2747,25 @@ esac
         self.calls.unlink()
         self.assertEqual(self.said("type", "s4", "--how", "over", "--", "--dashes"), (0, "%7"))
         self.assertIn("send-keys -t %7 C-u ; send-keys -t %7 -l -- --dashes ;", self.calls.read_text())
+        self.calls.unlink()
+        self.assertEqual(self.said("type", "s4", "first\nsecond\nthird"), (0, "%7"), "several lines: one paste")
+        self.assertRegex(self.calls.read_text(), r"^tmux load-buffer -b (flowkit-\d+) - ; paste-buffer -d -p -b \1 -t %7 ; "
+                                                 r"run-shell sleep 0\.5 ; send-keys -t %7 Enter\n$")
+        self.calls.unlink()
+        self.assertEqual(self.said("key", "s4", "down", "2", "enter"), (0, "%7"))
+        self.assertEqual(self.said("key", "--place", "%9", "escape"), (0, "%9"), "a place, no session in it: a start-up prompt")
+        self.assertEqual(self.calls.read_text(), "tmux send-keys -t %7 Down ; run-shell sleep 0.5 ; send-keys -t %7 2 ; "
+                                                 "run-shell sleep 0.5 ; send-keys -t %7 Enter\ntmux send-keys -t %9 Escape\n")
+        self.calls.unlink()
+        out = self.reach("key", "s4", "enter", "y", "F5")
+        self.assertEqual((out.returncode, out.stdout), (6, ""), "a key it does not know: an exit code of its own")
+        self.assertTrue(out.stderr.startswith("flowkit-session: no key named 'y', 'F5' (the keys: enter escape tab space backspace "
+                                              "up down left right 0 1 2 3 4 5 6 7 8 9)"), out.stderr)
+        self.assertEqual(self.said("key", "nobody", "F5")[0], 6, "said whoever it was for")
+        self.assertEqual(self.said("key", "nobody", "enter"), (3, "flowkit-session: no session answers to 'nobody'"))
+        self.assertEqual(self.said("pick", "s4"), (0, "%7"))
+        self.assertEqual(self.said("pick", "--place", "%9"), (0, "%9"))
+        self.assertEqual(self.calls.read_text(), "tmux switch-client -t %7\ntmux switch-client -t %9\n", "no key was pressed")
         self.calls.unlink()
         self.assertEqual(self.said("type", "--place", "%9", "--how", "line", "cd /x && ls"), (0, "%9"), "a place, no session in it")
         self.assertIn("send-keys -t %9 -l -- cd /x && ls ;", self.calls.read_text())
@@ -2749,6 +2777,8 @@ esac
             self.assertEqual((self.said("type", "s4", "carry on"), self.said("read", "s4", "--box")), ((5, why), (5, why)))
             self.assertFalse(self.calls.exists(), f"{why}: nothing is typed")
         self.assertEqual(json.loads(self.reach("locate", "s4", "--json").stdout)["copy"], True)
+        self.assertEqual((self.said("key", "s4", "enter"), self.said("key", "--place", "%7", "1")), ((5, "copy mode"),) * 2,
+                         "in copy mode a key would move tmux's own cursor")
         self.assertEqual((self.said("type", "--place", "%7", "carry on"), self.said("read", "--place", "%7", "--box")),
                          ((5, "copy mode"), (5, "copy mode")), "a place given by its id is asked for its copy mode")
         self.assertFalse(self.calls.exists())
@@ -2769,7 +2799,11 @@ esac
         self.assertEqual((out.returncode, json.loads(out.stdout)["place"], json.loads(out.stdout)["status"]), (4, None, "busy"))
         self.assertEqual(self.said("read", str(os.getpid())), (4, "flowkit-session: s4 runs in no place of tmux"))
         self.assertEqual(self.said("type", str(os.getpid()), "carry on")[0], 4)
+        self.assertEqual((self.said("key", str(os.getpid()), "enter"), self.said("pick", str(os.getpid()))),
+                         ((4, "flowkit-session: s4 runs in no place of tmux"),) * 2)
         for wrong in (["type", "s4"], ["type", "s4", "a", "--how", "hard"], ["read", "s4", "--rows", "x"], ["locate"],
+                      ["key", "s4"], ["key", "s4", *["1"] * 9], ["key", "--place", "%7"], ["key", "s4", "enter", "--how", "line"],
+                      ["pick"], ["pick", "s4", "extra"], ["pick", "s4", "--client", "x"], ["last"], ["last", "s4", "--place", "%7"],
                       ["type", "s4", "--help"], ["read", "s4", "--box", "-h"],
                       ["read", "s4", "--rows", "0"], ["read", "s4", "--rows", "\u00b2"], ["read", "s4", "--rows", "9" * 5000],
                       ["claim", "s4", "--by", "a", "--for", "0"], ["claim", "s4", "--by", "a", "--for", "1441"],
@@ -2779,13 +2813,15 @@ esac
             out = self.reach(*wrong)
             self.assertEqual((out.returncode, out.stdout, out.stderr.split()[0:2]), (2, "", ["flowkit-session", wrong[0]]), wrong)
         self.assertEqual(self.reach("nonsense").returncode, 2)
-        for verb in ("locate", "read", "type", "tag", "claim", "release"):  # each says its arguments, what it prints, its exits
+        for verb in ("locate", "read", "type", "key", "pick", "last", "tag", "claim", "release"):  # each says its arguments, what it prints, its exits
             text = self.reach(verb, "--help")
             self.assertEqual((text.returncode, text.stderr), (0, ""))
             self.assertRegex(text.stdout, rf"^flowkit-session {verb} (<session>|--place)")
             self.assertRegex(text.stdout, r"[Pp]rints")
             self.assertRegex(text.stdout, r"[Ee]xit \d")
         self.assertIn("  5  not done, and the reason is the one line it prints", self.reach("--help").stdout)
+        for key in self.module().backend.KEYS:
+            self.assertRegex(self.reach("key", "--help").stdout, rf"(?m)^  .*\b{key}\b", "the help lists the keys")
         with mock.patch.dict(os.environ, self.env, clear=True):  # a tmux that hangs
             handoff = self.module()
             with mock.patch.object(handoff.backend, "tmux", side_effect=subprocess.TimeoutExpired("tmux", 10)), \
@@ -2809,10 +2845,12 @@ esac
         self.assertEqual((out.returncode, json.loads(out.stdout)), (0, {
             "session": self.SID, "name": "bg", "pid": self.pid, "kind": "background", "status": "busy", "cwd": None,
             "backend": "background", "place": self.SID, "place_pid": None, "copy": False, "story": None, "workspace": "default",
-            "role": None}))
+            "role": None, "rc": None}))
         self.assertEqual(self.said("read", "bg"), (5, "no screen"))
         self.assertEqual(self.said("read", "bg", "--box"), (5, "busy"))
         self.assertEqual(self.said("type", "bg", "carry on"), (5, "busy"), "a session at work is never stopped for a line")
+        self.assertEqual((self.said("key", "bg", "enter"), self.said("pick", "bg")),
+                         ((4, "flowkit-session: bg is a background session: no terminal shows it"),) * 2)
         self.assertFalse(self.calls.exists())
         # a stopped one is in Claude Code's list alone: the newest entry of the name, resumed with the line
         out = self.reach("locate", "st-report", "--json")
@@ -2821,6 +2859,9 @@ esac
         self.assertEqual(self.said("read", "st-report", "--box"), (0, "free"))
         self.assertEqual(self.said("type", "st-report", "closed s2"), (0, other))
         self.assertEqual(self.calls.read_text(), f"--bg --resume {other} closed s2\n")
+        self.calls.unlink()
+        self.assertEqual(self.said("type", "st-report", "closed s2\nand s3"), (0, other), "several lines are one prompt as they are")
+        self.assertEqual(self.calls.read_text(), f"--bg --resume {other} closed s2\nand s3\n")
         self.assertEqual(self.said("type", "st-report", "/compact", "--how", "command"), (5, "no prompt box"))
         rows[2]["state"] = "blocked"
         self.agents(rows)
@@ -2843,13 +2884,16 @@ esac
         self.assertEqual((out.returncode, json.loads(out.stdout)), (0, {
             "session": self.SID, "name": "s4", "pid": self.pid, "kind": "interactive", "status": "idle", "cwd": None,
             "backend": "stub", "place": "place-1", "place_pid": self.pid, "copy": False, "story": "st", "workspace": "default",
-            "role": None}))
+            "role": None, "rc": None}))
         self.assertEqual(self.said("read", "s4"), (0, "earlier\n❯"))
         self.assertEqual(self.said("type", "s4", "carry on"), (0, "place-1"))
         self.assertEqual(self.calls.read_text(), "type place-1 carry on\ntype place-1 R\n")
         self.calls.unlink()
         self.assertEqual(self.said("type", "--place", "place-2", "--how", "over", "ls"), (0, "place-2"))
         self.assertEqual(self.calls.read_text(), "type place-2 Uls\ntype place-2 R\n")
+        self.calls.unlink()
+        self.assertEqual((self.said("key", "s4", "1", "enter"), self.said("pick", "s4")), ((0, "place-1"), (5, "not picked")))
+        self.assertEqual(self.calls.read_text(), "type place-1 1\ntype place-1 R\n", "a driver with no answer to pick")
         self.calls.unlink()
         (self.tmp / "screen").write_text("❯ half a thought\n")
         self.assertEqual((self.said("type", "s4", "carry on"), self.said("read", "s4", "--box")), ((5, "draft"), (5, "draft")))
@@ -2903,6 +2947,138 @@ esac
         shown = real("capture-pane", "-p").stdout
         self.assertFalse("not this" in shown or "nor this" in shown, shown)
 
+    def pane_session(self, pid, name="s4", sid=None):
+        """The sessions file of a session whose process is `pid`, a pane's own process on a throwaway server."""
+        (self.tmp / "claude" / "sessions").mkdir(exist_ok=True)
+        (self.tmp / "claude" / "sessions" / f"{pid}.json").write_text(json.dumps(
+            {"sessionId": sid or self.SID, "name": name, "kind": "interactive", "status": "idle"}))
+
+    @unittest.skipUnless(shutil.which("tmux"), "needs tmux")
+    def test_session_type_of_several_lines_and_key_in_a_real_pane(self):
+        """A throwaway tmux server whose pane runs a program that asks for bracketed paste, as Claude
+        Code does, reads its terminal raw and keeps every byte it is sent."""
+        sock = f"flowkit-keys-{os.getpid()}"
+        real = lambda *a: subprocess.run(["tmux", "-L", sock, *a], capture_output=True, text=True)
+        self.addCleanup(real, "kill-server")
+        got = self.tmp / "got"
+        (self.tmp / "raw.py").write_text(
+            "import os, sys, tty\ntty.setraw(0)\nos.write(1, b'\\x1b[?2004h> \\r\\n')\n"
+            "with open(sys.argv[1], 'ab', buffering=0) as log:\n    while True:\n        log.write(os.read(0, 4096) or sys.exit())\n")
+        real("-f", "/dev/null", "new-session", "-d", "-x", "200", "-y", "20", f"exec {sys.executable} {self.tmp / 'raw.py'} {got}")
+        program, pane = real("list-panes", "-F", "#{pane_pid} #{pane_id}").stdout.split()
+        (self.tmp / "bin" / "tmux").unlink()
+        self.pane_session(program)
+        self.env.update(FLOWKIT_TMUX_SOCKET=sock, TMUX_PANE="", XDG_CONFIG_HOME=str(self.tmp))
+
+        def sent(want, wait=10):
+            deadline = time.time() + wait
+            while time.time() < deadline and (not got.exists() or got.read_bytes() != want):
+                time.sleep(0.05)
+            seen = got.read_bytes() if got.exists() else b""
+            got.write_bytes(b"")  # emptied, not removed: the program keeps it open and appends
+            return seen
+
+        deadline = time.time() + 5
+        while time.time() < deadline and ">" not in real("capture-pane", "-p").stdout:
+            time.sleep(0.05)
+        self.assertEqual(self.said("type", "s4", "first\nsecond;\n-third;"), (0, pane))
+        paste = b"\x1b[200~first\rsecond;\r-third;\x1b[201~"
+        self.assertEqual(sent(paste + b"\r"), paste + b"\r", "three lines are one paste, and Enter comes once, after it")
+        self.assertEqual(self.said("type", "--place", pane, "--how", "over", "a\nb"), (0, pane))
+        self.assertEqual(sent(b"\x15\x1b[200~a\rb\x1b[201~\r"), b"\x15\x1b[200~a\rb\x1b[201~\r", "what was half typed is cleared first")
+        self.assertEqual(self.said("type", "s4", "one line;"), (0, pane))
+        self.assertEqual(sent(b"one line;\r"), b"one line;\r", "one line is typed as before")
+        self.assertEqual(real("list-buffers").stdout, "", "a paste leaves no buffer behind")
+        names = list(self.module().backend.KEYS)
+        typed = {"enter": b"\r", "escape": b"\x1b", "tab": b"\t", "space": b" ", "backspace": b"\x7f", "up": b"\x1b[A",
+                 "down": b"\x1b[B", "left": b"\x1b[D", "right": b"\x1b[C", **{str(n): str(n).encode() for n in range(10)}}
+        self.assertEqual(sorted(typed), sorted(names))
+        for some in (names[:7], names[7:14], names[14:]):  # each named key reaches the pane, in the order given
+            self.assertEqual(self.said("key", program, *some), (0, pane))
+            want = b"".join(typed[name] for name in some)
+            self.assertEqual(sent(want), want, some)
+        self.assertEqual(self.said("key", "--place", pane, "2"), (0, pane))
+        self.assertEqual(sent(b"2"), b"2")
+        real("copy-mode")
+        self.assertEqual((self.said("key", "s4", "enter"), self.said("key", "--place", pane, "enter")), ((5, "copy mode"),) * 2)
+        real("send-keys", "-X", "cancel")
+        self.assertEqual((self.said("key", "s4", "F5")[0], sent(b"!", 1)), (6, b""), "nothing reached the pane")
+
+    @unittest.skipUnless(shutil.which("tmux"), "needs tmux")
+    def test_session_pick_turns_the_terminal_to_the_pane_from_whichever_tmux_session_it_shows(self):
+        """A throwaway tmux server with two tmux sessions and a client attached to one, through a
+        terminal of the test's own."""
+        sock = f"flowkit-pick-{os.getpid()}"
+        real = lambda *a: subprocess.run(["tmux", "-L", sock, *a], capture_output=True, text=True)
+        self.addCleanup(real, "kill-server")
+        made = lambda *a: real(*a, "-P", "-F", "#{pane_pid} #{pane_id}", "exec cat").stdout.split()
+        (first, one), (_, two) = made("-f", "/dev/null", "new-session", "-d", "-s", "one"), made("new-session", "-d", "-s", "two")
+        there, pane = made("new-window", "-d", "-t", "=two:")  # a second tab the tmux session does not show
+        made("split-window", "-t", pane)  # and in it a pane beside the session's, which the tab shows
+        self.assertEqual(real("display-message", "-p", "-t", "=two:", "#{window_index}").stdout, "0\n")
+        (self.tmp / "bin" / "tmux").unlink()
+        self.pane_session(there)
+        self.pane_session(first, "s5", "0a1b2c3d-0000-4000-8000-00000000000d")
+        self.env.update(FLOWKIT_TMUX_SOCKET=sock, TMUX_PANE="", XDG_CONFIG_HOME=str(self.tmp))
+        self.env.pop("TMUX", None)
+        self.assertEqual(self.said("pick", "s4"), (5, "no client"), "tmux runs and no terminal is attached to it")
+        ours, theirs = pty.openpty()
+        fcntl.ioctl(theirs, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+        client = subprocess.Popen(["tmux", "-L", sock, "attach", "-t", "=one:"], stdin=theirs, stdout=theirs, stderr=theirs,
+                                  start_new_session=True, env={**self.env, "TERM": "xterm-256color"})
+        self.addCleanup(lambda: (client.kill(), client.wait(), os.close(ours), os.close(theirs)))
+        drain = threading.Thread(target=lambda: all(iter(lambda: self.reads(ours), b"")), daemon=True)
+        drain.start()
+        shows = lambda: real("list-clients", "-F", "#{client_session} #{window_index} #{pane_id}").stdout.split()
+        deadline = time.time() + 5
+        while time.time() < deadline and not shows():
+            time.sleep(0.05)
+        self.assertEqual(shows(), ["one", "0", one])
+        self.assertEqual((self.said("pick", "s4"), shows()), ((0, pane), ["two", "1", pane]),
+                         "from the other tmux session: its session, its tab and the pane")
+        self.assertEqual((self.said("pick", "s5"), shows()), ((0, one), ["one", "0", one]), "and back")
+        self.assertEqual((self.said("pick", "--place", pane), shows()), ((0, pane), ["two", "1", pane]), "by its place")
+        self.assertEqual(self.said("pick", "--place", "%99"), (5, "not picked"), "no such pane")
+        self.pane_session(os.getpid(), "s6", "0a1b2c3d-0000-4000-8000-00000000000e")
+        self.assertEqual(self.said("pick", "s6"), (4, "flowkit-session: s6 runs in no place of tmux"))
+        self.assertEqual(shows(), ["two", "1", pane], "a refusal turns nothing")
+
+    @staticmethod
+    def reads(fd):
+        try:
+            return os.read(fd, 4096)
+        except OSError:
+            return b""
+
+    def test_session_last_is_the_last_text_of_the_session_s_transcript(self):
+        self.retry_setup()
+        recorded = PLUGIN / "tests" / "fixtures" / "ask"
+        said = json.loads((recorded / "pending.json").read_text())["said"]
+        self.assertEqual(said, "Two things are open before I change the importer.\n\nThe export has 14 rows without a date.")
+        none = self.reach("last", "s4", "--json")
+        self.assertEqual((none.returncode, json.loads(none.stdout), self.reach("last", "s4").stdout),
+                         (0, {"session": self.SID, "text": None}, ""), "a session that has written nothing: no transcript yet")
+        transcript = self.tmp / "claude" / "projects" / "-Users-me-repo" / f"{self.SID}.jsonl"
+        transcript.parent.mkdir(parents=True)
+        shutil.copyfile(recorded / "transcript.jsonl", transcript)
+        for word in ("s4", self.SID, str(self.pid)):
+            out = self.reach("last", word, "--json")
+            self.assertEqual((out.returncode, json.loads(out.stdout)), (0, {"session": self.SID, "text": said}),
+                             "the text before the question, as the answer channel's record has it")
+        self.assertEqual(self.said("last", "s4"), (0, said))
+        line = lambda kind, content: json.dumps({"type": kind, "message": {"role": kind, "content": content}}) + "\n"
+        with transcript.open("a") as f:  # what comes after it takes nothing from it: a prompt, a tool's call and its result
+            f.write(line("user", "And the rows without a date?") + line("assistant", [{"type": "tool_use", "id": "t1", "name": "Read", "input": {}}])
+                    + line("user", [{"type": "tool_result", "tool_use_id": "t1", "content": "14 rows"}]))
+        self.assertEqual(self.said("last", "s4"), (0, said))
+        with transcript.open("a") as f:
+            f.write(line("assistant", [{"type": "text", "text": "They get the file's own date."}]))
+        self.assertEqual(self.said("last", "s4"), (0, "They get the file's own date."))
+        transcript.write_text(line("user", "Import last month's export."))
+        self.assertEqual((json.loads(self.reach("last", "s4", "--json").stdout)["text"], self.reach("last", "s4").stdout), (None, ""),
+                         "it has not replied")
+        self.assertEqual(self.said("last", "nobody"), (3, "flowkit-session: no session answers to 'nobody'"))
+
     def test_a_thread_of_a_remote_control_bridge_registers_under_remote_or_nowhere(self):
         """The SessionStart hook in a Projects thread: a session with no terminal of its own, run by
         `claude remote-control` in a tmux pane. With both signs (a bridge above it, the bridge's
@@ -2936,6 +3112,8 @@ esac
                          "both signs: its own id is its place, and the tab of its bridge is not its story")
         self.assertEqual((self.said("type", "s4", "away: I am off."), self.said("read", "s4", "--box"), self.said("read", "s4")),
                          ((5, "no prompt box"), (5, "no prompt box"), (5, "no screen")))
+        self.assertEqual((self.said("key", "s4", "enter"), self.said("pick", "s4")),
+                         ((4, "flowkit-session: s4 is a remote session: no terminal shows it"),) * 2)
         for above, own, why in (("node server.js", sdk, "the bridge's flag alone"), (bridge, "claude -p hi", "a bridge above it alone")):
             self.assertEqual(start(above, own), (None, 4, ("tmux", None, None)), why)
             self.assertEqual(self.said("type", "s4", "away: I am off."), (4, "flowkit-session: s4 runs in no place of tmux"), why)
