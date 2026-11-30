@@ -677,6 +677,9 @@ test('the needs-you items are what waits for the user, each with its story and i
   expect(needy.sort()).toEqual(['fin', 'needy', 'pend'])
   expect(needy.every(story => out.needsYou.some(n => n.story === story))).toBe(true)
   expect(out.workspaces).toEqual(['default', 'studio'])
+  // a story whose pending launch is listed needs the user for that: no `next` item beside it
+  const held = of({ status: { ...STATUS, queue: [...queue, { ...first, id: 11, name: 'p-s2', story: 'pend', why, eta: null, waits: 'server' }] } })
+  expect(held.needsYou.filter(n => n.story === 'pend').map(n => [n.kind, n.name])).toEqual([['launch', 'p-s2']])
   // with no pending record, no parked pane and no status.json the rest is there: the prompts,
   // and fin's start-up prompt as its card's line
   const bare = of()
