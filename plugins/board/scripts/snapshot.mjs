@@ -1,6 +1,7 @@
-// flowkit-board's work: reads what the board reads (README "What it reads"), the listed workspaces
-// and the sessions' entries, and prints its stories, the open watches and the capacity as JSON. A
-// part that cannot be read leaves the rest, as on the board.
+// flowkit-board's work: reads what the board reads (README "What it reads"), the listed workspaces,
+// the sessions' entries and the answer channel's pending records, and prints its stories, what
+// waits for the user, the open watches and the capacity as JSON. A part that cannot be read leaves
+// the rest, as on the board.
 import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -80,9 +81,25 @@ for (const a of agents ?? []) {
 const status = json(text(`${root}/capacity/status.json`))
 const watches = (status !== undefined && soft(() => watchesOf(status))) || []
 const parked = parkedOf(text(`${root}/flowkit/parked.json`) ?? '', now)
+// The answer channel's pending records (docs/ask.md): one whose hook is gone is stale.
+const isAlive = pid => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (e) {
+    return e?.code !== 'ESRCH'
+  }
+}
+const pending = `${root}/flowkit/ask/pending`
+const asked = (soft(() => readdirSync(pending)) ?? [])
+  .filter(n => n.endsWith('.json') && !n.startsWith('.'))
+  .map(n => json(text(`${pending}/${n}`)))
+  .filter(r => Number.isInteger(r?.hook_pid) && r.hook_pid > 0 && isAlive(r.hook_pid))
 const beside = {
   workspaces: workspacesOf(text(`${env.XDG_CONFIG_HOME || `${homedir()}/.config`}/flowkit/workspaces.conf`) ?? ''),
   filed: filedOf(json(text(`${root}/flowkit/sessions.json`))),
   status,
+  asked,
+  parked,
 }
 console.log(JSON.stringify(exportOf(stories, buildSnapshot(stories, agents, stats, now, watches, parked), beside)))

@@ -24,7 +24,8 @@ AT = 1786700400000
 MR = "https://gitlab.com/g/p/-/merge_requests"
 WORKSPACES = "[billing]\ntarget = default/billing\nfolder = /Users/me/app\n\n[notes]\nfolder = /Users/me/notes\n"
 # name: (its file, its change time). demo is filed and running, side has a red watch and needs you,
-# next names a workspace that is listed no more, fresh has no close yet.
+# next names a workspace that is listed no more, fresh has no close yet, late sits at a start-up
+# prompt and held left its next launch to the user.
 WORLD = {
     "demo": ("> workspace demo-s1 · 2026-08-13 09:00 · billing\n> launched demo-s1 · 2026-08-13 09:00\n"
              "## demo-s1 · 2026-08-13 10:00\nNext: started demo-s2, demo-review\n\n"
@@ -36,10 +37,14 @@ WORLD = {
              "## next-s0 · 2026-08-11 12:00\nNext: queued next-s1\n\n", 1786697000),
     "fresh": ("> workspace fresh-s1 · 2026-08-13 08:00 · notes\n> launched fresh-report · 2026-08-13 08:00\n"
               "> launched fresh-s1 · 2026-08-13 08:00\n", 1786696000),
+    "late": ("> workspace late-s1 · 2026-08-10 09:00 · notes\n"
+             "## late-s1 · 2026-08-10 10:00\nNext: started late-s2\n\n", 1786695000),
+    "held": ("## held-s1 · 2026-08-09 10:00\nNext: pending held-s2 (saved prompt)\n\n", 1786694000),
 }
 TEST_QUEUE = "# demo test queue\nthe export screen · !12 · simulator · waiting · 14:30 · Gate: pipeline green\n"
 S2, REVIEW = "aaaaaaaa-5555-5555-5555-555555555555", "bbbbbbbb-5555-5555-5555-555555555555"  # as capacity-status.ts names them
 SCRATCH, ADHOC = "cccccccc-5555-5555-5555-555555555555", "dddddddd-5555-5555-5555-555555555555"
+ASKER = "77777777-5555-5555-5555-555555555555"
 
 
 def session(name, ident, status, cwd, started, **more):
@@ -56,6 +61,7 @@ WORLD_AGENTS = [
     session("fresh-s1", "88888888-5555-5555-5555-555555555555", "idle", "/Users/me/notes", 1786693000000),
     session("scratch", SCRATCH, "idle", "/Users/me/notes", 1786695000000),
     session("adhoc-1", ADHOC, "busy", "/Users/me/elsewhere", 1786699500000),
+    session("asker", ASKER, "waiting", "/Users/me/app", 1786699600000, waitingFor="input needed"),
 ]
 # demo-s2's own entry says notes: a story's session is where its story is. adhoc-1 names none.
 ENTRIES = {"sessions": {
@@ -63,12 +69,31 @@ ENTRIES = {"sessions": {
          "born": 1786698000, "workspace": "notes"},
     SCRATCH: {"backend": "tmux", "place": "%14", "story": "", "adhoc": True, "pid": 4301, "at": 1786695001,
               "born": 1786695000, "workspace": "notes"},
-    ADHOC: {"backend": "tmux", "place": "%15", "story": "", "adhoc": True, "pid": 4302, "at": 1786699501, "born": 1786699500}},
+    ADHOC: {"backend": "tmux", "place": "%15", "story": "", "adhoc": True, "pid": 4302, "at": 1786699501, "born": 1786699500},
+    ASKER: {"backend": "tmux", "place": "%16", "story": "", "adhoc": True, "pid": 4303, "at": 1786699601,
+            "born": 1786699600, "workspace": "billing"}},
     "places": {}}
 # A launch that waits for a tmux server, beside the queue row of capacity-status.ts.
 WAITING = {"id": 8, "name": "fresh-s2", "story": "fresh", "tree": "/Users/me/notes", "needs": [], "left": 1,
            "queued": 1786700200.0, "by": "fresh-s1", "continuation": True, "eta": None, "waits": "server",
            "why": "no tmux server 'default' runs: start tmux, and the launch goes to its session 'notes'"}
+# The pane late's next session was launched into, as flowkit-tmux writes it into parked.json.
+PARKED = {"pane": "%21", "tab": "late", "index": "1", "story": "late", "line": "Do you trust the files in this folder?",
+          "since": 1786700300}
+# The answer channel's pending record: the board's copy, and handoff's own where the plugins are side by side.
+ASK_PENDING = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "ask" / "pending.json"
+
+
+def module(name):
+    """A fixture that is a module for the TypeScript tests: the JSON after its `export default`."""
+    return json.loads((FIXTURES / name).read_text(encoding="utf-8").split("\nexport default ", 1)[1])
+
+
+def gone():
+    """The id of a process that has ended."""
+    child = subprocess.Popen(["true"])
+    child.wait()
+    return child.pid
 
 
 def runtime():
@@ -89,7 +114,8 @@ class BoardCommand(unittest.TestCase):
         self.tmp = Path(tmp.name).resolve()
         self.claude = self.tmp / "claude"
         (self.tmp / "bin").mkdir()
-        self.env = {"HOME": str(self.tmp), "CLAUDE_CONFIG_DIR": str(self.claude),
+        # A close's stamp is local time: the one the export carries (a `next` item's `at`) is read in UTC here.
+        self.env = {"HOME": str(self.tmp), "CLAUDE_CONFIG_DIR": str(self.claude), "TZ": "UTC",
                     "PATH": f"{self.tmp / 'bin'}:{runtime()}:/usr/bin:/bin"}
 
     def stub(self, body):
@@ -169,9 +195,14 @@ class BoardCommand(unittest.TestCase):
             (self.claude / folder).mkdir()
         (self.claude / "session-stats" / f"{S2}.json").write_text('{"ctx_pct": 33.6, "cost_usd": 2.5}')
         (self.claude / "flowkit" / "sessions.json").write_text(json.dumps(ENTRIES))
-        status = json.loads((FIXTURES / "capacity-status.ts").read_text().split("\nexport default ", 1)[1])
+        status = module("capacity-status.ts")
         status["queue"].append(WAITING)
         (self.claude / "capacity" / "status.json").write_text(json.dumps(status))
+        (self.claude / "flowkit" / "parked.json").write_text(json.dumps({"at": int(time.time()), "panes": [PARKED]}))
+        asked = module("ask-pending.ts")
+        (self.claude / "flowkit" / "ask" / "pending").mkdir(parents=True)
+        (self.claude / "flowkit" / "ask" / "pending" / f"{asked['nonce']}.json").write_text(
+            json.dumps({**asked, "session_id": ASKER, "hook_pid": os.getpid(), "started": 1786700350.25}))
         conf = self.tmp / ".config" / "flowkit" / "workspaces.conf"
         conf.parent.mkdir(parents=True)
         conf.write_text(WORKSPACES)
@@ -181,6 +212,29 @@ class BoardCommand(unittest.TestCase):
         if os.environ.get("FLOWKIT_RENEW_FIXTURES"):
             GOLDEN.write_text(json.dumps(out, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         self.assertEqual(out, json.loads(GOLDEN.read_text(encoding="utf-8")))
+
+    @unittest.skipUnless(ASK_PENDING.is_file(), "the handoff plugin is not beside this one")
+    def test_the_pending_record_is_the_answer_channel_s_own_fixture(self):
+        self.assertEqual(module("ask-pending.ts"), json.loads(ASK_PENDING.read_text(encoding="utf-8")))
+
+    def test_a_question_waits_while_its_hook_runs(self):
+        asked = module("ask-pending.ts")
+        folder = self.claude / "flowkit" / "ask" / "pending"
+
+        def waiting():
+            return [(n["kind"], n["nonce"], n["session"]) for n in self.snapshot("--agents", "-", agents=[])["needsYou"]]
+
+        self.assertEqual(waiting(), [], "no folder yet")
+        folder.mkdir(parents=True)
+        mine = {**asked, "hook_pid": os.getpid()}
+        (folder / f"{asked['nonce']}.json").write_text(json.dumps(mine))
+        (folder / "stale.json").write_text(json.dumps({**asked, "nonce": "stale", "hook_pid": gone()}))
+        (folder / ".half.json").write_text(json.dumps({**mine, "nonce": "half"}))
+        (folder / "notes.txt").write_text(json.dumps({**mine, "nonce": "notes"}))
+        (folder / "torn.json").write_text('{"contract": 1, "nonce"')
+        for pid in ("4250", 0, -1, None, 1.5):
+            (folder / f"pid-{pid}.json").write_text(json.dumps({**asked, "nonce": f"pid-{pid}", "hook_pid": pid}))
+        self.assertEqual(waiting(), [("question", asked["nonce"], asked["session_id"])])
 
     def test_the_sessions_come_from_claude_unless_handed_in(self):
         self.stub(f"[ \"$*\" = 'agents --json --all' ] && echo '{json.dumps(AGENTS)}'")

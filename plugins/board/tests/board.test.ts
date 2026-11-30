@@ -1,6 +1,7 @@
 import type { CommandSpec, On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 
+import pending from './fixtures/ask-pending'
 import status from './fixtures/capacity-status'
 import {
   buildSnapshot,
@@ -497,6 +498,8 @@ test('the export for scripts names each card\'s sessions, the section of its new
     isStoriesKnown: false,
     stories: [],
     loose: [],
+    workspaces: ['default'],
+    needsYou: [],
   })
 })
 
@@ -616,9 +619,86 @@ test('the export carries the open watches and the capacity of status.json, each 
   // no status.json, one of another version or of another shape: these two keys are not there, the rest is
   for (const status of [undefined, null, 'x', { ...STATUS, version: 2 }, { version: 3 }]) {
     const bare = exportOf(stories(), snap(), { status })
-    expect(Object.keys(bare).sort()).toEqual(['at', 'isAgentsKnown', 'isStoriesKnown', 'loose', 'stories', 'version'])
+    expect(Object.keys(bare).sort()).toEqual(['at', 'isAgentsKnown', 'isStoriesKnown', 'loose', 'needsYou', 'stories', 'version', 'workspaces'])
     expect(bare.stories).toEqual(out.stories)
   }
+})
+
+test('the needs-you items are what waits for the user, each with its story and its workspace', () => {
+  const none = { session: null, name: null }
+  const filed = filedOf({ sessions: { s5: { workspace: 'default' }, s8: { workspace: 'studio' }, zz: { workspace: 'studio' } } })
+  const all = stories().map(s => (s.name === 'needy' || s.name === 'fresh' ? { ...s, workspace: 'studio' } : s))
+  const agents: Agent[] = [...AGENTS, { kind: 'interactive', status: 'waiting', name: 'chain-report', sessionId: 's0', waitingFor: 'permission prompt' }]
+  // the answer channel's own record: brain-55 asks, then a session of chain, then one nobody lists
+  const asked = [
+    { ...pending, nonce: 'c3', session_id: 'zz', started: pending.started + 2, said: null },
+    { ...pending, session_id: 's8' },
+    { ...pending, nonce: 'b2', session_id: 's3', started: pending.started + 1 },
+    { ...pending, nonce: 'd4', contract: 2 },
+    { ...pending, nonce: 5 },
+    null,
+    'x',
+  ]
+  const parked = [
+    { story: 'fin', line: 'Accessing workspace:', pane: '%7', since: NOW / 1000 - 90 },
+    { story: '', line: 'Trust this folder?' },
+  ]
+  const first = STATUS.queue[0] as CapacityStatus['queue'][number]
+  const why = "no tmux server 'default' runs: start tmux, and the launch goes to its session 'studio'"
+  const queue = [
+    first,
+    { ...first, id: 8, name: 'f-s3', story: 'fresh', queued: 1786700200, why, eta: null, waits: 'server' },
+    { ...first, id: 9, name: 'f-s4', story: 'fresh', waits: 'restore' },
+    { ...first, id: 10, name: 'adhoc-2', story: '', queued: null, why, eta: null, waits: 'server' },
+  ]
+  const of = (beside: Parameters<typeof exportOf>[2] = {}) =>
+    exportOf(all, buildSnapshot(all, agents, new Map(), NOW, [], parked), { workspaces: ['default', 'studio'], filed, ...beside })
+  const out = of({ asked, parked, status: { ...STATUS, queue } })
+  const at = Math.round(pending.started * 1000)
+  expect(out.needsYou).toEqual([
+    { kind: 'question', story: null, workspace: 'studio', session: 's8', name: 'brain-55', text: pending.said, at, nonce: pending.nonce },
+    { kind: 'question', story: 'chain', workspace: 'default', session: 's3', name: 'c-s3', text: pending.said, at: at + 1000, nonce: 'b2' },
+    { kind: 'question', story: null, workspace: 'studio', session: 'zz', name: null, text: '', at: at + 2000, nonce: 'c3' },
+    // in the board's order; a story's session is in its story's workspace, a reporter waits like
+    // any other, and brain-55's prompt is its question above
+    { kind: 'prompt', story: 'needy', workspace: 'studio', session: 's5', name: 'n-s2', text: 'permission prompt', at: null },
+    { kind: 'prompt', story: 'chain', workspace: 'default', session: 's0', name: 'chain-report', text: 'permission prompt', at: null },
+    { kind: 'parked', story: 'fin', workspace: 'default', ...none, text: 'Accessing workspace:', at: NOW - 90_000, place: '%7' },
+    { kind: 'parked', story: null, workspace: 'default', ...none, text: 'Trust this folder?', at: null, place: null },
+    // a launch that waits for a restore resolves by itself
+    { kind: 'launch', story: 'fresh', workspace: 'studio', session: null, name: 'f-s3', text: why, at: 1786700200000, queueId: 8 },
+    { kind: 'launch', story: null, workspace: 'default', session: null, name: 'adhoc-2', text: why, at: null, queueId: 10 },
+    { kind: 'next', story: 'pend', workspace: 'default', ...none, text: 'launch pending: p-s2', at: NOW - 5 * HOUR },
+  ])
+  const needy = out.stories.filter(s => s.state === 'needs-you').map(s => s.story)
+  expect(needy.sort()).toEqual(['fin', 'needy', 'pend'])
+  expect(needy.every(story => out.needsYou.some(n => n.story === story))).toBe(true)
+  expect(out.workspaces).toEqual(['default', 'studio'])
+  // with no pending record, no parked pane and no status.json the rest is there: the prompts,
+  // and fin's start-up prompt as its card's line
+  const bare = of()
+  expect(bare.needsYou.map(n => [n.kind, n.name ?? n.story])).toEqual([
+    ['prompt', 'n-s2'],
+    ['prompt', 'chain-report'],
+    ['prompt', 'brain-55'],
+    ['next', 'pend'],
+    ['next', 'fin'],
+  ])
+  expect(bare.needsYou.find(n => n.story === 'fin')?.text).toBe('parked at a start-up prompt: Accessing workspace:')
+  expect(bare.needsYou.find(n => n.name === 'brain-55')).toMatchObject({ story: null, workspace: 'studio', text: 'input needed' })
+  expect(of({ status: { ...STATUS, version: 2, queue } }).needsYou).toEqual(bare.needsYou)
+  // no sessions: the questions, the panes and the launches still are
+  const blind = exportOf(all, buildSnapshot(all, undefined, new Map(), NOW), { asked, parked, status: { ...STATUS, queue } })
+  expect(blind.needsYou.map(n => [n.kind, n.session ?? n.story])).toEqual([
+    ['question', 's8'],
+    ['question', 's3'],
+    ['question', 'zz'],
+    ['parked', 'fin'],
+    ['parked', null],
+    ['launch', 'fresh'],
+    ['launch', null],
+    ['next', 'pend'],
+  ])
 })
 
 const stubWorld = (on: On, agentsOut: string = JSON.stringify(AGENTS), capacity: CapacityStatus = STATUS, parked?: string) => {
