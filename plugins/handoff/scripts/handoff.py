@@ -2731,7 +2731,10 @@ def timer_plist():
     those carry a version and the tick finds the plugin itself), and CLAUDE_CONFIG_DIR,
     XDG_CONFIG_HOME and LANG where the setup's shell has them: the timer ticks the config folders
     the setup ran in. A variable the shell does not set is left out, never spelled out: Claude Code
-    keeps another account file once CLAUDE_CONFIG_DIR is set."""
+    keeps another account file once CLAUDE_CONFIG_DIR is set. The job is `Standard`, never
+    `Background`: what the tick starts (the queue's drain, the minute pass, the watch poller) keeps
+    the job's class, and a busy computer gives a `Background` process so little that the one of
+    them holding the capacity lock kept every launch waiting."""
     folders = []
     for folder in os.environ.get("PATH", "").split(os.pathsep):
         if folder and folder not in folders and Path(folder).is_dir() and CLAUDE / "plugins" not in Path(folder).parents:
@@ -2739,7 +2742,7 @@ def timer_plist():
     env = {"PATH": os.pathsep.join(folders), **{k: os.environ[k] for k in TIMER_ENV if os.environ.get(k)}}
     return plistlib.dumps({
         "Label": TIMER, "ProgramArguments": [str(SHIMS["bin/flowkit-tick"]), "--timer"], "StartInterval": TIMER_EVERY,
-        "RunAtLoad": True, "ProcessType": "Background", "EnvironmentVariables": env,
+        "RunAtLoad": True, "ProcessType": "Standard", "EnvironmentVariables": env,
         "StandardOutPath": "/dev/null", "StandardErrorPath": "/dev/null"})
 
 
