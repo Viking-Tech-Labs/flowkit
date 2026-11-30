@@ -297,7 +297,7 @@ class Launch(Case):
 
     def test_called_wrongly(self):
         self.ladder.write_text(TABLE)
-        usage = ("flowkit-launch [--dry-run] planning|investigation|implementation|review|docs|config|coord [<repo>] "
+        usage = ("flowkit-launch [--dry-run] [--workspace <name>] planning|investigation|implementation|review|docs|config|coord [<repo>] "
                  "[<claude arguments>…]\n")
         for args, why in (([], "no kind"), (["--dry-run"], "no kind"), (["nope"], "no such kind: nope"),
                           (["--dry-run", "implement"], "no such kind: implement"), (["impl ."], "no such kind: impl ."),
@@ -307,6 +307,30 @@ class Launch(Case):
         self.assertEqual(self.launch("impl", str(nowhere), tty=True), (2, "", f"flowkit-launch: not a folder: {nowhere}\n"))
         self.assertEqual(self.launch("impl", "a prompt in the folder's place", tty=True)[0], 2)
         self.assertIsNone(self.was_started())
+
+    def test_a_session_is_filed_under_a_workspace_and_a_coordinator_gets_its_role(self):
+        self.ladder.write_text(TABLE)
+        listed = self.conf.parent / "workspaces.conf"
+        listed.write_text(f"[studio]\nfolder = {self.repo}\n[mobile]\n")
+        said = f"flowkit-launch: implementation → sonnet/high ({self.ladder}) in {self.repo}, workspace "
+        self.assertEqual(self.dry("impl"), (0, "claude --model sonnet --effort high\n", said + "studio\n"), "by its folder")
+        for args in (["--dry-run", "--workspace", "mobile", "impl"], ["--workspace", "mobile", "--dry-run", "impl"]):
+            self.assertEqual(self.launch(*args), (0, "claude --model sonnet --effort high\n", said + "mobile\n"), args)
+        self.assertEqual(self.dry("--workspace", "nope", "impl"),
+                         (2, "", f"flowkit-launch: no workspace named 'nope' in {listed}, which lists: default, mobile, studio\n"))
+        self.assertEqual(self.launch("--workspace", tty=True), (2, "", "flowkit-launch: --workspace needs a name\n"))
+        listed.write_text("[studio]\nwhat\n")
+        self.assertEqual(self.dry("impl", str(self.tmp))[2].splitlines()[0],
+                         "flowkit-launch: workspaces.conf:2: not understood: what", "a line that does not parse is said, and skipped")
+        # what the session's own start reads: the workspace asked for, the role of a coordinator, nothing inherited
+        stub = self.tmp / "bin" / "claude"
+        stub.write_text(f"#!{sys.executable}\nimport json, os, sys\n"
+                        f"open({str(self.started)!r}, 'w').write(json.dumps([os.environ.get('FLOWKIT_WORKSPACE'), "
+                        "os.environ.get('FLOWKIT_ROLE')]))\nsys.exit(7)\n")
+        for args, handed in ((["--workspace", "studio", "coord"], ["studio", "coordinator"]), (["coord"], [None, "coordinator"]),
+                             (["--workspace", "default", "impl"], ["default", None]), (["impl"], [None, None])):
+            self.assertEqual(self.launch(*args, tty=True, FLOWKIT_WORKSPACE="stale", FLOWKIT_ROLE="stale")[0], 7, args)
+            self.assertEqual(self.was_started(), handed, args)
 
     def test_help_says_what_the_command_takes(self):
         for flag in ("--help", "-h"):

@@ -1332,6 +1332,48 @@ esac
         self.assertEqual(self.handoff("refresh", str(PLUGIN), stdin="").returncode, 0, "run by hand: no session to register")
         self.assertEqual(list(json.loads(state.read_text())["sessions"]), ["s-1"])
 
+    def test_a_session_registers_under_its_workspace_and_role(self):
+        """The SessionStart hook: the story's workspace, else the one flowkit-launch was asked for, else
+        the one that lists the session's folder; the role flowkit-launch gave it; a /clear keeps both."""
+        repo, tab = self.tmp / "repo", self.tmp / "tab"
+        repo.mkdir()
+        tab.write_text("")
+        stub = self.tmp / "bin" / "tmux"
+        stub.write_text(f"#!/bin/sh\ncase \"$1\" in\nlist-panes) echo '{os.getpid()} %7 0';;\n"
+                        f"display-message) printf '%s<|fk|>\\n' \"$(cat {tab})\";;\nesac\n")
+        stub.chmod(0o755)
+        self.env.update(HOME=str(self.tmp / "home"), XDG_CONFIG_HOME=str(self.tmp / "xdg"))
+        (self.tmp / "xdg" / "flowkit").mkdir(parents=True)
+        (self.tmp / "xdg" / "flowkit" / "workspaces.conf").write_text(f"[studio]\nfolder = {repo}\n[mobile]\n[brain]\n")
+        (self.tmp / "claude" / "stories").mkdir()
+        (self.tmp / "claude" / "stories" / "st.md").write_text("# st\n> workspace st-s1 · 2026-01-01 10:00 · brain\n")
+        state = self.tmp / "claude" / "flowkit" / "sessions.json"
+
+        def process():
+            """A session's process: a child of this one, so its pane is %7."""
+            proc = subprocess.Popen(["sleep", "30"])
+            self.addCleanup(lambda: (proc.kill(), proc.wait()))
+            return str(proc.pid)
+
+        def start(sid, pid, cwd, **env):
+            out = subprocess.run(["python3", str(HANDOFF), "refresh", str(PLUGIN)], input=json.dumps({"session_id": sid, "cwd": str(cwd)}),
+                                 capture_output=True, text=True, env={**self.env, "CLAUDE_PID": pid, **env})
+            self.assertEqual((out.returncode, out.stdout), (0, ""), out.stderr)
+            entry = json.loads(state.read_text())["sessions"][sid]
+            return entry.get("story"), entry.get("workspace"), entry.get("role")
+
+        self.assertEqual(start("s-1", process(), repo / "src"), ("", "studio", None), "by its folder")
+        asked = {"FLOWKIT_WORKSPACE": "mobile", "FLOWKIT_ROLE": "coordinator"}
+        coordinator = process()
+        self.assertEqual(start("s-2", coordinator, repo, **asked), ("", "mobile", "coordinator"), "as flowkit-launch was asked")
+        self.assertEqual(start("s-3", coordinator, repo), ("", "mobile", "coordinator"), "a /clear: no folder takes it back")
+        tab.write_text("st")
+        self.assertEqual(start("s-4", process(), repo, FLOWKIT_WORKSPACE="mobile", FLOWKIT_ROLE="not a word"),
+                         ("st", "brain", None), "in a story's tab: the story's own")
+        tab.write_text("")
+        self.assertEqual(start("s-5", process(), self.tmp, FLOWKIT_WORKSPACE="gone"), ("", None, None), "nothing names one")
+        self.assertEqual(list(json.loads(state.read_text())["sessions"]), ["s-5"], "each took the pane from the one before")
+
     def test_nudge_sorts_the_waiting_sessions(self):
         me, shell = os.getpid(), os.getppid()
         self.agents([

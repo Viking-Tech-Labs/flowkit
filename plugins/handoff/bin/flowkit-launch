@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """flowkit-launch: Claude Code in this terminal, at the model and effort of the session's kind.
 
-  flowkit-launch [--dry-run] <kind> [<repo>] [<claude arguments>…]
+  flowkit-launch [--dry-run] [--workspace <name>] <kind> [<repo>] [<claude arguments>…]
 
 <kind> is planning, investigation, implementation, review, docs or config (plan, invest and impl
 for short), or coord for a coordinator; <repo> is the folder the session starts in, this one
 without it. The rung is what `rung_cmd=` of ~/.config/flowkit/handoff.conf prints, else the kind's
 row in the `## Rung` table of ~/.config/flowkit/ladder.md, else your own defaults.
 `flowkit-launch --help` has the rest: what the two command keys get and print, what coord adds,
-the exit codes; docs/extending.md in the flowkit repository says which of it is stable.
+the workspace a session is filed under, the exit codes; docs/extending.md in the flowkit repository says which of it is stable.
 
 The command is the handoff plugin's own (`handoff.py launch`). `/handoff:setup-tmux` and the
 timer's setup copy this file to ~/.local/bin, kept at the plugin's version at every session start:
