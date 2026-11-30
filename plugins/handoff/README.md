@@ -469,13 +469,19 @@ effect is denied instead, and the session is told what to do. Nothing is ever ap
   under a second, since the step reaches the transcript a moment after the hook starts), then
   looks at the session: one that no longer waits, or whose transcript has the step's result, had
   its prompt allowed or denied by your hook, or answered from the phone, and the gate says and
-  writes nothing. Your list of what to approve stays your own hook. A session whose state cannot
-  be read is denied.
+  writes nothing. Your list of what to approve stays your own hook, and a hook of yours that
+  decides every prompt leaves the away log empty and nothing counted. A session whose state
+  cannot be read is denied. Nothing Claude Code leaves behind tells a step that runs from one
+  that waits, so a step your hook allowed can be listed and counted though it ran: one that still
+  runs after the wait while its session waits on another prompt (calls made side by side), a
+  subagent's step in such a session even once it has finished (the session's transcript never
+  shows it), and one that still runs in a session whose state cannot be read. The late denial
+  changes nothing for the step.
 - **The away log.** Each denial is one line of `~/.claude/flowkit/away.jsonl` (under
   `$CLAUDE_CONFIG_DIR` when that is set), a file only you can read:
 
   ```json
-  {"at": 1764540000.123, "kind": "permission", "away": "2026-11-19 23:15", "session_id": "0a1b2c3d-0000-4000-8000-00000000000d", "name": "demo-s2", "cwd": "/Users/me/repo", "tool_name": "Bash", "what": "git push origin main", "count": 3, "stopped": true}
+  {"at": 1795138200.123, "kind": "permission", "away": "2026-11-19 23:15", "session_id": "0a1b2c3d-0000-4000-8000-00000000000d", "name": "demo-s2", "cwd": "/Users/me/repo", "tool_name": "Bash", "what": "git push origin main", "count": 3, "stopped": true}
   ```
 
   `at` is seconds since 1970; `away` the stamp of the flag the denial belongs to; `name` the
@@ -483,9 +489,13 @@ effect is denied instead, and the session is told what to do. Nothing is ever ap
   path or URL the prompt was about, as one line of 300 characters at most (the tool's whole input
   as JSON when it has none of those); `count` which denial of that session in that absence it is;
   `stopped` whether it also stopped the session. `handoff.py back` prints the denials since the
-  last `back`, a line each, and then adds a line of its own, `{"at": 1764571200.5, "kind": "back",
-  "by": "demo-coord"}`, after which the list starts again; with the gate on and nothing denied it
-  prints `denied while away: nothing`. A reader passes over a `kind` it does not know.
+  last `back`, a line each (a character that is not printable as `?`), and once they are out adds
+  a line of its own, `{"at": 1795158000.5, "kind": "back", "by": "demo-coord"}`, after which the
+  list starts again; with nothing to list it adds no line, and prints `denied while away: nothing`
+  while the gate is on. A reader passes over a `kind` it does not know.
+- **Only `back` prints the list.** A flag that ends another way (`idle_release`,
+  `/handoff:awake`, its 12 hours) ends without it: the denials stay in the log, and the next
+  `back` lists them together with whatever was denied since.
 
 ### The flag files and `flowkit-away`: the seam
 
