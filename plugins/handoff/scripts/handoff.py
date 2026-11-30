@@ -2518,11 +2518,11 @@ session compacts itself, and coord_orders=<file> (~/.config/flowkit/coordinator.
 line), added to the end of its system prompt when the file is there. With --resume, -r, --continue
 or -c among the arguments a coordinator keeps the model it has.
 
---workspace <name> files the session under that workspace, `default` or one of workspaces.conf;
-without it the session belongs to the one workspace that lists <repo>, where one does. A
-coordinator is noted as its workspace's coordinator. Both are written into flowkit's sessions
-file as the session starts, where flowkit registers sessions (inside tmux, or the terminal of an
-outside driver); `flowkit-session tag` does the same for a session that runs already.
+--workspace <name>, before <kind>, files the session under that workspace, `default` or one of
+workspaces.conf; without it the session belongs to the one workspace that lists <repo>, where one
+does. A coordinator is noted as its workspace's coordinator. Both are written into flowkit's
+sessions file as the session starts in a tmux pane, the one place a session started by hand
+registers; `flowkit-session tag` does the same for a session that runs already, wherever it runs.
 
 --dry-run prints the command line on stdout and starts nothing; the two commands are asked as for
 a launch. The lines that say where the rung came from go to stderr. The exit code is claude's own
