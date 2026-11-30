@@ -150,15 +150,22 @@ flowkit-board snapshot              # asks `claude agents --json --all` itself
 flowkit-board snapshot --agents -   # reads that command's JSON from stdin instead
 ```
 
-It reads what the board reads ("What it reads") and prints one JSON object:
+It reads what the board reads ("What it reads"), and two files the Pane does not: the list of
+[workspaces](../../docs/extending.md#workspaces), `~/.config/flowkit/workspaces.conf`, and the
+sessions' entries, `~/.claude/flowkit/sessions.json`. It prints one JSON object:
 
 | Field | Holds |
 |---|---|
 | `version` | `1`; raised when a field here is renamed or dropped (a new field raises nothing) |
-| `at` | when it was taken, epoch milliseconds |
+| `at` | when it was taken, epoch milliseconds, as every time below is |
 | `isAgentsKnown`, `isStoriesKnown` | `false` when the sessions, or the stories folder, could not be read; the rest still prints |
 | `stories` | one object per story file, in the board's order: needs you, stalled, running, done, the newest first within each |
 | `loose` | the live sessions of no story, each as a session below |
+| `watches` | new, not yet stable: the open watches, each as a watch below |
+| `capacity` | new, not yet stable: the capacity gate's slots, queue and resources, as below |
+
+`watches` and `capacity` come from `~/.claude/capacity/status.json`: with no such file, or one of a
+version this board does not read, the two are left out and the rest prints.
 
 A story:
 
@@ -167,7 +174,7 @@ A story:
 | `story` | the story's name (its file's, without `.md`) |
 | `state` | `needs-you`, `stalled`, `running` or `done`, as its card shows |
 | `why` | the card's one line of why (`c-s3 working`, `launch pending: p-s2`) |
-| `closes` | how many closes the file holds |
+| `closes` | how many closes the file holds; `0` for a story no session has closed yet (below) |
 | `touchedMs` | the file's change time, epoch milliseconds |
 | `next` | the last close's `Next:` text, at most 60 characters |
 | `sessions` | the story's sessions that `claude agents` lists |
@@ -176,10 +183,44 @@ A story:
 | `links` | up to six merge-request URLs, newest first |
 | `tests` | the test queue's lines: `item`, `mr`, `device`, `state`, `eta`, `notes`, `gate` |
 | `members` | every session name the file gives: its reporter (`<story>-report`), each close and each name a `Next:` line carries |
+| `workspace` | new, not yet stable: the workspace the story is in, the one its file's last `> workspace` line names; `default` without such a line, and when that name is listed no more |
 
 A session: `id`, `name`, `state` (`working`, `needs-you`, `idle` or `ended`), `isReporter`, and,
 left out when not known, `detail` (what it waits for, or how it ended), `ctx` (context used,
-percent), `cost` (dollars), `startedAt` (epoch milliseconds) and `repo` (its folder's name).
+percent), `cost` (dollars), `startedAt` (epoch milliseconds) and `repo` (its folder's name). New,
+and not yet stable: `cwd`, its folder's whole path, left out when not known, and `workspace`. A
+story's session is in its story's workspace, whatever its own entry in the sessions file says (an
+entry is not rewritten when its story moves); a session of no story is in the one its entry names,
+`default` without an entry, without a name in it, and when that name is listed no more.
+
+New, and not yet stable: a story that a launch started and no session has closed yet has an
+object too (before, a story file without a close gave none). Its file holds `> launched` lines and
+no section, so `closes` is `0`, `next` is empty, and `sessions` and `members` are the names those
+lines carry. Each of them owes a close, as a session that a close promised does: `why` says
+`n-s1 working, no close yet`, `n-s1 sits idle, no close` (stalled), `n-s1: no session, no close`
+(stalled), or `n-s1 starting` in the ten minutes after its newest launch. A file with neither a
+close nor a launch (a draft) is still no story. The Pane, `/where` and `/forme` show the stories
+that have a close, as before.
+
+A watch (new, not yet stable): `name`, `story`, `state` (`pending`, `fixing`, `waiting-base` and
+the watch's other states), `phase` (`pipeline`, `merge` or `target`), `url`, `armedAt`, `polledAt` (`null`
+before its first look), `answer` (what that look said, in words for people), `fix` (the fix slice
+a red started, `name` and `state`, or `null`) and `waits` (the watch whose green it waits for, or
+`null`).
+
+`capacity` (new, not yet stable):
+
+| Field | Holds |
+|---|---|
+| `at` | when `status.json` was written |
+| `slots`, `used` | how many sessions may run at once and how many do; `used` is `null` when the sessions could not be counted |
+| `queue` | the launches that wait, oldest first: `id`, `name`, `story`, `tree` (the folder it starts in), `needs` (the resources it asked for), `by` (who queued it), `why` (the sentence to show), `queuedAt`, `eta` (when it is expected to start, or `null`) and `waits`: `null` for a slot or a resource, `restore` while a tmux server may still be restoring its sessions (it resolves by itself), `server` when no tmux server runs (this one is yours to start) |
+| `resources` | each declared resource: `name`, `session` (the id of the session that holds it, `me` for a test hold of your own, `null` when free), `holder` (that session's name), `story`, `why`, `since`, `until` |
+| `stalled` | the names of the sessions the gate counts as stalled |
+
+One whole export, with every key above, is `tests/fixtures/snapshot.json`: the plugin's tests
+build a small world and assert that the command prints that file, so a reader's own tests can be
+built from it.
 
 The ticks stay in the plugin's own store, so `steps` lists every step, ticked or not.
 

@@ -21,7 +21,7 @@ the words of its warnings.
 | [The hand-off at a usage limit](#the-hand-off-at-a-usage-limit) | take a session over that a usage limit stopped | stable |
 | [`flowkit-launch`](#flowkit-launch-a-session-at-its-kinds-rung) | start a session by hand at the rung your own ladder gives its kind | stable |
 | [Workspaces](#workspaces) | group stories and sessions by line of work, and say which group a launch joins | new, not yet stable |
-| [The board's JSON](#the-boards-json) | get the stories and their states as data | stable, versioned |
+| [The board's JSON](#the-boards-json) | get the stories and their states as data | stable, versioned; its newest keys not yet |
 | [A launch driver](#a-launch-driver) | run sessions in another multiplexer or terminal than tmux | experimental |
 | [The answer channel](#the-answer-channel) | show a session's question outside its terminal, and answer it | experimental, not yet stable |
 
@@ -408,6 +408,23 @@ states (`needs-you`, `stalled`, `running`, `done`), the sessions of each, the FO
 the live sessions of no story. Its `version` field is raised when a field is renamed or dropped.
 The format is the promise, the code behind it is not: the `board` README, "`flowkit-board
 snapshot`: the stories as JSON". It needs `bun`, or Node 22.18 or newer.
+
+New after `board` 0.2.0, and not yet stable: their names and what they hold may still change
+until a release's notes say they stay, and while they do `version` does not count them.
+
+- `workspace` on every story, on each of its sessions and on each session of no story: the
+  [workspace](#workspaces) it is in. The board reads the list and
+  [the sessions file](#the-sessions-file) itself for it. A story's is its file's last
+  `> workspace` line's; its sessions take the story's, and a session of no story its own entry's.
+  `default` stands for no name and for one that is listed no more.
+- `cwd` on a session: its folder's whole path, beside `repo`, the folder's name.
+- An object for a story that a launch started and no session has closed yet (`closes` is `0`).
+- `watches` and `capacity` at the top: the open watches, and the capacity gate's slots, its queue
+  and its resources, from `capacity/status.json`. A launch that waits for a tmux server is a
+  `queue` row whose `waits` is `server`, with the sentence to show as its `why`.
+
+One whole export is `plugins/board/tests/fixtures/snapshot.json`, which the board's tests assert:
+build your reader's tests from it.
 
 ## A launch driver
 
