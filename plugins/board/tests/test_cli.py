@@ -93,6 +93,15 @@ class BoardCommand(unittest.TestCase):
         self.env["XDG_CONFIG_HOME"] = str(self.tmp / "elsewhere")
         self.assertEqual(named(), ("default", ["default"], ("scratch", "default", "/w/notes")), "the list is where handoff's is")
 
+    def test_a_story_that_a_launch_started_has_a_card_before_its_first_close(self):
+        (self.claude / "stories").mkdir(parents=True)
+        (self.claude / "stories" / "n.md").write_text("> launched n-report · 2026-10-16 09:00\n> launched a-s2 · 2026-10-16 09:00\n")
+        (self.claude / "stories" / "b.md").write_text("a draft, no launch and no close\n")
+        (story,) = self.snapshot("--agents", "-", agents=AGENTS)["stories"]
+        self.assertEqual((story["story"], story["state"], story["why"], story["closes"], story["members"]),
+                         ("n", "running", "a-s2 working, no close yet", 0, ["n-report", "a-s2"]))
+        self.assertEqual([s["name"] for s in story["sessions"]], ["a-s2"])
+
     def test_the_sessions_come_from_claude_unless_handed_in(self):
         self.stub(f"[ \"$*\" = 'agents --json --all' ] && echo '{json.dumps(AGENTS)}'")
         out = self.snapshot()

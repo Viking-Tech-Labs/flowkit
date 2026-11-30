@@ -31,8 +31,16 @@ export type Section = {
   forMe: string[]
   links: string[]
 }
-// workspace: the name its last `> workspace` line carries, listed or not.
-export type Story = { name: string; mtimeMs: number; sections: Section[]; tests?: TestLine[]; workspace?: string }
+// workspace: the name its last `> workspace` line carries, listed or not. launched: of a story with
+// no section, the sessions its `> launched` lines name.
+export type Story = {
+  name: string
+  mtimeMs: number
+  sections: Section[]
+  tests?: TestLine[]
+  workspace?: string
+  launched?: { name: string; at: number }[]
+}
 
 // The sections of a story file: "## <name> · <YYYY-MM-DD HH:MM>", as the handoff close writes them.
 const HEADING = /^## (.+?) · (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})\s*$/
@@ -43,6 +51,8 @@ const ITEM = /^(?: {0,3}\d+[.)]|[-*])\s+(.*)$/
 const NOTHING = /^(?:nothing|none|n\/a|no steps)\b[^.;:]*[.;:]?\s*$/i
 const NEXT = /^Next:\s*(.*)$/
 const LINK = /https?:\/\/[^\s)>\]]+\/(?:merge_requests|pull)\/\d+/g
+// "> launched <name> · <YYYY-MM-DD HH:MM>", as flowkit-spawn writes it when it starts a session.
+const LAUNCHED = /^> launched (\S+)(?: · (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}))?/
 // What Python's str.strip() takes off, which handoff reads these lines with: no byte-order mark.
 const SPACE = '\t-\r\x1c-\x20\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000'
 const EDGES = new RegExp(`^[${SPACE}]+|[${SPACE}]+$`, 'g')
@@ -66,8 +76,10 @@ const parseNext = (rest: string): Next => {
   return { kind: /^none\b/i.test(text) ? 'none' : 'other', names: [], text }
 }
 
-export const parseStory = (name: string, text: string, mtimeMs: number): Story | undefined => {
+// A file with no section is no story; with isUnclosedRead, one that a `> launched` line started is.
+export const parseStory = (name: string, text: string, mtimeMs: number, isUnclosedRead = false): Story | undefined => {
   const sections: Section[] = []
+  const launched: { name: string; at: number }[] = []
   let workspace = ''
   let cur: Section | undefined
   let steps: string[] | undefined
@@ -75,6 +87,13 @@ export const parseStory = (name: string, text: string, mtimeMs: number): Story |
   for (const line of text.split('\n')) {
     // As handoff's backend.py reads it (story_workspace): the last such line, its last " · " field.
     if (line.startsWith('> workspace ')) workspace = line.includes(' · ') ? strip(line.slice(line.lastIndexOf(' · ') + 3)) : ''
+    const begun = LAUNCHED.exec(line)
+    if (begun !== null) {
+      const [, session = '', y, mo, d, h, mi] = begun
+      // A line without its time counts from the file's last change.
+      const at = y === undefined ? mtimeMs : new Date(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi)).getTime()
+      launched.push({ name: session, at })
+    }
     const head = HEADING.exec(line)
     if (head !== null) {
       const title = head[1] ?? ''
@@ -126,9 +145,9 @@ export const parseStory = (name: string, text: string, mtimeMs: number): Story |
       else if (/^\s+\S/.test(line) && steps.length > 0) steps[steps.length - 1] += ` ${clean(line)}`
     }
   }
-  if (sections.length === 0) return undefined
+  if (sections.length === 0 && !(isUnclosedRead && launched.length > 0)) return undefined
   for (const s of sections) s.forMe = s.forMe.filter(step => step !== '' && !NOTHING.test(step))
-  return { name, mtimeMs, sections, ...(workspace === '' ? {} : { workspace }) }
+  return { name, mtimeMs, sections, ...(workspace === '' ? {} : { workspace }), ...(sections.length === 0 ? { launched } : {}) }
 }
 
 // The test queue a coordinator keeps beside the story file, <story>.tests.md: one line per item,
@@ -225,6 +244,14 @@ const cardOf = (story: Story, chips: readonly Chip[], now: number, arms: readonl
       if (!have.has(n) && !missing.some(m => m.name === n)) missing.push({ name: n, since: s.at })
     }
   }
+  // A story with no close yet: each session a `> launched` line names owes one, from its newest
+  // launch on. Its reporter writes none.
+  const isUnclosed = story.sections.length === 0
+  for (const l of (story.launched ?? []).filter(l => l.name !== `${story.name}-report`)) {
+    const held = missing.find(m => m.name === l.name)
+    if (held === undefined) missing.push({ name: l.name, since: l.at })
+    else held.since = Math.max(held.since, l.at)
+  }
   // A watch is no session: a script polls a pipeline, and its name is open until its own section is
   // in. The open ones come from status.json, since the last close may be another repo's, or the
   // green of the story's first watch while its second still runs.
@@ -252,7 +279,7 @@ const cardOf = (story: Story, chips: readonly Chip[], now: number, arms: readonl
     why = `parked at a start-up prompt: ${parked.slice(0, 60)}`
   } else if (working.length > 0) {
     state = 'running'
-    why = `${list(working.map(c => c.name))} working`
+    why = `${list(working.map(c => c.name))} working${isUnclosed ? ', no close yet' : ''}`
   } else if (last?.isFinal === true) {
     state = 'done'
     why = 'final report'
@@ -274,6 +301,9 @@ const cardOf = (story: Story, chips: readonly Chip[], now: number, arms: readonl
   } else if (lastClose?.next.kind === 'other') {
     state = 'needs-you'
     why = `next: ${lastClose.next.text.slice(0, 60)}`
+  } else if (isUnclosed) {
+    state = 'running'
+    why = 'launched, no close yet'
   } else {
     state = 'done'
     why = 'last close says Next: none'
@@ -311,6 +341,7 @@ export const buildSnapshot = (
   for (const s of stories ?? []) {
     claim(`${s.name}-report`, s.name, s.mtimeMs)
     for (const sec of s.sections) for (const n of [...(sec.isFinal ? [] : [sec.name]), ...sec.next.names]) claim(n, s.name, sec.at)
+    for (const l of s.launched ?? []) claim(l.name, s.name, l.at)
   }
   const byStory = new Map<string, Chip[]>()
   const loose: Chip[] = []
@@ -387,7 +418,13 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
         workspace,
         sessions: chips.map(c => ({ ...c, workspace })),
         forMeFrom: [...sections].reverse().find(s => s.forMe.length > 0)?.name ?? null,
-        members: [...new Set([`${card.story}-report`, ...sections.flatMap(s => [...(s.isFinal ? [] : [s.name]), ...s.next.names])])],
+        members: [
+          ...new Set([
+            `${card.story}-report`,
+            ...sections.flatMap(s => [...(s.isFinal ? [] : [s.name]), ...s.next.names]),
+            ...(story?.launched ?? []).map(l => l.name),
+          ]),
+        ],
       }
     }),
     loose: snap.loose.map(c => ({ ...c, workspace: named(beside.filed?.get(c.id)) })),
