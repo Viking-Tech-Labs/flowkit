@@ -110,8 +110,10 @@ import json
 import os
 import plistlib
 import re
+import select
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -1674,9 +1676,11 @@ def sessions():
 SESSION = """flowkit-session: a Claude Code session from outside it, for a hook or a script of your own.
 
   flowkit-session locate <session> [--json]
-  flowkit-session read <session> [--rows <n>] [--box]
+  flowkit-session read <session> [--rows <n>] [--box] [--above <n>]
+  flowkit-session watch <session>
   flowkit-session type <session> <text> [--how free|line|over|escape|command]
   flowkit-session key <session> <key>...
+  flowkit-session key <session> --hex <bytes>
   flowkit-session pick <session>
   flowkit-session last <session> [--json]
   flowkit-session tag <session> [--workspace <name>] [--role <word>]
@@ -1684,7 +1688,7 @@ SESSION = """flowkit-session: a Claude Code session from outside it, for a hook 
   flowkit-session release <session> --by <name>
 
 <session> is a session id, a name as `claude agents` lists it, or a process id (digits alone).
-`read`, `type`, `key` and `pick` take `--place <id>` in its place: a place of the driver handoff.conf
+`read`, `watch`, `type`, `key` and `pick` take `--place <id>` in its place: a place of the driver handoff.conf
 names (a tmux pane's id, an outside driver's own), as `locate` printed it, a session in it or not.
 `flowkit-session <command> --help` says what each prints. Every command exits
 
@@ -1695,6 +1699,7 @@ names (a tmux pane's id, an outside driver's own), as `locate` printed it, a ses
   4  the session runs in no place flowkit reaches: outside tmux, or outside the driver handoff.conf names
   5  not done, and the reason is the one line it prints
   6  `key` alone: a key it does not know
+  7  `watch` alone: the place it showed is gone
 """
 SESSION_HELP = {
     "locate": """flowkit-session locate <session> [--json]
@@ -1728,10 +1733,18 @@ in the pane its bridge runs in.
 """,
     "read": """flowkit-session read <session> [--rows <n>] [--box]
 flowkit-session read --place <id> [--rows <n>] [--box]
+flowkit-session read <session> --above <n>
+flowkit-session read --place <id> --above <n>
 
 What a session's place shows now: its rows as plain text, top to bottom, without the empty ones at
 the end; --rows <n> gives the last n (1 to 10000). Exit 5 and `no screen` when its backend shows
 none (a background session, an outside driver that does not answer `screen`).
+
+--above <n> prints the rows above the screen instead, the n nearest it (1 to 10000), the oldest
+first: what has scrolled off a tmux pane, of which tmux keeps its `history-limit`. Fewer where
+there are fewer, and nothing, with exit 0, where nothing has scrolled off. Exit 5 and `no screen`
+where the backend keeps none (a background session, a thread of the Remote Control bridge, an
+outside driver) and for a pane tmux does not have. Not with --rows or --box.
 
 --box prints one word instead, what `type` would find: `free` (exit 0), or what is in a line's way
 (exit 5): `copy mode`, `no prompt box`, `dialog`, `draft`; `waiting` or `busy` for a background
@@ -1764,8 +1777,36 @@ request; a background session takes it as it is. A pane in copy mode takes no pa
 --how says: `copy mode`. A thread of the Remote Control bridge has no prompt box on this computer:
 `no prompt box`.
 """,
+    "watch": """flowkit-session watch <session>
+flowkit-session watch --place <id>
+
+Prints what a session's place shows, for as long as it is watched: a frame at once, then one
+whenever a look at the place, about four a second, finds its screen or its cursor changed. Nothing
+is written while nothing changes. A frame is one line, a JSON object in ASCII:
+
+  cols, rows   the size of the place, in cells
+  x, y         the cursor's column and row, counted from 0
+  cursor       false while the program in the place hides its cursor
+  data         what a terminal of that size is fed to show the screen: the cursor hidden and sent
+               home; each row erased, then drawn with its colours; the cursor put in its place,
+               and shown again when `cursor` is true
+
+Every frame draws the whole screen, so each can be fed without the ones before it. A change of
+size is a frame with other `cols` and `rows`: give the terminal that size before it is fed. A
+pane in tmux's copy mode is shown as its program draws it, with the program's cursor, not as the
+copy mode scrolls it. Later versions may add keys.
+
+It runs until it is ended. Exit 0 once whoever reads it has closed its output, and when it is
+ended with a signal (TERM, INT, HUP); a last line without its line end is then no frame. Exit 7,
+with a line on standard error, once the place it showed is gone: the pane was closed, or tmux
+ended. Before a first frame: exit 5 and `no screen` for a place that shows none (a background
+session, a thread of the Remote Control bridge, a place of an outside driver, a pane tmux does
+not have), exit 4 for a session with no place.
+""",
     "key": """flowkit-session key <session> <key>...
 flowkit-session key --place <id> <key>...
+flowkit-session key <session> --hex <bytes>
+flowkit-session key --place <id> --hex <bytes>
 
 Presses keys where the session runs, without a look at what is on screen: an answer to a dialog (a
 permission prompt's row, a start-up prompt), which `type` would refuse. One to 8 keys, pressed in
@@ -1777,6 +1818,14 @@ Prints the id of the place the keys went to (exit 0), or why they did not, one l
 `copy mode`, `not typed`. Exit 6 for a key that is not in the list, named on stderr, and then
 none is pressed. Exit 4 for a session with no place, and for one no terminal shows: a background
 session, a thread of the Remote Control bridge.
+
+--hex <bytes> presses one key by the bytes a terminal sends for it, in place of the names: two
+hexadecimal digits a byte, 1 to 256 bytes (1b5b41 is the up arrow, 78 the letter x, c3a9 an e
+with an acute accent). It is for a program that shows a terminal of its own, which is handed
+those bytes for every key. They reach the session's program whole, in one read. One call is one
+key: the bytes of two in one call are read together too, which Claude Code takes for a paste,
+and an Escape with a key behind it for that key with Alt. Prints and exits as with names, exit 6
+left out.
 """,
     "pick": """flowkit-session pick <session>
 flowkit-session pick --place <id>
@@ -1845,6 +1894,9 @@ NO_STOP = "no-stop"  # the first line `claim` prints, with exit 3, where no usag
 TYPING = 180  # seconds a waiter's word that it is typing counts: more than its slowest continue takes
 KEYED = 8  # the most keys one `key` presses: half a second apart they stay well inside the time tmux is given
 NO_KEY = 6  # `key`'s exit code for a key it does not know
+HEXED = 256  # the most bytes `key --hex` hands over: one key's, a composed character included, not a text
+LOOKS = 0.25  # seconds between two looks of `watch` at a place: about four frames a second
+GONE = 7  # `watch`'s exit code once the place it showed is gone
 
 
 def session_named(word):
@@ -1965,6 +2017,50 @@ def session_last(sid):
         back *= 2
 
 
+def session_watch(at, found, write=None, wait=None):
+    """`flowkit-session watch`: a frame for every look at the place that differs from the look
+    before, the first at once, until whoever reads them is gone (exit 0) or the place is (GONE);
+    a place that shows nothing at the first look is `no screen` (exit 5). `write` takes a frame's
+    bytes and raises OSError once nobody reads them; `wait` is the pause between two looks, False
+    once the reader has gone. Without them the frames go to the standard output, past Python's
+    own buffer, and the pause ends early when that output is hung up on: a pipe's reader that
+    closed it is found at once, not at the next change of the screen."""
+    def out(data):
+        while data:
+            data = data[os.write(1, data):]
+
+    hung = select.poll()
+    hung.register(1, select.POLLHUP)
+    if any(event & select.POLLNVAL for _, event in hung.poll(0)):
+        hung = None  # an output poll() cannot look at: a write says when it is gone
+
+    def pause():
+        if hung is None:
+            time.sleep(LOOKS)
+            return True
+        return not hung.poll(int(LOOKS * 1000))
+
+    write, wait, last = write or out, wait or pause, None
+    while True:
+        shot = at.shot(found)
+        if shot is None and last is None:
+            print("no screen")
+            return 5
+        if shot is None:
+            print(f"flowkit-session: the place {found.id} is gone", file=sys.stderr)
+            return GONE
+        if shot != last:
+            frame = {"cols": shot.cols, "rows": shot.rows, "x": shot.x, "y": shot.y, "cursor": shot.shown,
+                     "data": backend.drawn(shot)}
+            try:
+                write((json.dumps(frame) + "\n").encode())
+            except OSError:
+                return 0
+            last = shot
+        if not wait():
+            return 0
+
+
 def session_cmd(argv):
     """`handoff.py session …`, which bin/flowkit-session runs: the exit code, what is printed on the
     way. The commands reach a session through what flowkit's own lines go through (session_place,
@@ -1974,8 +2070,9 @@ def session_cmd(argv):
         asked = verb in SESSION_HELP or verb in ("--help", "-h", "help")
         print(SESSION_HELP.get(verb, SESSION), end="", file=sys.stdout if asked else sys.stderr)
         return 0 if asked else 2
-    takes = {"locate": {"--json": 0}, "read": {"--rows": 1, "--box": 0, "--place": 1}, "type": {"--how": 1, "--place": 1},
-             "key": {"--place": 1}, "pick": {"--place": 1}, "last": {"--json": 0},
+    takes = {"locate": {"--json": 0}, "read": {"--rows": 1, "--box": 0, "--above": 1, "--place": 1},
+             "watch": {"--place": 1}, "type": {"--how": 1, "--place": 1},
+             "key": {"--place": 1, "--hex": 1}, "pick": {"--place": 1}, "last": {"--json": 0},
              "tag": {"--workspace": 1, "--role": 1}, "claim": {"--by": 1, "--for": 1, "--wait": 1},
              "release": {"--by": 1}}[verb]
     opts, words, wrong = {}, [], False
@@ -1991,12 +2088,15 @@ def session_cmd(argv):
             words.append(word)
     number = lambda key, whole=False: key not in opts or (  # ASCII digits: others pass isdigit() and break float()
         opts[key].isascii() and (opts[key] if whole else opts[key].replace(".", "", 1)).isdigit())
-    placed = "--place" in opts
+    placed, hexed = "--place" in opts, "--hex" in opts
     more = len(words) - (not placed)  # the words after the session: a text, keys
     # an empty --place is a wrong call too: tmux reads an empty target as the pane it is run from
-    if wrong or not (verb in ("type", "key")) <= more <= (KEYED if verb == "key" else verb == "type") \
+    if wrong or not (verb in ("type", "key") and not hexed) <= more <= (KEYED * (not hexed) if verb == "key" else verb == "type") \
             or opts.get("--how", "free") not in HOWS \
             or opts.get("--place") == "" \
+            or (hexed and not re.fullmatch(r"(?:[0-9A-Fa-f]{2}){1,%d}" % HEXED, opts["--hex"])) \
+            or ("--above" in opts and ("--rows" in opts or "--box" in opts)) \
+            or not number("--above", True) or not 1 <= float(opts.get("--above", 1)) <= ROWS_MOST \
             or (verb in ("claim", "release") and not SAFE.match(opts.get("--by") or "")) \
             or (verb == "tag" and (not opts or not SAFE.match(opts.get("--workspace", "x"))
                                    or not re.fullmatch(r"-|[A-Za-z0-9][A-Za-z0-9._-]*", opts.get("--role", "-")))) \
@@ -2005,10 +2105,13 @@ def session_cmd(argv):
             or not number("--wait") or not float(opts.get("--wait", CLAIM_WAIT)) <= CLAIM_MOST * 60:
         print(SESSION_HELP[verb], end="", file=sys.stderr)
         return 2
-    unknown = [word for word in words[-more:] if word not in backend.KEYS] if verb == "key" else []
+    unknown = [word for word in words[-more:] if word not in backend.KEYS] if verb == "key" and not hexed else []
     if unknown:
         print(f"flowkit-session: no key named {', '.join(map(repr, unknown))} (the keys: {' '.join(backend.KEYS)})", file=sys.stderr)
         return NO_KEY
+    if verb == "watch":
+        for ended in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(ended, lambda *_: sys.exit(0))  # whoever started it is done with it
     at = TMUX
     try:
         if placed:
@@ -2073,6 +2176,12 @@ def session_cmd(argv):
             print(f"flowkit-session: {row.get('name') or row['sessionId']} is a {at.name} session: no terminal shows it",
                   file=sys.stderr)
             return 4
+        if verb == "watch":
+            return session_watch(at, found)
+        if verb == "read" and "--above" in opts:
+            above = at.above(found, int(opts["--above"]))
+            print("no screen" if above is None else "\n".join(above), end="\n" if above is None or above else "")
+            return 5 if above is None else 0
         if verb == "read" and "--box" in opts:
             why = session_box(at, found)
             print(why or "free")
@@ -2085,7 +2194,7 @@ def session_cmd(argv):
             return 0 if shown else 5
         how = HOWS[opts.get("--how", "free")]
         if verb == "key":
-            place, why = found.id, at.key(found, words[-more:])
+            place, why = found.id, at.raw(found, bytes.fromhex(opts["--hex"])) if hexed else at.key(found, words[-more:])
         elif verb == "pick":
             place, why = found.id, "" if at.pick(found) else \
                 "no client" if isinstance(at, backend.Tmux) and at.last_input() is None else "not picked"
