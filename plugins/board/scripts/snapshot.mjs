@@ -104,6 +104,6 @@ const beside = {
   status,
   asked,
   parked,
-  ticks: ticksOf(text(`${root}/flowkit/ticks.json`)),
+  ticks: ticksOf(text(`${root}/flowkit/board-ticks.json`)),
 }
 console.log(JSON.stringify(exportOf(stories, buildSnapshot(stories, agents, stats, now, watches, parked), beside)))

@@ -201,7 +201,7 @@ class BoardCommand(unittest.TestCase):
         status["queue"].append(WAITING)
         (self.claude / "capacity" / "status.json").write_text(json.dumps(status))
         (self.claude / "flowkit" / "parked.json").write_text(json.dumps({"at": int(time.time()), "panes": [PARKED]}))
-        (self.claude / "flowkit" / "ticks.json").write_text(json.dumps(
+        (self.claude / "flowkit" / "board-ticks.json").write_text(json.dumps(
             {"version": 1, "ticks": {"demo|demo-s1|say which of the two names stays.": True}}))
         asked = module("ask-pending.ts")
         (self.claude / "flowkit" / "ask" / "pending").mkdir(parents=True)
@@ -243,7 +243,7 @@ class BoardCommand(unittest.TestCase):
     def test_a_tick_is_set_and_taken_off_through_the_command_and_the_snapshot_says_so(self):
         (self.claude / "stories").mkdir(parents=True)
         (self.claude / "stories" / "a.md").write_text(STORY)
-        ticks = self.claude / "flowkit" / "ticks.json"
+        ticks = self.claude / "flowkit" / "board-ticks.json"
 
         def ticked():
             return self.snapshot("--agents", "-", agents=[])["stories"][0]["steps"][0].get("ticked")
@@ -263,7 +263,7 @@ class BoardCommand(unittest.TestCase):
                          {"version": 1, "ticks": {"b|b-s1|a step: with | in it": True}})
         self.assertIs(ticked(), False)
         self.assertEqual(told("tick", "-", stdin=json.dumps([KEY]))["ticks"], {"b|b-s1|a step: with | in it": True, KEY: True})
-        self.assertEqual([f.name for f in ticks.parent.iterdir()], ["ticks.json"], "no lock and no half-written file stay")
+        self.assertEqual([f.name for f in ticks.parent.iterdir()], ["board-ticks.json"], "no lock and no half-written file stay")
         # an untick with no file writes none
         ticks.unlink()
         out = self.board("untick", KEY)
@@ -272,7 +272,7 @@ class BoardCommand(unittest.TestCase):
     def test_a_ticks_file_of_another_version_is_left_as_it_is(self):
         (self.claude / "stories").mkdir(parents=True)
         (self.claude / "stories" / "a.md").write_text(STORY)
-        ticks = self.claude / "flowkit" / "ticks.json"
+        ticks = self.claude / "flowkit" / "board-ticks.json"
         ticks.parent.mkdir()
         for later in ('{"version": 2, "ticks": [{"key": "a|a-s1|push main."}]}', '{"version": 1, "ticks": ["a|a-s1|push main."]}', "{"):
             ticks.write_text(later)
@@ -283,7 +283,7 @@ class BoardCommand(unittest.TestCase):
             self.assertEqual(ticks.read_text(), later)
             (step,) = self.snapshot("--agents", "-", agents=[])["stories"][0]["steps"]
             self.assertEqual(step, {"key": KEY, "text": "Push main.", "from": "a-s1"}, "whether it is ticked is not known")
-        self.assertEqual([f.name for f in ticks.parent.iterdir()], ["ticks.json"])
+        self.assertEqual([f.name for f in ticks.parent.iterdir()], ["board-ticks.json"])
         # what a later release keeps beside the ticks stays
         ticks.write_text('{"version": 1, "ticks": {}, "later": [1]}')
         self.board("tick", KEY)
@@ -299,8 +299,8 @@ class BoardCommand(unittest.TestCase):
         self.assertFalse((self.claude / "flowkit").exists())
 
     def test_writers_at_once_lose_no_tick_and_a_lock_left_behind_is_taken_away(self):
-        ticks = self.claude / "flowkit" / "ticks.json"
-        lock = ticks.with_name("ticks.json.lock")
+        ticks = self.claude / "flowkit" / "board-ticks.json"
+        lock = ticks.with_name("board-ticks.json.lock")
         keys = [f"a|a-s1|step {n}" for n in range(12)]
         writers = [subprocess.Popen([str(BOARD), "tick", key], env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                                     text=True) for key in keys]
@@ -319,7 +319,7 @@ class BoardCommand(unittest.TestCase):
         self.assertEqual((out.returncode, out.stderr), (0, ""))
         self.assertGreater(time.time() - started, 0.4)
         self.assertEqual(sorted(json.loads(ticks.read_text())["ticks"]), sorted(keys[2:]))
-        self.assertEqual([f.name for f in ticks.parent.iterdir()], ["ticks.json"])
+        self.assertEqual([f.name for f in ticks.parent.iterdir()], ["board-ticks.json"])
 
     def test_the_sessions_come_from_claude_unless_handed_in(self):
         self.stub(f"[ \"$*\" = 'agents --json --all' ] && echo '{json.dumps(AGENTS)}'")
