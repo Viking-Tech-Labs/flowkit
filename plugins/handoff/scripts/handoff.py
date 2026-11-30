@@ -2558,15 +2558,15 @@ def launch(argv):
             "start it as `claude --effort max` yourself, where a gate of yours sees it")
         return 4
     if coord:
-        compact, named = setting("coord_compact", ""), setting("coord_orders", "")
+        compact, given = setting("coord_compact", ""), setting("coord_orders", "")
         if compact and not (re.fullmatch(r"[0-9]{1,3}", compact) and 0 < int(compact) <= 100):
             say(f"coord_compact={compact} in handoff.conf is no percent (1 to 100)")
             return 2
-        path = CONFIG / os.path.expanduser(named) if named else ORDERS
+        path = CONFIG / os.path.expanduser(given) if given else ORDERS
         if path.is_file():
             orders = path
-        elif named:
-            say(f"coord_orders={named} in handoff.conf names no file")
+        elif given:
+            say(f"coord_orders={given} in handoff.conf names no file")
             return 2
     say(f"{'a coordinator, on the rung of planning' if coord else kind} → "
         f"{'the model it has' if kept else rung or 'your defaults'} ({source}) in {repo}" + (f", login {login} (account_cmd: {account})" if login else "")
