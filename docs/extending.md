@@ -40,7 +40,8 @@ three as they are set, and `handoff.py conf` never writes the last two.
 `PATH`: `/handoff:setup-tmux` (and the timer's setup) copies them to `~/.local/bin`, and every
 session start keeps the copies at the plugin's version. A copy finds the newest installed
 `handoff` by itself, so nothing of yours names a version or a path into the plugin cache. Call
-them by name with `~/.local/bin` on your `PATH`, or as `~/.local/bin/flowkit-session`.
+them by name with `~/.local/bin` on your `PATH`, or as `~/.local/bin/flowkit-session`. A link of
+your own at a copy's place is replaced by the copy: nothing is written to the file it names.
 
 `flowkit-board` is the `board` plugin's command, on that `PATH` where the plugin is installed. The
 same setup keeps a copy of it in `~/.local/bin`, which finds the newest installed `board` and runs

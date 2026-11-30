@@ -47,6 +47,10 @@ def main(argv):
     if command is None:
         print("flowkit-board: the board plugin is not installed (claude plugin install board@flowkit)", file=sys.stderr)
         return 1
+    if command.resolve() == Path(__file__).resolve():  # a copy written over the board's own command would run itself without end
+        print(f"flowkit-board: {command} is this file, not the board plugin's command: install the plugin again "
+              "(claude plugin install board@flowkit)", file=sys.stderr)
+        return 1
     try:
         os.execv(str(command), [str(command), *argv])
     except OSError as e:
