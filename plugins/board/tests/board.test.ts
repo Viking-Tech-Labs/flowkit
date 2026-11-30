@@ -1,5 +1,6 @@
 import type { CommandSpec, On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
+import type { TestBody } from 'claude-code/testing'
 
 import pending from './fixtures/ask-pending'
 import status from './fixtures/capacity-status'
@@ -751,7 +752,7 @@ test('the store and the file are brought together by what the store gained and l
   expect(told('{', ['a'], [])).toEqual([false, ['a'], [], []])
 })
 
-const TICKS_FILE = '/home/n/.claude/flowkit/ticks.json'
+const TICKS_FILE = '/home/n/.claude/flowkit/board-ticks.json'
 
 const stubWorld = (on: On, agentsOut: string = JSON.stringify(AGENTS), capacity: CapacityStatus = STATUS, parked?: string) => {
   const commands: CommandSpec[] = []
@@ -975,7 +976,7 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
 }
 
 // The four steps of the stubbed world's cards, as the Pane lists them, and the Pane's boxes.
-const paneOf = async ($: Parameters<Parameters<typeof test>[1]>[0]) => {
+const paneOf = async ($: Parameters<TestBody>[0]) => {
   await $.command.run({ ...run, command: 'board' })
   const ui = await $.ui.mount({
     plugin: 'board',
@@ -1051,6 +1052,20 @@ test('the release before ran first: its ticks reach the file, and what is untick
   expect([await pane.shown(), filed(files, pane.keys), old.shown(pane.keys), verb.runs - ran]).toEqual([[0, 3], [0, 3], [0, 3], 0])
   // the release after reads the file alone: it holds everything
   expect(ticksOf(files[TICKS_FILE])).toEqual({ [k0]: true, [k3]: true })
+})
+
+test('a session start tells the file what the store holds, with no board open', async ($, on) => {
+  const { store, files, verb } = stubWorld(on)
+  verb.isThere = true
+  const old = before(store)
+  old.toggle('chain|c-s2|run the migration.')
+  await $.session.start({ cwd: '/w/app', surface: 'terminal', isInteractive: true })
+  expect([ticksOf(files[TICKS_FILE]), store.ticksBase, verb.runs]).toEqual([store.ticks, store.ticks, 1])
+  // an untick of the release before, and a start that has nothing to tell
+  old.toggle('chain|c-s2|run the migration.')
+  await $.session.start({ cwd: '/w/app', surface: 'terminal', isInteractive: true })
+  await $.session.start({ cwd: '/w/app', surface: 'terminal', isInteractive: true })
+  expect([ticksOf(files[TICKS_FILE]), store.ticks, store.ticksBase, verb.runs]).toEqual([{}, {}, {}, 2])
 })
 
 test('this release ran first: its ticks are in the store for the release before, whose changes it takes back', async ($, on) => {
