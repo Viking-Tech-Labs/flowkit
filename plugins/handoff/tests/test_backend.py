@@ -196,6 +196,42 @@ class TmuxBackend(Case):
         self.assertEqual(self.t.type(self.pane, ";", self.b.OVER), "")
         self.assertEqual(self.calls(), [f"tmux send-keys -t %7 C-u ; send-keys -t %7 -H 3b {enter}"])
 
+    def test_a_session_of_a_remote_control_bridge_is_never_found_in_the_bridge_s_pane(self):
+        """A Projects thread runs under `claude remote-control` with no terminal of its own: the pane
+        above it is the bridge's. Two signs: a bridge among the processes above it, and the bridge's
+        `--sdk-url` on its own command line."""
+        (self.tmp / "panes").write_text("100 %1 0\n")
+        (self.tmp / "ps").write_text(
+            "100 1 -zsh\n"
+            "101 100 claude remote-control --name demo\n"
+            "102 101 claude --print --sdk-url wss://example.test/v1/session/abc --model x\n"
+            "103 102 /bin/zsh -c claude -p hi\n"
+            "104 103 claude -p hi\n"
+            "110 100 claude --print --sdk-url=https://example.test/v1/session/abc\n"
+            "120 100 claude --remote-control --model x a prompt that names claude remote-control and --sdk-url both\n"
+            "121 100 claude --model x a prompt that quotes the flag (as a bridge writes it): --sdk-url wss://example.test/x\n"
+            "130 100 /Users/me/.local/bin/claude remote-control\n"
+            "131 130 claude --print\n"
+            "140 100\n")
+        table = self.b.processes()
+        self.assertEqual(table[102], (101, "claude --print --sdk-url wss://example.test/v1/session/abc --model x"))
+        self.assertEqual(table[140], (100, ""), "a row with no command line, as a ps of a test's own prints it")
+        self.assertEqual({pid: self.b.thread(pid, table) for pid in (100, 101, 102, 104, 110, 120, 121, 131, 140, 999)},
+                         {100: 0, 101: 0, 102: 2, 104: 1, 110: 1, 120: 0, 121: 0, 131: 1, 140: 0, 999: 0})
+        P, thread = self.b.Place, self.b.Place(SID, False, None)
+        for pid, pane, remote, why in ((102, None, thread, "both signs: a thread, its own id is its place"),
+                                       (104, None, None, "what a thread started: not the bridge's pane, and no thread"),
+                                       (110, None, None, "the bridge's flag alone"), (131, None, None, "a bridge above it alone"),
+                                       (101, P("%1", False, None), None, "the bridge itself runs in its pane"),
+                                       (120, P("%1", False, None), None, "Remote Control switched on is no bridge"),
+                                       (121, P("%1", False, None), None, "a prompt that quotes the flag is no sign"),
+                                       (140, P("%1", False, None), None, "no sign")):
+            self.assertEqual((self.t.locate(pid=pid), self.b.REMOTE.locate(pid=pid, sid=SID)), (pane, remote), why)
+        self.assertEqual((self.b.REMOTE.locate(pid=102), self.b.REMOTE.locate(sid=SID)), (None, None), "by its process and its id")
+        R = self.b.REMOTE
+        self.assertEqual((R.name, R.screen(thread), R.parked(thread), R.type(thread, "a line"),
+                          R.pick(thread), R.places()), ("remote", [], "no prompt box", "no prompt box", False, []))
+
     def test_a_line_for_a_free_box_is_refused_where_something_is_in_its_way(self):
         for how in (self.b.FREE, self.b.COMMAND):
             self.box("\x1b[39m❯\xa0")
@@ -406,7 +442,7 @@ class Both(Case):
         self.assertEqual(requests, ["absent", "available", "beside", "bottom", "close", "draft", "escape", "here", "label",
                                     "last_input", "locate", "open", "parked", "pick", "place", "places", "plan", "screen",
                                     "story", "target", "type"])
-        for backend in (self.b.TMUX, self.b.BACKGROUND):
+        for backend in (self.b.TMUX, self.b.BACKGROUND, self.b.REMOTE):
             for name in requests:
                 self.assertEqual(inspect.signature(getattr(backend, name)), inspect.signature(getattr(self.b.Backend(), name)),
                                  f"{backend.name}.{name}")
@@ -486,6 +522,17 @@ class State(Case):
             "noted-long-ago": {"rung": 5, "at": now - 2 * self.b.GONE}}))
         self.b.register("next", "tmux", "%4")
         self.assertEqual(sorted(self.sessions()), ["ended-today", "is-here", "next", "still-running"])
+
+    def test_a_thread_registers_under_remote_at_its_own_id_and_takes_no_one_s_place(self):
+        self.b.register("in-the-pane", "tmux", "%7", "st", pid=os.getpid())
+        entry = self.b.register("thread-1", "remote", "thread-1", pid=os.getpid(), workspace="notes")
+        self.assertEqual(entry, {"backend": "remote", "place": "thread-1", "story": "", "adhoc": False, "pid": os.getpid(),
+                                 "at": entry["at"], "workspace": "notes"})
+        self.b.register("thread-2", "remote", "thread-2", pid=os.getpid())
+        self.assertEqual(sorted(self.sessions()), ["in-the-pane", "thread-1", "thread-2"], "two threads of one bridge, and its pane's own")
+        self.assertEqual((self.b.registered("remote", "thread-1"), self.b.registered("tmux", "thread-1")), (entry, None))
+        self.assertEqual(self.b.REMOTE.story(self.b.Place("thread-1", False, None)), "", "its story comes with its first close")
+        self.assertEqual([p for p in self.b.TMUX.places()], [], "a reader that goes by backend and place meets no pane in it")
 
     def test_two_writers_at_once_lose_nothing(self):
         code = ("import importlib.util as u, sys\nfrom pathlib import Path\n"
@@ -841,6 +888,8 @@ class OutsideDriver(Case):
         self.b.CONF.unlink()
         self.assertEqual((self.b.configured(), self.b.driver()), ("tmux", self.b.TMUX))
         self.assertEqual(self.calls(), [], "naming a driver asks it nothing")
+        self.stub("flowkit-driver-remote", "exit 0\n")
+        self.assertIsNone(self.b.driver("remote"), "the name a Projects thread registers under is no outside driver's")
         self.without("flowkit-driver-stub")
         self.assertEqual((self.b.driver("stub"), self.s.available()), (None, False))
 
@@ -857,6 +906,10 @@ class OutsideDriver(Case):
         find = self.s.finder()
         self.assertEqual(self.calls(), ["driver list"])
         self.assertEqual((find(700).id, find(600).id, find(1), self.calls()), ("p1", "p1", None, []))
+        (self.tmp / "ps").write_text("700 600 claude --print --sdk-url wss://example.test/v1/session/abc\n"
+                                     "600 500 claude remote-control\n710 500 claude --model x\n")
+        self.assertEqual((self.s.locate(pid=700), self.s.locate(pid=600), self.s.locate(pid=710).id), (None, self.b.Place("p1", False, None), "p1"),
+                         "a thread of a Remote Control bridge is not in the place its bridge runs in")
         self.leaves_out("list")
         self.assertEqual((self.s.locate(pid=700), self.s.places()), (None, []), "a driver with no list has no place for anyone")
 
