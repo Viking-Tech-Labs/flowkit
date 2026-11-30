@@ -21,7 +21,7 @@ the words of its warnings.
 | [The hand-off at a usage limit](#the-hand-off-at-a-usage-limit) | take a session over that a usage limit stopped | stable |
 | [`flowkit-launch`](#flowkit-launch-a-session-at-its-kinds-rung) | start a session by hand at the rung your own ladder gives its kind | stable |
 | [Workspaces](#workspaces) | group stories and sessions by line of work, and say which group a launch joins | new, not yet stable |
-| [The board's JSON](#the-boards-json) | get the stories and their states as data | stable, versioned; its newest keys not yet |
+| [The board's JSON](#the-boards-json) | get the stories, their states and what waits for you as data, and tick a FOR ME step | stable, versioned; its newest keys and verbs not yet |
 | [A launch driver](#a-launch-driver) | run sessions in another multiplexer or terminal than tmux | experimental |
 | [The answer channel](#the-answer-channel) | show a session's question outside its terminal, and answer it | experimental, not yet stable |
 
@@ -41,6 +41,10 @@ three as they are set, and `handoff.py conf` never writes the last two.
 session start keeps the copies at the plugin's version. A copy finds the newest installed
 `handoff` by itself, so nothing of yours names a version or a path into the plugin cache. Call
 them by name with `~/.local/bin` on your `PATH`, or as `~/.local/bin/flowkit-session`.
+
+`flowkit-board` is the `board` plugin's command, on that `PATH` where the plugin is installed. The
+same setup keeps a copy of it in `~/.local/bin`, which finds the newest installed `board` and runs
+it with the same arguments; without that plugin the copy says so and exits 1.
 
 ## The flag files
 
@@ -423,8 +427,30 @@ until a release's notes say they stay, and while they do `version` does not coun
   and its resources, from `capacity/status.json`. A launch that waits for a tmux server is a
   `queue` row whose `waits` is `server`, with the sentence to show as its `why`.
 
+- `workspaces` at the top: the listed names, `default` first, also those nothing is in.
+- `needsYou` at the top: everything that waits for you, each with its `kind`, `story`, `workspace`,
+  `session`, `name`, `text` and `at`: a `question` of [the answer channel](#the-answer-channel)
+  (with the pending record's `nonce`; the board reads the records itself and leaves out one whose
+  hook is gone), a session at a `prompt`, a pane `parked` at a start-up prompt (with its `place`),
+  a `launch` that waits for a tmux server (with its `queueId`), and a story whose last close left
+  the `next` step to you. A story's item takes its story's workspace, one of no story its
+  session's.
+- `ticked` on a FOR ME step: whether its tick is set.
+
 One whole export is `plugins/board/tests/fixtures/snapshot.json`, which the board's tests assert:
 build your reader's tests from it.
+
+Three more verbs, new and not yet stable too (the `board` README has each in full):
+
+- `flowkit-board tick <key>...` and `untick <key>...` set a FOR ME step's tick and take it off,
+  by the step's `key` in the snapshot. They are the one writer of the ticks' file,
+  `~/.claude/flowkit/board-ticks.json` (`{"version": 1, "ticks": {"<key>": true}}`), under a lock: read
+  the file as you like, and write it through them. For one release the plugin also keeps its
+  earlier copy of the ticks and brings the two together at a session's start and at the Pane's
+  refresh, for the sessions that still run the release before.
+- `flowkit-board version [--json]` prints the plugin's version, the snapshot's and the ticks'
+  file's, and the runtime it found (`bun`, `node` or none). It answers without a runtime: that is
+  how a caller learns one is missing.
 
 ## A launch driver
 
