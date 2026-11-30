@@ -83,7 +83,12 @@ never typed into, and a session you started by hand is reached only if its place
 control characters included, and nothing more: no line end added, nothing interpreted. flowkit
 sends a line as its text, then half a second later a carriage return as a request of its own
 (Claude Code reads an Enter that arrives with the text as part of a paste); Ctrl-U (byte 21)
-before a line clears a half-typed one, and Escape (byte 27) ends a question.
+before a line clears a half-typed one, and Escape (byte 27) ends a question. New, not yet stable:
+a text of several lines comes as one request in the brackets a terminal puts around a paste
+(`ESC [ 200 ~`, the lines with a carriage return between them, `ESC [ 201 ~`), and a key of
+`flowkit-session key` as the characters a terminal sends for it, each a request of its own
+(`ESC [ A` for the up arrow, byte 127 for backspace). The name `remote` is taken: flowkit files a
+thread of Claude Code's Remote Control bridge under it, so `driver=remote` finds no driver.
 
 **`screen <id>`** prints the rows the place shows now, top to bottom, as plain text; colour
 sequences may stay in (flowkit reads dim text in the prompt box as a suggestion, not as something
