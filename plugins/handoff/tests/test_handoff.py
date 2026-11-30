@@ -889,6 +889,114 @@ class Handoff(unittest.TestCase):
         self.assertRegex(story, r"> queued demo-s1 · [\d :-]+ · #1, ~\d\d:\d\d · id=1 · slots 1/1\n> launched demo-s1 · ")
         self.assertEqual(list((self.tmp / "claude" / "capacity" / "queue").glob("*.json")), [], "in flight until its session was up")
 
+    def workspace_world(self, conf):
+        """tmux_world() with a list of workspaces (`{sock}` is the server's name), a prompt, and three
+        callers: of flowkit-spawn for a story, of the story tabs there are as `<session>:<tab>`, and
+        of the server's sessions."""
+        repo, fake, env, sock, real = self.tmux_world()
+        (self.tmp / "flowkit" / "workspaces.conf").write_text(conf.format(sock=sock))
+        prompt = self.tmp / "p.md"
+        prompt.write_text("hi\n")
+
+        def spawn(story, *more, env=env):
+            return subprocess.run([str(SPAWN_BIN), "--no-rc", "--over-cap", "--repo", str(repo), "--name", f"{story}-s1", "--story",
+                                   story, *more, str(prompt)], capture_output=True, text=True, env=env)
+        tabs = lambda: sorted(line for line in real("list-windows", "-a", "-F", "#{session_name}:#{@flowkit_story}").stdout.split()
+                              if not line.endswith(":"))
+        sessions = lambda: real("list-sessions", "-F", "#{session_name}").stdout.split()
+        return env, sock, real, spawn, tabs, sessions
+
+    def test_a_launch_goes_to_its_workspace_s_tmux_session_and_to_none_that_its_name_only_starts(self):
+        """Launched from the session `main`: a story of no workspace stays there, one of a workspace
+        goes to that workspace's session, and a session that is not there is made (the server says
+        its restore is over), beside one whose name only begins the same. What a watch hands back
+        is where it was registered: the story's workspace comes first, and where that is gone and
+        the workspace names nothing the launch goes where it runs."""
+        env, sock, real, spawn, tabs, sessions = self.workspace_world("[web]\ntarget = {sock}/studio\n[side]\ntarget = {sock}/stud\n")
+        real("new-session", "-d", "-s", "studio")
+        real("set-option", "-g", "@flowkit_restored", "1")
+        pane = real("list-panes", "-t", "=main", "-F", "#{pane_id}").stdout.split()[0]
+        inside = {**env, "TMUX": f"{self.tmp}/tmux-{os.getuid()}/{sock},1,0", "TMUX_PANE": pane}
+        for story, more, where in (("one", (), "main"), ("two", ("--workspace", "web"), "studio"),
+                                   ("three", ("--workspace", "side"), "stud")):
+            out = spawn(story, *more, env=inside)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertIn(f"{where}:{story}", tabs(), story)
+        self.assertEqual((tabs(), sessions()), (["main:one", "stud:three", "studio:two"], ["main", "stud", "studio"]))
+        self.assertEqual(real("list-windows", "-t", "=stud", "-F", "#{window_name}").stdout.split(), ["three"],
+                         "the story's tab is the new session's one window")
+        out = spawn("four", "--workspace", "web", "--from-watch", "repo!1", "--target", f"{sock}/main")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        out = spawn("five", "--from-watch", "repo!1", "--target", f"{sock}/gone")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn(f"target: {sock}/main; {sock}/gone, which the watch handed back, is gone\n", out.stderr)
+        self.assertEqual((tabs(), sessions()), (["main:five", "main:one", "stud:three", "studio:four", "studio:two"],
+                                               ["main", "stud", "studio"]))
+
+    def test_a_launch_waits_untried_for_a_tmux_session_that_may_not_be_made_yet(self):
+        """The workspace's session is not there and the server started a moment ago: whatever
+        restores its sessions may still be at work, so the launch is queued and nothing is made,
+        however often the queue is drained, with no try counted. Once the server says its restore
+        is over the drained launch makes the session, and a target the queue kept whose session is
+        gone is resolved again from the workspace. With no server the launch waits too, and starts
+        none."""
+        env, sock, real, spawn, tabs, sessions = self.workspace_world("[web]\ntarget = {sock}/studio\n")
+        queue = self.tmp / "claude" / "capacity" / "queue"
+        young = (f"tmux server '{sock}' started under 2 minutes ago and may still be restoring its sessions: session 'studio' "
+                 "is made once it has settled")
+
+        def entry(n=1):
+            for _ in range(50):  # rewritten under its reader
+                with contextlib.suppress(OSError, ValueError):
+                    return json.loads((queue / f"{n}.json").read_text())
+                time.sleep(0.1)
+
+        def drain(**change):
+            (queue / "1.json").write_text(json.dumps({**entry(), "retry": 0, **change}))
+            out = subprocess.run(["python3", str(PLUGIN / "scripts" / "capacity.py"), "drain"], capture_output=True, text=True, env=env)
+            self.assertRegex(out.stdout, r"launched #1 demo-s1 ", out.stderr)
+            deadline = time.time() + 30
+            while time.time() < deadline and (queue / "1.json").exists() and "flight" in (entry() or {"flight": 1}):
+                time.sleep(0.2)
+            log = self.tmp / "claude" / "capacity" / "launched" / "1.log"
+            return log.read_text() if log.exists() else ""
+
+        dry = spawn("demo", "--workspace", "web", "--dry-run")
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertIn(f"launch would wait in the queue: {young}\n", dry.stderr)
+        self.assertIn("tab:    new tab demo in a new tmux session studio\n", dry.stdout)
+        out = spawn("demo", "--workspace", "web")
+        self.assertEqual(out.returncode, 11, out.stderr)
+        self.assertRegex(out.stdout, rf"^QUEUED #1, ~\d\d:\d\d · id=1 · {re.escape(young)}\n$")
+        for n in range(3):
+            kept = entry()
+            self.assertEqual((kept.get("tries"), kept["waits"], kept["why"], kept["argv"][kept["argv"].index("--target") + 1]),
+                             (None, "restore", young, f"{sock}/studio"), n)
+            self.assertEqual((sessions(), tabs()), (["main"], []), "nothing made")
+            if n < 2:
+                self.assertIn(young, drain())
+        story = (self.tmp / "claude" / "stories" / "demo.md").read_text()
+        self.assertRegex(story, r"> workspace demo-s1 · [^\n]* · web\n> queued demo-s1 · [^\n]* · id=1 · tmux server ")
+        self.assertEqual(story.count("> queued"), 1, "a wait that goes on is said once")
+        real("set-option", "-g", "@flowkit_restored", str(int(time.time())))
+        kept = entry()
+        log = drain(argv=[f"{sock}/gone" if word == f"{sock}/studio" else word for word in kept["argv"]])
+        deadline = time.time() + 30
+        while time.time() < deadline and "SPAWNED" not in log:
+            time.sleep(0.2)
+            log = (self.tmp / "claude" / "capacity" / "launched" / "1.log").read_text()
+        self.assertRegex(log, r"SPAWNED pane=\d+ id=%\d+ tab=demo story=demo name=demo-s1 rc=off ")
+        self.assertIn(f"target: {sock}/studio; {sock}/gone, which the queue handed back, is gone\n", log)
+        self.assertEqual((sessions(), tabs()), (["main", "studio"], ["studio:demo"]))
+        tmux = shutil.which("tmux", path=env["PATH"])
+        out = spawn("lost", "--target", f"{sock}-none/x")
+        self.assertEqual(out.returncode, 11, out.stderr)
+        self.assertRegex(out.stdout, rf"^QUEUED #\d, ~\d\d:\d\d · id=2 · no tmux server '{sock}-none' runs: start tmux, and the "
+                                     r"launch goes to its session 'x'\n$")
+        self.assertEqual((entry(2).get("tries"), entry(2)["waits"]), (None, "server"))
+        self.assertNotEqual(subprocess.run([tmux, "-L", f"{sock}-none", "list-sessions"], capture_output=True, env=env).returncode, 0,
+                            "no server was started for it")
+
     def test_two_stories_drained_in_one_pass_both_get_their_tab(self):
         """Two queued launches of two stories start in one drain pass, into one tmux session whose
         tmux is slow to make a window: each has looked at the tabs before the other has made its own."""

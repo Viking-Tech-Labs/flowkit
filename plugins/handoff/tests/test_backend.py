@@ -36,15 +36,18 @@ class Case(unittest.TestCase):
         self.tmp = d = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, d, True)
         (d / "bin").mkdir()
-        self.stub("tmux", f'echo "tmux $*" >> {d}/calls\n[ "$1" = -L ] && shift 2\ncase "$1" in\n'
+        self.stub("tmux", f'echo "tmux $*" >> {d}/calls\n[ "$1" = -L ] && shift 2\n[ "$1" = -N ] && shift\n'
+                          f'[ -f {d}/noserver ] && exit 1\ncase "$1" in\n'
+                          f"has-session) [ -f {d}/nosession ] && exit 1;;\nshow-options) cat {d}/marker;;\n"
+                          f"new-session) [ -f {d}/refuse ] && exit 1; rm -f {d}/nosession; echo @9;;\n"
                           f"list-panes) cat {d}/panes;;\ncapture-pane) cat {d}/screen;;\ndisplay-message) cat {d}/story;;\n"
-                          f"list-windows) cat {d}/windows;;\n"
+                          f"list-windows) [ -f {d}/nosession ] && exit 1; cat {d}/windows;;\n"
                           f"list-clients) cat {d}/clients;;\nsend-keys) [ -f {d}/refuse ] && exit 1;;\nesac\nexit 0\n")
         self.stub("ps", f"cat {d}/ps\n")
         self.stub("claude", f'case "$1" in\nagents) echo "claude $*" >> {d}/calls; cat {d}/agents.json;;\n'
                             f'stop) echo "claude $*" >> {d}/calls; [ -f {d}/stopped.json ] && mv {d}/stopped.json {d}/agents.json;;\n'
                             f'*) echo "claude $* (in $(pwd -P))" >> {d}/calls; [ -f {d}/refuse ] && exit 1;;\nesac\nexit 0\n')
-        for name in ("panes", "screen", "story", "clients", "ps", "windows"):
+        for name in ("panes", "screen", "story", "clients", "ps", "windows", "marker"):
             (d / name).write_text("")
         self.agents([])
         self.env = {"PATH": f"{d / 'bin'}:/usr/bin:/bin"}
@@ -400,9 +403,9 @@ class Both(Case):
 
     def test_the_two_backends_answer_the_same_requests(self):
         requests = sorted(name for name, value in vars(self.b.Backend).items() if inspect.isfunction(value))
-        self.assertEqual(requests, ["available", "bottom", "close", "draft", "escape", "here", "label", "last_input",
-                                    "locate", "open", "parked", "pick", "place", "places", "plan", "screen", "story",
-                                    "target", "type"])
+        self.assertEqual(requests, ["absent", "available", "beside", "bottom", "close", "draft", "escape", "here", "label",
+                                    "last_input", "locate", "open", "parked", "pick", "place", "places", "plan", "screen",
+                                    "story", "target", "type"])
         for backend in (self.b.TMUX, self.b.BACKGROUND):
             for name in requests:
                 self.assertEqual(inspect.signature(getattr(backend, name)), inspect.signature(getattr(self.b.Backend(), name)),
@@ -554,6 +557,50 @@ class Launching(Case):
         with self.assertRaises(self.b.Refused) as busy:
             self.t.plan(self.asked(place="%9"), [])
         self.assertEqual((busy.exception.why, str(busy.exception)), ("busy", "pane %9 is running 'vim', not an idle shell"))
+
+    def test_a_missing_session_is_made_only_on_a_server_that_has_settled(self):
+        """The session a target names is asked for by its exact name. One that is not there is made
+        with the story's tab as its window, but only when the server started two minutes ago or
+        longer, or says its restore is over; before that, and with no server, the launch waits."""
+        self.assertEqual((self.b.only("stud"), self.b.within("stud"), self.b.within("stud", "{end}")),
+                         ("=stud", "=stud:", "=stud:{end}"))
+        launch = self.asked()
+        self.assertEqual((self.t.absent("srv/main"), self.calls()), (("", ""), ["tmux has-session -t =main"]))
+        self.assertEqual((self.g.absent(""), self.t.beside("srv/main"), self.g.beside("")), (("", ""), "srv/", ""))
+        self.assertFalse(self.t.plan(launch, []).make)
+        (self.tmp / "nosession").write_text("")
+        plan = self.t.plan(launch, [])
+        self.assertEqual((plan.make, plan.tab, plan.show(launch)[0]), (True, "st", ("tab", "new tab st in a new tmux session main")))
+        (self.tmp / "story").write_text(f"{int(time.time()) - 5}\n")
+        self.calls()
+        self.assertEqual(self.t.absent("srv/main"), ("restore", "tmux server 'srv' started under 2 minutes ago and may still be "
+                                                     "restoring its sessions: session 'main' is made once it has settled"))
+        self.assertEqual(self.calls(), ["tmux has-session -t =main", "tmux display-message -p #{start_time}",
+                                        "tmux show-options -gqv @flowkit_restored"])
+        with self.assertRaises(self.b.Refused) as early:
+            self.t.make(plan, launch)
+        self.assertEqual((early.exception.why, [c for c in self.calls() if "new-session" in c]), ("restore", []))
+        (self.tmp / "marker").write_text("1796000000\n")
+        self.assertEqual(self.t.absent("srv/main"), ("session", ""), "the restore said it is over")
+        (self.tmp / "marker").write_text("")
+        (self.tmp / "story").write_text(f"{int(time.time()) - self.b.SETTLING}\n")
+        self.assertEqual(self.t.absent("srv/main"), ("session", ""), "a server two minutes old has settled")
+        (self.tmp / "refuse").write_text("")
+        with self.assertRaises(self.b.Refused) as failed:
+            self.t.make(plan, launch)
+        self.assertEqual(failed.exception.why, "failed")
+        (self.tmp / "refuse").unlink()
+        self.calls()
+        self.assertEqual(self.t.make(plan, launch), "@9", "the story's tab is the new session's window")
+        self.assertEqual(self.calls()[-1], "tmux -N new-session -d -s main -n st -c /r -P -F #{window_id}")
+        self.assertEqual(self.t.make(plan, launch), "", "there by now: the tab is a new window of it")
+        (self.tmp / "noserver").write_text("")
+        (self.tmp / "nosession").write_text("")
+        self.assertEqual(self.t.absent("srv/main"), ("server", "no tmux server 'srv' runs: start tmux, and the launch goes to "
+                                                    "its session 'main'"))
+        with self.assertRaises(self.b.Refused) as none:
+            self.t.make(plan, launch)
+        self.assertEqual((none.exception.why, self.b.WAITS), ("server", ("restore", "server")))
 
     def test_a_session_of_that_name_runs_where_claude_lists_it_or_a_pane_shows_it(self):
         row = ["900", "%1", "work", "@1", "1", "w", "1", "2.1.328", "", "", "", "", "", "", "✳ st-s2"]
