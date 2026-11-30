@@ -23,6 +23,8 @@ same requests:
   type(place, text, how)      one line as the session's next prompt: "" once typed, else why not.
                               `how` names the variant, see LINE
   escape(place)               Escape alone: it closes a dialog a typed command left open
+  key(place, keys)            keys by their names in KEYS, one after the other: "" once pressed, else
+                              why not
   story(place)                the story the session was started for, "" when none is known
   last_input()                when the user last used a terminal of this backend, as a time
   places()                    every place it has, a session in it or not, each as a dict
@@ -162,6 +164,10 @@ BRIDGE = re.compile(r"(?:\S*/)?claude\s+remote-control(?:\s|$)")  # the command 
 # and what the bridge puts on the command line of a session it runs, after nothing but other options: such a session is
 # handed its prompts some other way, and a prompt on a command line that only quotes the flag is no sign
 SDK = re.compile(r"(?:\S*/)?claude(?:\s+[\w@%+=:,./-]+)*?\s+--sdk-url(?:=|\s+)\w+://")
+# the keys key() presses, by name: what tmux calls each, and the characters an outside driver types for it
+KEYS = {"enter": ("Enter", "\r"), "escape": ("Escape", "\x1b"), "tab": ("Tab", "\t"), "space": ("Space", " "),
+        "backspace": ("BSpace", "\x7f"), "up": ("Up", "\x1b[A"), "down": ("Down", "\x1b[B"), "left": ("Left", "\x1b[D"),
+        "right": ("Right", "\x1b[C"), **{str(n): (str(n), str(n)) for n in range(10)}}
 DIALOG = re.compile(r"enter to (?:confirm|select|continue)|esc to (?!interrupt)\w+|^\s*(?:[❯>]\s*)?\d+\.\s", re.I | re.M)
 
 
@@ -172,10 +178,10 @@ def aimed():
     return os.environ.get("FLOWKIT_TMUX_SOCKET") or sock, os.environ.get("FLOWKIT_TMUX_SESSION") or sess
 
 
-def tmux(*args, env=None):
+def tmux(*args, env=None, input=None):
     sock = aimed()[0]
     return subprocess.run(
-        ["tmux", *(["-L", sock] if sock else []), *args], capture_output=True, text=True, timeout=10, env=env
+        ["tmux", *(["-L", sock] if sock else []), *args], capture_output=True, text=True, timeout=10, env=env, input=input
     )
 
 
@@ -287,6 +293,13 @@ def thread(pid, table):
         if BRIDGE.match(table.get(at, (None, ""))[1]):
             return signs + 1
     return signs
+
+
+def link(info):
+    """A session's Remote Control link, from the file Claude Code keeps of the session
+    (`bridgeSessionId` is the link's last part): None while it has none."""
+    found = LINK.fullmatch(f"https://claude.ai/code/{info.get('bridgeSessionId') or ''}")
+    return found.group(0) if found else None
 
 
 def rows(capture):
@@ -706,6 +719,9 @@ class Backend:
     def escape(self, place):
         return False
 
+    def key(self, place, keys):
+        return "not typed"
+
     def story(self, place):
         entry = registered(self.name, place.id if isinstance(place, Place) else place)
         return entry.get("story") or "" if entry else ""
@@ -830,14 +846,42 @@ class Tmux(Backend):
                 return "not settled"
             time.sleep(PAUSE)
         clear = ("send-keys", "-t", pane, "C-u", ";") if how in (OVER, ESCAPE) else ()
+        if "\n" in text:
+            return self.pasted(pane, text, clear)
         body = text.rstrip(";")
         literal = ("send-keys", "-t", pane, "-l", "--", body, ";") if body or not text else ()
         last = ("send-keys", "-t", pane, "-H", *["3b"] * (len(text) - len(body)), ";") if body != text else ()
         sent = tmux(*clear, *literal, *last, "run-shell", f"sleep {PAUSE}", ";", "send-keys", "-t", pane, "Enter")
         return "" if sent.returncode == 0 else "not typed"
 
+    @staticmethod
+    def pasted(pane, text, first=()):
+        """A text of several lines as one paste, then Enter: typed as keys, each line's end would
+        be an Enter of its own. tmux puts the paste in brackets where the program in the pane
+        asked for them, as Claude Code does, and ends each line with a carriage return, as a
+        terminal's paste does. The text goes in on tmux's standard input, so nothing in it is
+        read as tmux's own; `first` is what tmux does before, in the same call."""
+        buffer = f"flowkit-{os.getpid()}"
+        sent = tmux(*first, "load-buffer", "-b", buffer, "-", ";", "paste-buffer", "-d", "-p", "-b", buffer, "-t", pane, ";",
+                    "run-shell", f"sleep {PAUSE}", ";", "send-keys", "-t", pane, "Enter", input=text)
+        if sent.returncode:
+            tmux("delete-buffer", "-b", buffer)  # the paste, which takes the buffer away, did not run
+        return "" if sent.returncode == 0 else "not typed"
+
     def escape(self, place):
         return tmux("send-keys", "-t", self.pane(place), "Escape").returncode == 0
+
+    def key(self, place, keys):
+        """Each key as its own send-keys, PAUSE apart, all in one tmux call: keys that arrive
+        together are read by the TUI as a paste, and an Escape with a key right behind it as
+        that key with Alt. Why not: copy mode (there the keys would move tmux's own cursor), not
+        typed (tmux refused them)."""
+        if isinstance(place, Place) and place.copy:
+            return "copy mode"
+        cmds = []
+        for name in keys:
+            cmds += [";", "run-shell", f"sleep {PAUSE}", ";", "send-keys", "-t", self.pane(place), KEYS[name][0]]
+        return "" if tmux(*cmds[4:]).returncode == 0 else "not typed"
 
     def story(self, place):
         """What the last launch into the pane wrote while no session has registered there since,
@@ -1447,7 +1491,7 @@ class Driver(Backend):
     def type(self, place, text, how=LINE, settled=None):
         """The line's characters, then Enter (a carriage return) after the pause, each a request of
         its own; Ctrl-U before the line clears what is half typed, Escape goes first as its own
-        character. Why not: parked's (FREE, COMMAND, where the driver shows a screen), not
+        character. A text of several lines goes as one paste (see Tmux.pasted). Why not: parked's (FREE, COMMAND, where the driver shows a screen), not
         settled (ESCAPE, as for tmux), not typed (the driver failed)."""
         at = self.at(place)
         if how in (FREE, COMMAND):
@@ -1459,6 +1503,8 @@ class Driver(Backend):
             if settled is not None and not settled():
                 return "not settled"
             time.sleep(PAUSE)
+        if "\n" in text:  # several lines: one paste, in the brackets a terminal puts around one
+            text = "\x1b[200~" + text.replace("\n", "\r") + "\x1b[201~"
         if not self.ask("type", at, ("\x15" if how in (OVER, ESCAPE) else "") + text)[0]:
             return "not typed"
         time.sleep(PAUSE)
@@ -1466,6 +1512,15 @@ class Driver(Backend):
 
     def escape(self, place):
         return bool(self.ask("type", self.at(place), "\x1b")[0])
+
+    def key(self, place, keys):
+        """Each key's characters as a `type` request of its own, PAUSE apart."""
+        for n, name in enumerate(keys):
+            if n:
+                time.sleep(PAUSE)
+            if not self.ask("type", self.at(place), KEYS[name][1])[0]:
+                return "not typed"
+        return ""
 
     def story(self, place):
         """What the last launch into the place wrote while no session has registered there
