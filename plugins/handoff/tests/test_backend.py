@@ -998,17 +998,28 @@ class Workspaces(Case):
         a, b = self.tmp / "a", self.tmp / "b c"
         self.conf("\n".join(["# mine", "[studio]", "target = srv/studio", f"folder = {a}", f"folder={b}", "", "[ mobile ]",
                              "colour = red", "[default]", "target = srv/main", "[Studio]", "folder = /x", "[studio]",
-                             "folder = ~/elsewhere", "just words"]) + "\n")
+                             "folder = ~/elsewhere", "just words", "folder = work/here", "[notes] # my notes",
+                             "target = srv/notes", "[my notes]", "folder = /y", "[notes", "target = srv/other", "folder = /z"]) + "\n")
         said = []
         self.assertEqual(self.b.workspaces(said.append), {
             "default": {"target": "srv/main", "folders": []},
             "studio": {"target": "srv/studio", "folders": [os.path.realpath(a), os.path.realpath(b),
                                                            os.path.realpath(os.path.expanduser("~/elsewhere"))]},
-            "mobile": {"target": "", "folders": []}})
+            "mobile": {"target": "", "folders": []}}, "what stands under a header that is refused reaches no workspace")
+        under, name, line = ("it belongs under a [<workspace>] line", "not a workspace's name (lowercase letters, digits and `-`)",
+                             "not a workspace's line (`[<name>]` and nothing after it)")
         self.assertEqual(said, ["workspaces.conf:8: not understood: colour = red",
-                                "workspaces.conf:11: not a workspace's name (lowercase letters, digits and `-`): [Studio]",
-                                "workspaces.conf:12: it belongs under a [<workspace>] line: folder = /x",
-                                "workspaces.conf:15: not understood: just words"])
+                                f"workspaces.conf:11: {name}: [Studio]",
+                                f"workspaces.conf:12: {under}: folder = /x",
+                                "workspaces.conf:15: not understood: just words",
+                                "workspaces.conf:16: not a folder's whole path (it starts with `/` or `~/`): folder = work/here",
+                                f"workspaces.conf:17: {line}: [notes] # my notes",
+                                f"workspaces.conf:18: {under}: target = srv/notes",
+                                f"workspaces.conf:19: {name}: [my notes]",
+                                f"workspaces.conf:20: {under}: folder = /y",
+                                f"workspaces.conf:21: {line}: [notes",
+                                f"workspaces.conf:22: {under}: target = srv/other",
+                                f"workspaces.conf:23: {under}: folder = /z"])
         self.assertEqual(self.b.workspaces(), self.b.workspaces(said.append), "read the same with nobody to tell")
 
     def test_a_launch_s_workspace_is_the_first_of_five_that_names_one(self):

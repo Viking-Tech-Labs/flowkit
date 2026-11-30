@@ -323,13 +323,15 @@ folder = /Users/me/notes
 ```
 
 A `[<name>]` line (lowercase letters, digits, `-`) starts a workspace; `folder = <path>` names a
-folder it works in, one line each, `~` allowed; `target = <word>` says where its launches go, in
-the launch driver's own word (what `flowkit-spawn --target` takes). For the tmux driver that is
-`<server>/<session>`: the server as `tmux -L` names it, `default` unless you start tmux with `-L`,
-and the name of the session whose tabs the workspace's stories join. The background driver and an
-outside driver have no such word, and the line means nothing to them. A line that starts with `#`
-is a comment, and a line that does not parse is skipped with one line on stderr. `[default]` may
-be listed too, for a target or folders of its own.
+folder it works in, one line each, by its whole path (`~` allowed); `target = <word>` says where
+its launches go, in the launch driver's own word (what `flowkit-spawn --target` takes). For the
+tmux driver that is `<server>/<session>`: the server as `tmux -L` names it, `default` unless you
+start tmux with `-L`, and the name of the session whose tabs the workspace's stories join. The
+background driver and an outside driver have no such word, and the line means nothing to them. A
+line that starts with `#` is a comment, and a line that does not parse is skipped with one line on
+stderr. A header takes nothing after its `]`, a comment neither: one that is refused starts no
+workspace, and the lines under it go to none. `[default]` may be listed too, for a target or
+folders of its own.
 
 **Which workspace a launch belongs to** is the first of these that names a listed one:
 

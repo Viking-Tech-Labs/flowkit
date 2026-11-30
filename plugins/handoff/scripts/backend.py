@@ -551,8 +551,10 @@ def workspaces(say=None):
     """The workspaces of workspaces.conf, {name: {"target": word, "folders": [paths]}}, DEFAULT
     among them whether the file lists it or not. A workspace is a `[<name>]` line and the lines
     under it: `target = <word>`, where its launches go, in the launch driver's own word, and a
-    `folder = <path>` for each folder it works in. A line that starts with `#` is a comment. One
-    that does not parse is skipped, and `say` gets a line about it: a typo never stops a launch."""
+    `folder = <path>` for each folder it works in, a whole path once `~` is read. A line that
+    starts with `#` is a comment. One that does not parse is skipped, and `say` gets a line about
+    it: a typo never stops a launch. Any line that starts with `[` ends the workspace above, so
+    what stands under a header that is refused goes to no workspace."""
     found, at = {DEFAULT: {"target": "", "folders": []}}, None
     try:
         lines = WORKSPACES.read_text(encoding="utf-8", errors="replace").split("\n")
@@ -562,19 +564,24 @@ def workspaces(say=None):
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
-        section = re.fullmatch(r"\[\s*([^\]\s]*)\s*\]", line)
         key, sep, value = (part.strip() for part in line.partition("="))
         why = ""
-        if section:
-            at = section.group(1) if SLUG.match(section.group(1)) else None
+        if line.startswith("["):
+            section = re.fullmatch(r"\[([^\]]*)\]", line)
+            at = section.group(1).strip() if section and SLUG.match(section.group(1).strip()) else None
             if at:
                 found.setdefault(at, {"target": "", "folders": []})
-            else:
+            elif section:
                 why = "not a workspace's name (lowercase letters, digits and `-`)"
+            else:
+                why = "not a workspace's line (`[<name>]` and nothing after it)"
         elif at and sep and value and key == "target":
             found[at]["target"] = value
         elif at and sep and value and key == "folder":
-            found[at]["folders"].append(os.path.realpath(os.path.expanduser(value)))
+            if os.path.isabs(os.path.expanduser(value)):
+                found[at]["folders"].append(os.path.realpath(os.path.expanduser(value)))
+            else:
+                why = "not a folder's whole path (it starts with `/` or `~/`)"
         else:
             why = "not understood" if at or not sep else "it belongs under a [<workspace>] line"
         if why and say:

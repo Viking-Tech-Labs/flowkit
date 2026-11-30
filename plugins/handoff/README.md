@@ -1546,10 +1546,11 @@ folder = /Users/me/billing-api
 folder = /Users/me/notes
 ```
 
-A name in brackets (lowercase letters, digits, `-`), then the folders it works in, one `folder =`
-line each, and `target =`, where its launches go, in the launch driver's own word: for tmux
-`<server>/<session>`, the server being `default` unless you start tmux with `-L <name>`. A launch
-belongs to the first of these that names a listed workspace:
+A name in brackets (lowercase letters, digits, `-`) with nothing after it on its line, then the
+folders it works in, one `folder =` line each with the folder's whole path, and `target =`, where
+its launches go, in the launch driver's own word: for tmux `<server>/<session>`, the server being
+`default` unless you start tmux with `-L <name>`. A launch belongs to the first of these that
+names a listed workspace:
 
 1. its story's own, once the story has one;
 2. `flowkit-spawn --workspace <name>`, or `flowkit-launch --workspace <name> <kind>`;
