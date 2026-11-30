@@ -6,13 +6,16 @@ import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 
-import { buildSnapshot, exportOf, filedOf, parkedOf, parseStory, parseTests, watchesOf, workspacesOf } from '../hooks/model.ts'
+import { buildSnapshot, exportOf, filedOf, parkedOf, parseStory, parseTests, ticksOf, watchesOf, workspacesOf } from '../hooks/model.ts'
 
 const USAGE = `flowkit-board snapshot [--agents -]
+flowkit-board tick <key>... | untick <key>...
+flowkit-board version [--json]
 
-Prints one JSON object: the stories of ~/.claude/stories as the board's cards, and the live
-sessions of no story. The sessions come from \`claude agents --json --all\`; with \`--agents -\`
-they are read from stdin instead (that command's JSON, for a caller that already has it).`
+snapshot prints one JSON object: the stories of ~/.claude/stories as the board's cards, and the
+live sessions of no story. The sessions come from \`claude agents --json --all\`; with \`--agents -\`
+they are read from stdin instead (that command's JSON, for a caller that already has it).
+tick and untick set and take off the tick of a FOR ME step, named by its \`key\` in the snapshot.`
 
 const TESTS = '.tests.md'
 const args = process.argv.slice(2)
@@ -101,5 +104,6 @@ const beside = {
   status,
   asked,
   parked,
+  ticks: ticksOf(text(`${root}/flowkit/ticks.json`)),
 }
 console.log(JSON.stringify(exportOf(stories, buildSnapshot(stories, agents, stats, now, watches, parked), beside)))

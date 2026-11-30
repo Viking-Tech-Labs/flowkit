@@ -10,6 +10,7 @@ import {
   countsOf,
   formeLines,
   isShown,
+  mergeTicks,
   openSteps,
   parkedOf,
   pruneTicks,
@@ -31,6 +32,7 @@ const PANE = 'board'
 const CAP = 5
 const REFRESH_MS = 8000
 const TESTS = '.tests.md'
+const TICKS = 'flowkit/ticks.json'
 // The sessions come from `claude agents --json --all`: interactive ones carry `status`, background
 // ones `state`, and `status` too while their process runs.
 const AGENTS = [
@@ -73,17 +75,66 @@ const loadStories = async ($: EngineInterface, root: string): Promise<{ stories:
   return { stories: rows.filter((r): r is Story => r !== undefined), files: files.map(f => f.name.slice(0, -3)) }
 }
 
-const loadTicks = async ($: EngineInterface): Promise<Ticks> => {
-  const stored = await soft($.store.get('ticks'))
-  return typeof stored === 'object' && stored !== null ? (stored as Ticks) : {}
+const rootOf = async ($: EngineInterface): Promise<string> =>
+  (await $.env.get('CLAUDE_CONFIG_DIR')) || `${(await $.env.get('HOME')) ?? ''}/.claude`
+
+// The ticks are flowkit/ticks.json, which `flowkit-board tick` and `untick` alone write. For this
+// release the store still holds a copy under `ticks`, as the release before reads and writes it,
+// and under `ticksBase` what that copy held when the two were last brought together (model.ts,
+// mergeTicks). The release after reads the file alone and drops both keys.
+type Held = { text: string | undefined; store: Ticks; base: Ticks }
+
+const stored = async ($: EngineInterface, key: string): Promise<Ticks> => {
+  const value = await soft($.store.get(key))
+  return typeof value === 'object' && value !== null ? (value as Ticks) : {}
 }
 
-type World = { snap: Snapshot; files: string[] | undefined; marks: Ticks }
+const loadTicks = async ($: EngineInterface, root: string): Promise<Held> => ({
+  text: await soft($.fs.read(`${root}/${TICKS}`)),
+  store: await stored($, 'ticks'),
+  base: await stored($, 'ticksBase'),
+})
+
+// The plugin's own command, with the usual homes of bun and Node after the session's PATH.
+const put = async ($: EngineInterface, verb: 'tick' | 'untick', keys: readonly string[]): Promise<boolean> => {
+  if (keys.length === 0) return true
+  const board = `${$.plugin.root}/bin/flowkit-board`
+  const ran = await soft(
+    $.process.run(['/bin/sh', '-c', 'PATH="$PATH:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin" exec "$0" "$@"', board, verb, '-'], {
+      stdin: JSON.stringify(keys),
+      timeoutMs: 10_000,
+    }),
+  )
+  return ran?.exitCode === 0
+}
+
+const isSame = (a: Ticks, b: Ticks): boolean => Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(key => b[key] === true)
+
+// Brings the file and the store's copy together, without the ticks of a story whose file is gone,
+// and returns the ticks to show. What the file could not be told (the command did not run, the
+// file is not one this release reads) stays in the store and is told at a later refresh.
+const settle = async ($: EngineInterface, held: Held, files: readonly string[] | undefined): Promise<Ticks> => {
+  const merged = mergeTicks(held.text, held.store, held.base)
+  const kept = files === undefined ? merged.ticks : pruneTicks(merged.ticks, files)
+  if (!merged.isRead) {
+    if (!isSame(held.store, kept)) await $.store.set('ticks', kept)
+    return kept
+  }
+  const tick = merged.tick.filter(key => kept[key] === true)
+  const untick = Object.keys(merged.file).filter(key => kept[key] !== true)
+  if ((await put($, 'tick', tick)) && (await put($, 'untick', untick))) {
+    if (!isSame(held.store, kept)) await $.store.set('ticks', kept)
+    if (!isSame(held.base, kept)) await $.store.set('ticksBase', kept)
+  }
+  return kept
+}
+
+type World = { snap: Snapshot; files: string[] | undefined; held: Held; marks: Ticks }
 
 // Everything the board and the text commands draw from: the sessions, the story files, the stats the
 // status line writes, the ticks. A part that cannot be read leaves the rest.
 const gather = async ($: EngineInterface): Promise<World> => {
-  const root = (await $.env.get('CLAUDE_CONFIG_DIR')) || `${(await $.env.get('HOME')) ?? ''}/.claude`
+  const root = await rootOf($)
   const [now, ran, loaded, held, stuck] = await Promise.all([
     $.clock.now(),
     soft($.process.run(AGENTS, { timeoutMs: 5000 })),
@@ -113,7 +164,7 @@ const gather = async ($: EngineInterface): Promise<World> => {
       }),
   )
   // Read last: a tick made while the slow reads ran is not overwritten.
-  const marks = await loadTicks($)
+  const marked = await loadTicks($, root)
   // No status.json is no capacity gate set up: the block is left out.
   let status: CapacityStatus | undefined
   let capacity: string[] | undefined
@@ -130,23 +181,32 @@ const gather = async ($: EngineInterface): Promise<World> => {
   const snap = buildSnapshot(loaded?.stories, agents, stats, now, watches, stuck === undefined ? [] : parkedOf(stuck, now))
   if (capacity !== undefined) snap.capacity = capacity
   if (watches.length > 0) snap.watches = watches
-  return { snap, files: loaded?.files, marks }
+  return { snap, files: loaded?.files, held: marked, marks: mergeTicks(marked.text, marked.store, marked.base).ticks }
 }
 
 const refresh = async ($: EngineInterface): Promise<void> => {
-  const { snap, files, marks } = await gather($)
+  const { snap, files, held } = await gather($)
   await update($, snapshot, () => snap)
-  const kept = files === undefined ? marks : pruneTicks(marks, files)
-  if (Object.keys(kept).length !== Object.keys(marks).length) await $.store.set('ticks', kept)
+  const kept = await settle($, held, files)
   await update($, ticks, () => kept)
 }
 
+// A press is written as the store's copy says it against its base, a tick it gained or one it
+// lost, and then told to the file like any other: so it holds while the command cannot run.
 const toggle = async ($: EngineInterface, key: string): Promise<void> => {
-  const marks = { ...(await loadTicks($)) }
-  if (marks[key] === true) delete marks[key]
-  else marks[key] = true
-  await $.store.set('ticks', marks)
-  await update($, ticks, () => marks)
+  const held = await loadTicks($, await rootOf($))
+  const merged = mergeTicks(held.text, held.store, held.base)
+  const isOn = merged.ticks[key] !== true
+  const mark = (marks: Ticks, isIn: boolean): Ticks => {
+    const { [key]: _, ...rest } = marks
+    return isIn ? { ...rest, [key]: true } : rest
+  }
+  const store = mark(held.store, isOn)
+  const base = merged.isRead ? mark(held.base, !isOn) : held.base
+  await $.store.set('ticks', store)
+  if (merged.isRead) await $.store.set('ticksBase', base)
+  const kept = await settle($, { text: held.text, store, base }, undefined)
+  await update($, ticks, () => kept)
 }
 
 const hhmm = (ms: number): string => {
