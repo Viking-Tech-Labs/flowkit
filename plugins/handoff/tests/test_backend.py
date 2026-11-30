@@ -1024,11 +1024,11 @@ class Workspaces(Case):
 
     def test_a_launch_s_workspace_is_the_first_of_five_that_names_one(self):
         repo, shared = self.tmp / "repo", self.tmp / "shared"
-        self.conf(f"[studio]\nfolder = {repo}\nfolder = {shared}\n[mobile]\nfolder = {shared}\n[brain]\n")
+        self.conf(f"[studio]\nfolder = {repo}\nfolder = {shared}\n[mobile]\nfolder = {shared}\n[notes]\n")
         self.story("st", "> launched st-s1 · 2026-01-01 10:00", "> workspace st-s1 · 2026-01-01 10:00 · mobile")
         w = self.b.workspace
-        self.assertEqual(w("st", "brain", "studio", str(repo)), ("mobile", "story"), "the story's own, whatever else is said")
-        self.assertEqual(w("new", "brain", "studio", str(repo)), ("brain", "asked"), "a story with no line yet")
+        self.assertEqual(w("st", "notes", "studio", str(repo)), ("mobile", "story"), "the story's own, whatever else is said")
+        self.assertEqual(w("new", "notes", "studio", str(repo)), ("notes", "asked"), "a story with no line yet")
         self.assertEqual(w("new", "", "studio", str(repo)), ("studio", "spawner"))
         self.assertEqual(w("new", "", "", str(repo / "deep" / "er")), ("studio", "folder"), "a folder under a listed one")
         self.assertEqual(w("new", "", "", str(shared)), ("default", ""), "a folder two workspaces list decides nothing")
@@ -1069,9 +1069,9 @@ class Workspaces(Case):
         cleared = self.b.register("s-cleared", "tmux", "%7", pid=me, workspace="mobile")
         self.assertEqual((cleared["workspace"], cleared["role"], SID in self.b.kept()["sessions"]),
                          ("studio", "coordinator", False), "a /clear: the same process, a new session id, filed as it was")
-        self.b.note("s-cleared", workspace="brain")
+        self.b.note("s-cleared", workspace="notes")
         again = self.b.register("s-cleared", "tmux", "%7", pid=me, workspace="mobile")
-        self.assertEqual(again["workspace"], "brain", "a tag set while it runs stays when it registers once more")
+        self.assertEqual(again["workspace"], "notes", "a tag set while it runs stays when it registers once more")
         resumed = self.b.register("s-cleared", "tmux", "%9", pid=os.getppid(), workspace="mobile")
         self.assertEqual((resumed["workspace"], resumed["role"]), ("mobile", "coordinator"),
                          "taken up again in another process: what that start names counts, what it does not name stays")
