@@ -176,7 +176,8 @@ _SEEN = None  # see(): what this process read before it asked for the lock, by r
 def kept(read):
     """Marks a reader of what no lock guards and what is slow to get: a scan of every story file, a
     git call, a walk over the transcripts. Once see() ran in this process, such a reader answers
-    what it read the first time it was asked with those arguments."""
+    what it read the first time it was asked with those arguments: the same object every time, so
+    a caller changes none of it."""
     @functools.wraps(read)
     def reader(*args):
         if _SEEN is None:
@@ -304,7 +305,7 @@ def see(rows):
     once, the boards and the tree and repository of each counted session and queued launch. The
     readers marked `kept` answer from that for the rest of this process, so all of it is as old as
     the snapshot; a large story file, a slow disk or a process the system throttles then spends
-    its time here, where nobody waits for it, and the lock is held for the state files alone."""
+    its time here, where nobody waits for it."""
     global _SEEN
     _SEEN = {}
     stories()
@@ -513,12 +514,16 @@ def state_dir():
     return claude_dir() / "capacity"
 
 
+_TELL = []  # what a holder of the lock has for the user: said (tell) once the lock is given back
+
+
 @contextlib.contextmanager
 def lock(wait=None):
     """capacity/.lock, tried without blocking for FLOWKIT_CAPACITY_LOCK_WAIT (10 s), then gone on
     without, with one stderr line: a stuck holder must never stall every launch. Yields whether it
-    was got; with wait (seconds) it says nothing and leaves going on to the caller. A holder reads
-    and writes the state files under it and nothing slow: a command reads the rest before (see)."""
+    was got; with wait (seconds) it says nothing and leaves going on to the caller. What is slow
+    and needs no lock stays outside it: a command reads the story files, the transcripts' times and
+    what git says before (see), and what a holder has for the user is said after (_TELL)."""
     state_dir().mkdir(parents=True, exist_ok=True)
     fd = os.open(state_dir() / ".lock", os.O_RDWR | os.O_CREAT, 0o644)
     deadline = time.monotonic() + float(os.environ.get("FLOWKIT_CAPACITY_LOCK_WAIT") or 10 if wait is None else wait)
@@ -538,6 +543,8 @@ def lock(wait=None):
         yield got
     finally:
         os.close(fd)
+        while _TELL:
+            tell(_TELL.pop(0))
 
 
 def write_json(path, data):
@@ -1248,7 +1255,7 @@ def requeue(e, t):
         (state_dir() / "queue" / f"{e['id']}.json").unlink(missing_ok=True)
         log("give-up", t, id=e["id"], name=name, story=story, why=why, tries=tries)
         story_note(story, f"> launch failed {name} · {when} · {why} · {tries} tries, not queued again: launch it by hand")
-        tell(f"{name}: its launch failed {tries} times ({why}); not queued again")
+        _TELL.append(f"{name}: its launch failed {tries} times ({why}); not queued again")
         return True
     entry = {k: v for k, v in e.items() if k not in ("id", "log_at", "flight")}
     write_json(state_dir() / "queue" / f"{e['id']}.json",
