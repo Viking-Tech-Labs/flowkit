@@ -1,17 +1,39 @@
 #!/bin/sh
 # flowkit-board snapshot [--agents -]: the board's stories as JSON, for scripts (README "Commands").
 # flowkit-board tick <key>... | untick <key>...: the FOR ME ticks, in their file.
-# The board's model is TypeScript, so this needs bun, or a Node that runs it as it is (22.18 or newer).
+# flowkit-board version [--json]: the plugin's version, and the runtime found for the rest.
+# The board's model is TypeScript, so all but `version` need bun, or a Node that runs it as it is
+# (22.18 or newer).
 here=$(cd "$(dirname "$0")/.." && pwd) || exit 1
+needs="bun, or Node 22.18 or newer"
+runtime=
+if command -v bun >/dev/null 2>&1; then
+  runtime=bun
+elif command -v node >/dev/null 2>&1 && node -e 'process.exit(process.features.typescript ? 0 : 1)' 2>/dev/null; then
+  runtime=node
+fi
+if [ "$1" = version ] && { [ $# -eq 1 ] || { [ $# -eq 2 ] && [ "$2" = --json ]; }; }; then
+  # Answered here, with no runtime: this is how a caller learns that one is missing.
+  board=$(sed -n 's/^ *"version": *"\([0-9][0-9.]*\)".*/\1/p' "$here/.claude-plugin/plugin.json" | head -n 1)
+  snapshot=$(sed -n 's/^export const EXPORT_VERSION = \([0-9][0-9]*\)$/\1/p' "$here/hooks/model.ts" | head -n 1)
+  ticks=$(sed -n 's/^export const TICKS_VERSION = \([0-9][0-9]*\)$/\1/p' "$here/hooks/model.ts" | head -n 1)
+  if [ $# -eq 2 ]; then
+    quoted() { if [ -n "$1" ]; then printf '"%s"' "$1"; else printf null; fi; }
+    printf '{"board": %s, "snapshot": {"version": %s}, "ticks": {"version": %s}, "runtime": %s, "needs": "%s"}\n' \
+      "$(quoted "$board")" "${snapshot:-null}" "${ticks:-null}" "$(quoted "$runtime")" "$needs"
+  else
+    printf 'board: %s\nsnapshot version: %s\nticks version: %s\nruntime: %s\n' \
+      "${board:-unknown}" "${snapshot:-unknown}" "${ticks:-unknown}" "${runtime:-none (needs $needs)}"
+  fi
+  exit 0
+fi
 case "$1" in
   tick | untick) script=ticks.mjs ;;
   *) script=snapshot.mjs ;;
 esac
-if command -v bun >/dev/null 2>&1; then
-  exec bun "$here/scripts/$script" "$@"
-fi
-if command -v node >/dev/null 2>&1 && node -e 'process.exit(process.features.typescript ? 0 : 1)' 2>/dev/null; then
-  exec node --no-warnings "$here/scripts/$script" "$@"
-fi
-echo "flowkit-board: needs bun, or Node 22.18 or newer, on PATH" >&2
+case "$runtime" in
+  bun) exec bun "$here/scripts/$script" "$@" ;;
+  node) exec node --no-warnings "$here/scripts/$script" "$@" ;;
+esac
+echo "flowkit-board: needs $needs, on PATH" >&2
 exit 127
