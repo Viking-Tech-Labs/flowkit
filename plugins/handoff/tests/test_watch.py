@@ -931,6 +931,12 @@ class Trees(Launches):
         with mock.patch.dict(os.environ, self.env):
             taken = self.module().taken
             self.assertEqual(taken(tree), "", "a reporter and a slice whose close is recorded are nobody working")
+            (self.claude / "coordination").mkdir()
+            (self.claude / "coordination" / "epic.md").write_text("# epic\nCoordinator: `lead` · 2026-11-17\n")
+            rows += [{"sessionId": f"{n}" * 8 + SID[8:], "name": name, "cwd": tree, "status": "busy", "pid": os.getpid()}
+                     for n, name in ((7, "st-coordinator"), (8, "lead"))]
+            (self.tmp / "agents.json").write_text(json.dumps(rows))
+            self.assertEqual(taken(tree), "", "nor is a coordinator at work, by its name or by its board")
             os.mkfifo(self.tmp / "fifo")  # nobody's children: a shell that waits, then a server
             shell = int(subprocess.run(["sh", "-c", f"sh -c 'read x < {self.tmp}/fifo' >/dev/null 2>&1 & echo $!"], cwd=tree,
                                        capture_output=True, text=True).stdout)
@@ -981,6 +987,19 @@ class Trees(Launches):
         self.assertEqual(self.section("repo!13")[4], "FOR ME - 1. pipeline red; no fix slice started: session by-hand works there, in the "
                          f"repository's one checkout, without holding repo-checkout: {PIPELINE}")
         self.assertEqual(len(self.spawned()), 1)
+
+    def test_a_coordinator_sitting_in_the_one_checkout_does_not_stop_the_fix(self):
+        conf = self.tmp / "xdg" / "flowkit" / "capacity.conf"
+        conf.parent.mkdir(parents=True)
+        conf.write_text(f"[{self.repo}]\ncheckouts = 1\n")
+        self.session()
+        self.add()
+        (self.tmp / "agents.json").write_text(json.dumps([{"sessionId": "7" * 8 + SID[8:], "name": "st-coordinator",
+                                                           "cwd": str(self.repo), "status": "busy", "pid": os.getpid()}]))
+        self.red()
+        self.assertEqual(self.section()[2], "Next: started st-fix-1")
+        fix = self.arm()["fix"]
+        self.assertEqual((fix["tree"], fix["worktree"], fix["why"], fix["state"]), (str(self.repo), "", "checkout", "started"))
 
     def test_a_worktree_git_cannot_make_is_a_report(self):
         self.session()

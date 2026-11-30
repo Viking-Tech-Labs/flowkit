@@ -1258,6 +1258,10 @@ that name (it made a second watch and left the red one `fixing`), and an update 
 older version's poller running while a watch is open: the next `add`, recorded close or
 `flowkit-spawn` ends it.
 
+New in 0.20.1: a coordinator's session no longer counts as somebody working in the tree it sits in.
+A red in a `checkouts = 1` repository whose coordinator runs in the checkout ended in a report
+(`session <name> works there, in the repository's one checkout`) and started no fix slice.
+
 **Registering.** `add` runs in the tree that was pushed and arms the sha of `@{u}`, not `HEAD`: a
 close commits its docs after the push. It asks the code host nothing, so a close never waits for the
 network. It keeps `glab`'s path (`gh`'s for GitHub) from the session's PATH, the tree and its
@@ -1365,7 +1369,8 @@ which stands for no promise.
 - **Red**, the first of a merge request: one fix slice, marked "(auto)". The watch fills
   `scripts/fix-brief.md` in as `~/.claude/spawned/<story>-fix-<n>.md` and launches it through
   `flowkit-spawn --from-watch <name>`: in the registered tree when that is still on the branch
-  and free (no session, queued launch, test hold or other process in it, nothing uncommitted); in
+  and free (no session, queued launch, test hold or other process in it, nothing uncommitted; a
+  reporter, a coordinator and a slice whose close is recorded are no session there); in
   a `checkouts = 1` repository, queued for the checkout; else in a detached worktree under
   `.claude/worktrees/`, which goes when the watch ends. An effort of `max` is lowered to `xhigh`,
   since nobody approved it. The red's section says `Next: started <session>` or `queued
