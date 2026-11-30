@@ -612,20 +612,23 @@ flowkit-session read <session> [--rows <n>]     the rows its place shows now, as
 flowkit-session read <session> --box            one word: free, or what is in a typed line's way
 flowkit-session type <session> <text> [--how free|line|over|escape|command]
                                                 one line as its next prompt
+flowkit-session tag <session> [--workspace <name>] [--role <word>]
+                                                its workspace and role ("Workspaces")
 flowkit-session claim <session> --by <name> [--for <minutes>] [--wait <seconds>]
 flowkit-session release <session> --by <name>
 ```
 
 `<session>` is a session id, a name as `claude agents` lists it, or a process id. `locate` prints
 `key: value` lines (`session`, `name`, `pid`, `kind`, `status`, `cwd`, `backend`, `place`,
-`place_pid`, `copy`, `story`), one JSON object with `--json`. `type` types only into a free prompt
-box unless `--how` says otherwise, and prints the place it typed into or why it did not (`copy
-mode`, `no prompt box`, `dialog`, `draft`, `waiting`, `busy`); `read` and `type` take `--place
-<id>` in place of a session, for a pane with none in it. Exit codes, the same for all: 0 done, 1
-the driver's program did not answer, 2 called wrongly, 3 no such session (or more than one of the
-name), 4 it runs in no place flowkit reaches, 5 not done, the reason printed. `flowkit-session
-<command> --help` has each in full. On the `PATH` of a session's Bash tool; for a hook outside a
-session `/handoff:setup-tmux` and the timer's setup copy it to `~/.local/bin`.
+`place_pid`, `copy`, `story`, and new after 0.20.0 `workspace` and `role`), one JSON object with
+`--json`. `type` types only into a free prompt box unless `--how` says otherwise, and prints the
+place it typed into or why it did not (`copy mode`, `no prompt box`, `dialog`, `draft`, `waiting`,
+`busy`); `read` and `type` take `--place <id>` in place of a session, for a pane with none in it.
+Exit codes, the same for all: 0 done, 1 the driver's program did not answer, 2 called wrongly, 3
+no such session (or more than one of the name), 4 it runs in no place flowkit reaches, 5 not
+done, the reason printed. `flowkit-session <command> --help` has each in full. On the `PATH` of a
+session's Bash tool; for a hook outside a session `/handoff:setup-tmux` and the timer's setup
+copy it to `~/.local/bin`.
 
 `claim` is the hand-off at a usage limit. A `StopFailure` hook of yours that knows something
 better to do with a stopped session (start it again under another login, say) claims it first:
@@ -655,7 +658,8 @@ second line after the word too.
 
 [`docs/extending.md`](../../docs/extending.md) lists every place where something of yours meets
 flowkit (the flag files, the launch hold, the story file's lines, the sessions file, these
-commands, `flowkit-launch`, the board's JSON, a launch driver) and says which of it is promised to stay.
+commands, `flowkit-launch`, workspaces, the board's JSON, a launch driver) and says which of it is
+promised to stay.
 
 ## Start-up prompts
 
@@ -1448,7 +1452,7 @@ you start yourself got whatever your settings say. `flowkit-launch` starts Claud
 terminal you type it in, at the rung of the kind of work you name:
 
 ```text
-flowkit-launch [--dry-run] <kind> [<repo>] [<claude arguments>…]
+flowkit-launch [--dry-run] [--workspace <name>] <kind> [<repo>] [<claude arguments>…]
 ```
 
 `<kind>` is `planning`, `investigation`, `implementation`, `review`, `docs` or `config` (`plan`,
@@ -1456,7 +1460,8 @@ flowkit-launch [--dry-run] <kind> [<repo>] [<claude arguments>…]
 this one when the word after the kind is missing or starts with `-`. What follows goes to `claude`
 as it is, so a prompt of yours comes after the folder: `flowkit-launch impl . "<prompt>"`. Before
 Claude Code starts, one line says the kind, the rung, where the rung came from and the folder.
-`--dry-run` prints the command line and starts nothing.
+`--dry-run` prints the command line and starts nothing. `--workspace <name>` (new after 0.20.0)
+files the session under a workspace of yours: see "Workspaces".
 
 The rung is the first of these that is there:
 
@@ -1513,3 +1518,53 @@ start. `flowkit-launch --help` has the exit codes, and
 A shell outside a session finds the command in `~/.local/bin`, where `/handoff:setup-tmux` and the
 timer's setup copy it ("The tick"). A shell alias makes a kind one word: `alias
 cplan='flowkit-launch plan'`.
+
+## Workspaces
+
+New after 0.20.0, and not yet stable ([`docs/extending.md`](../../docs/extending.md), "Workspaces").
+When one computer runs several lines of work at once (two products, a client, your own notes), a
+workspace is the group each story and session belongs to, so that what shows them can show one
+line of work at a time. Everyone has the workspace `default`; until you list another, everything
+is in it and nothing here asks anything of you.
+
+List yours in `~/.config/flowkit/workspaces.conf`:
+
+```
+[billing]
+target = main/billing
+folder = /Users/me/billing
+folder = /Users/me/billing-api
+
+[notes]
+folder = /Users/me/notes
+```
+
+A name in brackets (lowercase letters, digits, `-`), then the folders it works in, one `folder =`
+line each, and `target =`, where its launches go, in the launch driver's own word. A launch
+belongs to the first of these that names a listed workspace:
+
+1. its story's own, once the story has one;
+2. `flowkit-spawn --workspace <name>`, or `flowkit-launch --workspace <name> <kind>`;
+3. the workspace of the session that spawns it;
+4. its folder, when exactly one workspace lists that folder or one above it;
+5. `default`.
+
+A story keeps the workspace its first launch gave it: that launch writes `> workspace <session> ·
+<time> · <name>` into the story's file, and every later launch of the story reads it, whoever
+starts it (a watch's fix slice and a queued launch have no spawning session to go by). Nothing is
+written when only step 5 applied. `flowkit-spawn --dry-run` shows the pick as `workspace: <name>
+(<what named it>)` when something named one. To move a story, append such a line with the new
+name to `~/.claude/stories/<story>.md`: the last one counts.
+
+A session carries its workspace in flowkit's sessions file, and a coordinator its role:
+
+```text
+flowkit-launch coord --workspace billing        a coordinator for billing, noted as one
+flowkit-session tag <session> --workspace billing --role coordinator
+                                                the same for a session that runs already
+flowkit-session locate <session>                shows both: workspace: billing, role: coordinator
+```
+
+What a tagged session spawns goes to its workspace (step 3), so a coordinator's stories land in
+its workspace without an option on any launch. `--role -` takes a role away; `--workspace default`
+puts a session back.
