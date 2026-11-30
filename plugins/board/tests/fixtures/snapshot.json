@@ -1,0 +1,300 @@
+{
+  "version": 1,
+  "at": 1786700400000,
+  "isAgentsKnown": true,
+  "isStoriesKnown": true,
+  "stories": [
+    {
+      "story": "side",
+      "state": "needs-you",
+      "why": "side-fix-1 waits (permission prompt)",
+      "closes": 2,
+      "touchedMs": 1786698000000,
+      "next": "started side-fix-1",
+      "steps": [],
+      "links": [
+        "https://gitlab.com/g/p/-/merge_requests/9"
+      ],
+      "tests": [],
+      "workspace": "default",
+      "sessions": [
+        {
+          "id": "ffffffff-5555-5555-5555-555555555555",
+          "name": "side-s1",
+          "state": "ended",
+          "detail": "done",
+          "isReporter": false,
+          "workspace": "default"
+        },
+        {
+          "id": "99999999-5555-5555-5555-555555555555",
+          "name": "side-fix-1",
+          "state": "needs-you",
+          "detail": "permission prompt",
+          "startedAt": 1786698300000,
+          "repo": "lib",
+          "cwd": "/Users/me/lib",
+          "isReporter": false,
+          "workspace": "default"
+        }
+      ],
+      "forMeFrom": null,
+      "members": [
+        "side-report",
+        "side-s1",
+        "lib!9",
+        "side-fix-1"
+      ]
+    },
+    {
+      "story": "fresh",
+      "state": "stalled",
+      "why": "fresh-s1 sits idle, no close",
+      "closes": 0,
+      "touchedMs": 1786696000000,
+      "next": "",
+      "steps": [],
+      "links": [],
+      "tests": [],
+      "workspace": "notes",
+      "sessions": [
+        {
+          "id": "88888888-5555-5555-5555-555555555555",
+          "name": "fresh-s1",
+          "state": "idle",
+          "startedAt": 1786693000000,
+          "repo": "notes",
+          "cwd": "/Users/me/notes",
+          "isReporter": false,
+          "workspace": "notes"
+        }
+      ],
+      "forMeFrom": null,
+      "members": [
+        "fresh-report",
+        "fresh-s1"
+      ]
+    },
+    {
+      "story": "demo",
+      "state": "running",
+      "why": "demo-s2 working",
+      "closes": 1,
+      "touchedMs": 1786699000000,
+      "next": "started demo-s2, demo-review",
+      "steps": [
+        {
+          "key": "demo|demo-s1|merge https://gitlab.com/g/p/-/merge_requests/12 once it is green.",
+          "text": "Merge https://gitlab.com/g/p/-/merge_requests/12 once it is green.",
+          "from": "demo-s1"
+        },
+        {
+          "key": "demo|demo-s1|say which of the two names stays.",
+          "text": "Say which of the two names stays.",
+          "from": "demo-s1"
+        }
+      ],
+      "links": [
+        "https://gitlab.com/g/p/-/merge_requests/12"
+      ],
+      "tests": [
+        {
+          "item": "the export screen",
+          "mr": "!12",
+          "device": "simulator",
+          "state": "waiting",
+          "eta": "14:30",
+          "notes": "Gate: pipeline green",
+          "gate": "pipeline green"
+        }
+      ],
+      "workspace": "billing",
+      "sessions": [
+        {
+          "id": "eeeeeeee-5555-5555-5555-555555555555",
+          "name": "demo-report",
+          "state": "idle",
+          "startedAt": 1786690000000,
+          "repo": "app",
+          "cwd": "/Users/me/app",
+          "isReporter": true,
+          "workspace": "billing"
+        },
+        {
+          "id": "aaaaaaaa-5555-5555-5555-555555555555",
+          "name": "demo-s2",
+          "state": "working",
+          "ctx": 34,
+          "cost": 2.5,
+          "startedAt": 1786698000000,
+          "repo": "app-wt",
+          "cwd": "/Users/me/app-wt",
+          "isReporter": false,
+          "workspace": "billing"
+        },
+        {
+          "id": "bbbbbbbb-5555-5555-5555-555555555555",
+          "name": "demo-review",
+          "state": "idle",
+          "startedAt": 1786699000000,
+          "repo": "app-wt",
+          "cwd": "/Users/me/app-wt",
+          "isReporter": false,
+          "workspace": "billing"
+        }
+      ],
+      "forMeFrom": "demo-s1",
+      "members": [
+        "demo-report",
+        "demo-s1",
+        "demo-s2",
+        "demo-review"
+      ]
+    },
+    {
+      "story": "next",
+      "state": "running",
+      "why": "watching lib!10",
+      "closes": 1,
+      "touchedMs": 1786697000000,
+      "next": "queued next-s1",
+      "steps": [],
+      "links": [],
+      "tests": [],
+      "workspace": "default",
+      "sessions": [],
+      "forMeFrom": null,
+      "members": [
+        "next-report",
+        "next-s0",
+        "next-s1"
+      ]
+    }
+  ],
+  "loose": [
+    {
+      "id": "cccccccc-5555-5555-5555-555555555555",
+      "name": "scratch",
+      "state": "idle",
+      "startedAt": 1786695000000,
+      "repo": "notes",
+      "cwd": "/Users/me/notes",
+      "isReporter": false,
+      "workspace": "notes"
+    },
+    {
+      "id": "dddddddd-5555-5555-5555-555555555555",
+      "name": "adhoc-1",
+      "state": "working",
+      "startedAt": 1786699500000,
+      "repo": "elsewhere",
+      "cwd": "/Users/me/elsewhere",
+      "isReporter": false,
+      "workspace": "default"
+    }
+  ],
+  "watches": [
+    {
+      "name": "app!12",
+      "story": "demo",
+      "state": "pending",
+      "phase": "pipeline",
+      "url": "https://gitlab.com/g/p/-/merge_requests/12",
+      "armedAt": 1786699400000,
+      "polledAt": 1786699940000,
+      "answer": "pipeline running",
+      "fix": null,
+      "waits": null
+    },
+    {
+      "name": "lib!9",
+      "story": "side",
+      "state": "fixing",
+      "phase": "pipeline",
+      "url": "https://gitlab.com/g/p/-/merge_requests/9",
+      "armedAt": 1786696400000,
+      "polledAt": 1786698200000,
+      "answer": "pipeline failed",
+      "fix": {
+        "name": "side-fix-1",
+        "state": "started"
+      },
+      "waits": null
+    },
+    {
+      "name": "lib!10",
+      "story": "next",
+      "state": "waiting-base",
+      "phase": "pipeline",
+      "url": "https://gitlab.com/g/p/-/merge_requests/10",
+      "armedAt": 1786697000000,
+      "polledAt": 1786698260000,
+      "answer": "pipeline failed",
+      "fix": null,
+      "waits": "lib!9"
+    }
+  ],
+  "capacity": {
+    "at": 1786700000000,
+    "slots": 3,
+    "used": 2,
+    "queue": [
+      {
+        "id": 7,
+        "name": "next-s1",
+        "story": "next",
+        "tree": "/Users/me/lib",
+        "needs": [
+          "simulator"
+        ],
+        "by": "coordinator",
+        "why": "slots 2/3",
+        "queuedAt": 1786700100000,
+        "eta": 1786703100000,
+        "waits": null
+      },
+      {
+        "id": 8,
+        "name": "fresh-s2",
+        "story": "fresh",
+        "tree": "/Users/me/notes",
+        "needs": [],
+        "by": "fresh-s1",
+        "why": "no tmux server 'default' runs: start tmux, and the launch goes to its session 'notes'",
+        "queuedAt": 1786700200000,
+        "eta": null,
+        "waits": "server"
+      }
+    ],
+    "resources": [
+      {
+        "name": "emulator",
+        "session": "me",
+        "holder": "me",
+        "story": "",
+        "why": "test hold",
+        "since": 1786700000000,
+        "until": 1786701800000
+      },
+      {
+        "name": "simulator",
+        "session": "aaaaaaaa-5555-5555-5555-555555555555",
+        "holder": "demo-s2",
+        "story": "demo",
+        "why": "take",
+        "since": 1786700000000,
+        "until": null
+      },
+      {
+        "name": "backend",
+        "session": null,
+        "holder": null,
+        "story": null,
+        "why": null,
+        "since": null,
+        "until": null
+      }
+    ],
+    "stalled": []
+  }
+}
