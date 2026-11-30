@@ -1531,6 +1531,53 @@ esac
             f.write(json.dumps({**denial, "at": at + 120}) + "\n")
         self.assertIn("denied while away: 1 permission prompt (", self.handoff("back").stdout)  # whatever the setting says now
 
+    def test_back_prints_a_denial_on_one_line_whatever_its_fields_hold(self):
+        log = self.tmp / "claude" / "flowkit" / "away.jsonl"
+        log.parent.mkdir(parents=True)
+        at = time.mktime(time.strptime("2026-03-01 23:14", "%Y-%m-%d %H:%M"))
+        bad = "\ud83d\x1b[2J\x07\x00"  # half an emoji, as a hook's input can carry one, and what a terminal acts on
+        denial = {"at": at, "kind": "permission", "away": "2026-03-01 22:00", "session_id": "0a1b2c3d-0000-4000-8000-00000000000d",
+                  "name": f"demo{bad}-s2", "cwd": f"/Users/me/re{bad}po", "tool_name": "Bash",
+                  "what": f"printf '{bad}\x1b]0;title\x07'   done", "count": 1, "stopped": False}
+        plain = {**denial, "at": at + 60, "name": "demo-s3", "cwd": "/Users/me/repo", "what": "git push"}
+        log.write_text(json.dumps(denial) + "\n" + json.dumps(plain) + "\n")
+        out = self.handoff("back", "--by", "demo-s1")
+        self.assertEqual((out.returncode, out.stderr), (0, ""))
+        self.assertEqual(out.stdout, "".join(text + "\n" for text in (
+            "away: off", f"denied while away: 2 permission prompts (the away log: {log})",
+            "  2026-03-01 23:14  demo??[2J??-s2  /Users/me/re??[2J??po  Bash: printf '??[2J???]0;title?' done",
+            "  2026-03-01 23:15  demo-s3  /Users/me/repo  Bash: git push",
+            "nobody waits on you")))
+        first, _, last = log.read_text().splitlines()
+        self.assertEqual((json.loads(first), json.loads(last)["kind"]), (denial, "back"))  # the log keeps what was asked
+        with log.open("a") as f:
+            f.write(json.dumps({**plain, "at": at + 120, "name": "démo", "what": "echo \U0001f642"}) + "\n")
+        self.env["PYTHONIOENCODING"] = "ascii"  # a terminal that cannot show a character gets it escaped
+        out = self.handoff("back")
+        self.assertEqual((out.returncode, out.stdout.splitlines()[2]),
+                         (0, "  2026-03-01 23:16  d\\xe9mo  /Users/me/repo  Bash: echo \\U0001f642"))
+
+    def test_a_list_back_could_not_print_leaves_no_mark_and_the_next_back_prints_it(self):
+        log = self.tmp / "claude" / "flowkit" / "away.jsonl"
+        log.parent.mkdir(parents=True)
+        log.write_text(json.dumps({"at": time.time() - 3600, "kind": "permission", "away": "2026-03-01 22:00",
+                                   "session_id": "0a1b2c3d-0000-4000-8000-00000000000d", "name": "demo-s2", "cwd": "/Users/me/repo",
+                                   "tool_name": "Bash", "what": "git push origin main", "count": 1, "stopped": False}) + "\n")
+        kinds = lambda: [json.loads(text)["kind"] for text in log.read_text().splitlines()]
+        (self.tmp / "bin" / "claude").write_text(f"#!/bin/sh\necho \"$@\" >> {self.calls}\necho '[]'\n")
+        read, write = os.pipe()
+        os.close(read)  # whoever read what `back` prints is gone before it starts
+        try:
+            subprocess.run(["python3", str(HANDOFF), "back"], stdout=write, stderr=subprocess.DEVNULL, env=self.env)
+        finally:
+            os.close(write)
+        self.assertEqual(kinds(), ["permission"])
+        self.assertTrue(self.calls.is_file() and "agents" in self.calls.read_text(), "the sessions that wait are still looked at")
+        out = self.handoff("back").stdout
+        self.assertIn("denied while away: 1 permission prompt (", out)
+        self.assertIn("  demo-s2  /Users/me/repo  Bash: git push origin main", out)
+        self.assertEqual(kinds(), ["permission", "back"])
+
     def test_a_shell_sets_and_clears_both_flags_through_flowkit_away(self):
         self.usage_answer()
         awake = self.tmp / "claude" / "awake"

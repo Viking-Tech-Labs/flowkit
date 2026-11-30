@@ -430,7 +430,10 @@ def back(by):
     except OSError:
         pass
     away_list(by)
-    sys.stdout.flush()
+    try:
+        sys.stdout.flush()
+    except OSError:
+        pass  # nobody reads this: the sessions that wait are looked at all the same
     reach("waiting")
 
 
@@ -643,31 +646,42 @@ def away_log(add):
 def away_list(by):
     """`back`'s list: the permission prompts the night gate denied since the last `back`, a line
     each, saying which one stopped its session. The log then gets its `back` line, so the next list
-    starts after this one. With nothing denied it is one line while the gate is on, else nothing."""
-    denied = []
+    starts after this one: the list is printed while the log is locked and the line is written only
+    once it is out, so a list that was not printed whole leaves no mark and the next `back` prints
+    it again. A field is printed as one line with `?` for a character that is not printable (the
+    log keeps what was asked), and a line as stdout's encoding can show it. With nothing denied it
+    is one line while the gate is on, else nothing."""
+    denied, shown = [], getattr(sys.stdout, "encoding", None) or "utf-8"
+
+    def say(line):
+        print(line.encode(shown, "backslashreplace").decode(shown))
+
+    def since_back(entries):
+        last = max((i for i, e in enumerate(entries) if e.get("kind") == "back"), default=-1)
+        denied.extend(e for e in entries[last + 1:] if e.get("kind") == "permission")
+        if not denied:
+            return None
+        say(f"denied while away: {len(denied)} permission prompt{'' if len(denied) == 1 else 's'} "
+            f"(the away log: {AWAY_LOG})")
+        for e in denied:
+            try:
+                at = time.strftime("%Y-%m-%d %H:%M", time.localtime(float(e.get("at"))))
+            except (TypeError, ValueError, OverflowError, OSError):
+                at = "?"
+            who, where, tool, what = ("".join(c if c.isprintable() else "?" for c in " ".join(str(e.get(key) or other).split()))
+                                      for key, other in (("name", e.get("session_id") or "?"), ("cwd", "?"),
+                                                         ("tool_name", "?"), ("what", "")))
+            say(f"  {at}  {who}  {where}  {tool}: {what}" + ("  (stopped the session)" if e.get("stopped") else ""))
+        sys.stdout.flush()  # a pipe holds what was printed: a reader that is gone is met here, before the mark
+        return {"kind": "back", "by": by}
+
     if AWAY_LOG.is_file():
-        def since_back(entries):
-            last = max((i for i, e in enumerate(entries) if e.get("kind") == "back"), default=-1)
-            denied.extend(e for e in entries[last + 1:] if e.get("kind") == "permission")
-            return {"kind": "back", "by": by} if denied else None
         try:
             away_log(since_back)
         except OSError:
             pass
-    if not denied:
-        if setting(GATE_KEY, "off") == "on":
-            print("denied while away: nothing")
-        return
-    print(f"denied while away: {len(denied)} permission prompt{'' if len(denied) == 1 else 's'} "
-          f"(the away log: {AWAY_LOG})")
-    for e in denied:
-        try:
-            at = time.strftime("%Y-%m-%d %H:%M", time.localtime(float(e.get("at"))))
-        except (TypeError, ValueError, OverflowError, OSError):
-            at = "?"
-        who, where, tool, what = (" ".join(str(e.get(key) or other).split()) for key, other in (
-            ("name", e.get("session_id") or "?"), ("cwd", "?"), ("tool_name", "?"), ("what", "")))
-        print(f"  {at}  {who}  {where}  {tool}: {what}" + ("  (stopped the session)" if e.get("stopped") else ""))
+    if not denied and setting(GATE_KEY, "off") == "on":
+        print("denied while away: nothing")
 
 
 def unattended(sid):
