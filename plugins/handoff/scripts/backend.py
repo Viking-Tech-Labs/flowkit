@@ -33,6 +33,13 @@ same requests:
                               own: a process started apart from it (a queued launch, a watch's
                               poller) hands the word back in FLOWKIT_TARGET and reaches the same
                               place. "" for a backend that needs none
+  absent(target)              what a launch does not find at a target, as (what, why): ("", "")
+                              when it can go there as it is; ("session", "") when open() makes
+                              what is missing first (TMUX: the session, on a server that has
+                              settled); else one of WAITS and a line for the user: what the
+                              launch waits for before anything is made
+  beside(target)              the same target with no place named in it: where a launch goes when
+                              the place a target names is gone for good
   plan(launch, listed)        what open() would do with a Launch, nothing started yet: `reporter`
                               says where the story's reporter would start ("" when the story has
                               one), `show(launch)` gives its own lines of a dry run. `listed` is
@@ -46,7 +53,8 @@ same requests:
                               and types comes first, for the reporter too, then `launch.unlock()`,
                               then the waiting
 
-plan() and open() raise Refused where nothing is started: `why` says which case it is.
+plan() and open() raise Refused where nothing is started: `why` says which case it is, one of
+WAITS where the launch only has to wait.
 
 A request a backend has no answer to gets the empty one (no screen, no story, nothing parked), so
 a caller asks without knowing which it holds. A program that is missing or hangs raises OSError
@@ -135,6 +143,9 @@ NAMED = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*$")  # a driver's name: what its 
 WORKSPACES = CONF.parent / "workspaces.conf"
 DEFAULT = "default"  # the workspace everyone has, listed or not
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]*$")  # a workspace's name
+SETTLING = 120  # seconds from a tmux server's start in which whatever restores its sessions may still be at work
+RESTORED = "@flowkit_restored"  # the tmux server option a restore sets, to anything, once it is over
+WAITS = ("restore", "server")  # what a launch waits for, nothing made: a server that settles, a server at all
 TAGS = ("FLOWKIT_WORKSPACE", "FLOWKIT_ROLE")  # what flowkit-launch hands its own session, and no session it starts inherits
 
 PROMPT_LINE = re.compile(r"^[│|\s]*[>❯]\s?(.*?)[\s│|]*$")
@@ -672,6 +683,12 @@ class Backend:
     def target(self):
         return ""
 
+    def absent(self, target):
+        return "", ""
+
+    def beside(self, target):
+        return ""
+
     def plan(self, launch, listed=None):
         raise Refused("nowhere", "nothing to launch in")
 
@@ -884,15 +901,38 @@ class Tmux(Backend):
             raise Refused("nowhere", "no tmux session to launch in" + (f" on server '{sock}'" if sock else ""))
         return f"{sock or os.path.basename(os.environ.get('TMUX', '').split(',')[0])}/{sess}"
 
+    def absent(self, target):
+        """The session a target names, on the server tmux() reaches. One that is not there is made
+        by open(), but only on a server that has settled: started SETTLING ago or longer, or with
+        its RESTORED option set. Until then whatever restores the server's sessions may still be
+        at work, and a session made under it can end that restore. With no server the launch
+        waits too: flowkit starts none."""
+        sock, _, sess = target.partition("/")
+        if not tmux("has-session", "-t", only(sess)).returncode:
+            return "", ""
+        born = tmux("display-message", "-p", "#{start_time}")
+        if born.returncode:
+            return "server", f"no tmux server '{sock}' runs: start tmux, and the launch goes to its session '{sess}'"
+        born = born.stdout.strip()
+        if born.isdigit() and time.time() - int(born) >= SETTLING or tmux("show-options", "-gqv", RESTORED).stdout.strip():
+            return "session", ""
+        return "restore", (f"tmux server '{sock}' started under {SETTLING // 60} minutes ago and may still be restoring its "
+                           f"sessions: session '{sess}' is made once it has settled")
+
+    def beside(self, target):
+        return target.partition("/")[0] + "/"
+
     def plan(self, launch, listed=None):
         """The pane: the one given; else an idle shell or a free slot in the story's tabs, in the
-        order of their parts; else a new tab `<story>[-<part>]` after the last tab. The reporter:
+        order of their parts; else a new tab `<story>[-<part>]` after the last tab, in a session
+        still to be made (`make`) when the target's is not there. The reporter:
         whenever the story has none running or being launched, in slot 1 of a new tab, else in a
         pane after the last. `pane` is "new" for one still to be made. A pane another launch has
         claimed is no idle shell, whatever it runs yet."""
         key = "@flowkit_adhoc" if launch.adhoc else "@flowkit_story"
         sess, here = launch.target.partition("/")[2], self.here()
-        plan = types.SimpleNamespace(sess=sess, key=key, pane=launch.place, win="", tab="", part=1, claim="", reporter="")
+        plan = types.SimpleNamespace(sess=sess, key=key, pane=launch.place, win="", tab="", part=1, claim="", reporter="",
+                                     make=False)
         if launch.place:
             cmd = self.ask("display-message", "-p", "-t", launch.place, "#{pane_current_command}")
             if cmd not in SHELLS:
@@ -909,8 +949,9 @@ class Tmux(Backend):
                 plan.part = max((int(f[0]) for f in parts if len(f) > 1 and f[1] == launch.story and f[0].isdigit()), default=0) + 1
                 plan.claim = plan.win
         else:
-            tabs = [f.split() for f in tmux("list-windows", "-t", only(sess), "-F",
-                                            f"#{{{key}_part}} #{{window_id}} #{{window_panes}} #{{{key}}}").stdout.splitlines()]
+            found = tmux("list-windows", "-t", only(sess), "-F", f"#{{{key}_part}} #{{window_id}} #{{window_panes}} #{{{key}}}")
+            plan.make = bool(found.returncode)
+            tabs = [f.split() for f in found.stdout.splitlines()]
             parts = 0
             for part, win, panes in sorted((int(f[0]), f[1], int(f[2])) for f in tabs if len(f) > 3 and f[3] == launch.story
                                            and f[0].isdigit() and f[2].isdigit()):
@@ -930,7 +971,8 @@ class Tmux(Backend):
             plan.reporter = "in slot 1" if plan.tab else "in a pane after the last"
 
         def show(launch):
-            tab = f"new tab {plan.tab} after the last one" if plan.tab else self.ask("display-message", "-p", "-t", plan.win, "#{window_name}")
+            tab = f"new tab {plan.tab} " + (f"in a new tmux session {plan.sess}" if plan.make else "after the last one") \
+                if plan.tab else self.ask("display-message", "-p", "-t", plan.win, "#{window_name}")
             return [("tab", tab + (f" (becomes tab {plan.part} of the story)" if plan.claim else "")),
                     ("pane", "<new, tiled after the last pane>" if plan.pane == "new" else plan.pane),
                     ("send", f"cd '{launch.cwd}' && clear; {launch.program} {launch.args}")]
@@ -979,8 +1021,8 @@ class Tmux(Backend):
         pane, win, reporter, created = plan.pane, plan.win, "", 0
         if plan.tab:
             # after the last tab, wherever tmux finds it then: an index counted here is one two stories can both take
-            win = self.ask("new-window", "-d", "-a", "-t", within(plan.sess, "{end}"), "-n", plan.tab, "-c", launch.cwd, "-P", "-F",
-                           "#{window_id}")
+            win = (plan.make and self.make(plan, launch)) or self.ask(
+                "new-window", "-d", "-a", "-t", within(plan.sess, "{end}"), "-n", plan.tab, "-c", launch.cwd, "-P", "-F", "#{window_id}")
             self.mark(win, plan, launch)
             pane = self.ask("list-panes", "-t", win, "-F", "#{pane_id}").splitlines()[0]
             if plan.reporter:
@@ -1011,6 +1053,24 @@ class Tmux(Backend):
                 if say:
                     say(f"warning: {e}; the story's next launch starts its reporter")
         yield self.start(pane, launch.name, launch.args, tab, launch, created, say, again, dialog, tokens[-1])
+
+    def make(self, plan, launch):
+        """The session a plan found missing, made with the story's tab as its one window: that
+        window's id, "" when the session is there after all (another launch made it). Refused
+        where absent() says the launch waits. tmux is told to start no server for it (-N),
+        should the one asked be gone by now."""
+        what, why = self.absent(launch.target)
+        if what in WAITS:
+            raise Refused(what, why)
+        if not what:
+            return ""
+        made = tmux("-N", "new-session", "-d", "-s", plan.sess, "-n", plan.tab, "-c", launch.cwd, "-P", "-F", "#{window_id}",
+                    env=cleaned())
+        if made.returncode:
+            what, why = self.absent(launch.target)
+            if what:
+                raise Refused(what if what in WAITS else "failed", why or made.stderr.strip() or "tmux new-session failed")
+        return "" if made.returncode else made.stdout.strip()
 
     def typed(self, pane, name, args, launch):
         """The launch, typed into the pane's shell, and its token: a file the typed line removes

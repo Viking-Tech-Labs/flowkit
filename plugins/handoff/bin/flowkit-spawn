@@ -55,7 +55,10 @@
 #   --tmux-socket <name>   the tmux server (tmux -L); needed when not run inside tmux
 #   --tmux-session <name>  the tmux session there (default: the current one, else the first)
 #   --target <word>        where to launch, in the driver's own word: what a queued launch and a
-#                          watch's launch are started with, in place of the two options above
+#                          watch's launch are started with, in place of the two options above.
+#                          Without one a launch goes to its workspace's `target`, else to where
+#                          this runs; one a queued launch or a watch hands back whose tmux
+#                          session is gone is resolved so again
 #
 # The prompt's header (its lines before the first blank one) may carry, for the gate:
 #   Kind: <word>           what the launch counts toward the slots (a `weight` line of
@@ -72,9 +75,11 @@
 #       10 claude exited twice at start-up (tmux: the launch is typed once more when the pane is
 #       a bare shell again within the 15 s; its output is in the pane) · 11 queued: by the gate
 #       (see "The gate" below), behind another launch of the story that held its lock for the
-#       60 s, or because the line typed for it never ran and was taken back (tmux); its one line:
-#       QUEUED #<n>, ~<HH:MM> · id=<id> · <why>. A one-off (--single) is not queued in the last
-#       two cases: exit 1
+#       60 s, because the line typed for it never ran and was taken back (tmux), or because the
+#       tmux session it goes to is not there and may not be made yet (no server runs, or one that
+#       started under two minutes ago and has not said its restore is over: no try is spent on
+#       that wait); its one line: QUEUED #<n>, ~<HH:MM> · id=<id> · <why>. A one-off (--single)
+#       is not queued in the last three cases: exit 1
 # SPAWNED says the launch is real: in tmux its typed line ran (the line first removes a token
 # file, and starts nothing without it), or a process sits under the pane's shell, or Claude Code
 # lists the session; in the background `claude --bg` printed its id; an outside driver still
@@ -292,7 +297,8 @@ def main(argv):
             capacity("launched", "--pid", str(os.getpid()), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return
         try:
-            back = capacity("launched", "--pid", str(os.getpid()), "--from-queue", from_queue, stdout=subprocess.DEVNULL,
+            back = capacity("launched", "--pid", str(os.getpid()), "--from-queue", from_queue,
+                            *(["--waits", owed[1], "--why", owed[2]] if owed[1:] else []), stdout=subprocess.DEVNULL,
                             stderr=subprocess.PIPE, text=True)
             code, said = back.returncode, back.stderr.strip()
         except OSError as e:
@@ -306,7 +312,8 @@ def main(argv):
             except OSError:
                 pass
 
-    # A queued launch gives back on every exit before SPAWNED, a refusal too: its entry is queued again.
+    # A queued launch gives back on every exit before SPAWNED, a refusal too: its entry is queued again,
+    # as a try that failed unless the launch names what it waits for and why (owed[1:]).
     # lock: the story's launch lock while this launch holds it; it goes with any end.
     owed, lock = [bool(from_queue)], []
     try:
@@ -372,14 +379,6 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
     if settings:
         flags += f"--settings '{{{settings}}}' "
 
-    # Where the launch goes: named by the caller, else where this runs, else nowhere (print the command).
-    try:
-        target = at.target()
-    except b.Refused as e:
-        if e.why == "outside":
-            by_hand = f' "$(cat {prompt})"' if prompt else ""
-            fail(3, f"{e}; start the session by hand: cd '{repo}' && claude {flags}--name '{name}'{by_hand}")
-        fail(EXITS.get(e.why, 1), str(e))
     here = at.here()
 
     # The story: given, else the story this pane was opened for, else the session name. A single
@@ -424,6 +423,26 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
     def workspace_note():
         if named and named != "story":
             story_note(f"> workspace {name} · {now()} · {filed}")
+
+    # Where the launch goes: named by the caller, else its workspace's own target, else where this
+    # runs, else nowhere (print the command). A pane the caller names is the place already. What a
+    # watch hands back is where it was registered, which is where that ran: the workspace's own
+    # comes before it too. What the queue hands back was resolved here once already.
+    def aim():
+        try:
+            return at.target()
+        except b.Refused as e:
+            if e.why == "outside":
+                by_hand = f' "$(cat {prompt})"' if prompt else ""
+                fail(3, f"{e}; start the session by hand: cd '{repo}' && claude {flags}--name '{name}'{by_hand}")
+            fail(EXITS.get(e.why, 1), str(e))
+    own = "" if pane else known[filed]["target"]
+    if own and from_watch and not from_queue:
+        os.environ.pop("FLOWKIT_TMUX_SESSION", None)
+        os.environ.pop("FLOWKIT_TARGET", None)
+    if own and not os.environ.get("FLOWKIT_TARGET"):
+        os.environ["FLOWKIT_TARGET"] = own
+    target = aim()
 
     # The launch hold: a guard outside flowkit writes ~/.claude/load-hold (an ISO time, then the reason)
     # while the machine is short of memory and removes it on recovery. A launch waits for it to go,
@@ -500,6 +519,21 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
             name, n = f"{first}-{n}", n + 1
     else:
         no_namesake(name)
+
+    # What the target names may not be there. One that the queue or a watch hands back, its place
+    # gone for good, is resolved again as a new launch's is: the workspace's own, else where this
+    # runs. What is missing still is the driver's to make as it opens the launch, and where it may
+    # not yet (tmux: no server, or one that may still be restoring its sessions) the launch waits
+    # in the queue with no try spent: `wait` is what for, and the line that says so.
+    wait = at.absent(target)
+    if wait[0] == "session" and (from_queue or from_watch) and target != own:
+        os.environ.pop("FLOWKIT_TMUX_SESSION", None)
+        os.environ["FLOWKIT_TARGET"] = own or at.beside(target)
+        gone, target = target, aim()
+        if target != gone:
+            say(f"target: {target}; {gone}, which the {'queue' if from_queue else 'watch'} handed back, is gone")
+        wait = at.absent(target)
+    wait = wait if wait[0] in b.WAITS else None
 
     # The place: the driver's pick, nothing made yet. The reporter: whenever the story has none.
     asked = b.Launch(story=slug, name=name, cwd=repo, adhoc=single, rc=rc, reporter=reporter, place=pane, fresh=force_new,
@@ -609,6 +643,8 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
     asked.args = f"{flags}--name '{name}'{shared_arg}{prompt_arg}"
 
     if dry:
+        if wait:
+            say(f"launch would wait in the queue: {wait[1]}")
         told = {"copy": os.path.join(ME, "bin", "flowkit-spawn") + (
                     " (the installed release, in place of the copy called)" if os.environ.get("FLOWKIT_SPAWN_REEXEC") else ""),
                 "story": slug + (f" (starts {reporter} {plan.reporter})" if plan.reporter else ""),
@@ -626,23 +662,28 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
                 os.remove(path)
         return 0
 
-    def instead(why):
+    def instead(why, waits=""):
         """A launch that could not take its turn, or whose typed line never ran, waits in the queue:
         a queued one as its entry again (the give-back; what it says here is the reason), any
-        other story launch as a new entry (QUEUED, exit 11), tried 5 minutes on. A one-off is not
-        queued."""
+        other story launch as a new entry (QUEUED, exit 11), tried 5 minutes on. `waits`: what a
+        launch waits for that was never tried (one of the backend's WAITS), so that no try is
+        counted. A one-off is not queued."""
         if from_queue:
             say(why)
+            owed[1:] = [waits, why] if waits else []
             return 11
         if gate is None:
             fail(1, f"not started: {why}; launch it again")
         if owed[0]:
             owed[0] = False
             capacity("launched", "--pid", str(os.getpid()), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        forced = capacity(*gate, "--queue", why, "--", *again, stdout=subprocess.PIPE, text=True)
+        forced = capacity(*gate, "--queue", why, *(["--waits", waits] if waits else []), "--", *again,
+                          stdout=subprocess.PIPE, text=True)
         if forced.returncode != 11:
             fail(1, f"not started: {why}; the queue did not take it either (exit {forced.returncode}): launch it again")
         return queued(forced.stdout.rstrip("\n"))
+    if wait:
+        return instead(wait[1], wait[0])
 
     # One launch per story at a time: from here until its lines are typed the launch holds the
     # story's lock, so a second launch into the story waits, then sees the tab, the reporter and the
@@ -706,8 +747,8 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
             else:
                 print(f"REPORTER {opened.where} name={opened.name} rc={opened.rc}{tail}", flush=True)
     except b.Refused as e:
-        if e.why == "unstarted":
-            return instead(str(e))
+        if e.why == "unstarted" or e.why in b.WAITS:
+            return instead(str(e), e.why if e.why in b.WAITS else "")
         fail(EXITS.get(e.why, 1), str(e))
     # after the SPAWNED line: the launch's resources go to the new session
     owed[0] = False
