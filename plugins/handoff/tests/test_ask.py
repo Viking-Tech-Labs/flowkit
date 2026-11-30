@@ -274,9 +274,9 @@ class Hook(unittest.TestCase):
 
     # the night gate: the same hook, for every tool but a question
 
-    def night(self, wait="0.2"):
-        """The night gate on with its wait cut short, the user away, and the prompt of a session
-        whose permission mode does not ask by default."""
+    def night(self, wait="1"):
+        """The night gate on with the shortest wait it takes, the user away, and the prompt of a
+        session whose permission mode does not ask by default."""
         self.conf.write_text(f"permission_gate=on\npermission_gate_wait={wait}\n")
         self.away()
         return {**self.input, "tool_name": "Bash", "tool_input": {"command": "git push  origin main"},
@@ -312,6 +312,7 @@ class Hook(unittest.TestCase):
 
     def test_the_gate_says_nothing_at_once_for_a_prompt_that_is_not_its_own(self):
         prompt = self.night(wait="60")  # a wait that the 20 seconds a hook gets here would not survive
+        self.silent({**self.input, "permission_mode": "auto"})  # a question is never the gate's: it goes the way it went
         typed = self.claude / "flowkit" / "context" / f"{self.sid}.json"
         typed.parent.mkdir(parents=True)
         typed.write_text(json.dumps({"typed": time.time()}))
@@ -360,6 +361,32 @@ class Hook(unittest.TestCase):
         began = time.time()
         self.assertEqual(self.decided(prompt)["behavior"], "deny")
         self.assertGreaterEqual(time.time() - began, 3)  # a wait that is no number is the three seconds of the default
+
+    def test_a_step_tried_again_is_not_taken_for_its_earlier_try(self):
+        prompt = self.night(wait="0")
+        call = {"type": "tool_use", "id": "toolu_01PushPushPushPushPushPush", "name": "Bash", "input": prompt["tool_input"]}
+        with self.transcript.open("a") as f:  # the first try, which the gate denied: the transcript has its result
+            f.write(line("assistant", [call]) + result(call["id"], error=True))
+        proc = self.start(prompt)
+        time.sleep(0.3)  # Claude Code writes a call into the transcript a moment after it starts the hooks
+        with self.transcript.open("a") as f:
+            f.write(line("assistant", [{**call, "id": "toolu_01AgainAgainAgainAgainAgain"}]))
+        self.assertEqual(proc.wait(timeout=10), 0)
+        self.assertIn('"behavior": "deny"', proc.stdout.read())
+
+    def test_the_wait_is_a_second_at_least_and_the_default_for_what_is_no_finite_number(self):
+        for wait, least in (("0", 1), ("0.2", 1), ("-1", 1), ("nan", 3)):
+            prompt = self.night(wait=wait)
+            began = time.time()
+            self.assertEqual(self.decided(prompt)["behavior"], "deny", wait)
+            self.assertGreaterEqual(time.time() - began, least, wait)
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            spec = importlib.util.spec_from_file_location("flowkit_handoff_wait", HANDOFF)
+            handoff = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(handoff)
+        for wait, seconds in (("0.99", 1), ("45", 45), ("600.5", 600), ("900", 600), ("1e999", 3), ("-inf", 3), ("", 3)):
+            self.conf.write_text(f"permission_gate_wait={wait}\n")
+            self.assertEqual(handoff.gate_wait(), seconds, wait)
 
     def test_the_third_denial_of_an_absence_stops_the_session(self):
         prompt = self.night()

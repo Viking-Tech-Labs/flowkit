@@ -219,7 +219,8 @@ session at its third denial, so it is off until they turn it on. It is new and n
    one absence stops it there. Nothing is ever approved. A prompt already open when the flag takes
    effect stays open, and so does every prompt of a session in a permission mode that asks by
    default. A hook of their own that approves or denies prompts keeps working: the three seconds
-   are there for it to decide first (`permission_gate_wait=<seconds>` when theirs takes longer).
+   are there for it to decide first (`permission_gate_wait=<seconds>`, 1 to 600, when theirs takes
+   longer).
 2. Ask with AskUserQuestion: turn it on, or leave it off (recommended unless their chains run
    overnight in a mode that does not ask). Without the AskUserQuestion tool, change nothing:
    print the command below, and stop.
