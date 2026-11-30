@@ -1984,8 +1984,10 @@ def session_cmd(argv):
         opts[key].isascii() and (opts[key] if whole else opts[key].replace(".", "", 1)).isdigit())
     placed = "--place" in opts
     more = len(words) - (not placed)  # the words after the session: a text, keys
+    # an empty --place is a wrong call too: tmux reads an empty target as the pane it is run from
     if wrong or not (verb in ("type", "key")) <= more <= (KEYED if verb == "key" else verb == "type") \
             or opts.get("--how", "free") not in HOWS \
+            or opts.get("--place") == "" \
             or (verb in ("claim", "release") and not SAFE.match(opts.get("--by") or "")) \
             or (verb == "tag" and (not opts or not SAFE.match(opts.get("--workspace", "x"))
                                    or not re.fullmatch(r"-|[A-Za-z0-9][A-Za-z0-9._-]*", opts.get("--role", "-")))) \
