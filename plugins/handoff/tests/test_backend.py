@@ -224,6 +224,67 @@ class TmuxBackend(Case):
         (self.tmp / "refuse").write_text("")
         self.assertEqual(self.t.key(self.pane, ["enter"]), "not typed")
 
+    def test_a_key_s_bytes_go_in_one_send_keys(self):
+        self.assertEqual((self.t.raw(self.pane, b"\x1b[A"), self.t.raw("%7", "\u00e9".encode()), self.t.raw(self.pane, b"\x00")), ("",) * 3)
+        self.assertEqual(self.calls(), ["tmux send-keys -t %7 -H 1b 5b 41", "tmux send-keys -t %7 -H c3 a9", "tmux send-keys -t %7 -H 00"])
+        self.assertEqual((self.t.raw(self.b.Place("%7", True, None), b"x"), self.calls()), ("copy mode", []))
+        (self.tmp / "refuse").write_text("")
+        self.assertEqual(self.t.raw(self.pane, b"x"), "not typed")
+
+    def test_a_shot_is_the_pane_s_size_its_cursor_and_its_rows_from_one_call(self):
+        (self.tmp / "story").write_text("20 3 2 1 1\n\x1b[1mone\x1b[0m\n> \n\n")  # tmux answers both commands of the call
+        shot = self.t.shot(self.pane)
+        self.assertEqual(shot, self.b.Shot(20, 3, 2, 1, True, ("\x1b[1mone\x1b[0m", "> ", "")))
+        self.assertEqual(self.calls(), ["tmux display-message -p -t %7 #{pane_width} #{pane_height} #{cursor_x} #{cursor_y} "
+                                        "#{cursor_flag} ; capture-pane -p -e -N -t %7"])
+        (self.tmp / "story").write_text("20 3 20 0 0\nonly one row\n")
+        self.assertEqual(self.t.shot("%7"), self.b.Shot(20, 3, 19, 0, False, ("only one row", "", "")),
+                         "behind a full row the cursor waits on the last column; a row tmux did not print is an empty one")
+        for none in ("", "no pane\n", "20 3 2 1\nrow\n"):
+            (self.tmp / "story").write_text(none)
+            self.assertIsNone(self.t.shot(self.pane), none)
+        (self.tmp / "story").write_text("20 3 2 1 1\n\n\n\n")
+        (self.tmp / "noserver").write_text("")
+        self.assertIsNone(self.t.shot(self.pane), "a pane tmux does not have, a server that is gone")
+
+    def test_what_is_drawn_puts_back_what_the_rows_before_left_set(self):
+        """tmux writes a change of attributes once: a block of two rows as wide as the screen has
+        its colour on the first row alone, and a row is erased with the attributes off."""
+        shot = self.b.Shot(4, 4, 2, 3, True, ("\x1b[1m\x1b[44mAAAA", "BBBB", "\x1b[0;2m\x1b[31mdim\x1b[0m", "> "))
+        self.assertEqual(self.b.drawn(shot), "\x1b[?25l\x1b[H"
+                                             "\x1b[0m\x1b[2K\x1b[1m\x1b[44mAAAA\r\n"
+                                             "\x1b[0m\x1b[2K\x1b[1;44mBBBB\r\n"
+                                             "\x1b[0m\x1b[2K\x1b[1;44m\x1b[0;2m\x1b[31mdim\x1b[0m\r\n"
+                                             "\x1b[0m\x1b[2K> "
+                                             "\x1b[0m\x1b[4;3H\x1b[?25h")
+        self.assertEqual(self.b.drawn(self.b.Shot(4, 1, 0, 0, False, ("",))), "\x1b[?25l\x1b[H\x1b[0m\x1b[2K\x1b[0m\x1b[1;1H",
+                         "a hidden cursor stays hidden")
+        for row, left in (("\x1b[1m\x1b[31mred", "1;31"), ("\x1b[1;31;44mx", "1;31;44"), ("\x1b[31mred\x1b[39m", ""),
+                          ("\x1b[1mbold\x1b[0m", ""), ("\x1b[1mbold\x1b[m", ""), ("\x1b[31m\x1b[32mgreen", "32"),
+                          ("\x1b[38;5;196m\x1b[48;2;1;2;3mx", "38;5;196;48;2;1;2;3"), ("\x1b[38;5;196;1mx", "38;5;196;1"),
+                          ("\x1b[38:5:196mx\x1b[91my", "91"), ("\x1b[4:3m\x1b[58;5;9mx", "4:3;58;5;9"),
+                          ("\x1b[58;2;1;2;3m\x1b[59mx", ""), ("\x1b[1m\x1b[2m\x1b[1mx", "2;1"), ("\x1b[1;22mx", "1;22"),
+                          ("\x1b[44m\x1b[49m\x1b[104mx", "104"), ("\x1b[7m\x1b[0;3mx", "3"),
+                          ("\x1b]8;;https://example.test\x1b\\link\x1b]8;;\x1b\\ \x1b[2Kx", "")):
+            paint = {}
+            self.b.carry(paint, row)
+            self.assertEqual(";".join(paint.values()), left, row)
+
+    def test_the_rows_above_a_pane_s_screen_are_the_ones_nearest_it(self):
+        (self.tmp / "story").write_text("7\nfifth\nsixth\n\nseventh\n")  # what tmux keeps, then the capture
+        self.assertEqual(self.t.above(self.pane, 4), ["fifth", "sixth", "", "seventh"])
+        self.assertEqual(self.calls(), ["tmux display-message -p -t %7 #{history_size} ; capture-pane -p -t %7 -S -4 -E -1"])
+        (self.tmp / "story").write_text("2\nfirst\nsecond\n")
+        self.assertEqual(self.t.above("%7", 500), ["first", "second"], "tmux keeps fewer than were asked for")
+        (self.tmp / "story").write_text("0\nthe screen's first row\n")
+        self.assertEqual(self.t.above(self.pane, 5), [], "none kept: the row tmux prints then is the screen's own")
+        for none in ("", "no pane\n"):
+            (self.tmp / "story").write_text(none)
+            self.assertIsNone(self.t.above(self.pane, 5), none)
+        (self.tmp / "story").write_text("2\nfirst\nsecond\n")
+        (self.tmp / "noserver").write_text("")
+        self.assertIsNone(self.t.above(self.pane, 5))
+
     def test_a_session_of_a_remote_control_bridge_is_never_found_in_the_bridge_s_pane(self):
         """A Projects thread runs under `claude remote-control` with no terminal of its own: the pane
         above it is the bridge's. Two signs: a bridge among the processes above it, and the bridge's
@@ -467,9 +528,9 @@ class Both(Case):
 
     def test_the_two_backends_answer_the_same_requests(self):
         requests = sorted(name for name, value in vars(self.b.Backend).items() if inspect.isfunction(value))
-        self.assertEqual(requests, ["absent", "available", "beside", "bottom", "close", "draft", "escape", "here", "key", "label",
-                                    "last_input", "locate", "open", "parked", "pick", "place", "places", "plan", "screen",
-                                    "story", "target", "type"])
+        self.assertEqual(requests, ["above", "absent", "available", "beside", "bottom", "close", "draft", "escape", "here", "key",
+                                    "label", "last_input", "locate", "open", "parked", "pick", "place", "places", "plan", "raw",
+                                    "screen", "shot", "story", "target", "type"])
         for backend in (self.b.TMUX, self.b.BACKGROUND, self.b.REMOTE):
             for name in requests:
                 self.assertEqual(inspect.signature(getattr(backend, name)), inspect.signature(getattr(self.b.Backend(), name)),
@@ -980,8 +1041,13 @@ class OutsideDriver(Case):
         self.assertEqual(self.calls(), ["driver type p1 UE[200~oneRtwoE[201~", "driver type p1 R"], "several lines: one paste, then Enter")
         self.assertEqual(self.s.key("p1", ["down", "2", "enter"]), "")
         self.assertEqual((self.calls(), self.slept), (["driver type p1 E[B", "driver type p1 2", "driver type p1 R"], [self.b.PAUSE] * 3))
+        self.assertEqual((self.s.raw("p1", b"\x1b[A"), self.s.raw(self.b.Place("p1", False, None), "\u00e9x".encode())), ("", ""))
+        self.assertEqual(self.calls(), ["driver type p1 E[A", "driver type p1 \u00e9x"], "a key's bytes: one request, its characters")
+        self.assertEqual((self.s.raw("p1", b"a\x00"), self.calls()), ("not typed", []), "byte 0 is no part of an argument")
+        self.assertEqual((self.s.shot("p1"), self.s.above("p1", 5)), (None, None), "a driver is asked for no frames and no history")
         (self.tmp / "refuse").write_text("")
         self.assertEqual((self.s.type("p1", "hello"), self.s.escape("p1"), self.s.key("p1", ["enter"])), ("not typed", False, "not typed"))
+        self.assertEqual(self.s.raw("p1", b"x"), "not typed")
 
     def test_a_line_for_a_free_box_looks_at_the_screen_the_driver_shows(self):
         for screen, why, draft in (("❯ \n", "", False), ("❯ half typed\n", "draft", True), ("no box here\n", "no prompt box", False),
