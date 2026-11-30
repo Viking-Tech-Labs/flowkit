@@ -408,14 +408,15 @@ export const askedOf = (records: readonly unknown[] | undefined): Asked[] => {
 }
 
 // What the export reads beside the board's own: the listed workspaces, the sessions' entries,
-// status.json as it was parsed, whatever it holds, the pending records of the answer channel and
-// the parked panes.
+// status.json as it was parsed, whatever it holds, the pending records of the answer channel, the
+// parked panes, and the ticks of a ticks file that could be read.
 export type Beside = {
   workspaces?: readonly string[]
   filed?: ReadonlyMap<string, string>
   status?: unknown
   asked?: readonly unknown[]
   parked?: readonly Parked[]
+  ticks?: Ticks
 }
 
 // One thing that waits for the user. `story`, `session` and `name` are null where there is none,
@@ -524,6 +525,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
       const workspace = home(card.story)
       return {
         ...card,
+        steps: card.steps.map(s => (beside.ticks === undefined ? s : { ...s, ticked: beside.ticks[s.key] === true })),
         workspace,
         sessions: chips.map(c => ({ ...c, workspace })),
         forMeFrom: [...sections].reverse().find(s => s.forMe.length > 0)?.name ?? null,
@@ -552,6 +554,39 @@ export const isShown = (card: Card, ticks: Ticks, now: number): boolean => {
   const isLive = card.chips.some(c => c.state !== 'ended' && c.state !== 'idle')
   if (card.state === 'done') return age < DONE_DAYS * DAY || (openSteps(card, ticks).length > 0 && age < QUIET_DAYS * DAY)
   return isLive || age < QUIET_DAYS * DAY
+}
+
+// flowkit/ticks.json, the FOR ME ticks: `{"version": 1, "ticks": {"<a step's key>": true}}`, written
+// by `flowkit-board tick` and `untick` alone. No file is no tick; a file this reader does not know
+// (another version, another shape) is undefined, and nothing is taken from it.
+export const TICKS_VERSION = 1
+export const ticksOf = (text: string | undefined): Ticks | undefined => {
+  if (text === undefined) return {}
+  try {
+    const file = JSON.parse(text) as { version?: unknown; ticks?: unknown } | null
+    const ticks = file?.ticks
+    if (file?.version !== TICKS_VERSION || ticks === null || typeof ticks !== 'object' || Array.isArray(ticks)) return undefined
+    return Object.fromEntries(Object.entries(ticks).filter(([, value]) => value === true)) as Ticks
+  } catch {
+    return undefined
+  }
+}
+
+// For one release the mod's store keeps a copy of the ticks (its key `ticks`), which the release
+// before reads and writes whole. `base` is what that copy held when this mod last brought it and
+// the file together, so what the copy gained since is a tick made there and what it lost an untick:
+// `tick` and `untick` are what the file is still to be told, `ticks` what it holds once it was.
+// Without a file the whole copy is new to it. A file that cannot be read leaves the copy alone.
+export const mergeTicks = (text: string | undefined, store: Ticks, base: Ticks) => {
+  const file = ticksOf(text)
+  if (file === undefined) return { isRead: false, file: {} as Ticks, ticks: store, tick: [], untick: [] }
+  const from = text === undefined ? {} : base
+  const tick = Object.keys(store).filter(key => from[key] !== true && file[key] !== true)
+  const untick = Object.keys(from).filter(key => store[key] !== true && file[key] === true)
+  const ticks: Record<string, true> = { ...file }
+  for (const key of tick) ticks[key] = true
+  for (const key of untick) delete ticks[key]
+  return { isRead: true, file, ticks: ticks as Ticks, tick, untick }
 }
 
 // Ticks of a story whose file is gone. By file name, so a file caught half-written keeps its ticks.
