@@ -1500,6 +1500,37 @@ esac
         self.assertFalse(self.flag.exists() or awake.exists())
         self.assertEqual(self.handoff("back").stdout.splitlines(), ["away: off", "nobody waits on you"])
 
+    def test_back_prints_what_the_night_gate_denied_and_starts_the_list_again(self):
+        log, conf = self.tmp / "claude" / "flowkit" / "away.jsonl", self.tmp / "flowkit" / "handoff.conf"
+        self.env["XDG_CONFIG_HOME"] = str(self.tmp)
+        self.assertEqual(self.handoff("back").stdout.splitlines(), ["away: off", "nobody waits on you"])
+        conf.parent.mkdir(parents=True, exist_ok=True)
+        conf.write_text("permission_gate=on\n")
+        self.assertEqual(self.handoff("back").stdout.splitlines(),
+                         ["away: off", "denied while away: nothing", "nobody waits on you"])
+        self.assertFalse(log.exists(), "a list with nothing in it makes no log")
+        at = time.mktime(time.strptime("2026-03-01 23:14", "%Y-%m-%d %H:%M"))
+        denial = {"kind": "permission", "away": "2026-03-01 22:00", "session_id": "0a1b2c3d-0000-4000-8000-00000000000d",
+                  "name": "demo-s2", "cwd": "/Users/me/repo", "tool_name": "Bash", "what": "git push origin main",
+                  "count": 1, "stopped": False}
+        lines = [{**denial, "at": at - 86400, "what": "the night before"}, {"at": at - 80000, "kind": "back", "by": "demo-s1"},
+                 {**denial, "at": at}, {"at": at + 30, "kind": "of a later release"},
+                 {**denial, "at": at + 60, "name": None, "tool_name": "Write", "what": "/Users/me/repo/x", "count": 3, "stopped": True}]
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text("".join(json.dumps(entry) + "\n" for entry in lines) + "[1]\nhalf a li")
+        self.assertEqual(self.handoff("back", "--by", "demo-s1").stdout.splitlines(), [
+            "away: off", f"denied while away: 2 permission prompts (the away log: {log})",
+            "  2026-03-01 23:14  demo-s2  /Users/me/repo  Bash: git push origin main",
+            "  2026-03-01 23:15  0a1b2c3d-0000-4000-8000-00000000000d  /Users/me/repo  Write: /Users/me/repo/x  (stopped the session)",
+            "nobody waits on you"])
+        last = json.loads(log.read_text().splitlines()[-1])
+        self.assertEqual((last["kind"], last["by"]), ("back", "demo-s1"))
+        self.assertEqual(self.handoff("back").stdout.splitlines()[1], "denied while away: nothing")
+        conf.write_text("permission_gate=off\n")
+        with log.open("a") as f:
+            f.write(json.dumps({**denial, "at": at + 120}) + "\n")
+        self.assertIn("denied while away: 1 permission prompt (", self.handoff("back").stdout)  # whatever the setting says now
+
     def test_a_shell_sets_and_clears_both_flags_through_flowkit_away(self):
         self.usage_answer()
         awake = self.tmp / "claude" / "awake"

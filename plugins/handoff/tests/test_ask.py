@@ -387,6 +387,32 @@ class Hook(unittest.TestCase):
         self.decided(prompt)
         self.assertEqual(json.loads(log.read_text().splitlines()[-1])["count"], 1)
 
+    def test_conf_refuses_the_gate_in_a_permission_mode_that_asks_by_default(self):
+        settings = self.claude / "settings.json"
+        out = self.handoff("conf", "permission_gate", "on")  # no settings at all: Claude Code's own default asks
+        self.assertEqual((out.returncode, self.conf.exists()), (1, False))
+        self.assertIn("a session here starts in default", out.stderr)
+        for mode in ("default", "acceptEdits", "plan", "a-mode-of-next-year"):
+            settings.write_text(json.dumps({"permissions": {"defaultMode": mode}}))
+            out = self.handoff("conf", "permission_gate", "on")
+            self.assertEqual((out.returncode, self.conf.exists()), (1, False), mode)
+            self.assertIn(f"a session here starts in {mode}", out.stderr)
+        for mode in ("auto", "dontAsk", "bypassPermissions"):
+            settings.write_text(json.dumps({"permissions": {"defaultMode": mode}}))
+            self.assertEqual(self.handoff("conf", "permission_gate", "on").returncode, 0, mode)
+            self.assertEqual(self.conf.read_text(), "permission_gate=on\n")
+            self.conf.unlink()
+        self.conf.write_text("permission_mode=acceptEdits\n")  # what a spawned session gets counts before the settings
+        self.assertEqual(self.handoff("conf", "permission_gate", "on").returncode, 1)
+        settings.write_text("not json")
+        self.assertEqual(self.handoff("conf", "permission_gate", "on").returncode, 1)
+        self.conf.write_text("permission_mode=auto\n")
+        self.assertEqual(self.handoff("conf", "permission_gate", "on").returncode, 0)
+        self.assertEqual(self.handoff("conf", "permission_gate", "off").returncode, 0)  # off is never refused
+        self.assertEqual(self.conf.read_text(), "permission_mode=auto\npermission_gate=off\n")
+        self.assertTrue("handoff.py conf permission_gate <on|off>" in (PLUGIN / "skills" / "setup" / "SKILL.md").read_text(),
+                        "the setup skill offers the gate through `conf`, which refuses it")
+
     # the pending record
 
     def test_the_record_is_the_golden_one(self):
