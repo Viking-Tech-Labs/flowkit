@@ -3184,7 +3184,7 @@ esac
         for line, frame, shot in zip(wrote, frames, (one, two, moved, hidden, wider)):
             self.assertEqual((sorted(frame), frame["data"]), (["cols", "cursor", "data", "rows", "x", "y"], handoff.backend.drawn(shot)))
             self.assertTrue(line.isascii() and line.endswith(b"\n") and line.count(b"\n") == 1, "a frame is one line of ASCII")
-        self.assertEqual(frames[0]["data"], "\x1b[?25l\x1b[H\x1b[0m\x1b[2Kone\r\n\x1b[0m\x1b[2K\x1b[0m\x1b[1;1H\x1b[?25h")
+        self.assertEqual(frames[0]["data"], "\x1b[?25l\x1b)0\x0f\x1b[H\x1b[0m\x1b[2Kone\r\n\x1b[0m\x1b[2K\x1b[0m\x1b[1;1H\x1b[?25h")
         self.assertEqual(watched([None]), (5, [], "no screen\n", ""), "a place that shows nothing at the first look")
         waits = iter([True, True, False])
         self.assertEqual(watched([one, one, one, two], wait=lambda: next(waits))[:2], (0, wrote[:1]),
@@ -3221,6 +3221,7 @@ esac
         self.addCleanup(real, "kill-server")
         screens = ["\x1b[2J\x1b[H\x1b[1;44m" + "A" * 30 + "B" * 30 + "\x1b[0m\r\n\x1b[32m\u25cf\x1b[0m 14 rows \u82f9\u679c\r\n"
                    "\x1b[41m to the edge\x1b[K\x1b[0m\r\n> ",
+                   "\x1b[2J\x1b[H\x1b(0lqqk\x1b(B \x1b[53mover\x1b[0m\r\n\x1b(0x\x1b(Bqx\x1b[5;1H\x1b(0t" + "q" * 28 + "u\r\nm" + "q" * 28 + "j\x1b(B\x1b[2;4H",
                    "\x1b[?25l\x1b[2J\x1b[Hshort\r\n\x1b[2mdim\x1b[0m", "\x1b[?25h\x1b[5;1H> y"]
         (self.tmp / "draws.py").write_text("import os, tty\ntty.setraw(0)\nfor screen in %r:\n    os.write(1, screen.encode())\n"
                                            "    os.read(0, 1)\nos.read(0, 1)\n" % (screens,))
@@ -3239,13 +3240,18 @@ esac
             b = self.module().backend
 
         def shown(at):
-            """What a pane shows: its rows as cells, each a character with what paints it, without the
-            blank unpainted ones a row ends on, and its cursor."""
-            paint, found = {}, []
+            """What a pane shows: its rows as cells, each a character with what paints it and, between
+            a shift out and a shift in, the line-drawing set it is of, without the blank unpainted
+            ones a row ends on, and its cursor."""
+            paint, lines, found = {}, False, []
             for line in real("capture-pane", "-p", "-e", "-N", "-t", at).stdout.split("\n")[:-1]:
                 row, parts = [], b.PAINT.split(line)
                 for part, codes in zip(parts[::2], [*parts[1::2], None]):
-                    row += [(char, frozenset(paint.items())) for char in part]
+                    for char in part:
+                        if char in "\x0e\x0f":
+                            lines = char == "\x0e"
+                        else:
+                            row.append((char, frozenset(paint.items()) | ({("set", "0")} if lines else set())))
                     if codes is not None:
                         b.carry(paint, f"\x1b[{codes}m")
                 while row and row[-1] == (" ", frozenset()):
@@ -3297,10 +3303,20 @@ esac
         self.assertEqual((len(rows[3]), rows[3][-1]), (30, (" ", frozenset({("bg", "41")}))), "a row coloured to the screen's edge keeps its blanks")
         real("send-keys", "-t", pane, "x")
         got = frame(first)
+        self.assertEqual((got["x"], got["y"], got["cursor"]), (3, 1, True))
+        rows, cursor = fed(got)
+        drawing, over = frozenset({("set", "0")}), frozenset({("5:3", "5:3")})
+        self.assertEqual((rows[0], rows[1]), ([(char, drawing) for char in "lqqk"] + [(" ", frozenset())] + [(char, over) for char in "over"],
+                                              [("x", drawing), ("q", frozenset()), ("x", frozenset())]),
+                         "a box's edge is of the line-drawing set, the letters beside it are not, and overline is overline")
+        self.assertEqual(rows[4:], [[(char, drawing) for char in "t" + "q" * 28 + "u"], [(char, drawing) for char in "m" + "q" * 28 + "j"]],
+                         "a run of the set over a row's end, which the screen ends in: tmux prints no shift in behind it")
+        real("send-keys", "-t", pane, "x")
+        got = frame(first)
         self.assertEqual((got["x"], got["y"], got["cursor"]), (3, 1, False))
         rows, cursor = fed(got)
         self.assertEqual(("".join(char for char, _ in rows[0]), rows[2:], cursor), ("short", [[]] * 4, "3 1 0\n"),
-                         "what the screen showed before is gone, and the cursor is hidden")
+                         "what the screen showed before is gone, its letters are letters again, and the cursor is hidden")
         real("send-keys", "-t", pane, "x")
         got = frame(first)
         self.assertEqual((got["x"], got["y"], got["cursor"]), (3, 4, True))
@@ -3498,7 +3514,7 @@ esac
         self.assertTrue(select.select([watch.stdout], [], [], 10)[0], "no frame")
         frame = watch.stdout.readline().decode()
         self.assertIn(f"\n```json\n{frame}```\n", docs, "the frame the docs show is the one it writes")
-        self.assertEqual(json.loads(frame)["data"], "\x1b[?25l\x1b[H\x1b[0m\x1b[2K\x1b[1mbilling\x1b[0m\r\n\x1b[0m\x1b[2K14 rows\r\n"
+        self.assertEqual(json.loads(frame)["data"], "\x1b[?25l\x1b)0\x0f\x1b[H\x1b[0m\x1b[2K\x1b[1mbilling\x1b[0m\r\n\x1b[0m\x1b[2K14 rows\r\n"
                                                     "\x1b[0m\x1b[2K> \x1b[0m\x1b[3;3H\x1b[?25h")
         watch.stdout.close()
         self.assertEqual((watch.wait(10), watch.stderr.read()), (0, b""), "its output closed while the screen stood still")

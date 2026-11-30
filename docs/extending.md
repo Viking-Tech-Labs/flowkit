@@ -312,7 +312,7 @@ changes it writes nothing, not a byte. A frame is one line: a JSON object in ASC
 line feed. This one is a place of 20 columns and 3 rows, the cursor behind its prompt:
 
 ```json
-{"cols": 20, "rows": 3, "x": 2, "y": 2, "cursor": true, "data": "\u001b[?25l\u001b[H\u001b[0m\u001b[2K\u001b[1mbilling\u001b[0m\r\n\u001b[0m\u001b[2K14 rows\r\n\u001b[0m\u001b[2K> \u001b[0m\u001b[3;3H\u001b[?25h"}
+{"cols": 20, "rows": 3, "x": 2, "y": 2, "cursor": true, "data": "\u001b[?25l\u001b)0\u000f\u001b[H\u001b[0m\u001b[2K\u001b[1mbilling\u001b[0m\r\n\u001b[0m\u001b[2K14 rows\r\n\u001b[0m\u001b[2K> \u001b[0m\u001b[3;3H\u001b[?25h"}
 ```
 
 | Key | What it holds |
@@ -324,19 +324,25 @@ line feed. This one is a place of 20 columns and 3 rows, the cursor behind its p
 
 `data` holds these and nothing else, in this order:
 
-1. the cursor hidden (`ESC [ ? 25 l`) and sent home (`ESC [ H`);
+1. the cursor hidden (`ESC [ ? 25 l`), the line-drawing set named as the terminal's second
+   character set (`ESC ) 0`) and the first one shifted in (byte 15), and the cursor sent home
+   (`ESC [ H`);
 2. every row of the screen from the top, a carriage return and a line feed between two rows. A row
    is: the attributes off (`ESC [ 0 m`); the row erased (`ESC [ 2 K`); what the rows above left
    set, as one `ESC [ … m`, where they left something; then the row as tmux's `capture-pane -e -N`
    prints it, which is its text, its changes of attributes (`ESC [ … m`), a link's `ESC ] 8` and
-   the blanks it ends on;
+   the blanks it ends on. A tab the program wrote is a tab (byte 9; tmux 3.5 and later), and a
+   cell of the line-drawing set stands between a shift out (byte 14) and a shift in (byte 15).
+   One thing is not as tmux prints it: overline, which tmux writes as `5:3`, comes as `53`;
 3. the attributes off, the cursor's place (`ESC [ <y+1> ; <x+1> H`) and, when `cursor` is true,
    the cursor shown again (`ESC [ ? 25 h`).
 
 A row is erased before it is drawn and never after: behind a row as wide as the screen the cursor
 waits on the last column, which an erase to the end of the line would take. And tmux writes a
 change of attributes once, not again on the next row, so a row that goes on in the colour of the
-one above starts with that colour put back.
+one above starts with that colour put back. It does the same with the two shift bytes: a run of
+line-drawing cells that goes over a row's end is shifted out once, and one the screen ends in is
+not shifted in again, which is why every frame starts by shifting in.
 
 Every frame draws the whole screen, so a frame needs none of the frames before it: feed each to
 your terminal as it comes, or only the newest. A change of size is a frame like the others, with
