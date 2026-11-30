@@ -31,7 +31,8 @@ export type Section = {
   forMe: string[]
   links: string[]
 }
-export type Story = { name: string; mtimeMs: number; sections: Section[]; tests?: TestLine[] }
+// workspace: the name its last `> workspace` line carries, listed or not.
+export type Story = { name: string; mtimeMs: number; sections: Section[]; tests?: TestLine[]; workspace?: string }
 
 // The sections of a story file: "## <name> · <YYYY-MM-DD HH:MM>", as the handoff close writes them.
 const HEADING = /^## (.+?) · (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})\s*$/
@@ -42,6 +43,10 @@ const ITEM = /^(?: {0,3}\d+[.)]|[-*])\s+(.*)$/
 const NOTHING = /^(?:nothing|none|n\/a|no steps)\b[^.;:]*[.;:]?\s*$/i
 const NEXT = /^Next:\s*(.*)$/
 const LINK = /https?:\/\/[^\s)>\]]+\/(?:merge_requests|pull)\/\d+/g
+// What Python's str.strip() takes off, which handoff reads these lines with: no byte-order mark.
+const SPACE = '\t-\r\x1c-\x20\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000'
+const EDGES = new RegExp(`^[${SPACE}]+|[${SPACE}]+$`, 'g')
+const strip = (text: string): string => text.replace(EDGES, '')
 
 const clean = (text: string): string => text.replace(/\*\*/g, '').trim()
 
@@ -63,10 +68,13 @@ const parseNext = (rest: string): Next => {
 
 export const parseStory = (name: string, text: string, mtimeMs: number): Story | undefined => {
   const sections: Section[] = []
+  let workspace = ''
   let cur: Section | undefined
   let steps: string[] | undefined
   let isInBlock = false
   for (const line of text.split('\n')) {
+    // As handoff's backend.py reads it (story_workspace): the last such line, its last " · " field.
+    if (line.startsWith('> workspace ')) workspace = line.includes(' · ') ? strip(line.slice(line.lastIndexOf(' · ') + 3)) : ''
     const head = HEADING.exec(line)
     if (head !== null) {
       const title = head[1] ?? ''
@@ -120,7 +128,7 @@ export const parseStory = (name: string, text: string, mtimeMs: number): Story |
   }
   if (sections.length === 0) return undefined
   for (const s of sections) s.forMe = s.forMe.filter(step => step !== '' && !NOTHING.test(step))
-  return { name, mtimeMs, sections }
+  return { name, mtimeMs, sections, ...(workspace === '' ? {} : { workspace }) }
 }
 
 // The test queue a coordinator keeps beside the story file, <story>.tests.md: one line per item,
@@ -191,6 +199,7 @@ const chipOf = (a: Agent, stats: ReadonlyMap<string, Stats>, reporter: string): 
     cost: st?.cost_usd == null ? undefined : st.cost_usd,
     startedAt: a.startedAt,
     repo: (a.cwd ?? '').split('/').pop() || undefined,
+    cwd: a.cwd || undefined,
     isReporter: a.name === reporter,
   }
 }
@@ -326,26 +335,64 @@ export const buildSnapshot = (
   return { at: now, cards, loose, isAgentsKnown: agents !== undefined, isStoriesKnown: stories !== undefined }
 }
 
+// The workspace everyone has, listed or not, and where a name that is listed no more leaves one.
+export const DEFAULT_WORKSPACE = 'default'
+const SLUG = /^[a-z0-9][a-z0-9-]*$/
+
+// The names workspaces.conf lists, as handoff's backend.py reads the file (docs/extending.md,
+// "Workspaces"): a `[<name>]` line with nothing after its `]`, the default among them listed or not.
+export const workspacesOf = (conf: string): string[] => {
+  const names = [DEFAULT_WORKSPACE]
+  for (const line of conf.split('\n')) {
+    const name = strip(/^\[([^\]]*)\]$/.exec(strip(line))?.[1] ?? '')
+    if (SLUG.test(name) && !names.includes(name)) names.push(name)
+  }
+  return names
+}
+
+// The workspace each session's entry of flowkit/sessions.json names, by session id.
+export const filedOf = (file: unknown): Map<string, string> => {
+  const sessions = (file as { sessions?: unknown } | null)?.sessions
+  const filed = new Map<string, string>()
+  if (sessions === null || typeof sessions !== 'object') return filed
+  for (const [id, entry] of Object.entries(sessions)) {
+    const name = (entry as { workspace?: unknown } | null)?.workspace
+    if (typeof name === 'string') filed.set(id, name)
+  }
+  return filed
+}
+
+// What the export reads beside the board's own: the listed workspaces and the sessions' entries.
+export type Beside = { workspaces?: readonly string[]; filed?: ReadonlyMap<string, string> }
+
 // What `flowkit-board snapshot` prints, for scripts: every card with its sessions, the section its
 // newest FOR ME list is in, and each session name the story file gives. A field named here is a
-// promise: renaming or dropping one raises EXPORT_VERSION.
+// promise: renaming or dropping one raises EXPORT_VERSION. A story's session is in its story's
+// workspace, whatever its own entry says; a session of no story is in its entry's.
 export const EXPORT_VERSION = 1
-export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot) => ({
-  version: EXPORT_VERSION,
-  at: snap.at,
-  isAgentsKnown: snap.isAgentsKnown,
-  isStoriesKnown: snap.isStoriesKnown,
-  stories: snap.cards.map(({ chips, ...card }) => {
-    const sections = stories?.find(s => s.name === card.story)?.sections ?? []
-    return {
-      ...card,
-      sessions: chips,
-      forMeFrom: [...sections].reverse().find(s => s.forMe.length > 0)?.name ?? null,
-      members: [...new Set([`${card.story}-report`, ...sections.flatMap(s => [...(s.isFinal ? [] : [s.name]), ...s.next.names])])],
-    }
-  }),
-  loose: snap.loose,
-})
+export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, beside: Beside = {}) => {
+  const listed = beside.workspaces ?? [DEFAULT_WORKSPACE]
+  const named = (name: string | undefined): string => (name !== undefined && listed.includes(name) ? name : DEFAULT_WORKSPACE)
+  return {
+    version: EXPORT_VERSION,
+    at: snap.at,
+    isAgentsKnown: snap.isAgentsKnown,
+    isStoriesKnown: snap.isStoriesKnown,
+    stories: snap.cards.map(({ chips, ...card }) => {
+      const story = stories?.find(s => s.name === card.story)
+      const sections = story?.sections ?? []
+      const workspace = named(story?.workspace)
+      return {
+        ...card,
+        workspace,
+        sessions: chips.map(c => ({ ...c, workspace })),
+        forMeFrom: [...sections].reverse().find(s => s.forMe.length > 0)?.name ?? null,
+        members: [...new Set([`${card.story}-report`, ...sections.flatMap(s => [...(s.isFinal ? [] : [s.name]), ...s.next.names])])],
+      }
+    }),
+    loose: snap.loose.map(c => ({ ...c, workspace: named(beside.filed?.get(c.id)) })),
+  }
+}
 
 export const openSteps = (card: Card, ticks: Ticks): Step[] => card.steps.filter(s => ticks[s.key] !== true)
 

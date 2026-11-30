@@ -63,13 +63,35 @@ class BoardCommand(unittest.TestCase):
         self.assertEqual((story["story"], story["state"], story["why"], story["forMeFrom"], story["members"]),
                          ("a", "running", "a-s2 working", "a-s1", ["a-report", "a-s1", "a-s2"]))
         self.assertEqual(story["sessions"], [{"id": "x1", "name": "a-s2", "state": "working", "ctx": 34,
-                                              "cost": 2.5, "repo": "app", "isReporter": False}])
+                                              "cost": 2.5, "repo": "app", "cwd": "/w/app", "isReporter": False,
+                                              "workspace": "default"}])
         self.assertEqual(story["steps"], [{"key": "a|a-s1|push main.", "text": "Push main.", "from": "a-s1"}])
         (self.claude / "flowkit").mkdir()
         (self.claude / "flowkit" / "parked.json").write_text(json.dumps(
             {"at": time.time(), "panes": [{"story": "a", "line": "Trust this folder?"}]}))
         (story,) = self.snapshot("--agents", "-", agents=AGENTS)["stories"]
         self.assertEqual((story["state"], story["why"]), ("needs-you", "parked at a start-up prompt: Trust this folder?"))
+
+    def test_a_workspace_is_the_story_s_line_s_and_for_a_session_of_no_story_its_entry_s(self):
+        (self.claude / "stories").mkdir(parents=True)
+        (self.claude / "stories" / "a.md").write_text("> workspace a-s1 · 2026-10-16 09:00 · billing\n" + STORY)
+        agents = AGENTS + [{"kind": "interactive", "status": "idle", "name": "scratch", "sessionId": "x2", "cwd": "/w/notes"}]
+
+        def named():
+            out = self.snapshot("--agents", "-", agents=agents)
+            (story,), (loose,) = out["stories"], out["loose"]
+            return story["workspace"], [s["workspace"] for s in story["sessions"]], (loose["name"], loose["workspace"], loose["cwd"])
+
+        self.assertEqual(named(), ("default", ["default"], ("scratch", "default", "/w/notes")), "no list and no entry")
+        (self.claude / "flowkit").mkdir()
+        (self.claude / "flowkit" / "sessions.json").write_text(json.dumps(
+            {"sessions": {"x1": {"workspace": "notes"}, "x2": {"workspace": "notes"}}, "places": {}}))
+        conf = self.tmp / ".config" / "flowkit" / "workspaces.conf"
+        conf.parent.mkdir(parents=True)
+        conf.write_text("[billing]\nfolder = /w/app\n\n[notes]\n")
+        self.assertEqual(named(), ("billing", ["billing"], ("scratch", "notes", "/w/notes")))
+        self.env["XDG_CONFIG_HOME"] = str(self.tmp / "elsewhere")
+        self.assertEqual(named(), ("default", ["default"], ("scratch", "default", "/w/notes")), "the list is where handoff's is")
 
     def test_the_sessions_come_from_claude_unless_handed_in(self):
         self.stub(f"[ \"$*\" = 'agents --json --all' ] && echo '{json.dumps(AGENTS)}'")
