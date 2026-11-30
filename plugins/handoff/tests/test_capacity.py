@@ -83,6 +83,17 @@ class Capacity(unittest.TestCase):
         return {p.stem: json.loads(p.read_text())["session"]
                 for p in (self.claude / "capacity" / "resources").glob("*.json")}
 
+    def lock_free(self):
+        """Whether nobody holds capacity's lock right now, this process included."""
+        fd = os.open(self.claude / "capacity" / ".lock", os.O_RDWR | os.O_CREAT)
+        try:
+            capacity.fcntl.flock(fd, capacity.fcntl.LOCK_EX | capacity.fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            return False
+        finally:
+            os.close(fd)
+
     def devices(self):
         app = self.repo("app")
         self.conf.write_text(f"[{app}]\nresource simulator = a device check\nresource emulator = a device check\n")
@@ -582,15 +593,7 @@ class Capacity(unittest.TestCase):
                 self.assertLess(time.monotonic(), deadline, "the pass never read the story file")
                 time.sleep(0.05)
         self.addCleanup(lambda: pipe is None or os.close(pipe))
-        lock = os.open(self.claude / "capacity" / ".lock", os.O_RDWR | os.O_CREAT)
-        try:
-            capacity.fcntl.flock(lock, capacity.fcntl.LOCK_EX | capacity.fcntl.LOCK_NB)
-            free = True
-        except BlockingIOError:
-            free = False
-        finally:
-            os.close(lock)
-        self.assertTrue(free, "the pass holds the lock while it waits for a story file")
+        self.assertTrue(self.lock_free(), "the pass holds the lock while it waits for a story file")
         os.write(pipe, b"# slow\n> launched slow-s1\n")
         os.close(pipe)
         pipe = None
@@ -599,19 +602,38 @@ class Capacity(unittest.TestCase):
         self.assertEqual(self.mark(), "held", "and the pass did its work")
 
     def test_what_a_command_read_before_the_lock_it_does_not_read_again(self):
-        app = self.devices()
-        a = "a" * 8 + "-6666-6666-6666-" + "6" * 12
-        rows = [self.row("demo-s1", a, app)]
-        self.story("demo", "# demo\n> launched demo-s1 · 2026-11-30 10:00\n")
+        app, lib, side = self.devices(), self.repo("lib"), self.repo("side")
+        a, b, c = ("a" * 8 + "-6666-6666-6666-" + "6" * 12, "b" * 8 + "-6666-6666-6666-" + "6" * 12,
+                   "c" * 8 + "-6666-6666-6666-" + "6" * 12)
+        rows = [self.row("demo-s1", a, app, "idle"), self.row("lead", b, app), self.row("solo", c, side)]
+        self.story("demo", "# demo\n> launched demo-s1 · 2026-11-30 10:00\n> launched lead · 2026-11-30 10:00\n")
+        board = self.claude / "coordination" / "epic.md"
+        board.parent.mkdir()
+        board.write_text("# epic\nCoordinator: `lead` · 2026-11-30\n")
+        transcript = self.claude / "projects" / "p" / f"{a}.jsonl"
+        transcript.parent.mkdir(parents=True)
+        transcript.write_text("{}\n")
+        os.utime(transcript, (time.time() - 3 * 3600,) * 2)
         capacity.write_json(self.claude / "capacity" / "queue" / "1.json", {
-            "name": "next-s1", "story": "next", "tree": str(self.repo("lib")), "queued": time.time(), "by": "user"})
+            "name": "next-s1", "story": "next", "tree": str(lib), "queued": time.time(), "by": "user"})
+        real = subprocess.run
+
+        def run(*args, **kw):
+            self.assertTrue(self.lock_free(), f"under the lock: {args[0]}")
+            return real(*args, **kw)
         with mock.patch.object(capacity, "_SEEN", None):
             capacity.see(rows)
-            shutil.rmtree(self.claude / "stories")
-            with mock.patch.object(capacity.subprocess, "run", side_effect=AssertionError("a git call under the lock")):
+            for gone in ("stories", "coordination", "projects"):
+                shutil.rmtree(self.claude / gone)
+            with mock.patch.object(capacity.subprocess, "run", run):
                 data = capacity.status(rows)
-            self.assertEqual([(c["story"], c["repo"]) for c in data["chains"]], [("demo", str(app))])
+                self.assertEqual(capacity.take(rows, c, {"simulator"})[0], 0, "a taker named in no story: asked before the lock")
+                self.assertEqual(capacity.gate(rows, "4242", lib, "next", "next-s2", "", [], {}, dry=True)[0], 0)
+            self.assertEqual([(ch["story"], ch["repo"], ch["state"], [s["name"] for s in ch["sessions"]]) for ch in data["chains"]],
+                             [("demo", str(app), "stalled", ["demo-s1"])],
+                             "the story files, the board and the transcript's time as they were before the lock")
             self.assertEqual([q["name"] for q in data["queue"]], ["next-s1"], "a queued launch's repository was read too")
+            self.assertEqual(self.held()["simulator"], c)
         self.assertEqual(capacity.stories(), ({}, set()), "a process that called no see() reads at every call")
 
     def test_a_busy_lock_is_waited_for_then_gone_on_without(self):
@@ -888,8 +910,11 @@ class Capacity(unittest.TestCase):
             self.assertEqual(capacity.drain([], t=t + 60), [], "not before its retry time")
             self.assertEqual(len(capacity.drain([], t=t + 5 + capacity.RETRY)), 1)
         # this flowkit-spawn died before it could give back: the next refresh finds its marker dead
-        with mock.patch.object(capacity, "tell") as told, mock.patch.object(capacity, "RETRY_TRIES", 2):
+        free = []
+        with mock.patch.object(capacity, "tell", side_effect=lambda text: free.append(self.lock_free())) as told, \
+                mock.patch.object(capacity, "RETRY_TRIES", 2):
             capacity.take([], "nobody", set(), t=t + 400)
+        self.assertEqual(free, [True], "the user is told once the lock is given back, never under it")
         self.assertEqual((capacity.entries(), capacity.markers()), ([], []))
         self.assertEqual([e["event"] for e in self.log_events()][-2:], ["reclaim", "give-up"])
         self.assertEqual(self.log_events()[-1]["why"], "no session came up")

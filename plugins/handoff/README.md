@@ -1227,9 +1227,10 @@ the time of the last command a session ran on it without the lease) and
 watches as `watches`; a chain's `kind` and `weight` came later without a new version;
 `../board/tests/fixtures/capacity-status.ts` shows its shape). Every change runs under one lock that is
 tried for 10 seconds and then gone on without, with one stderr line, so a stuck holder never
-stalls the machine. New in 0.20.1: a command reads what is slow to get (every story file, the
-sessions' transcripts' times, what `git` says of a tree) before it asks for the lock and holds it
-for the state files alone; before, each command scanned the story files under it, twice.
+stalls the machine. New in 0.20.1: a command reads what is slow to get and needs no lock (every
+story file, the sessions' transcripts' times, what `git` says of a tree) before it asks for the
+lock, and the notification of a launch that is given up comes after it; before, each command
+scanned the story files under the lock, twice.
 
 ## Watches
 
@@ -1266,7 +1267,9 @@ older version's poller running while a watch is open: the next `add`, recorded c
 
 New in 0.20.1: a coordinator's session no longer counts as somebody working in the tree it sits in.
 A red in a `checkouts = 1` repository whose coordinator runs in the checkout ended in a report
-(`session <name> works there, in the repository's one checkout`) and started no fix slice.
+(`session <name> works there, in the repository's one checkout`) and started no fix slice. The
+same reading lets a merged branch's main checkout go back to the default branch under a
+coordinator.
 
 **Registering.** `add` runs in the tree that was pushed and arms the sha of `@{u}`, not `HEAD`: a
 close commits its docs after the push. It asks the code host nothing, so a close never waits for the
@@ -1367,7 +1370,8 @@ which stands for no promise.
   the merge commit and reports the result; a red target is reported, never fixed (a fix there is a
   new merge request: your call), with the `--on-green` that was not run printed in FOR ME as
   your call too.
-  Then, when the tree is the main checkout on that branch, clean and nobody works in it, it
+  Then, when the tree is the main checkout on that branch, clean and nobody works in it (read
+  as for a fix slice's tree: a coordinator that sits there is nobody), it
   switches to the default branch, pulls and deletes the merged branch.
 - **The head moved** (someone pushed, the pipeline was cancelled for a newer one): the watch moves
   to the new head with a `retarget` line, and never starts a fix for a sha that is no longer the
@@ -1376,7 +1380,8 @@ which stands for no promise.
   `scripts/fix-brief.md` in as `~/.claude/spawned/<story>-fix-<n>.md` and launches it through
   `flowkit-spawn --from-watch <name>`: in the registered tree when that is still on the branch
   and free (no session, queued launch, test hold or other process in it, nothing uncommitted; a
-  reporter, a coordinator and a slice whose close is recorded are no session there); in
+  reporter, a coordinator and a slice whose close is recorded are no session there, and what
+  they run is no process); in
   a `checkouts = 1` repository, queued for the checkout; else in a detached worktree under
   `.claude/worktrees/`, which goes when the watch ends. An effort of `max` is lowered to `xhigh`,
   since nobody approved it. The red's section says `Next: started <session>` or `queued
