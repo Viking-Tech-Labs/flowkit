@@ -12,7 +12,8 @@ running when the user goes away.
 A session parked on a question (`claude agents --json`: status waiting, waitingFor "input
 needed") is told the user is away: in a tmux pane Escape ends the question's turn and the away
 line is typed as its next prompt; a background session is stopped and resumed with the line as
-its prompt. A permission prompt is never answered: a script cannot approve, and must not.
+its prompt. A permission prompt that is open is never answered: a script cannot approve, and must
+not (one that opens later is the night gate's to deny, `permission_gate=on`).
 Reporters (`<story>-report`) never ask and are skipped. Idle and busy sessions are left alone:
 the handoff plugin's hook denies their next question while the away flag is in effect. The
 session running this is busy, so it is never nudged.

@@ -23,8 +23,10 @@ Then tell the user, plainly and in this order:
   ask, so a conversation in progress is not cut off. At that time the sessions already sitting on
   a question are told the same, once (by a process the flag starts, in tmux or not); one waiting on a
   permission prompt, or on a question outside tmux, still waits for them (answer it from the
-  phone), since nothing here approves on their behalf. Every session hears of the flag, who set it
-  and when, at its next turn.
+  phone), since nothing here approves on their behalf. With `permission_gate=on` in
+  `handoff.conf` a permission prompt that opens after that time is denied, written to the away
+  log, and a session's third stops it; `/handoff:back` lists them. Every session hears of the
+  flag, who set it and when, at its next turn.
 - The flag clears with `/handoff:back` or by itself 12 hours after it took effect.
 - The computer is kept awake between turns while the flag is set, but **a closed laptop lid
   still puts it to sleep and pauses the chain** until it is opened again. Leave the lid open and
