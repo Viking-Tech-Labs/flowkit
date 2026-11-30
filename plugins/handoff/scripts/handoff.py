@@ -112,6 +112,7 @@ import difflib
 import fcntl
 import importlib.util
 import json
+import math
 import os
 import plistlib
 import re
@@ -702,13 +703,15 @@ def unattended(sid):
 
 
 def gate_wait():
-    """permission_gate_wait= of handoff.conf, in seconds; GATE_WAIT when it is absent or no number
-    between 0 and 600."""
+    """permission_gate_wait= of handoff.conf, in seconds, held between 1 and 600; GATE_WAIT when it
+    is absent or no finite number. Never under a second: Claude Code writes a call into the
+    transcript a moment after it starts the hooks (0.1 to 0.25 s), and until then `ran` finds an
+    earlier identical call in its place, whose result would pass for this one's."""
     try:
         seconds = float(setting("permission_gate_wait", GATE_WAIT))
     except ValueError:
         return GATE_WAIT
-    return seconds if 0 <= seconds <= 600 else GATE_WAIT
+    return min(max(seconds, 1), 600) if math.isfinite(seconds) else GATE_WAIT
 
 
 def launch_mode():
