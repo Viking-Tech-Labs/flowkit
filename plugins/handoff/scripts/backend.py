@@ -160,6 +160,18 @@ def tmux(*args, env=None):
     )
 
 
+def only(sess):
+    """The tmux session of exactly this name, where tmux takes a session: a bare name also finds
+    the one it is only the start of."""
+    return f"={sess}"
+
+
+def within(sess, part=""):
+    """A window or a pane in the session of exactly this name, where tmux takes one of those:
+    `part` as tmux has it (`{end}`, `2.1`), "" for the session's current one."""
+    return f"={sess}:{part}"
+
+
 def claude(*args):
     """What `claude <args>` prints, "" where it is missing or hangs."""
     try:
@@ -893,11 +905,11 @@ class Tmux(Backend):
             plan.win, panes, marked = (self.ask("display-message", "-p", "-t", launch.place,
                                                 "#{window_id} #{window_panes} #{@flowkit_story}#{@flowkit_adhoc}").split(None, 2) + ["", ""])[:3]
             if not launch.adhoc and panes == "1" and not marked:
-                parts = [f.split() for f in self.ask("list-windows", "-t", sess, "-F", f"#{{{key}_part}} #{{{key}}}").splitlines()]
+                parts = [f.split() for f in self.ask("list-windows", "-t", only(sess), "-F", f"#{{{key}_part}} #{{{key}}}").splitlines()]
                 plan.part = max((int(f[0]) for f in parts if len(f) > 1 and f[1] == launch.story and f[0].isdigit()), default=0) + 1
                 plan.claim = plan.win
         else:
-            tabs = [f.split() for f in tmux("list-windows", "-t", sess, "-F",
+            tabs = [f.split() for f in tmux("list-windows", "-t", only(sess), "-F",
                                             f"#{{{key}_part}} #{{window_id}} #{{window_panes}} #{{{key}}}").stdout.splitlines()]
             parts = 0
             for part, win, panes in sorted((int(f[0]), f[1], int(f[2])) for f in tabs if len(f) > 3 and f[3] == launch.story
@@ -967,7 +979,7 @@ class Tmux(Backend):
         pane, win, reporter, created = plan.pane, plan.win, "", 0
         if plan.tab:
             # after the last tab, wherever tmux finds it then: an index counted here is one two stories can both take
-            win = self.ask("new-window", "-d", "-a", "-t", f"{plan.sess}:{{end}}", "-n", plan.tab, "-c", launch.cwd, "-P", "-F",
+            win = self.ask("new-window", "-d", "-a", "-t", within(plan.sess, "{end}"), "-n", plan.tab, "-c", launch.cwd, "-P", "-F",
                            "#{window_id}")
             self.mark(win, plan, launch)
             pane = self.ask("list-panes", "-t", win, "-F", "#{pane_id}").splitlines()[0]
