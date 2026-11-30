@@ -51,12 +51,15 @@ saved prompts and story files. The skills call this with plain arguments; nothin
                                                  is in effect, unless the user typed to this session in
                                                  the last 5 minutes; a question let through is stamped
                                                  for the answer channel while it has a listener
-  handoff.py answer-hook                         PermissionRequest hook on AskUserQuestion: while handoff.conf
+  handoff.py answer-hook                         PermissionRequest hook. On AskUserQuestion: while handoff.conf
                                                  names a listener (ask_listener=, set by hand), the question
                                                  is published under flowkit/ask/ and the hook waits until
                                                  it is over; an answer from that listener, checked by its
                                                  code signature, is printed as the hook's decision; it
-                                                 stands aside while the user is away (ask.py)
+                                                 stands aside while the user is away (ask.py). On any other
+                                                 tool, the night gate: with permission_gate=on a prompt that
+                                                 opens while the user is away is denied and written to the
+                                                 away log, and a session's third denial stops it
   handoff.py ask version [--json]                bin/flowkit-ask: the plugin's version and the answer
                                                  channel's contract
   handoff.py ask status                          whether a listener can answer a question now (exit 0), or
@@ -128,6 +131,11 @@ AWAY_HOURS = 12
 AWAY_DELAY = 5  # minutes from `away` to the flag taking effect: the coordinators' last call
 AWAY_NUDGED = CLAUDE / "flowkit" / "away-nudged"  # the flag the nudge ran for, nobody left for a later pass
 AWAY_CLEARED = CLAUDE / "flowkit" / "away-cleared"  # who cleared the flag last, when, and which flag it was
+AWAY_LOG = CLAUDE / "flowkit" / "away.jsonl"  # the away log: a line per permission prompt the night gate denied
+GATE_KEY = "permission_gate"  # the handoff.conf key that turns the night gate on
+GATE_WAIT = 3  # seconds the gate waits before it denies, so that a hook of the user's own decides first (permission_gate_wait=)
+GATE_STOP = 3  # the denial of one session in one absence from which the denial also stops the session
+QUIET_MODES = ("auto", "dontAsk", "bypassPermissions")  # the permission modes that do not ask by default: the gate's
 PRESENT = 5  # minutes after the user typed to a session (or answered its question) in which it may still ask
 RELEASE_GRACE = 30  # idle_release=on: minutes a flag is in effect before a typed prompt may clear it (the goodnight prompts)
 RELEASE_IDLE = 120  # and the seconds since the last key or mouse input within which that prompt was typed at the computer
@@ -610,10 +618,136 @@ def question_gate():
         "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}))
 
 
+def away_log(add):
+    """The away log's lines so far, and one more: `add(entries)` gives the line to append (None for
+    no line) while the log is locked, so two writers never count from the same state. A line that
+    is no JSON object is passed over. Returns the entries read and the line written."""
+    AWAY_LOG.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(AWAY_LOG, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        with open(fd, "rb", closefd=False) as log:
+            raw = log.read()
+        entries = []
+        for line in raw.splitlines():
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(entry, dict):
+                entries.append(entry)
+        entry = add(entries)
+        if entry is not None:
+            entry = {"at": round(time.time(), 3), **entry}
+            torn = b"\n" if raw and not raw.endswith(b"\n") else b""  # a writer killed inside its line
+            os.write(fd, torn + (json.dumps(entry) + "\n").encode())
+        return entries, entry
+    finally:
+        os.close(fd)
+
+
+def unattended(sid):
+    """The away flag while it is in effect and the user has not typed to this session in the last
+    PRESENT minutes, else None."""
+    flag = away_flag()
+    return flag if flag and flag["at"] <= time.time() and not present(sid) else None
+
+
+def gate_wait():
+    """permission_gate_wait= of handoff.conf, in seconds; GATE_WAIT when it is absent or no number
+    between 0 and 600."""
+    try:
+        seconds = float(setting("permission_gate_wait", GATE_WAIT))
+    except ValueError:
+        return GATE_WAIT
+    return seconds if 0 <= seconds <= 600 else GATE_WAIT
+
+
+def ran(data):
+    """Whether the transcript has a result for this call: the last call of this tool with this
+    input, looked for in the transcript's last ask.TAIL bytes. False when it cannot tell."""
+    try:
+        with open(os.fspath(data.get("transcript_path")), "rb") as f:
+            f.seek(max(0, f.seek(0, os.SEEK_END) - ask.TAIL))
+            lines = f.read().splitlines()
+    except (OSError, TypeError, ValueError):
+        return False
+    call, results, asked = None, set(), ("tool_use", data.get("tool_name"), data.get("tool_input"))
+    for line in lines:
+        try:
+            content = json.loads(line)["message"]["content"]
+        except (ValueError, KeyError, TypeError):
+            continue
+        for block in content if isinstance(content, list) else []:
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "tool_result":
+                results.add(block.get("tool_use_id"))
+            elif (block.get("type"), block.get("name"), block.get("input")) == asked:
+                call = block.get("id")
+    return call is not None and call in results
+
+
+def permission_gate(data, sid):
+    """The night gate, permission_gate=on in handoff.conf: PermissionRequest for any tool but a
+    question. A prompt that opens while the away flag is in effect, in a session the user has not
+    typed to in the last PRESENT minutes and whose permission mode does not ask by default
+    (QUIET_MODES: in one that does, nearly every step would be denied), is denied with what the
+    session does instead. In every other case the hook ends at once and prints nothing: the
+    terminal's dialog stays.
+
+    Claude Code takes the first decision it gets and tells no hook that another one decided, so the
+    gate waits `gate_wait` seconds first: a hook of the user's own that allows or denies comes
+    before it. Then it looks at the transcript and at the session's file under sessions/: a call
+    that has its result, or a session that no longer says `waiting`, had its prompt decided, and
+    the gate says nothing (the transcript, because a session may wait on its next prompt by then);
+    a session whose file cannot be read is denied, which changes nothing for a prompt that was
+    decided. Each denial is a line of the away log, counted per session and per absence (the lines
+    of the flag's stamp since it took effect) under the log's lock; from the GATE_STOP-th on the
+    denial carries `interrupt`, which ends the session's turn."""
+    if setting(GATE_KEY, "off") != "on" or data.get("permission_mode") not in QUIET_MODES or not unattended(sid):
+        return
+    time.sleep(gate_wait())
+    flag, pid, row = unattended(sid), ask.claude_pid(sid, session_file), {}
+    for _ in range(5 if pid else 0):
+        row = session_file(pid, sid)
+        if row.get("status"):
+            break
+        time.sleep(0.1)  # rewritten in place: a read can meet it half written
+    if not flag or ran(data) or (row.get("status") or "waiting") != "waiting":
+        return
+    tool, tool_input = data.get("tool_name"), data.get("tool_input")
+    tool_input = tool_input if isinstance(tool_input, dict) else {}
+    what = next((tool_input[key] for key in ("command", "file_path", "path", "url") if isinstance(tool_input.get(key), str)),
+                json.dumps(tool_input, sort_keys=True) if tool_input else "")
+    mine = ("permission", sid, flag["stamp"])
+
+    def denial(entries):
+        count = 1 + sum(1 for e in entries if (e.get("kind"), e.get("session_id"), e.get("away")) == mine
+                        and isinstance(e.get("at"), (int, float)) and e["at"] >= flag["at"])
+        return {"kind": "permission", "away": flag["stamp"], "session_id": sid, "name": row.get("name"),
+                "cwd": data.get("cwd"), "tool_name": tool, "what": " ".join(what.split())[:300],
+                "count": count, "stopped": count >= GATE_STOP}
+
+    count = away_log(denial)[1]["count"]
+    named = tool if isinstance(tool, str) and SAFE.match(tool) else "this step"  # it reaches the session's context
+    message = (f"The user is away (since {flag['stamp']}, {AWAY}) and nobody can approve this: {named} needs a "
+               f"permission prompt. It is denied and written to the away log ({AWAY_LOG}), which the user reads when "
+               "they are back. Do not try it again, and do not reach the same end by another step that needs "
+               "approval: leave this step, carry on with what does not depend on it, and name the step in your close.")
+    if count == GATE_STOP - 1:
+        message += " The next prompt of this session that is denied stops it."
+    elif count >= GATE_STOP:
+        message += f" This is denial {count} of this session while the user is away: the session is stopped here."
+    decision = {"behavior": "deny", "message": message, **({"interrupt": True} if count >= GATE_STOP else {})}
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": decision}}))
+
+
 def answer_hook():
-    """PermissionRequest on AskUserQuestion, the answer channel's hook. While the user is away and has
-    not typed to this session in the last PRESENT minutes it stands aside at once: nobody answers, and
-    the question gate has denied the question. While handoff.conf names a listener, a question is
+    """PermissionRequest, the plugin's one hook on it: the night gate for every tool but a question
+    (`permission_gate`), and for AskUserQuestion the answer channel's hook. While the user is away and
+    has not typed to this session in the last PRESENT minutes that one stands aside at once: nobody
+    answers, and the question gate has denied the question. While handoff.conf names a listener, a question is
     published and the hook waits until it is over (`ask.wait`, which prints that listener's answer as
     this hook's decision when one comes and fits). Otherwise it prints nothing, and a hook that prints
     nothing decides nothing: the terminal's dialog stays."""
@@ -622,6 +756,8 @@ def answer_hook():
     except ValueError:
         return
     sid = str(data.get("session_id") or "") if isinstance(data, dict) else ""
+    if SAFE.match(sid) and data.get("tool_name") != ask.TOOL:
+        return permission_gate(data, sid)
     if not SAFE.match(sid) or (away_since() and not present(sid)):
         return
     tool_input = data.get("tool_input")
