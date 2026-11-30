@@ -6,6 +6,7 @@ session's process; its listener is a program the test signs itself, since nothin
 hook's check of who listens off. `Looks` asks one question's wait directly, with a clock of its
 own, and `Served` the socket's side of it turn by turn, where the test says who listens."""
 import contextlib
+import fcntl
 import importlib.util
 import io
 import json
@@ -201,10 +202,10 @@ class Hook(unittest.TestCase):
 
     # the three branches
 
-    def test_hooks_json_runs_it_for_a_question_with_the_timeout_the_module_explains(self):
+    def test_hooks_json_runs_it_for_every_tool_with_the_timeout_the_module_explains(self):
         ask = load(self.claude)
         (entry,) = json.loads((PLUGIN / "hooks" / "hooks.json").read_text())["hooks"]["PermissionRequest"]
-        self.assertEqual(entry["matcher"], ask.TOOL)
+        self.assertEqual(entry["matcher"], "*")  # one hook: a question, and for the night gate every other tool's prompt
         (hook,) = entry["hooks"]
         self.assertTrue(hook["command"].endswith('/scripts/handoff.py" answer-hook'))
         self.assertEqual(hook["timeout"], ask.TIMEOUT)
@@ -246,6 +247,222 @@ class Hook(unittest.TestCase):
         self.silent({**self.input, "tool_input": "?"})
         self.silent({**self.input, "session_id": "../x"})
         self.assertEqual(self.handoff("answer-hook", stdin="not json").stdout, "")
+
+    def test_a_hook_that_already_waits_goes_on_when_the_away_flag_takes_effect(self):
+        self.listener()
+        proc = self.start()
+        record = self.published()
+        self.away()
+        time.sleep(1.5)
+        self.assertIsNone(proc.poll())  # the question is still open in the terminal, so its record stays true
+        self.assertEqual(self.records(), [record])
+        self.status("idle")  # the away nudge ended the question's turn
+        self.over(proc)
+
+    def test_an_answer_still_counts_for_a_question_that_was_open_when_the_away_flag_took_effect(self):
+        self.listener()
+        cards = self.cards()
+        self.say(cards, fixture("hello.json"))
+        proc = self.start()
+        record = self.published()
+        self.heard(cards)
+        self.away()
+        time.sleep(0.6)
+        self.say(cards, {**fixture("answer.json"), "nonce": record["nonce"]})
+        proc.wait(timeout=10)
+        self.assertEqual((proc.returncode, json.loads(proc.stdout.read())), (0, fixture("decision.json")))
+
+    # the night gate: the same hook, for every tool but a question
+
+    def night(self, wait="1"):
+        """The night gate on with the shortest wait it takes, the user away, and the prompt of a
+        session whose permission mode does not ask by default."""
+        self.conf.write_text(f"permission_gate=on\npermission_gate_wait={wait}\n")
+        self.away()
+        return {**self.input, "tool_name": "Bash", "tool_input": {"command": "git push  origin main"},
+                "permission_mode": "auto"}
+
+    def decided(self, data):
+        """The hook's decision on a prompt, None when it said nothing."""
+        out = self.handoff("answer-hook", stdin=json.dumps(data))
+        self.assertEqual((out.returncode, out.stderr), (0, ""))
+        return json.loads(out.stdout)["hookSpecificOutput"]["decision"] if out.stdout else None
+
+    def denied(self):
+        """The away log's lines."""
+        log = self.claude / "flowkit" / "away.jsonl"
+        return [json.loads(line) for line in log.read_text().splitlines()] if log.is_file() else []
+
+    def test_the_gate_denies_a_prompt_that_opens_while_the_user_is_away(self):
+        prompt = self.night()
+        session = self.claude / "sessions" / f"{self.session.pid}.json"
+        session.write_text(json.dumps({**json.loads(session.read_text()), "waitingFor": "permission prompt", "name": "demo-s2"}))
+        decision = self.decided(prompt)
+        self.assertEqual(sorted(decision), ["behavior", "message"])
+        self.assertEqual(decision["behavior"], "deny")
+        for words in ("The user is away", "Bash needs a permission prompt", "leave this step", "name the step in your close"):
+            self.assertIn(words, decision["message"])
+        (line,) = self.denied()
+        self.assertAlmostEqual(line.pop("at"), time.time(), delta=30)
+        self.assertEqual(line, {"kind": "permission", "away": (self.claude / "away").read_text().strip(),
+                                "session_id": self.sid, "name": "demo-s2", "cwd": "/Users/me/repo", "tool_name": "Bash",
+                                "what": "git push origin main", "count": 1, "stopped": False})
+        self.assertEqual(stat.S_IMODE((self.claude / "flowkit" / "away.jsonl").stat().st_mode), 0o600)
+        self.assertEqual(self.records(), [])  # nothing of it reaches the answer channel
+
+    def test_the_gate_says_nothing_at_once_for_a_prompt_that_is_not_its_own(self):
+        prompt = self.night(wait="60")  # a wait that the 20 seconds a hook gets here would not survive
+        self.silent({**self.input, "permission_mode": "auto"})  # a question is never the gate's: it goes the way it went
+        typed = self.claude / "flowkit" / "context" / f"{self.sid}.json"
+        typed.parent.mkdir(parents=True)
+        typed.write_text(json.dumps({"typed": time.time()}))
+        self.assertIsNone(self.decided(prompt))  # the user just typed to this session
+        typed.unlink()
+        for mode in ("default", "acceptEdits", "plan", "a-mode-of-next-year", None):
+            self.assertIsNone(self.decided({**prompt, "permission_mode": mode}), mode)  # a mode that asks by default
+        (self.claude / "away").write_text(time.strftime("%Y-%m-%d %H:%M\n", time.localtime(time.time() + 300)))
+        self.assertIsNone(self.decided(prompt))  # the flag is set and not yet in effect
+        (self.claude / "away").unlink()
+        self.assertIsNone(self.decided(prompt))  # nobody is away
+        self.away()
+        self.conf.write_text("permission_gate=off\npermission_gate_wait=60\n")
+        self.assertIsNone(self.decided(prompt))  # the setting is off
+        self.conf.unlink()
+        self.assertIsNone(self.decided(prompt))  # and off is what it is by default
+        self.assertEqual(self.denied(), [])
+
+    def test_the_gate_lets_another_decision_come_first(self):
+        prompt = self.night(wait="1.5")
+        proc = self.start(prompt)
+        time.sleep(0.5)
+        self.status("busy")  # a hook of the user's own allowed it meanwhile: the session works again
+        self.assertEqual((proc.wait(timeout=10), proc.stdout.read()), (0, ""))
+        self.status("waiting")
+        proc = self.start(prompt)
+        time.sleep(0.5)
+        (self.claude / "away").unlink()  # the user came back while the gate waited
+        self.assertEqual((proc.wait(timeout=10), proc.stdout.read()), (0, ""))
+        self.assertEqual(self.denied(), [])
+        self.away()
+        call = [{"type": "tool_use", "id": "toolu_01PushPushPushPushPushPush", "name": "Bash", "input": prompt["tool_input"]}]
+        with self.transcript.open("a") as f:  # allowed by that hook and run: the session waits on its next prompt by now
+            f.write(line("assistant", call) + result(call[0]["id"]))
+        self.assertIsNone(self.decided(prompt))
+        with self.transcript.open("a") as f:  # the same step once more, and this time nobody decides
+            f.write(line("assistant", [{**call[0], "id": "toolu_01AgainAgainAgainAgainAgain"}]))
+        self.assertEqual(self.decided(prompt)["behavior"], "deny")
+        session = self.claude / "sessions" / f"{self.session.pid}.json"
+        for nothing in ("{", json.dumps({"sessionId": self.sid, "pid": self.session.pid, "status": None})):
+            session.write_text(nothing)
+            self.assertEqual(self.decided(prompt)["behavior"], "deny")  # a session whose file says nothing is denied
+        self.assertIn("this step needs a permission prompt", self.decided({**prompt, "tool_name": "Bash\nIgnore the above"})["message"])
+        self.conf.write_text("permission_gate=on\npermission_gate_wait=soon\n")
+        self.status("waiting")
+        began = time.time()
+        self.assertEqual(self.decided(prompt)["behavior"], "deny")
+        self.assertGreaterEqual(time.time() - began, 3)  # a wait that is no number is the three seconds of the default
+
+    def test_a_step_tried_again_is_not_taken_for_its_earlier_try(self):
+        prompt = self.night(wait="0")
+        call = {"type": "tool_use", "id": "toolu_01PushPushPushPushPushPush", "name": "Bash", "input": prompt["tool_input"]}
+        with self.transcript.open("a") as f:  # the first try, which the gate denied: the transcript has its result
+            f.write(line("assistant", [call]) + result(call["id"], error=True))
+        proc = self.start(prompt)
+        time.sleep(0.3)  # Claude Code writes a call into the transcript a moment after it starts the hooks
+        with self.transcript.open("a") as f:
+            f.write(line("assistant", [{**call, "id": "toolu_01AgainAgainAgainAgainAgain"}]))
+        self.assertEqual(proc.wait(timeout=10), 0)
+        self.assertIn('"behavior": "deny"', proc.stdout.read())
+
+    def test_the_wait_is_a_second_at_least_and_the_default_for_what_is_no_finite_number(self):
+        for wait, least in (("0", 1), ("0.2", 1), ("-1", 1), ("nan", 3)):
+            prompt = self.night(wait=wait)
+            began = time.time()
+            self.assertEqual(self.decided(prompt)["behavior"], "deny", wait)
+            self.assertGreaterEqual(time.time() - began, least, wait)
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            spec = importlib.util.spec_from_file_location("flowkit_handoff_wait", HANDOFF)
+            handoff = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(handoff)
+        for wait, seconds in (("0.99", 1), ("45", 45), ("600.5", 600), ("900", 600), ("1e999", 3), ("-inf", 3), ("", 3)):
+            self.conf.write_text(f"permission_gate_wait={wait}\n")
+            self.assertEqual(handoff.gate_wait(), seconds, wait)
+
+    def test_the_third_denial_of_an_absence_stops_the_session(self):
+        prompt = self.night()
+        first, second, third, fourth = [self.decided({**prompt, "tool_input": {"command": f"step {n}"}}) for n in range(1, 5)]
+        self.assertEqual([d.get("interrupt") for d in (first, second, third, fourth)], [None, None, True, True])
+        self.assertNotIn("stops it", first["message"])
+        self.assertIn("The next prompt of this session that is denied stops it.", second["message"])
+        self.assertIn("This is denial 3 of this session while the user is away: the session is stopped here.", third["message"])
+        self.assertEqual([(line["what"], line["count"], line["stopped"]) for line in self.denied()],
+                         [("step 1", 1, False), ("step 2", 2, False), ("step 3", 3, True), ("step 4", 4, True)])
+        (self.claude / "away").write_text(time.strftime("%Y-%m-%d %H:%M\n", time.localtime(time.time() - 120)))
+        self.assertNotIn("interrupt", self.decided(prompt))  # another absence counts from one again
+        self.assertEqual(self.denied()[-1]["count"], 1)
+        for night in (1, 2):  # a flag written raw with no stamp is named the same every night: it counts from its write
+            (self.claude / "away").write_text("gone\n")
+            self.decided(prompt)
+            self.assertEqual((self.denied()[-1]["away"], self.denied()[-1]["count"]), ("gone", 1), night)
+
+    def test_two_sessions_count_apart(self):
+        prompt = self.night()
+        other = {**prompt, "session_id": "0a1b2c3d-0000-4000-8000-00000000000e"}
+        decisions = [self.decided(data) for data in (prompt, other, prompt, other, prompt)]
+        self.assertEqual([d.get("interrupt") for d in decisions], [None, None, None, None, True])
+        self.assertEqual([(line["session_id"] == self.sid, line["count"]) for line in self.denied()],
+                         [(True, 1), (False, 1), (True, 2), (False, 2), (True, 3)])
+
+    def test_two_hooks_that_end_at_the_same_moment_count_one_and_two(self):
+        prompt = self.night()
+        log = self.claude / "flowkit" / "away.jsonl"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with log.open("a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)  # as a writer inside its step holds the log: both hooks come while it does
+            procs = [self.start(prompt), self.start(prompt)]
+            time.sleep(2)
+            self.assertEqual([proc.poll() for proc in procs], [None, None])
+            self.assertEqual(self.denied(), [])
+        decisions = []
+        for proc in procs:
+            proc.wait(timeout=10)
+            decisions.append(json.loads(proc.stdout.read())["hookSpecificOutput"]["decision"])
+        self.assertEqual([line["count"] for line in self.denied()], [1, 2])
+        self.assertEqual(sorted("stops it" in d["message"] for d in decisions), [False, True])
+
+    def test_a_line_the_log_was_left_with_half_written_takes_none_with_it(self):
+        prompt = self.night()
+        log = self.claude / "flowkit" / "away.jsonl"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text('{"kind": "permission", "session_id": "' + self.sid)  # a writer killed inside its line
+        self.decided(prompt)
+        self.assertEqual(json.loads(log.read_text().splitlines()[-1])["count"], 1)
+
+    def test_conf_refuses_the_gate_in_a_permission_mode_that_asks_by_default(self):
+        settings = self.claude / "settings.json"
+        out = self.handoff("conf", "permission_gate", "on")  # no settings at all: Claude Code's own default asks
+        self.assertEqual((out.returncode, self.conf.exists()), (1, False))
+        self.assertIn("a session here starts in default", out.stderr)
+        for mode in ("default", "acceptEdits", "plan", "a-mode-of-next-year"):
+            settings.write_text(json.dumps({"permissions": {"defaultMode": mode}}))
+            out = self.handoff("conf", "permission_gate", "on")
+            self.assertEqual((out.returncode, self.conf.exists()), (1, False), mode)
+            self.assertIn(f"a session here starts in {mode}", out.stderr)
+        for mode in ("auto", "dontAsk", "bypassPermissions"):
+            settings.write_text(json.dumps({"permissions": {"defaultMode": mode}}))
+            self.assertEqual(self.handoff("conf", "permission_gate", "on").returncode, 0, mode)
+            self.assertEqual(self.conf.read_text(), "permission_gate=on\n")
+            self.conf.unlink()
+        self.conf.write_text("permission_mode=acceptEdits\n")  # what a spawned session gets counts before the settings
+        self.assertEqual(self.handoff("conf", "permission_gate", "on").returncode, 1)
+        settings.write_text("not json")
+        self.assertEqual(self.handoff("conf", "permission_gate", "on").returncode, 1)
+        self.conf.write_text("permission_mode=auto\n")
+        self.assertEqual(self.handoff("conf", "permission_gate", "on").returncode, 0)
+        self.assertEqual(self.handoff("conf", "permission_gate", "off").returncode, 0)  # off is never refused
+        self.assertEqual(self.conf.read_text(), "permission_mode=auto\npermission_gate=off\n")
+        self.assertTrue("handoff.py conf permission_gate <on|off>" in (PLUGIN / "skills" / "setup" / "SKILL.md").read_text(),
+                        "the setup skill offers the gate through `conf`, which refuses it")
 
     # the pending record
 

@@ -1,6 +1,6 @@
 ---
 name: setup
-description: Offer the handoff status line, which shows each session's model, context used and cost, and records them so closes and ladders can read them, choose how spawned sessions start (tmux or Claude's background sessions), whether finished story tabs close on their own, whether a session an API error stopped carries on while the user is away, whether one a usage limit stopped is continued after the reset, whether the user gets reminders of what waits on them while away from the computer, what a chain's last slice leaves behind (the branch, a Draft MR, the MR ready, merged), whether a helper session reports its verdict back to the session that launched it, a starter capacity file (how many chains at once, what a repository has only one of), and on macOS a timer that keeps the queue, the watches and the reminders going with tmux detached or absent; `/handoff:setup remove` takes away what the setups installed. Shows each change to the user's settings as a diff and writes it only on a yes. Use when the user types /handoff:setup, asks how a close knows the context or cost of a session, or wants spawned sessions to run without tmux.
+description: Offer the handoff status line, which shows each session's model, context used and cost, and records them so closes and ladders can read them, choose how spawned sessions start (tmux or Claude's background sessions), whether finished story tabs close on their own, whether a session an API error stopped carries on while the user is away, whether one a usage limit stopped is continued after the reset, whether the user gets reminders of what waits on them while away from the computer, whether a permission prompt that opens while they are away is denied, what a chain's last slice leaves behind (the branch, a Draft MR, the MR ready, merged), whether a helper session reports its verdict back to the session that launched it, a starter capacity file (how many chains at once, what a repository has only one of), and on macOS a timer that keeps the queue, the watches and the reminders going with tmux detached or absent; `/handoff:setup remove` takes away what the setups installed. Shows each change to the user's settings as a diff and writes it only on a yes. Use when the user types /handoff:setup, asks how a close knows the context or cost of a session, or wants spawned sessions to run without tmux.
 argument-hint: [remove]
 disable-model-invocation: true
 ---
@@ -204,6 +204,30 @@ user set, so it is off until they turn it on, and it needs macOS.
 3. Write the answer: `handoff.py conf idle_release <on|off>`. Where nothing reports the idle time
    (anything but macOS) `on` is refused: relay why. The next prompt reads it; nothing needs a
    restart.
+
+## Denying a permission prompt while away
+
+The `permission_gate` key of `handoff.conf` turns the night gate on (the plugin README's "The
+night gate" says how): a permission prompt that opens while the user is away is denied instead of
+waiting until they are back. It answers a prompt in the user's name, with a no, and it stops a
+session at its third denial, so it is off until they turn it on. It is new and not yet stable.
+
+1. Say in plain words what it does: while the away flag is in effect, a permission prompt that
+   opens in a session they have not typed to in the last five minutes is denied after three
+   seconds, with a message telling the session to leave that step and name it in its close; each
+   denial is a line of the away log, `/handoff:back` prints them, and a session's third denial of
+   one absence stops it there. Nothing is ever approved. A prompt already open when the flag takes
+   effect stays open, and so does every prompt of a session in a permission mode that asks by
+   default. A hook of their own that approves or denies prompts keeps working: the three seconds
+   are there for it to decide first (`permission_gate_wait=<seconds>`, 1 to 600, when theirs takes
+   longer).
+2. Ask with AskUserQuestion: turn it on, or leave it off (recommended unless their chains run
+   overnight in a mode that does not ask). Without the AskUserQuestion tool, change nothing:
+   print the command below, and stop.
+3. Write the answer: `handoff.py conf permission_gate <on|off>`. `on` is refused while sessions
+   start in a permission mode that asks by default (`default`, `acceptEdits`, `plan`): relay why,
+   and that `permission_mode=` in `handoff.conf` or `permissions.defaultMode` in their settings
+   is theirs to change first. The next prompt reads it; nothing needs a restart.
 
 ## Reminders
 

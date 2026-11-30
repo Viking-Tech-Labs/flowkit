@@ -105,7 +105,10 @@ terminal, and the log has no line for that answer.
 The hook runs as long as its question waits, up to `timeout` (12 hours); the terminal's dialog stays
 usable the whole time, and the first answer wins. It stands aside at once, publishing nothing, while
 the user is away (the away flag, [extending.md](extending.md#the-flag-files)) and has not just typed
-to that session. It ends, and removes its record, when a listener's answer was applied, or for one
+to that session. A hook that already waits when the flag takes effect goes on: its question is
+still open in the terminal, so its record stays true and a listener's answer still counts, and it
+ends when the question does (in a tmux pane the away nudge ends the question with Escape, and the
+hook with it). It ends, and removes its record, when a listener's answer was applied, or for one
 of these reasons:
 
 | Reason | |
@@ -118,6 +121,11 @@ of these reasons:
 | `moved-on` | the session no longer waits, and the transcript does not say how the question ended |
 | `unseen` | the hook could see neither the question in the transcript nor the session waiting, and gave up after 30 seconds |
 | `refused` | the listener's answer did not fit the questions |
+
+The hook is the plugin's only one on PermissionRequest, so it also runs for the permission prompt
+of every other tool. Such a prompt is never published and is no part of this contract: the hook
+ends at once and prints nothing, unless the night gate is on (`permission_gate=on`, the `handoff`
+README's "The night gate"), which denies it while the user is away.
 
 ## Who listens
 
