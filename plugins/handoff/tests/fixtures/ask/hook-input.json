@@ -1,0 +1,49 @@
+{
+  "session_id": "0a1b2c3d-0000-4000-8000-00000000000d",
+  "transcript_path": "/Users/me/.claude/projects/-Users-me-repo/0a1b2c3d-0000-4000-8000-00000000000d.jsonl",
+  "cwd": "/Users/me/repo",
+  "scratchpad_dir": "/private/tmp/claude-501/-Users-me-repo/0a1b2c3d-0000-4000-8000-00000000000d/scratchpad",
+  "prompt_id": "5f0c2d3e-0000-4000-8000-000000000001",
+  "permission_mode": "default",
+  "effort": "high",
+  "hook_event_name": "PermissionRequest",
+  "tool_name": "AskUserQuestion",
+  "tool_input": {
+    "questions": [
+      {
+        "question": "Which rows should the importer skip?",
+        "header": "Rows",
+        "multiSelect": true,
+        "options": [
+          {
+            "label": "Rows without a date",
+            "description": "14 rows; they cannot be placed in a month"
+          },
+          {
+            "label": "Duplicates",
+            "description": "3 rows that repeat an earlier id"
+          },
+          {
+            "label": "Test accounts",
+            "description": "ids below 100"
+          }
+        ]
+      },
+      {
+        "question": "Where does the report go?",
+        "header": "Report",
+        "multiSelect": false,
+        "options": [
+          {
+            "label": "A file in the repo (Recommended)",
+            "description": "docs/import-report.md, committed with the change"
+          },
+          {
+            "label": "The terminal only",
+            "description": "printed once, kept nowhere"
+          }
+        ]
+      }
+    ]
+  }
+}

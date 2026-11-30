@@ -225,6 +225,6 @@ plugins/board/                    the hooks module (hooks/register.tsx draws the
 plugins/ladder/                   the setup and edit skills, hooks/hooks.json (the effort gate), scripts/ladder.py, tests/
 plugins/coordinate/               the start skill and its brief template, scripts/coordinate.py, tests/
 scripts/                          test.sh (every suite), release.py (the release command), tests/
-docs/                             day-in-the-flow.md (one working day with the chain plugins), drivers.md (what a launch driver answers, and how to write and try one), extending.md (every place where something of yours meets flowkit, and what is promised to stay)
+docs/                             day-in-the-flow.md (one working day with the chain plugins), drivers.md (what a launch driver answers, and how to write and try one), extending.md (every place where something of yours meets flowkit, and what is promised to stay), ask.md (the answer channel's contract: a session's question, published for an app of yours to show and answer; experimental)
 .github/workflows/                tests.yml (scripts/test.sh on macOS and Linux), gitleaks.yml (the secret scan)
 ```

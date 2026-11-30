@@ -23,6 +23,7 @@ the words of its warnings.
 | [Workspaces](#workspaces) | group stories and sessions by line of work, and say which group a launch joins | new, not yet stable |
 | [The board's JSON](#the-boards-json) | get the stories and their states as data | stable, versioned; its newest keys not yet |
 | [A launch driver](#a-launch-driver) | run sessions in another multiplexer or terminal than tmux | experimental |
+| [The answer channel](#the-answer-channel) | show a session's question outside its terminal, and answer it | experimental, not yet stable |
 
 No key of `~/.config/flowkit/handoff.conf` hooks a command of yours into one of these moments, and
 none will: what runs when a session stops, closes or is launched goes in your own hook or shell
@@ -34,7 +35,7 @@ three as they are set, and `handoff.py conf` never writes the last two.
 
 ## Where the commands are
 
-`flowkit-session`, `flowkit-launch`, `flowkit-away`, `flowkit-usage`, `flowkit-tmux` and
+`flowkit-session`, `flowkit-launch`, `flowkit-away`, `flowkit-usage`, `flowkit-ask`, `flowkit-tmux` and
 `flowkit-tick` are on the `PATH` of a session's Bash tool. A hook, a timer or a shell outside a session does not have that
 `PATH`: `/handoff:setup-tmux` (and the timer's setup) copies them to `~/.local/bin`, and every
 session start keeps the copies at the plugin's version. A copy finds the newest installed
@@ -433,6 +434,17 @@ build your reader's tests from it.
 request. It is experimental until a driver written outside this repository passes: until then a
 release may still change the requests, and the `handoff` README's notes name any change.
 `flowkit-session` works over an outside driver as it does over tmux.
+
+## The answer channel
+
+A session's question (the AskUserQuestion tool) is published while it waits, and one program of
+yours may show it and answer it over a Unix socket: the one whose code signature meets the
+requirement in `handoff.conf`, `ask_listener=<code requirement>`, a line you write by hand and no
+command sets. [`ask.md`](ask.md) is its contract: the files under `~/.claude/flowkit/ask/`, the
+socket's messages, `flowkit-ask` (`status`, `list --json`, `answers`, `version --json`) and the
+fixtures a listener's tests replay. It is not yet stable: until a listener has shipped against it a
+release may change any of it, and the `handoff` README's notes name any change. The check of who
+listens needs macOS; elsewhere a question is published and never answered from outside.
 
 ## More places that take something of yours
 

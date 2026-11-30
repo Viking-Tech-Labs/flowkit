@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""flowkit-ask: the answer channel, a session's question published for a listener outside the
+terminal (an app that draws it as a card and answers it).
+
+  flowkit-ask version [--json]   the handoff plugin's version, and of the answer channel: its
+                                 contract, whether handoff.conf names a listener, the folder its
+                                 records live in, the listener's socket and the hook's timeout
+  flowkit-ask status             whether a listener can answer a question now, step by step as a
+                                 hook goes, and what is in the way; exit 0 when one can, else 1
+  flowkit-ask list [--json]      the questions that wait now: the pending records whose hook runs
+  flowkit-ask answers [--since <YYYY-MM-DD>] [--json]
+                                 the answer log counted: questions answered through the listener,
+                                 in the terminal, and ended otherwise
+
+No command answers a question: only the listener that handoff.conf names does, on its socket.
+Experimental: docs/ask.md in the flowkit repository is the contract, and none of it is a stable
+seam yet. The command is the handoff plugin's own (`handoff.py ask`).
+"""
+import json
+import os
+import sys
+from pathlib import Path
+
+CLAUDE = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+
+
+def handoff_py():
+    """The handoff plugin's handoff.py: the one beside this file (the repo, the plugin cache), else
+    the newest handoff in installed_plugins.json, since the copy in ~/.local/bin has nothing beside
+    it. None without the plugin."""
+    def version(root):
+        try:
+            return tuple(int(n) for n in json.loads((root / ".claude-plugin" / "plugin.json").read_text())["version"].split("."))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return None
+    own = Path(__file__).resolve().parent.parent
+    if (own / ".claude-plugin" / "plugin.json").is_file():
+        return own / "scripts" / "handoff.py"
+    try:
+        entries = json.loads((CLAUDE / "plugins" / "installed_plugins.json").read_text())["plugins"]["handoff@flowkit"]
+        roots = [Path(e["installPath"]) for e in entries]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    found = [(v, root) for root in roots if (root / "scripts" / "handoff.py").is_file() and (v := version(root))]
+    return max(found)[1] / "scripts" / "handoff.py" if found else None
+
+
+def main(argv):
+    script = handoff_py()
+    if script is None:
+        print("flowkit-ask: the handoff plugin is not installed (claude plugin install handoff@flowkit)", file=sys.stderr)
+        return 1
+    try:
+        os.execv(sys.executable, [sys.executable, str(script), "ask", *argv])
+    except OSError as e:
+        print(f"flowkit-ask: {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
