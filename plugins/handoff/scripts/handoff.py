@@ -755,10 +755,13 @@ def permission_gate(data, sid):
     before it. Then it looks at the transcript and at the session's file under sessions/: a call
     that has its result, or a session that no longer says `waiting`, had its prompt decided, and
     the gate says nothing (the transcript, because a session may wait on its next prompt by then);
-    a session whose file cannot be read is denied, which changes nothing for a prompt that was
-    decided. Each denial is a line of the away log, counted per session and per absence (the lines
-    of the flag's stamp since it took effect) under the log's lock; from the GATE_STOP-th on the
-    denial carries `interrupt`, which ends the session's turn."""
+    a session whose file cannot be read is denied. A denial that comes after another decision
+    changes nothing for the prompt, but it is a line and a count like any other, and nothing tells
+    a step that runs from one that waits: a step a hook of the user's own allowed that still runs
+    after the wait, while the session waits on another prompt or its file cannot be read, is
+    written and counted though it ran. Each denial is a line of the away log, counted per session
+    and per absence (the lines of the flag's stamp since it took effect) under the log's lock;
+    from the GATE_STOP-th on the denial carries `interrupt`, which ends the session's turn."""
     if setting(GATE_KEY, "off") != "on" or data.get("permission_mode") not in QUIET_MODES or not unattended(sid):
         return
     time.sleep(gate_wait())
@@ -2852,8 +2855,8 @@ def conf(key, value):
     if (key, text) == (GATE_KEY, "on") and launch_mode() not in QUIET_MODES:
         fail(f"{GATE_KEY}=on needs a permission mode that does not ask by default ({', '.join(QUIET_MODES)}): a session "
              f"here starts in {launch_mode()} (permission_mode= of {SETTINGS_FILE}, else permissions.defaultMode of "
-             f"{SETTINGS}). In a mode that asks, nearly every step opens a prompt, so the gate would deny "
-             f"{GATE_STOP} of them in a session's first minutes alone and stop it")
+             f"{SETTINGS}). In a mode that asks, nearly every step opens a prompt, so the gate stands aside "
+             "there: it would deny nothing")
     if (key, text) == ("idle_release", "on") and not shutil.which("ioreg"):
         fail("idle_release=on needs macOS: it tells a prompt typed at the computer from one sent from a phone by "
              "the time since the last key or mouse input (ioreg), which this system does not report")

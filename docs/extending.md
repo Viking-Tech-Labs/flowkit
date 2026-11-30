@@ -62,9 +62,9 @@ New and not yet stable. With `permission_gate=on` in `handoff.conf` the night ga
 permission prompt that opens while you are away, and `~/.claude/flowkit/away.jsonl` (under
 `$CLAUDE_CONFIG_DIR` when that is set) gets one JSON line per denial: `at`, `kind` (`permission`),
 `away` (the flag's stamp), `session_id`, `name`, `cwd`, `tool_name`, `what`, `count` and
-`stopped`. `flowkit-away back` adds a line of `kind` `back`; the denials after the last such line
-are the ones the user has not been shown. Read it, never write it, and pass over a `kind` you do
-not know. Full text: the `handoff` README, "The night gate".
+`stopped`. `flowkit-away back` adds a line of `kind` `back` when it listed denials; the denials
+after the last such line are the ones the user has not been shown. Read it, never write it, and
+pass over a `kind` you do not know. Full text: the `handoff` README, "The night gate".
 
 ## The launch hold
 
