@@ -32,7 +32,7 @@ const PANE = 'board'
 const CAP = 5
 const REFRESH_MS = 8000
 const TESTS = '.tests.md'
-const TICKS = 'flowkit/ticks.json'
+const TICKS = 'flowkit/board-ticks.json'
 // The sessions come from `claude agents --json --all`: interactive ones carry `status`, background
 // ones `state`, and `status` too while their process runs.
 const AGENTS = [
@@ -78,7 +78,7 @@ const loadStories = async ($: EngineInterface, root: string): Promise<{ stories:
 const rootOf = async ($: EngineInterface): Promise<string> =>
   (await $.env.get('CLAUDE_CONFIG_DIR')) || `${(await $.env.get('HOME')) ?? ''}/.claude`
 
-// The ticks are flowkit/ticks.json, which `flowkit-board tick` and `untick` alone write. For this
+// The ticks are flowkit/board-ticks.json, which `flowkit-board tick` and `untick` alone write. For this
 // release the store still holds a copy under `ticks`, as the release before reads and writes it,
 // and under `ticksBase` what that copy held when the two were last brought together (model.ts,
 // mergeTicks). The release after reads the file alone and drops both keys.
@@ -292,6 +292,8 @@ export const register: Register = on => {
       // Only a pane that is open costs a `claude agents` call.
       if ((await soft($.ui.panes()))?.some(p => p.id === PANE)) await soft(refresh($))
     })
+    // With no board open: a reader of the ticks' file has what the store holds from this start on.
+    await soft(rootOf($).then(async root => settle($, await loadTicks($, root), undefined)))
     return next(e)
   })
 

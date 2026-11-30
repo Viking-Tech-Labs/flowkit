@@ -556,7 +556,7 @@ export const isShown = (card: Card, ticks: Ticks, now: number): boolean => {
   return isLive || age < QUIET_DAYS * DAY
 }
 
-// flowkit/ticks.json, the FOR ME ticks: `{"version": 1, "ticks": {"<a step's key>": true}}`, written
+// flowkit/board-ticks.json, the FOR ME ticks: `{"version": 1, "ticks": {"<a step's key>": true}}`, written
 // by `flowkit-board tick` and `untick` alone. No file is no tick; a file this reader does not know
 // (another version, another shape) is undefined, and nothing is taken from it.
 export const TICKS_VERSION = 1

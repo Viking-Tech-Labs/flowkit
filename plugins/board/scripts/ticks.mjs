@@ -1,4 +1,4 @@
-// flowkit-board tick and untick: the one writer of flowkit/ticks.json, the FOR ME ticks (README
+// flowkit-board tick and untick: the one writer of flowkit/board-ticks.json, the FOR ME ticks (README
 // "The ticks' file"). A call takes the lock, reads the file, changes it, writes it whole and prints
 // it as it is after.
 import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
@@ -34,7 +34,7 @@ if ((verb !== 'tick' && verb !== 'untick') || !Array.isArray(keys) || keys.lengt
 }
 
 const dir = `${process.env.CLAUDE_CONFIG_DIR || `${homedir()}/.claude`}/flowkit`
-const file = `${dir}/ticks.json`
+const file = `${dir}/board-ticks.json`
 const lock = `${file}.lock`
 const pause = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 
