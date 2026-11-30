@@ -1,10 +1,11 @@
-// flowkit-board's work: reads what the board reads (README "What it reads") and prints its stories
-// as JSON. A part that cannot be read leaves the rest, as on the board.
+// flowkit-board's work: reads what the board reads (README "What it reads"), the listed workspaces
+// and the sessions' entries, and prints its stories as JSON. A part that cannot be read leaves the
+// rest, as on the board.
 import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 
-import { buildSnapshot, exportOf, parkedOf, parseStory, parseTests, watchesOf } from '../hooks/model.ts'
+import { buildSnapshot, exportOf, filedOf, parkedOf, parseStory, parseTests, watchesOf, workspacesOf } from '../hooks/model.ts'
 
 const USAGE = `flowkit-board snapshot [--agents -]
 
@@ -79,4 +80,8 @@ for (const a of agents ?? []) {
 const status = json(text(`${root}/capacity/status.json`))
 const watches = (status !== undefined && soft(() => watchesOf(status))) || []
 const parked = parkedOf(text(`${root}/flowkit/parked.json`) ?? '', now)
-console.log(JSON.stringify(exportOf(stories, buildSnapshot(stories, agents, stats, now, watches, parked))))
+const beside = {
+  workspaces: workspacesOf(text(`${env.XDG_CONFIG_HOME || `${homedir()}/.config`}/flowkit/workspaces.conf`) ?? ''),
+  filed: filedOf(json(text(`${root}/flowkit/sessions.json`))),
+}
+console.log(JSON.stringify(exportOf(stories, buildSnapshot(stories, agents, stats, now, watches, parked), beside)))
