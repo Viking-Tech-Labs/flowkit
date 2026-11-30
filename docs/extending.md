@@ -258,7 +258,8 @@ flowkit-session last billing-s2 --json
 ```
 
 `text` is `null`, and the plain form prints nothing, for a session that has written none, both
-with exit 0. Only the transcript's last megabyte is read. Later versions may add keys.
+with exit 0. The transcript's last megabyte is read first, and further back only while that
+holds no text. Later versions may add keys.
 
 **`tag`** files a running session under a [workspace](#workspaces), gives it a role, or both:
 `flowkit-session tag billing-coord --workspace billing --role coordinator`. The name is `default`
