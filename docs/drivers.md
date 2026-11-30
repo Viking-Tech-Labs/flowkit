@@ -87,7 +87,8 @@ before a line clears a half-typed one, and Escape (byte 27) ends a question. New
 a text of several lines comes as one request in the brackets a terminal puts around a paste
 (`ESC [ 200 ~`, the lines with a carriage return between them, `ESC [ 201 ~`), and a key of
 `flowkit-session key` as the characters a terminal sends for it, each a request of its own
-(`ESC [ A` for the up arrow, byte 127 for backspace). The name `remote` is taken: flowkit files a
+(`ESC [ A` for the up arrow, byte 127 for backspace); `key --hex` hands its bytes over as the
+characters of one request, whatever they are, and never byte 0. The name `remote` is taken: flowkit files a
 thread of Claude Code's Remote Control bridge under it, so `driver=remote` finds no driver.
 
 **`screen <id>`** prints the rows the place shows now, top to bottom, as plain text; colour
@@ -141,6 +142,10 @@ What an outside driver does not get in this version, whatever it answers:
   of your places. If your driver needs to know where to open (a socket, a window), keep that
   yourself, in a file or an environment variable set for your whole login.
 - The tmux kit (its key bindings and status bar) is tmux's.
+- `flowkit-session watch` and `read --above` are tmux's: no request asks a driver for frames or
+  for the rows above a screen, so a place of yours says `no screen` to both. A frame's format is
+  in [extending.md](extending.md#flowkit-session-a-session-from-outside), should a later version
+  ask.
 
 ## Trying a driver
 

@@ -3405,6 +3405,39 @@ esac
                                                  r"tmux send-keys -t %12 Down ; run-shell sleep 0\.5 ; send-keys -t %12 Enter\n"
                                                  r"tmux send-keys -t %12 1\ntmux switch-client -t %12\ntmux switch-client -t %12\n$")
 
+    def test_the_docs_examples_of_watch_a_key_by_its_bytes_and_the_rows_above_run_as_written(self):
+        """Each example of docs/extending.md, as it stands there, in a world that has the session and
+        the pane the examples name, where tmux answers a look with the screen of the docs' frame."""
+        docs = (PLUGIN.parent.parent / "docs" / "extending.md").read_text()
+        self.retry_setup()
+        self.pane_session(self.pid, "billing-s2")
+        stub = self.tmp / "bin" / "tmux"
+        stub.write_text(stub.read_text().replace(f"echo '{self.pid} %7 0'", f"echo '{self.pid} %12 0'"))
+        self.env["PATH"] = f"{PLUGIN / 'bin'}:{self.env['PATH']}"
+        (self.tmp / "story").write_text("20 3 2 2 1\n\x1b[1mbilling\x1b[0m\n14 rows\n> \n")  # what tmux answers a look with
+        example = "flowkit-session watch billing-s2"
+        self.assertIn(f"\n{example}\n", docs)
+        watch = subprocess.Popen(example, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0, env=self.env)
+        self.addCleanup(lambda: (watch.kill(), watch.wait(), watch.stdout.close(), watch.stderr.close()))
+        self.assertTrue(select.select([watch.stdout], [], [], 10)[0], "no frame")
+        frame = watch.stdout.readline().decode()
+        self.assertIn(f"\n```json\n{frame}```\n", docs, "the frame the docs show is the one it writes")
+        self.assertEqual(json.loads(frame)["data"], "\x1b[?25l\x1b[H\x1b[0m\x1b[2K\x1b[1mbilling\x1b[0m\r\n\x1b[0m\x1b[2K14 rows\r\n"
+                                                    "\x1b[0m\x1b[2K> \x1b[0m\x1b[3;3H\x1b[?25h")
+        watch.stdout.close()
+        self.assertEqual((watch.wait(10), watch.stderr.read()), (0, b""), "its output closed while the screen stood still")
+        self.calls.unlink(missing_ok=True)
+        (self.tmp / "story").write_text("3\nfirst\nsecond\nthird\n")  # the rows tmux keeps above the screen, counted
+        for example, said in (("flowkit-session read billing-s2 --above 200", "first\nsecond\nthird\n"),
+                              ("flowkit-session key billing-s2 --hex 1b5b41", "%12\n"), ("flowkit-session key --place %12 --hex 78", "%12\n")):
+            self.assertIn(f"\n{example}", docs)
+            out = subprocess.run(example, shell=True, capture_output=True, text=True, env=self.env)
+            self.assertEqual((out.returncode, out.stdout, out.stderr), (0, said, ""), example)
+        self.assertEqual(self.calls.read_text(), "tmux send-keys -t %12 -H 1b 5b 41\ntmux send-keys -t %12 -H 78\n")
+        recorded = PLUGIN / "tests" / "fixtures" / "watch"
+        self.assertIn("`plugins/handoff/tests/fixtures/watch/`", docs)
+        self.assertEqual(sorted(file.name for file in recorded.iterdir()), ["shots.json", "stream.jsonl"])
+
     def test_a_thread_of_a_remote_control_bridge_registers_under_remote_or_nowhere(self):
         """The SessionStart hook in a Projects thread: a session with no terminal of its own, run by
         `claude remote-control` in a tmux pane. With both signs (a bridge above it, the bridge's
