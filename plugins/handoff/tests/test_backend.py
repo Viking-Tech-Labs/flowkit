@@ -1126,6 +1126,21 @@ class OutsideDriver(Case):
         self.assertEqual((self.s.type("p1", "hello"), self.s.escape("p1"), self.s.key("p1", ["enter"])), ("not typed", False, "not typed"))
         self.assertEqual(self.s.raw("p1", b"x"), "not typed")
 
+    def test_a_key_s_bytes_reach_the_driver_as_given_under_another_locale(self):
+        """An argument is encoded by the locale: under a Latin-1 one on Linux the two bytes of a
+        character, read as UTF-8, would arrive as one, and a character Latin-1 lacks not at all."""
+        names = [n for n in ("en_US.ISO8859-1", "en_US.iso88591", "en_US.ISO-8859-1") if subprocess.run(
+            [sys.executable, "-c", f"import locale; locale.setlocale(locale.LC_ALL, {n!r})"], capture_output=True).returncode == 0]
+        if not names:
+            self.skipTest("no Latin-1 locale on this system")
+        self.stub("flowkit-driver-stub", f"printf '%s\\n' \"$3\" >> {self.tmp}/typed\n")
+        asks = ("import sys\nsys.path.insert(0, sys.argv[1])\nimport backend\n"
+                "print([backend.Driver('stub', sys.argv[2]).raw('p1', bytes.fromhex(key)) for key in sys.argv[3:]])\n")
+        out = subprocess.run([sys.executable, "-c", asks, str(BACKEND.parent), self.s.path, "c3a9", "e282ac", "ff"], capture_output=True,
+                             text=True, env={**self.env, "LC_ALL": names[0], "PYTHONUTF8": "0"})
+        self.assertEqual((out.stdout, out.stderr), ("['', '', '']\n", ""))
+        self.assertEqual((self.tmp / "typed").read_bytes(), b"\xc3\xa9\n\xe2\x82\xac\n\xff\n")
+
     def test_a_line_for_a_free_box_looks_at_the_screen_the_driver_shows(self):
         for screen, why, draft in (("❯ \n", "", False), ("❯ half typed\n", "draft", True), ("no box here\n", "no prompt box", False),
                                    ("❯ \n Enter to confirm · Esc to cancel\n", "dialog", False)):
