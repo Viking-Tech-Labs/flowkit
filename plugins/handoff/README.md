@@ -621,14 +621,17 @@ flowkit-session type <session> <text> [--how free|line|over|escape|command]
                                                 one line as its next prompt
 flowkit-session tag <session> [--workspace <name>] [--role <word>]
                                                 its workspace and role ("Workspaces")
+flowkit-session key <session> <key>...          keys pressed where it runs
+flowkit-session pick <session>                  the terminal turns to its place
+flowkit-session last <session> [--json]         the last text it wrote
 flowkit-session claim <session> --by <name> [--for <minutes>] [--wait <seconds>]
 flowkit-session release <session> --by <name>
 ```
 
 `<session>` is a session id, a name as `claude agents` lists it, or a process id. `locate` prints
 `key: value` lines (`session`, `name`, `pid`, `kind`, `status`, `cwd`, `backend`, `place`,
-`place_pid`, `copy`, `story`, and new in 0.22.0 `workspace` and `role`), one JSON object with
-`--json`. `type` types only into a free prompt box unless `--how` says otherwise, and prints the
+`place_pid`, `copy`, `story`, new in 0.22.0 `workspace` and `role`, and new after 0.22.0 `rc`), one
+JSON object with `--json`. `type` types only into a free prompt box unless `--how` says otherwise, and prints the
 place it typed into or why it did not (`copy mode`, `no prompt box`, `dialog`, `draft`, `waiting`,
 `busy`); `read` and `type` take `--place <id>` in place of a session, for a pane with none in it.
 Exit codes, the same for all: 0 done, 1 the driver's program did not answer, 2 called wrongly, 3
@@ -662,6 +665,31 @@ command, so `done;` arrived as `done`. And `claim`'s exit 3 for a stop with no r
 word `no-stop` as its first line, which tells it from exit 3 for no such session (nothing
 printed); the sentence 0.18.0 wrote to stderr is still written there, and in this release as a
 second line after the word too.
+
+New after 0.20.0, and not yet stable (`docs/extending.md` has each in full):
+
+- `type` takes a text of several lines as one prompt: it is pasted (in brackets, where the program
+  in the pane asked for them, as Claude Code does), and Enter follows once. One line is typed as
+  before.
+- `key` presses keys where a session runs, with no look at the screen: the answer to a permission
+  prompt's row or a start-up prompt. `enter`, `escape`, `tab`, `space`, `backspace`, `up`, `down`,
+  `left`, `right` and `0` to `9`, one to eight a call, half a second apart; `--place <id>` for a
+  pane with no session in it. Exit 6 for a key it does not know; `copy mode` and `not typed` are
+  its reasons.
+- `pick` turns your terminal to a session's pane, from whichever tmux session the terminal shows
+  (`--place <id>` too). `no client` when tmux runs with no terminal attached, `not picked` when
+  the driver refused.
+- `locate` prints `rc`, the session's Remote Control link as it is now (`-`, JSON `null`, without
+  one).
+- `last` prints the last text a session wrote, from its transcript; `--json` gives `{"session":
+  "<id>", "text": "<the text>"}`, with `null` for a session that has written none.
+- A thread of Claude Code's Remote Control bridge (`claude remote-control`, a Projects thread) is
+  no longer taken for the session of the pane its bridge runs in, where the away line was typed
+  into the bridge. It registers in the sessions file under the backend `remote` with its own
+  session id as its place, when two signs agree (a bridge among the processes above it, the
+  bridge's `--sdk-url` on its own command line); with one sign it registers nothing and has no
+  place (exit 4). It has no screen and no prompt box here: `read` says `no screen`, `type` says
+  `no prompt box`, `key` and `pick` exit 4. `remote` is no name for an outside driver.
 
 [`docs/extending.md`](../../docs/extending.md) lists every place where something of yours meets
 flowkit (the flag files, the launch hold, the story file's lines, the sessions file, these

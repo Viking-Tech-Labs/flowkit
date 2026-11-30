@@ -3079,6 +3079,36 @@ esac
                          "it has not replied")
         self.assertEqual(self.said("last", "nobody"), (3, "flowkit-session: no session answers to 'nobody'"))
 
+    def test_the_docs_examples_of_key_pick_last_and_a_text_of_several_lines_run_as_written(self):
+        """Each example of docs/extending.md, as it stands there, in a world that has the two sessions
+        and the pane the examples name."""
+        docs = (PLUGIN.parent.parent / "docs" / "extending.md").read_text()
+        self.retry_setup()
+        coordinator = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(lambda: (coordinator.kill(), coordinator.wait()))
+        sid = "0a1b2c3d-0000-4000-8000-00000000000d"
+        self.pane_session(self.pid, "billing-s2", sid)
+        self.pane_session(coordinator.pid, "billing-coord")
+        stub = self.tmp / "bin" / "tmux"
+        stub.write_text(stub.read_text().replace(f"echo '{self.pid} %7 0'", f"echo '{self.pid} %12 0'; echo '{coordinator.pid} %13 0'"))
+        transcript = self.tmp / "claude" / "projects" / "-Users-me-repo" / f"{sid}.jsonl"
+        transcript.parent.mkdir(parents=True)
+        transcript.write_text(json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "text", "text": "The export has 14 rows without a date."}]}}) + "\n")
+        self.env["PATH"] = f"{PLUGIN / 'bin'}:{self.env['PATH']}"
+        several = 'flowkit-session type billing-coord "Import last month\'s export.\nRows without a date get the file\'s own."'
+        shown = '{"session": "0a1b2c3d-0000-4000-8000-00000000000d", "text": "The export has 14 rows without a date."}'
+        for example, said in ((several, "%13"), ("flowkit-session key billing-s2 down enter", "%12"),
+                              ("flowkit-session key --place %12 1", "%12"), ("flowkit-session pick billing-s2", "%12"),
+                              ("flowkit-session pick --place %12", "%12"), ("flowkit-session last billing-s2 --json", shown)):
+            self.assertIn(f"\n{example}", docs)
+            out = subprocess.run(example, shell=True, capture_output=True, text=True, env=self.env)
+            self.assertEqual((out.returncode, out.stdout.strip(), out.stderr), (0, said, ""), example)
+        self.assertIn(f"\n{shown}\n", docs)
+        self.assertRegex(self.calls.read_text(), r"^tmux load-buffer -b (\S+) - ; paste-buffer -d -p -b \1 -t %13 ; .* Enter\n"
+                                                 r"tmux send-keys -t %12 Down ; run-shell sleep 0\.5 ; send-keys -t %12 Enter\n"
+                                                 r"tmux send-keys -t %12 1\ntmux switch-client -t %12\ntmux switch-client -t %12\n$")
+
     def test_a_thread_of_a_remote_control_bridge_registers_under_remote_or_nowhere(self):
         """The SessionStart hook in a Projects thread: a session with no terminal of its own, run by
         `claude remote-control` in a tmux pane. With both signs (a bridge above it, the bridge's
