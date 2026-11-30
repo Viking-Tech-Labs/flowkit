@@ -55,6 +55,7 @@ class Case(unittest.TestCase):
         self.b = load()
         self.b.time = mock.Mock(sleep=self.slept.append, time=time.time)  # its own pauses alone: subprocess sleeps while it waits, too
         self.b.STATE = d / "claude" / "flowkit" / "sessions.json"
+        self.b.WORKSPACES = d / "workspaces.conf"  # never the user's own list
 
     def stub(self, name, body):
         path = self.tmp / "bin" / name
@@ -932,6 +933,114 @@ class OutsideDriver(Case):
                 list(self.s.open(self.asked(), self.s.plan(self.asked(), [])))
             self.assertEqual((refused.exception.why, str(refused.exception)), ("failed", text))
         self.assertEqual(self.b.kept()["places"], {}, "nothing was opened, nothing is written")
+
+
+class Workspaces(Case):
+    """Which workspace a launch belongs to, and what a session's entry says of it."""
+
+    def conf(self, text):
+        self.b.WORKSPACES.write_text(text)
+
+    def story(self, slug, *lines):
+        path = self.b.STATE.parent.parent / "stories" / f"{slug}.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"# {slug}\n" + "".join(line + "\n" for line in lines))
+
+    def test_the_list_is_read_with_default_in_it_listed_or_not(self):
+        self.assertEqual(self.b.workspaces(), {"default": {"target": "", "folders": []}}, "no file")
+        a, b = self.tmp / "a", self.tmp / "b c"
+        self.conf("\n".join(["# mine", "[studio]", "target = srv/studio", f"folder = {a}", f"folder={b}", "", "[ mobile ]",
+                             "colour = red", "[default]", "target = srv/main", "[Studio]", "folder = /x", "[studio]",
+                             "folder = ~/elsewhere", "just words"]) + "\n")
+        said = []
+        self.assertEqual(self.b.workspaces(said.append), {
+            "default": {"target": "srv/main", "folders": []},
+            "studio": {"target": "srv/studio", "folders": [os.path.realpath(a), os.path.realpath(b),
+                                                           os.path.realpath(os.path.expanduser("~/elsewhere"))]},
+            "mobile": {"target": "", "folders": []}})
+        self.assertEqual(said, ["workspaces.conf:8: not understood: colour = red",
+                                "workspaces.conf:11: not a workspace's name (lowercase letters, digits and `-`): [Studio]",
+                                "workspaces.conf:12: it belongs under a [<workspace>] line: folder = /x",
+                                "workspaces.conf:15: not understood: just words"])
+        self.assertEqual(self.b.workspaces(), self.b.workspaces(said.append), "read the same with nobody to tell")
+
+    def test_a_launch_s_workspace_is_the_first_of_five_that_names_one(self):
+        repo, shared = self.tmp / "repo", self.tmp / "shared"
+        self.conf(f"[studio]\nfolder = {repo}\nfolder = {shared}\n[mobile]\nfolder = {shared}\n[brain]\n")
+        self.story("st", "> launched st-s1 · 2026-01-01 10:00", "> workspace st-s1 · 2026-01-01 10:00 · mobile")
+        w = self.b.workspace
+        self.assertEqual(w("st", "brain", "studio", str(repo)), ("mobile", "story"), "the story's own, whatever else is said")
+        self.assertEqual(w("new", "brain", "studio", str(repo)), ("brain", "asked"), "a story with no line yet")
+        self.assertEqual(w("new", "", "studio", str(repo)), ("studio", "spawner"))
+        self.assertEqual(w("new", "", "", str(repo / "deep" / "er")), ("studio", "folder"), "a folder under a listed one")
+        self.assertEqual(w("new", "", "", str(shared)), ("default", ""), "a folder two workspaces list decides nothing")
+        self.assertEqual(w("new", "", "", str(self.tmp / "repo-2")), ("default", ""), "a folder beside a listed one")
+        self.assertEqual(w("new", "default", "studio", str(repo)), ("default", "asked"), "default can be asked for by name")
+        self.assertEqual(w("new", "gone", "gone-too", str(repo)), ("studio", "folder"), "one listed no more names nothing")
+        self.assertEqual(w(), ("default", ""))
+
+    def test_a_story_s_workspace_is_the_last_line_its_file_has(self):
+        self.conf("[studio]\n[mobile]\n")
+        self.assertEqual(self.b.story_workspace("st"), "", "no file")
+        self.story("st", "> launched a · 2026-01-01 10:00")
+        self.assertEqual(self.b.story_workspace("st"), "")
+        self.story("st", "> workspace a · 2026-01-01 10:00 · studio", "", "## a · 2026-01-01 11:00", "Next: none",
+                   "> workspace b · 2026-01-02 09:00 · mobile", "> launched c · 2026-01-02 09:00")
+        self.assertEqual(self.b.story_workspace("st"), "mobile", "moved: the later line counts")
+        self.story("st", "> workspace a · 2026-01-01 10:00 · studio", "> workspace b · 2026-01-02 09:00 · gone")
+        self.assertEqual(self.b.story_workspace("st"), "", "its last line names one that is listed no more")
+        self.story("st", "> workspace a · 2026-01-01 10:00 · studio", "> parked b · 2026-01-02 09:00 · a dialog\u2028> workspace b · x · mobile")
+        self.assertEqual(self.b.story_workspace("st"), "studio", "what a line quotes starts no line of its own")
+        self.story("st", "> workspace a · 2026-01-01 10:00 · default")
+        self.assertEqual((self.b.story_workspace("st"), self.b.story_workspace("../stories/st")), ("default", ""))
+
+    def test_the_spawner_is_the_session_this_process_runs_in(self):
+        self.b.register(SID, "tmux", "%7", pid=os.getpid(), workspace="studio")
+        self.b.register("s-none", "tmux", "%8", pid=os.getppid())
+        self.assertEqual(self.b.spawner(), "", "outside a session")
+        for pid, found in ((os.getpid(), "studio"), (os.getppid(), ""), (1, "")):
+            with mock.patch.dict(os.environ, {"CLAUDE_PID": str(pid)}):
+                self.assertEqual(self.b.spawner(), found, pid)
+
+    def test_a_session_s_entry_holds_its_workspace_and_role(self):
+        me = os.getpid()
+        plain = self.b.register("s-plain", "tmux", "%1", pid=me)
+        self.assertEqual(("workspace" in plain, "role" in plain), (False, False), "nothing named one: nothing is written")
+        entry = self.b.register(SID, "tmux", "%7", pid=me, workspace="studio", role="coordinator")
+        self.assertEqual((entry["workspace"], entry["role"]), ("studio", "coordinator"))
+        cleared = self.b.register("s-cleared", "tmux", "%7", pid=me, workspace="mobile")
+        self.assertEqual((cleared["workspace"], cleared["role"], SID in self.b.kept()["sessions"]),
+                         ("studio", "coordinator", False), "a /clear: the same process, a new session id, filed as it was")
+        self.b.note("s-cleared", workspace="brain")
+        again = self.b.register("s-cleared", "tmux", "%7", pid=me, workspace="mobile")
+        self.assertEqual(again["workspace"], "brain", "a tag set while it runs stays when it registers once more")
+        resumed = self.b.register("s-cleared", "tmux", "%9", pid=os.getppid(), workspace="mobile")
+        self.assertEqual((resumed["workspace"], resumed["role"]), ("mobile", "coordinator"),
+                         "taken up again in another process: what that start names counts, what it does not name stays")
+
+    def test_a_launch_s_workspace_goes_to_the_session_that_starts_in_its_place(self):
+        self.assertTrue(self.b.launched("tmux", "%7", "st", name="st-s2", workspace="studio"))
+        self.assertEqual(self.b.kept()["places"]["tmux %7"]["workspace"], "studio")
+        entry = self.b.register(SID, "tmux", "%7", "the-tab-s", pid=os.getpid(), workspace="mobile", role="coordinator")
+        self.assertEqual((entry["story"], entry["workspace"], "role" in entry), ("st", "studio", False),
+                         "the launch's, in place of what the pane and the environment say")
+        self.b.launched("tmux", "%8", "st", name="st-s3")
+        self.assertNotIn("workspace", self.b.kept()["places"]["tmux %8"])
+        self.assertNotIn("workspace", self.b.register("s-3", "tmux", "%8", pid=os.getpid(), workspace="mobile"),
+                         "a launch nothing named a workspace for")
+
+    def test_a_background_launch_files_its_session_under_the_workspace(self):
+        d = self.tmp
+        self.stub("claude", f'case "$1" in\nagents) cat {d}/agents.json;;\n--bg) echo "backgrounded · abc123";;\nesac\nexit 0\n')
+        self.agents([{"id": "abc123", "sessionId": SID, "pid": os.getpid(), "kind": "background", "name": "st-s2"}])
+        asked = self.b.Launch(story="st", name="st-s2", cwd=str(d), args="--name 'st-s2'", rc=False, workspace="studio")
+        list(self.b.BACKGROUND.open(asked, self.b.BACKGROUND.plan(asked, []), [].append))
+        self.assertEqual(self.b.kept()["sessions"][SID]["workspace"], "studio")
+
+    def test_a_place_is_made_without_the_caller_s_own_workspace_and_role(self):
+        with mock.patch.dict(os.environ, {"FLOWKIT_WORKSPACE": "studio", "FLOWKIT_ROLE": "coordinator", "FLOWKIT_TARGET": "s/m"}):
+            env = self.b.cleaned()
+        self.assertEqual((env.get("FLOWKIT_WORKSPACE"), env.get("FLOWKIT_ROLE"), env.get("FLOWKIT_TARGET")), (None, None, "s/m"))
 
 
 if __name__ == "__main__":

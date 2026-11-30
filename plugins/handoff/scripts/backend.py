@@ -71,6 +71,14 @@ launch types into it, and a session of that name counts as running (launching())
 One launch into a story at a time makes and types (locked(), unlock()): a second one waits, then
 sees what the first made.
 
+A workspace groups the stories and sessions of one line of work. workspaces() reads the list
+(workspaces.conf beside handoff.conf: a name, where its launches go, the folders it works in),
+with `default` in it for everyone; workspace() says which one a launch belongs to, and what named
+it: the story's own (story_workspace(), from the story's file), the one asked for, the spawning
+session's (spawner()), the one workspace that lists the launch's folder (folder_workspace()),
+else `default`. A session's entry in STATE holds its `workspace` where one was named, and a
+`role` where it has one.
+
 A session its user starts by hand, in the terminal they type in, is no backend's: by_hand() gives
 Claude Code's command line for it, resumes(args) says whether arguments take a session up again,
 and become(line, cwd) turns this process into that command.
@@ -124,6 +132,10 @@ STATE = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "
 GONE = 86400  # seconds an entry outlives its session's process: a stopped session that starts again registers again
 CONF = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "flowkit" / "handoff.conf"
 NAMED = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*$")  # a driver's name: what its executable's name ends on
+WORKSPACES = CONF.parent / "workspaces.conf"
+DEFAULT = "default"  # the workspace everyone has, listed or not
+SLUG = re.compile(r"[a-z0-9][a-z0-9-]*$")  # a workspace's name
+TAGS = ("FLOWKIT_WORKSPACE", "FLOWKIT_ROLE")  # what flowkit-launch hands its own session, and no session it starts inherits
 
 PROMPT_LINE = re.compile(r"^[│|\s]*[>❯]\s?(.*?)[\s│|]*$")
 # what `capture-pane -e` adds to a row: a change of attributes (its codes are group 1), a link, any other sequence
@@ -257,10 +269,11 @@ def cleaned():
     """The environment a launch's place is made with. A place gets the PATH of the process that
     makes it: called from a session, that PATH holds the session's plugin bin/ directories,
     which the session started in the place would keep ahead of its own, so an older release's
-    commands would answer there. A launch goes without them."""
+    commands would answer there. A launch goes without them, and without the workspace and the
+    role the calling session was itself started with (TAGS)."""
     path = os.environ.get("PATH", "")
     clean = os.pathsep.join(p for p in path.split(os.pathsep) if not re.search(r"/plugins/cache/.*/bin/*$", p))
-    return {**os.environ, "PATH": clean or path}
+    return {**{k: v for k, v in os.environ.items() if k not in TAGS}, "PATH": clean or path}
 
 
 class Typed(str):
@@ -290,10 +303,11 @@ class Launch(types.SimpleNamespace):
     for; `reporter` and `reporter_args`: the name of the story's reporter, started first where the
     story has none, and its arguments; `place`: this place, an idle one, instead of the group's
     next; `fresh`: never a place that is there already; `target`: the word target() gave;
-    `program`: what is started in a terminal's place, `claude` unless a driver is being tried;
-    `unlock`: called, when given, once every place is made and every line typed: the launcher's
-    lock on the story goes before the wait for the sessions."""
-    args = reporter = reporter_args = place = target = ""
+    `workspace`: the one the session and the story's reporter are filed under, "" when nothing
+    named one; `program`: what is started in a terminal's place, `claude` unless a driver is being
+    tried; `unlock`: called, when given, once every place is made and every line typed: the
+    launcher's lock on the story goes before the wait for the sessions."""
+    args = reporter = reporter_args = place = target = workspace = ""
     program = "claude"
     unlock = None
     adhoc = fresh = False
@@ -331,10 +345,11 @@ def kept():
     """What the file holds: {"sessions": {session id: entry}, "places": {"<backend> <place id>":
     entry}}, both empty without a file. A session's entry: `backend` and `place` (where it runs),
     `story` (the one it was started for), `adhoc` (a one-off outside any story), `pid`, `at` (its
-    last write), and what was noted for it. A place's entry is what is known of a place that has
-    no session yet: `story`, `adhoc` and `born` (when the launch was typed) from the launch into
-    it, `parked` (when a start-up dialog was first seen there), and the launch's claim: `name`
-    (the session it starts there) and `by` (the launcher's pid)."""
+    last write), `workspace` and `role` where it has them, and what was noted for it. A place's
+    entry is what is known of a place that has no session yet: `story`, `adhoc`, `born` (when the
+    launch was typed) and `workspace` (where one was named) from the launch into it, `parked`
+    (when a start-up dialog was first seen there), and the launch's claim: `name` (the session it
+    starts there) and `by` (the launcher's pid)."""
     try:
         doc = json.loads(STATE.read_text())
     except (OSError, ValueError):
@@ -371,31 +386,43 @@ def alive(pid):
     return True
 
 
-def register(sid, backend, place, story="", adhoc=False, pid=None, inside=()):
+def register(sid, backend, place, story="", adhoc=False, pid=None, inside=(), workspace="", role=""):
     """A session's own entry, written at its start (a resume is one), or None: the place is the
     session's whose process is one of `inside`, the processes this one was started from (a
     `claude -p` a session runs), and it registers nothing. What was noted for the session stays.
     Another session's entry at the same place goes, since that session has left it, and so does
     any entry whose process went more than a day ago. What a launch wrote for the place is the
-    session's from here on: its story and its launch stamp, in place of the ones given."""
+    session's from here on: its story, its launch stamp and its workspace, in place of the ones
+    given. Without a launch the `workspace` and the `role` given are the session's, unless the
+    same process registers once more (a /clear gives it a new session id): then what it was
+    filed under since its start stays, a tag set from outside too."""
     now = time.time()
 
     def change(doc):
-        entries = doc["sessions"]
+        entries, was = doc["sessions"], {}
         for other, entry in list(entries.items()):
             if other == sid:
                 continue
             if (entry.get("backend"), entry.get("place")) == (backend, place):
                 if entry.get("pid") in inside:
                     return
+                if pid and entry.get("pid") == pid:
+                    was = {key: entry[key] for key in ("workspace", "role") if entry.get(key)}
                 del entries[other]
             elif now - (entry.get("at") or 0) > GONE and not alive(entry.get("pid")):
                 del entries[other]
-        entries[sid] = {**entries.get(sid, {}), "backend": backend, "place": place, "story": story, "adhoc": adhoc,
-                        "pid": pid, "at": int(now)}
+        before = entries.get(sid, {})
+        entry = entries[sid] = {**was, **before, "backend": backend, "place": place, "story": story, "adhoc": adhoc,
+                                "pid": pid, "at": int(now)}
         record = doc["places"].pop(f"{backend} {place}", None) or {}
+        tags = {"workspace": workspace, "role": role}
         if "story" in record:
-            entries[sid].update(story=record["story"] or "", adhoc=bool(record.get("adhoc")), born=record.get("born"))
+            entry.update(story=record["story"] or "", adhoc=bool(record.get("adhoc")), born=record.get("born"))
+            tags = {"workspace": record.get("workspace")}
+        stays = bool(was) or bool(pid) and before.get("pid") == pid
+        for key, value in tags.items():
+            if value and not (stays and entry.get(key)):
+                entry[key] = value
     return keep(change)["sessions"].get(sid)
 
 
@@ -422,14 +449,14 @@ def launching(name):
                  if record.get("name") == name and claimed(record)), "")
 
 
-def launched(backend, place, story, adhoc=False, name=""):
+def launched(backend, place, story, adhoc=False, name="", workspace=""):
     """A launch into a place, written before its session runs: what the place was opened for and
-    when, and for whom (`name`, the session, which makes the record this launcher's claim on the
-    place). It replaces what was known of the place, a start-up dialog seen for its last session
-    too. False, with nothing written, when another launch's claim holds the place: compared and
-    set under the file's lock, so of two launches that found one pane idle one gets it. A
-    background launch's record is its claim alone and goes once that holds no more. A file that
-    cannot be written stops no launch."""
+    when, under which workspace where one was named, and for whom (`name`, the session, which
+    makes the record this launcher's claim on the place). It replaces what was known of the
+    place, a start-up dialog seen for its last session too. False, with nothing written, when
+    another launch's claim holds the place: compared and set under the file's lock, so of two
+    launches that found one pane idle one gets it. A background launch's record is its claim
+    alone and goes once that holds no more. A file that cannot be written stops no launch."""
     won = []
 
     def change(doc):
@@ -440,6 +467,7 @@ def launched(backend, place, story, adhoc=False, name=""):
             if other.startswith(f"{BACKGROUND.name} ") and not claimed(record, False):
                 del doc["places"][other]
         doc["places"][key] = {"story": "" if adhoc else story, "adhoc": bool(adhoc), "born": int(time.time()),
+                              **({"workspace": workspace} if workspace else {}),
                               **({"name": name, "by": os.getpid()} if name else {})}
         won.append(key)
     try:
@@ -493,6 +521,86 @@ def unlock(held):
 def registered(backend, place):
     """The entry of the session registered at a place, None without one."""
     return next((e for e in kept()["sessions"].values() if (e.get("backend"), e.get("place")) == (backend, place)), None)
+
+
+def workspaces(say=None):
+    """The workspaces of workspaces.conf, {name: {"target": word, "folders": [paths]}}, DEFAULT
+    among them whether the file lists it or not. A workspace is a `[<name>]` line and the lines
+    under it: `target = <word>`, where its launches go, in the launch driver's own word, and a
+    `folder = <path>` for each folder it works in. A line that starts with `#` is a comment. One
+    that does not parse is skipped, and `say` gets a line about it: a typo never stops a launch."""
+    found, at = {DEFAULT: {"target": "", "folders": []}}, None
+    try:
+        lines = WORKSPACES.read_text(encoding="utf-8", errors="replace").split("\n")
+    except OSError:
+        return found
+    for n, raw in enumerate(lines, 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        section = re.fullmatch(r"\[\s*([^\]\s]*)\s*\]", line)
+        key, sep, value = (part.strip() for part in line.partition("="))
+        why = ""
+        if section:
+            at = section.group(1) if SLUG.match(section.group(1)) else None
+            if at:
+                found.setdefault(at, {"target": "", "folders": []})
+            else:
+                why = "not a workspace's name (lowercase letters, digits and `-`)"
+        elif at and sep and value and key == "target":
+            found[at]["target"] = value
+        elif at and sep and value and key == "folder":
+            found[at]["folders"].append(os.path.realpath(os.path.expanduser(value)))
+        else:
+            why = "not understood" if at or not sep else "it belongs under a [<workspace>] line"
+        if why and say:
+            say(f"{WORKSPACES.name}:{n}: {why}: {line}")
+    return found
+
+
+def story_workspace(story, known=None):
+    """The workspace a story's file names: the last of its `> workspace <session> · <time> ·
+    <name>` lines, "" without one, and when that workspace is listed no more. A line ends at a
+    line feed and nowhere else: what another line quotes (a dialog's text) starts none."""
+    known = workspaces() if known is None else known
+    if not NAMED.match(story or ""):
+        return ""
+    try:
+        lines = (STATE.parent.parent / "stories" / f"{story}.md").read_text(encoding="utf-8", errors="replace").split("\n")
+    except OSError:
+        return ""
+    last = next((line.rpartition(" · ")[2].strip() for line in reversed(lines) if line.startswith("> workspace ")), "")
+    return last if last in known else ""
+
+
+def folder_workspace(folder, known=None):
+    """The one workspace that lists the folder, or one above it; "" when none does and when more
+    than one does: a folder two workspaces work in decides nothing."""
+    known = workspaces() if known is None else known
+    at = os.path.realpath(folder)
+    holds = [name for name, w in known.items() if any(at == f or at.startswith(f.rstrip("/") + "/") for f in w["folders"])]
+    return holds[0] if len(holds) == 1 else ""
+
+
+def spawner():
+    """The workspace of the session this process runs in, "" outside a session and for a session
+    that has none. CLAUDE_PID names the session's process."""
+    pid = os.environ.get("CLAUDE_PID", "")
+    return next((e["workspace"] for e in kept()["sessions"].values()
+                 if pid.isdigit() and e.get("pid") == int(pid) and e.get("workspace")), "")
+
+
+def workspace(story="", asked="", by="", folder="", known=None):
+    """A launch's workspace and what named it, (name, source), the first of these that names a
+    listed one: the story's own file (`story`), the launch's own word (`asked`), the session that
+    spawns it (`by`), the launch's folder when exactly one workspace lists it (`folder`). With
+    none, (DEFAULT, ""): nothing named one, and nothing is written down as if something had."""
+    known = workspaces() if known is None else known
+    for source, name in (("story", story and story_workspace(story, known)), ("asked", asked), ("spawner", by),
+                         ("folder", folder and folder_workspace(folder, known))):
+        if name and name in known:
+            return name, source
+    return DEFAULT, ""
 
 
 class Backend:
@@ -870,13 +978,13 @@ class Tmux(Backend):
             reporter = self.split(win, launch.cwd) if plan.reporter else ""
             pane, created = self.split(win, launch.cwd), 1
         else:
-            if not launched(self.name, pane, launch.story, launch.adhoc, launch.name):
+            if not launched(self.name, pane, launch.story, launch.adhoc, launch.name, launch.workspace):
                 raise Refused("busy", f"pane {pane} is another launch's: its session is starting there")
             if plan.claim:
                 self.mark(plan.claim, plan, launch)
             reporter = self.split(win, launch.cwd) if plan.reporter else ""
         for made, name in ([(reporter, launch.reporter)] if reporter else []) + ([(pane, launch.name)] if created else []):
-            launched(self.name, made, launch.story, launch.adhoc, name)
+            launched(self.name, made, launch.story, launch.adhoc, name, launch.workspace)
         tab = self.ask("display-message", "-p", "-t", pane, "#{window_name}")
         tokens = [self.typed(reporter, launch.reporter, launch.reporter_args, launch)] if reporter else []
         tokens.append(self.typed(pane, launch.name, launch.args, launch))
@@ -898,7 +1006,7 @@ class Tmux(Backend):
         the line ran, and a launcher that removes it first has taken the line back for good. The
         stamp in the pane is for a tick of 0.15.0, which reads the launch from there; what an
         older tick kept of the pane's last session goes with it."""
-        launched(self.name, pane, launch.story, launch.adhoc, name)
+        launched(self.name, pane, launch.story, launch.adhoc, name, launch.workspace)
         tokens = STATE.parent / "typed"
         tokens.mkdir(parents=True, exist_ok=True)
         for old in tokens.iterdir():  # of a line that never ran: it starts nothing later either
@@ -1070,7 +1178,7 @@ class Background(Backend):
         found = re.search(r"^backgrounded · ([0-9a-f]+)", said, re.M)
         if not found:
             raise Refused("start", f"claude --bg printed no session id:\n{said}")
-        launched(self.name, found.group(1), launch.story, launch.adhoc, name)
+        launched(self.name, found.group(1), launch.story, launch.adhoc, name, launch.workspace)
         return found.group(1)
 
     def start(self, name, short, launch, say):
@@ -1091,7 +1199,7 @@ class Background(Backend):
         if row and row.get("sessionId"):
             try:
                 register(row["sessionId"], self.name, row["sessionId"], "" if launch.adhoc else launch.story, launch.adhoc,
-                         row.get("pid"))
+                         row.get("pid"), workspace=launch.workspace)
             except OSError:
                 pass
         elif not row and say:
@@ -1307,7 +1415,7 @@ class Driver(Backend):
         place = said.strip() if answered else ""
         if not place:
             raise Refused("failed", (said if answered is False else "") or f"{self.program} open gave no place")
-        launched(self.name, place, launch.story, launch.adhoc, name)
+        launched(self.name, place, launch.story, launch.adhoc, name, launch.workspace)
         return place
 
     def start(self, place, name, args, launch, say, again, dialog):
