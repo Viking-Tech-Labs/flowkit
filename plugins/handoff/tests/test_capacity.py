@@ -925,6 +925,39 @@ class Capacity(unittest.TestCase):
     def queue_files(self):
         return sorted(p.name for p in (self.claude / "capacity" / "queue").glob("*.json"))
 
+    def test_a_launch_that_waits_for_its_place_is_queued_again_with_no_try_counted(self):
+        """What a launch goes to is not there and may not be made yet: flowkit-spawn says what it
+        waits for, and the entry stays queued however often that is found, with no try counted."""
+        app = self.repo("app")
+        self.story("demo", "")
+        t = float(int(time.time()))
+        why = "no tmux server 'main' runs: start tmux"
+        code, said = capacity.gate([], "4242", app, "demo", "demo-s1", "", ["demo"], {}, t=t, forced=why, waits="server")
+        self.assertEqual((code, said.split(" · ", 1)[1]), (capacity.QUEUED, f"id=1 · {why}"))
+        (entry,) = capacity.entries()
+        self.assertEqual((entry.get("tries"), entry["waits"], entry["retry"], entry["why"]), (None, "server", t + capacity.RETRY, why))
+        self.assertEqual(capacity.status_data([], t)["queue"][0]["waits"], "server")
+        pid = self.sleeper()
+        with mock.patch.object(capacity, "spawn", side_effect=lambda e: pid):
+            self.assertEqual(capacity.drain([], t=t + 60), [], "not before its retry time")
+            for n in range(1, capacity.RETRY_TRIES + 3):
+                at = t + n * (capacity.RETRY + 1)
+                self.assertEqual(len(capacity.drain([], t=at)), 1, n)
+                young = "tmux server 'main' may still be restoring"
+                code, _ = capacity.launched([], pid, t=at + 1, queued=1, waits=("restore", young) if n > 1 else ("server", why))
+                (entry,) = capacity.entries()
+                self.assertEqual((code, entry.get("tries"), entry["waits"], entry["retry"], capacity.markers()),
+                                 (0, None, "restore" if n > 1 else "server", at + 1 + capacity.RETRY, []), n)
+        story = (self.claude / "stories" / "demo.md").read_text()
+        self.assertEqual((story.count("> queued demo-s1 · "), story.count(f" · {young}\n")), (1, 1), "said once per thing waited for")
+        self.assertEqual(self.log_events()[-1]["event"], "wait")
+        with mock.patch.object(capacity, "spawn", side_effect=lambda e: pid):
+            capacity.drain([], t=at + 1 + capacity.RETRY)
+        capacity.launched([], pid, t=at + 2 + capacity.RETRY)  # a try that failed is counted as before
+        (entry,) = capacity.entries()
+        self.assertEqual((entry["tries"], "waits" in entry), (1, False))
+        self.assertNotIn("waits", capacity.status_data([], at)["queue"][0])
+
     def test_a_drained_entry_stays_in_flight_until_launched_names_its_session(self):
         app = self.repo("app")
         self.assertEqual(capacity.gate(None, "4242", app, "demo", "demo-s1", "", ["demo"], {})[0], capacity.QUEUED)

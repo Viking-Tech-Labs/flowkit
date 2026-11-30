@@ -744,7 +744,8 @@ def status_data(rows, t):
             "queue": [{"id": e["id"], "name": e.get("name", ""), "story": e.get("story", ""), "tree": e.get("tree", ""),
                        "needs": sorted(e.get("needs", [])), "left": e.get("left"), "queued": e.get("queued"),
                        "by": e.get("by", ""), "continuation": bool(e.get("continuation")), "why": e.get("why", ""),
-                       "eta": plan[("queue", e["id"])]["start"] or e.get("eta")} for e in waiting],
+                       "eta": plan[("queue", e["id"])]["start"] or e.get("eta"),
+                       **({"waits": e["waits"]} if e.get("waits") else {})} for e in waiting],
             "watches": watches()}
 
 
@@ -1071,7 +1072,8 @@ def continues(me, story, tree):
     return bool(me.get("cwd")) and toplevel(me["cwd"]) == tree
 
 
-def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=False, t=None, held=0, watch="", forced=""):
+def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=False, t=None, held=0, watch="", forced="",
+         waits=""):
     """flowkit-spawn's gate, before it types anything: (exit code, message). A launch that opens a
     new chain on a machine with no room for its weight (or while liveness is unknown) is queued,
     as is one whose needs are not all free, or one that would pass an earlier waiter; a chain's own
@@ -1089,7 +1091,9 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
     is queued behind it, so the fix runs in a one-checkout repository before the chain's next slice.
     forced: why flowkit-spawn could not start a launch the gate had let through (its story's lock
     stayed busy, its typed line never ran): it is queued whatever the room, as an entry that was
-    tried once, for RETRY on."""
+    tried once, for RETRY on. waits: what a forced launch waits for that was never tried (where it
+    goes is not there and may not be made yet): queued the same, the word in its entry, no try
+    counted."""
     t = now() if t is None else t
     cfg = load_config()
     tree = toplevel(tree)
@@ -1162,10 +1166,10 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
                         "needs": sorted(needs), "left": left, "continuation": cont, "queued": t, "by": by,
                         "over_cap": over_cap, "launcher": me.get("name") or "", "why": why, "eta": start,
                         "work": work, **({"watch": watch} if watch else {}),
-                        **({"tries": 1, "retry": t + RETRY} if forced else {})})
+                        **({"retry": t + RETRY, **({"waits": waits} if waits else {"tries": 1})} if forced else {})})
             log("queue", t, id=seq, name=name, story=story, tree=tree, needs=sorted(needs), why=why, by=by,
                 repo=repo_of(tree), left=left, launcher=me.get("name") or "", held=held, eta=start, work=work,
-                chains=holders(found, leased), **({"watch": watch} if watch else {}))
+                chains=holders(found, leased), **({"watch": watch} if watch else {}), **({"waits": waits} if waits else {}))
             write_status(rows, t)
             return QUEUED, f"QUEUED #{position}, ~{clock(start)} · id={seq} · {why}"
         kind = "continuation" if cont else "watch launch" if watch else "new chain"
@@ -1190,14 +1194,15 @@ def reserve(pid, tree, story, name, needs, t, closer=None, work=""):
             **({"from": closer} if closer else {}))
 
 
-def launched(rows, pid, name=None, t=None, queued=None):
+def launched(rows, pid, name=None, t=None, queued=None, waits=None):
     """After flowkit-spawn: with the new session's name (it printed SPAWNED), what launch:<pid>
     holds goes to that session's id; without, or when `claude agents` does not list it, it goes
     back. The launching/ marker goes either way: the session, once listed, holds its own slot. A
     drained launch's queue entry, in flight under that pid, goes with the name and is queued again
     without (requeue). queued: the id of the entry a drained launch gives back; when that entry is
     in the queue no longer and nothing queued it again, the launch is lost: exit code LOST, the
-    reason the message's last line."""
+    reason the message's last line. waits: (what, why) of a drained launch that was not tried,
+    since where it goes is not there yet: queued again with no try counted."""
     t = now() if t is None else t
     holder_id = f"{LAUNCH}{pid}"
     row = next((r for r in sorted(rows or [], key=lambda r: r.get("startedAt") or 0, reverse=True)
@@ -1213,7 +1218,7 @@ def launched(rows, pid, name=None, t=None, queued=None):
                     e = json.loads((state_dir() / "launching" / f"{pid}.json").read_text()).get("entry")
             back = False
             try:
-                back = requeue(e, t)
+                back = requeue(e, t, waits)
             except OSError as err:  # still in flight: refresh() tries again once this launcher is gone
                 print(f"capacity: queue entry {e['id']} not queued again: {err}", file=sys.stderr)
             if queued is not None and not back and not (state_dir() / "queue" / f"{queued}.json").exists():
@@ -1234,14 +1239,25 @@ def launched(rows, pid, name=None, t=None, queued=None):
     return LOST if lost else 0, msg + lost
 
 
-def requeue(e, t):
+def requeue(e, t, waits=None):
     """Under the lock: a drained launch whose flowkit-spawn ended with no session (e: its entry, in
     flight) waits in the queue again under its id, keeping its place, tried again RETRY on;
     the first line that try printed is the reason, in the log and, at the first failure, the story
     file. After RETRY_TRIES failed tries it leaves the queue, the story file says so and the user
-    is told. Returns whether there was an entry to do that with."""
+    is told. waits: (what, why) of a launch that was not tried, since where it goes is not there
+    yet: no try is counted, however long that lasts; the entry keeps the word as `waits`, and the
+    story file says why once per word. Returns whether there was an entry to do that with."""
     if not isinstance(e, dict) or not isinstance(e.get("id"), int):
         return False
+    if waits:
+        what, why = waits
+        write_json(state_dir() / "queue" / f"{e['id']}.json",
+                   {**{k: v for k, v in e.items() if k not in ("id", "log_at", "flight")}, "retry": t + RETRY, "why": why,
+                    "waits": what})
+        log("wait", t, id=e["id"], name=e.get("name", ""), story=e.get("story", ""), why=why, waits=what, retry=t + RETRY)
+        if e.get("waits") != what:
+            story_note(e.get("story", ""), f"> queued {e.get('name', '')} · {time.strftime('%Y-%m-%d %H:%M', time.localtime(t))} · {why}")
+        return True
     flight = e.get("flight") if isinstance(e.get("flight"), dict) else e
     why = ""
     with contextlib.suppress(OSError):
@@ -1257,7 +1273,7 @@ def requeue(e, t):
         story_note(story, f"> launch failed {name} · {when} · {why} · {tries} tries, not queued again: launch it by hand")
         _TELL.append(f"{name}: its launch failed {tries} times ({why}); not queued again")
         return True
-    entry = {k: v for k, v in e.items() if k not in ("id", "log_at", "flight")}
+    entry = {k: v for k, v in e.items() if k not in ("id", "log_at", "flight", "waits")}
     write_json(state_dir() / "queue" / f"{e['id']}.json",
                {**entry, "tries": tries, "retry": t + RETRY, "why": f"launch failed: {why}"})
     log("requeue", t, id=e["id"], name=name, story=story, why=why, tries=tries, retry=t + RETRY)
@@ -2091,11 +2107,14 @@ def main(argv=None):
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--held", type=float, default=0, help="seconds the launch sat in a load hold first")
     p.add_argument("--queue", default="", metavar="WHY", help="queue it whatever the room: flowkit-spawn could not start it")
+    p.add_argument("--waits", default="", metavar="WHAT", help="with --queue: what the launch waits for, never tried: no try counted")
     p.add_argument("argv", nargs="*", help="after --: flowkit-spawn's arguments for a queued launch")
     p = sub.add_parser("launched", help="after flowkit-spawn: hand its holds to the new session, or give them back")
     p.add_argument("--pid", required=True)
     p.add_argument("--name", help="the session it started (it printed SPAWNED); without: give back")
     p.add_argument("--from-queue", type=int, help="the queue entry a drained launch gives back: exit 12 when it is lost")
+    p.add_argument("--waits", default="", metavar="WHAT", help="what a launch given back waits for, never tried: no try counted")
+    p.add_argument("--why", default="", help="with --waits: the line that says so")
     p = sub.add_parser("drain", help="launch every queued launch that can start now")
     p.add_argument("--closed", action="append", default=[], help="a session whose close is being recorded")
     p = sub.add_parser("waves", help="plan a batch: each item's wave, start and ready times, and the plan line")
@@ -2200,11 +2219,12 @@ def main(argv=None):
     if args.cmd == "gate":
         code, msg = gate(rows, args.pid, args.tree, args.story, args.name, args.prompt, args.argv,
                          {} if args.from_watch else self_session(rows), args.over_cap, args.dry_run, held=args.held,
-                         watch=args.from_watch, forced=args.queue)
+                         watch=args.from_watch, forced=args.queue, waits=args.waits)
         print(msg)
         return code
     if args.cmd == "launched":
-        code, msg = launched(rows, args.pid, args.name, queued=args.from_queue)
+        code, msg = launched(rows, args.pid, args.name, queued=args.from_queue,
+                             waits=(args.waits, args.why) if args.waits else None)
         print(msg, file=sys.stderr)
         drain(rows)
         return code
