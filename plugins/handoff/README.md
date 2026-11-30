@@ -15,7 +15,7 @@ called `handoff` keeps working beside this one.
 | `/handoff:close [modes] [what next]` | Closes the session: commits green work (never pushes), fixes docs it made stale, writes the pick-up block, drafts the next session's prompt when repo work is left, closes with `DONE` / `FOR ME` / `OPEN` / `LEFT` and records the close in the story file. |
 | `/handoff:away` | Marks you away (`~/.claude/away`, in effect five minutes later, cleared by `/handoff:back` or 12 hours after): the idle coordinators get a last call at once; then every session, running already or started later, stops asking and takes the recommended option, marked "(auto)", unless you typed to it in the last five minutes; a session already sitting on a question is told so (below). |
 | `/handoff:awake` | Marks you out but reachable from a phone (`~/.claude/awake`, for 12 hours or until `/handoff:back`): the computer is kept awake between turns as while away, and sessions still ask you. It clears an away flag. |
-| `/handoff:back` | Clears both flags, so sessions ask you again, and lists the sessions waiting on you right now. |
+| `/handoff:back` | Clears both flags, so sessions ask you again, and lists the sessions waiting on you right now, after the permission prompts the night gate denied while you were away (below, off by default). |
 | `/handoff:spawn [single] <prompt>` | Starts any session with a prompt the way a close's `spawn` does: in its story's tab, or with `single` as a one-off in a shared `adhoc` tab ("open a fresh session in that repo"); with `report_to=on` the new session reports its verdict back here (below). |
 | `/handoff:setup` | Offers the status line below, as a diff of your settings, and writes it only on your yes; asks which launch driver spawned sessions use, and for background sessions offers two settings of yours; offers the `handoff.conf` keys below (tabs closing on their own, continuing after an API error, clearing away at the keyboard, where a chain ends, a helper reporting back) and lists the ones that are run as a command; on macOS offers the timer that runs the tick (see "The tick"). `/handoff:setup remove` takes away what the setups installed. |
 | `/handoff:setup-tmux` | Offers the tmux kit below and the one line that loads it from your tmux.conf, and writes only on your yes; explains the launch settings. |
@@ -161,6 +161,8 @@ file is UTF-8: `handoff.py conf` writes it so and reads it so, whatever the loca
 | `remind` | `off` | `on` lets the tick push what waits on you while you are neither away nor at the computer (see "Reminders"). `/handoff:setup` offers it. |
 | `notify` | empty | A shell command that gets a reminder's line on its stdin when no reporter could push it (see "Reminders"); empty falls back to a macOS notification. |
 | `ask_listener` | empty | The one program that may answer a session's questions outside the terminal, as a code requirement (see "A question outside the terminal"). Written by hand: `handoff.py conf` refuses it. |
+| `permission_gate` | `off` | `on` denies a permission prompt that opens while you are away, writes it to the away log and stops a session at its third (see "The night gate"). New and not yet stable. `handoff.py conf` refuses `on` while sessions start in a permission mode that asks by default. `/handoff:setup` offers it. |
+| `permission_gate_wait` | `3` | The seconds the night gate waits before it denies, so that a hook of your own decides first (the same section). New and not yet stable. |
 | `chain_end` | `mr-ready` | What a story's chain ends with, proposed when its first prompt is drafted (see "Where a chain ends"): `branch`, `draft-mr`, `mr-ready` or `merge`. `/handoff:setup` offers it. |
 | `report_to` | `off` | `on` writes `Report-to: <the launching session>` into the brief of a helper (`/handoff:spawn` with a prompt, or a close's review or investigation beside the chain), so its close sends the verdict back (see "A helper reports back"); a name sends every helper's verdict to that session. `/handoff:setup` offers it. |
 | `rung_cmd` | empty | A shell command that prints the rung `flowkit-launch` starts a session at (see "Starting a session by hand"). Yours to write: `handoff.py conf` refuses it. |
@@ -394,14 +396,17 @@ them.
   resumed with the line; only a question in a plain terminal outside tmux cannot be reached, and
   waits for you. A flag written raw starts no such process: a shell function that writes one
   calls `flowkit-away nudge` itself. `flowkit-away nudge` sorts the sessions as `nudged`,
-  `permission` (a permission prompt is never answered, since nothing here approves on your
-  behalf: answer it from the phone), `unreachable` (a question in a plain terminal outside tmux),
+  `permission` (a permission prompt that is already open is left to you, since nothing here
+  approves on your behalf: answer it from the phone; "The night gate" below denies one that opens
+  after the flag took effect, when you turn it on), `unreachable` (a question in a plain terminal
+  outside tmux),
   `skipped` (a `<story>-report`, which never asks). Idle and busy sessions are left alone, since
   the hook catches their next question; a session that ended its turn on a question in prose
   stays as it is.
 
 `/handoff:back` runs `handoff.py back --by <this session>`: the away flag and the awake flag go,
-every session hears who cleared the away flag, and the sessions waiting on you are listed.
+every session hears who cleared the away flag, and the sessions waiting on you are listed, after
+the permission prompts the night gate denied meanwhile (see "The night gate").
 
 ### Out but reachable: awake
 
@@ -425,6 +430,54 @@ notice, another session's message, a line flowkit types, a session's launch brie
 minutes belong to the goodnight prompts. Every session hears `Away flag cleared by a prompt typed
 at the computer`. The awake flag is left as it is. `handoff.py conf idle_release on` refuses where
 no `ioreg` answers (anything but macOS); a key set by hand there does nothing.
+
+### The night gate: `permission_gate`
+
+New and not yet stable, off by default: the setting, the wait before a denial and the away log's
+lines may change in a release, and these notes will say so.
+
+A session in a permission mode that does not ask by default still meets a permission prompt now
+and then, and overnight that prompt waits until morning with the whole chain behind it. With
+`permission_gate=on` in `handoff.conf`, a permission prompt that opens while the away flag is in
+effect is denied instead, and the session is told what to do. Nothing is ever approved.
+
+- **What is denied.** A prompt of any tool but a question (a question is the question gate's,
+  above), in a session you have not typed to in the last five minutes and whose permission mode is
+  `auto`, `dontAsk` or `bypassPermissions`. In `default`, `acceptEdits` and `plan` nearly every
+  step asks, so the gate leaves a session in one of those alone, and `handoff.py conf
+  permission_gate on` refuses while sessions start in one: the mode it reads is `permission_mode=`
+  of `handoff.conf`, else `permissions.defaultMode` of your settings, else `default`. A prompt that
+  was already open when the flag took effect stays open: the last call's five minutes are for it.
+- **What the session hears.** That you are away and nobody can approve the step, that it is in the
+  away log, and to leave the step, carry on with what does not depend on it and name it in its
+  close.
+- **The third denial stops the session.** Denials are counted per session and per absence (one
+  away flag). The second says that the next one stops the session; the third, and each one after
+  it, ends the session's turn together with the denial, since a session that keeps running into
+  prompts is not doing what you left it to do. Claude Code shows `Interrupted` and tells that
+  session only that the step was rejected; it stays idle, as it is, for you to carry on with.
+- **A hook of your own comes first.** Claude Code takes the first decision a PermissionRequest
+  hook gives and tells no other hook that one was given. So the gate waits 3 seconds before it
+  denies (`permission_gate_wait=<seconds>`, up to 600, when a hook of yours takes longer), then
+  looks at the session: one that no longer waits, or whose transcript has the step's result, had
+  its prompt allowed or denied by your hook, or answered from the phone, and the gate says and
+  writes nothing. Your list of what to approve stays your own hook. A session whose state cannot
+  be read is denied.
+- **The away log.** Each denial is one line of `~/.claude/flowkit/away.jsonl` (under
+  `$CLAUDE_CONFIG_DIR` when that is set), a file only you can read:
+
+  ```json
+  {"at": 1764540000.123, "kind": "permission", "away": "2026-11-19 23:15", "session_id": "0a1b2c3d-0000-4000-8000-00000000000d", "name": "demo-s2", "cwd": "/Users/me/repo", "tool_name": "Bash", "what": "git push origin main", "count": 3, "stopped": true}
+  ```
+
+  `at` is seconds since 1970; `away` the stamp of the flag the denial belongs to; `name` the
+  session's name, `null` where Claude Code's file of the session gives none; `what` the command,
+  path or URL the prompt was about, as one line of 300 characters at most (the tool's whole input
+  as JSON when it has none of those); `count` which denial of that session in that absence it is;
+  `stopped` whether it also stopped the session. `handoff.py back` prints the denials since the
+  last `back`, a line each, and then adds a line of its own, `{"at": 1764571200.5, "kind": "back",
+  "by": "demo-coord"}`, after which the list starts again; with the gate on and nothing denied it
+  prints `denied while away: nothing`. A reader passes over a `kind` it does not know.
 
 ### The flag files and `flowkit-away`: the seam
 
@@ -668,8 +721,9 @@ against; none of it is a stable seam yet.
 What the plugin does with a question once `handoff.conf` has the line `ask_listener=<code
 requirement>`:
 
-- **It publishes it.** A PermissionRequest hook on AskUserQuestion (`hooks/hooks.json`, with a
-  `timeout` of 12 hours) writes a record under `~/.claude/flowkit/ask/pending/` and waits as long
+- **It publishes it.** The plugin's PermissionRequest hook (`hooks/hooks.json`, with a `timeout`
+  of 12 hours; for a tool that is no question it is the night gate, or nothing) writes a record
+  under `~/.claude/flowkit/ask/pending/` and waits as long
   as the question does. The terminal's dialog stays as it is and stays usable: whichever answer
   comes first counts. The record goes when the question ends, whichever way.
 - **It lets one program answer.** The hook connects to the listener's socket and, before it reads
@@ -684,7 +738,8 @@ requirement>`:
   through the listener, in the terminal, or otherwise. `flowkit-ask answers --since 2026-01-31`
   counts them.
 - **It stands aside while you are away.** The question gate denies the question as before (see
-  "Being away"), and the hook publishes nothing.
+  "Being away"), and the hook publishes nothing. A question that was already open when the flag
+  took effect stays published, and its answer still counts, until the question ends.
 
 ```text
 flowkit-ask status                      can a listener answer now? each step, and what is in the way

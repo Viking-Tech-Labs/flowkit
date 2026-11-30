@@ -56,6 +56,16 @@ sessions; a file written raw (`date '+%Y-%m-%d %H:%M' > ~/.claude/away`) works t
 once, and removing a file clears its flag. `flowkit-away waiting` lists the sessions that wait on
 you, a line each. Full text: the `handoff` README, "The flag files and `flowkit-away`: the seam".
 
+## The away log
+
+New and not yet stable. With `permission_gate=on` in `handoff.conf` the night gate denies a
+permission prompt that opens while you are away, and `~/.claude/flowkit/away.jsonl` (under
+`$CLAUDE_CONFIG_DIR` when that is set) gets one JSON line per denial: `at`, `kind` (`permission`),
+`away` (the flag's stamp), `session_id`, `name`, `cwd`, `tool_name`, `what`, `count` and
+`stopped`. `flowkit-away back` adds a line of `kind` `back`; the denials after the last such line
+are the ones the user has not been shown. Read it, never write it, and pass over a `kind` you do
+not know. Full text: the `handoff` README, "The night gate".
+
 ## The launch hold
 
 While `~/.claude/load-hold` exists, `flowkit-spawn` waits before anything else, looks again every

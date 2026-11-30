@@ -122,6 +122,11 @@ of these reasons:
 | `unseen` | the hook could see neither the question in the transcript nor the session waiting, and gave up after 30 seconds |
 | `refused` | the listener's answer did not fit the questions |
 
+The hook is the plugin's only one on PermissionRequest, so it also runs for the permission prompt
+of every other tool. Such a prompt is never published and is no part of this contract: the hook
+ends at once and prints nothing, unless the night gate is on (`permission_gate=on`, the `handoff`
+README's "The night gate"), which denies it while the user is away.
+
 ## Who listens
 
 The listener serves a Unix stream socket at `socket`. Each waiting hook connects to it, and before
