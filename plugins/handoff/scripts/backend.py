@@ -386,9 +386,13 @@ def drawn(shot):
     back first, since the erase needs the attributes off; then the cursor's place, and the cursor
     again when the place shows one. A row is erased before it is drawn and not after: behind a
     row as wide as the screen the cursor waits on the last column, which an erase to the end of
-    the line would take."""
-    paint, out = {}, ["\x1b[?25l\x1b[H"]
+    the line would take. tmux prints a cell of the line-drawing set between a shift out and a
+    shift in, and no shift in behind a run the capture ends in: the head names that set as the
+    second one and shifts in. And it prints overline (53) as `5:3`, which a terminal reads as
+    blink or as nothing."""
+    paint, out = {}, ["\x1b[?25l\x1b)0\x0f\x1b[H"]
     for n, line in enumerate(shot.lines):
+        line = PAINT.sub(lambda m: f"\x1b[{';'.join('53' if code == '5:3' else code for code in m[1].split(';'))}m", line)
         out.append(("\r\n" if n else "") + "\x1b[0m\x1b[2K" + (f"\x1b[{';'.join(paint.values())}m" if paint else "") + line)
         carry(paint, line)
     out.append(f"\x1b[0m\x1b[{shot.y + 1};{shot.x + 1}H" + ("\x1b[?25h" if shot.shown else ""))
