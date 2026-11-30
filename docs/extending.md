@@ -17,7 +17,7 @@ the words of its warnings.
 | [The launch hold](#the-launch-hold) | make every launch wait while the machine is short of something | stable |
 | [The story file's lines](#the-story-files-lines) | read what happened in a story, and add a line of your own | stable |
 | [The sessions file](#the-sessions-file) | read where each session runs and which story it is filed under | stable to read, never to write |
-| [`flowkit-session`](#flowkit-session-a-session-from-outside) | find a session, read its screen, type a line into it, press a key, turn the terminal to it, read its last text | stable; `key`, `pick`, `last` and a text of several lines not yet |
+| [`flowkit-session`](#flowkit-session-a-session-from-outside) | find a session, read its screen, watch it as frames, type a line into it, press a key, turn the terminal to it, read its last text | stable; `watch`, `key`, `pick`, `last`, `read --above` and a text of several lines not yet |
 | [The hand-off at a usage limit](#the-hand-off-at-a-usage-limit) | take a session over that a usage limit stopped | stable |
 | [`flowkit-launch`](#flowkit-launch-a-session-at-its-kinds-rung) | start a session by hand at the rung your own ladder gives its kind | stable |
 | [Workspaces](#workspaces) | group stories and sessions by line of work, and say which group a launch joins | new, not yet stable |
@@ -152,6 +152,9 @@ flowkit-session tag <session> [--workspace <name>] [--role <word>]
 flowkit-session key <session> <key>...          keys pressed where it runs (new, not yet stable)
 flowkit-session pick <session>                  the terminal turns to its place (new, not yet stable)
 flowkit-session last <session> [--json]         the last text it wrote (new, not yet stable)
+flowkit-session watch <session>                 its screen as frames, while it is read (new, not yet stable)
+flowkit-session read <session> --above <n>      the rows that scrolled off it (new, not yet stable)
+flowkit-session key <session> --hex <bytes>     one key by a terminal's bytes for it (new, not yet stable)
 ```
 
 `<session>` is a session id, a name as `claude agents` lists it, or a process id (digits alone).
@@ -235,6 +238,23 @@ A key that is not in the list is exit 6, with the word on standard error and no 
 caller written for a later list can tell "this flowkit does not know that key" from a call that
 is wrong. Exit 4 also for a session no terminal shows: a background session, a thread.
 
+`--hex <bytes>` (new, not yet stable) presses one key by the bytes a terminal sends for it, in
+place of the names: two hexadecimal digits a byte, 1 to 256 bytes.
+
+```sh
+flowkit-session key billing-s2 --hex 1b5b41    # the up arrow: ESC [ A
+flowkit-session key --place %12 --hex 78       # the letter x
+```
+
+It is for a program that shows a terminal of its own: such a program is handed exactly those bytes
+for every key, so it needs no table of names, and no name stands for a letter. The bytes reach the
+session's program whole, in one read: an arrow's three, read apart, are an Escape and two letters.
+One call is one key. The bytes of two keys in one call are read together as well, which Claude
+Code takes for a paste, and an Escape with a key behind it for that key with Alt. It prints and
+exits as with names (`copy mode`, `not typed`, exit 4) and never with 6: digits that are no bytes,
+more than 256 of them, or a name beside them are a wrong call (exit 2). An outside driver gets the
+bytes as the characters of one `type` request, and cannot be handed byte 0 (`not typed`).
+
 **`pick`** (new, not yet stable) turns your terminal to the session's place:
 
 ```sh
@@ -264,6 +284,91 @@ flowkit-session last billing-s2 --json
 with exit 0. The transcript's last megabyte is read first, and further back only while that
 holds no text. Later versions may add keys.
 
+**`watch`** (new, not yet stable) writes what a session's place shows for as long as somebody reads
+it: the frames from which a program that has a terminal view of its own draws the session live.
+
+```sh
+flowkit-session watch billing-s2
+```
+
+It looks at the place about four times a second and writes a **frame** at its first look, at
+once, and after every look that found the screen, the cursor or the size changed. While nothing
+changes it writes nothing, not a byte. A frame is one line: a JSON object in ASCII, ended by a
+line feed. This one is a place of 20 columns and 3 rows, the cursor behind its prompt:
+
+```json
+{"cols": 20, "rows": 3, "x": 2, "y": 2, "cursor": true, "data": "\u001b[?25l\u001b)0\u000f\u001b[H\u001b[0m\u001b[2K\u001b[1mbilling\u001b[0m\r\n\u001b[0m\u001b[2K14 rows\r\n\u001b[0m\u001b[2K> \u001b[0m\u001b[3;3H\u001b[?25h"}
+```
+
+| Key | What it holds |
+|---|---|
+| `cols`, `rows` | the size of the place, in cells |
+| `x`, `y` | the cursor's column and row, counted from 0 |
+| `cursor` | `false` while the program in the place hides its cursor |
+| `data` | what a terminal of that size is fed to show the screen |
+
+`data` holds these and nothing else, in this order:
+
+1. the cursor hidden (`ESC [ ? 25 l`), the line-drawing set named as the terminal's second
+   character set (`ESC ) 0`) and the first one shifted in (byte 15), and the cursor sent home
+   (`ESC [ H`);
+2. every row of the screen from the top, a carriage return and a line feed between two rows. A row
+   is: the attributes off (`ESC [ 0 m`); the row erased (`ESC [ 2 K`); what the rows above left
+   set, as one `ESC [ … m`, where they left something; then the row as tmux's `capture-pane -e -N`
+   prints it, which is its text, its changes of attributes (`ESC [ … m`), a link's `ESC ] 8` and
+   the blanks it ends on. A tab the program wrote is a tab (byte 9; tmux 3.5 and later), and a
+   cell of the line-drawing set stands between a shift out (byte 14) and a shift in (byte 15).
+   One thing is not as tmux prints it: overline, which tmux writes as `5:3`, comes as `53`;
+3. the attributes off, the cursor's place (`ESC [ <y+1> ; <x+1> H`) and, when `cursor` is true,
+   the cursor shown again (`ESC [ ? 25 h`).
+
+A row is erased before it is drawn and never after: behind a row as wide as the screen the cursor
+waits on the last column, which an erase to the end of the line would take. And tmux writes a
+change of attributes once, not again on the next row, so a row that goes on in the colour of the
+one above starts with that colour put back. It does the same with the two shift bytes: a run of
+line-drawing cells that goes over a row's end is shifted out once, and one the screen ends in is
+not shifted in again, which is why every frame starts by shifting in.
+
+Every frame draws the whole screen, so a frame needs none of the frames before it: feed each to
+your terminal as it comes, or only the newest. A change of size is a frame like the others, with
+other `cols` and `rows`: give the terminal that size before you feed it. Later versions may add
+keys.
+
+What it shows is the place as its program draws it. A pane in tmux's copy mode comes with the
+program's screen and the program's cursor, not as the copy mode scrolls it. And the place is
+watched, not the session: a pane whose session has ended is shown on, with its shell. `--place
+<id>` watches a pane with no session in it. It carries no rows from above the screen: `read
+--above` has those.
+
+It runs until you end it, or the place does:
+
+| Exit | When | What it writes |
+|---|---|---|
+| 0 | you closed its output, which it finds at once, also while nothing changes; or you sent it `TERM`, `INT` or `HUP` | nothing more. A last line without its line feed is no frame: the signal came while it wrote |
+| 7 | the place it showed is gone: the pane was closed, or tmux ended | one line on standard error, after at least one frame |
+| 5 | at the first look the place shows no screen: a background session, a thread, a place of an outside driver, a pane tmux does not have | `no screen` on standard output, and no frame |
+| 4 | the session runs in no place | one line on standard error, and no frame |
+
+and 1, 2 and 3 as for every command. Each look is one short `tmux` command, and nothing is left
+running behind it. `plugins/handoff/tests/fixtures/watch/` holds a recorded stream to build a
+reader against: `shots.json` is four looks tmux gave at a pane (a prompt box, a letter typed into
+it, a dialog whose chosen rows are coloured to the screen's edge, the same after the pane got
+smaller), and `stream.jsonl` the four frames `watch` wrote for them. flowkit's tests hold the one
+to the other.
+
+**`read --above <n>`** (new, not yet stable) prints the rows above the screen in place of the
+screen's own: the `n` nearest it (1 to 10000), the oldest first, as plain text. They are what has
+scrolled off a tmux pane, of which tmux keeps as many as its `history-limit` says.
+
+```sh
+flowkit-session read billing-s2 --above 200
+```
+
+Fewer rows come where fewer are kept, and none, with exit 0, where nothing has scrolled off; a row
+of the screen is never among them. `no screen` (exit 5) where the backend keeps none: a background
+session, a thread, a place of an outside driver. It goes with `--place`, and not with `--rows` or
+`--box`.
+
 **`tag`** files a running session under a [workspace](#workspaces), gives it a role, or both:
 `flowkit-session tag billing-coord --workspace billing --role coordinator`. The name is `default`
 or one of `workspaces.conf`; the role is a word of your own, `coordinator` being the one flowkit
@@ -277,9 +382,10 @@ installed), 2 when called wrongly, 3 when no session answers to the word or more
 when the session runs in no place flowkit reaches, and 5 when it was not done, with the reason as
 the one line it prints. `flowkit-session <command> --help` has each command's output in full.
 Stable: the commands, their arguments, the keys `locate` prints, the reason words and the exit
-codes. Not yet stable, and so not in that promise: `key`, `pick` and `last`, their reason words
-(`no client`, `not picked`) and `key`'s exit 6, `rc` and the backend `remote` in what `locate`
-prints, and what `type` does with a text of several lines.
+codes. Not yet stable, and so not in that promise: `key` with its `--hex`, `pick` and `last`, their
+reason words (`no client`, `not picked`) and `key`'s exit 6, `watch` with its frames and its exit
+7, `read --above`, `rc` and the backend `remote` in what `locate` prints, and what `type` does
+with a text of several lines.
 
 A line that a script types counts as typed by you unless it starts the way flowkit's own lines do.
 Start yours with `wake: ` and flowkit reads it as a script's: it does not clear the away flag

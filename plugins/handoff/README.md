@@ -620,6 +620,9 @@ flowkit-session tag <session> [--workspace <name>] [--role <word>]
 flowkit-session key <session> <key>...          keys pressed where it runs
 flowkit-session pick <session>                  the terminal turns to its place
 flowkit-session last <session> [--json]         the last text it wrote
+flowkit-session watch <session>                 its screen as frames, while it is read
+flowkit-session read <session> --above <n>      the rows that scrolled off it
+flowkit-session key <session> --hex <bytes>     one key by a terminal's bytes for it
 flowkit-session claim <session> --by <name> [--for <minutes>] [--wait <seconds>]
 flowkit-session release <session> --by <name>
 ```
@@ -686,6 +689,20 @@ New after 0.20.0, and not yet stable (`docs/extending.md` has each in full):
   bridge's `--sdk-url` on its own command line); with one sign it registers nothing and has no
   place (exit 4). It has no screen and no prompt box here: `read` says `no screen`, `type` says
   `no prompt box`, `key` and `pick` exit 4. `remote` is no name for an outside driver.
+- `watch` writes what a session's pane shows for as long as it is read, for a program that draws
+  a session live in a terminal view of its own: a frame at once, then one after every look (about
+  four a second) that found the screen, the cursor or the size changed, and nothing while nothing
+  changes. A frame is one line of JSON in ASCII: `cols`, `rows`, the cursor's `x` and `y` from 0,
+  `cursor` (false while it is hidden) and `data`, what a terminal of that size is fed to show the
+  whole screen. Exit 0 once its output is closed or it gets `TERM`, `INT` or `HUP`; exit 7 once
+  the pane is gone; `no screen` (exit 5) for a background session, a thread and a place of an
+  outside driver. `--place <id>` too.
+- `key --hex <bytes>` presses one key by the bytes a terminal sends for it (`1b5b41` is the up
+  arrow), 1 to 256 bytes, handed to the session's program whole: what a terminal view is given for
+  every key, a letter included. One call is one key.
+- `read --above <n>` prints the rows that scrolled off a tmux pane, the `n` nearest the screen,
+  the oldest first; nothing where nothing has scrolled off, `no screen` where the backend keeps
+  none.
 
 [`docs/extending.md`](../../docs/extending.md) lists every place where something of yours meets
 flowkit (the flag files, the launch hold, the story file's lines, the sessions file, these
