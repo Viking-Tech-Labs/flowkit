@@ -1,7 +1,8 @@
 """Run with `python3 -m unittest discover plugins/board/tests`: drives bin/flowkit-board against a
 config folder of the test's own and a stub `claude`. Skipped where neither bun nor a Node that runs
-TypeScript is on PATH; what the JSON holds is tested in board.test.ts, and one whole export is the
-fixture tests/fixtures/snapshot.json. The ticks' file is written here by the command itself."""
+TypeScript is on PATH, but for `version`, which answers without one; what the JSON holds is tested in
+board.test.ts, and one whole export is the fixture tests/fixtures/snapshot.json. The ticks' file is
+written here by the command itself."""
 import json
 import os
 import shutil
@@ -321,6 +322,14 @@ class BoardCommand(unittest.TestCase):
         self.assertEqual(sorted(json.loads(ticks.read_text())["ticks"]), sorted(keys[2:]))
         self.assertEqual([f.name for f in ticks.parent.iterdir()], ["board-ticks.json"])
 
+    def test_version_names_the_versions_the_other_verbs_print(self):
+        out = self.board("version", "--json")
+        self.assertEqual((out.returncode, out.stderr), (0, ""))
+        said = json.loads(out.stdout)
+        plugin = json.loads((BOARD.parent.parent / ".claude-plugin" / "plugin.json").read_text())
+        self.assertEqual((said["board"], said["snapshot"]["version"]), (plugin["version"], self.snapshot("--agents", "-", agents=[])["version"]))
+        self.assertEqual(said["ticks"]["version"], json.loads(self.board("tick", KEY).stdout)["version"])
+
     def test_the_sessions_come_from_claude_unless_handed_in(self):
         self.stub(f"[ \"$*\" = 'agents --json --all' ] && echo '{json.dumps(AGENTS)}'")
         out = self.snapshot()
@@ -335,6 +344,60 @@ class BoardCommand(unittest.TestCase):
             out = self.board(*args)
             self.assertEqual((out.returncode, out.stdout), (2, ""))
             self.assertIn("flowkit-board snapshot [--agents -]", out.stderr)
+
+
+class BoardVersion(unittest.TestCase):
+    """`flowkit-board version` on a PATH of the test's own: the tools the wrapper itself uses, and
+    the runtime the case names."""
+    NEEDS = "bun, or Node 22.18 or newer"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.bin = Path(tmp.name).resolve()
+        for tool in ("dirname", "sed", "head"):
+            (self.bin / tool).symlink_to(shutil.which(tool))
+
+    def board(self, *args):
+        out = subprocess.run(["/bin/sh", str(BOARD), *args], capture_output=True, text=True, env={"PATH": str(self.bin)})
+        return out.returncode, out.stdout, out.stderr
+
+    def version(self):
+        code, out, err = self.board("version", "--json")
+        self.assertEqual((code, err), (0, ""))
+        said = json.loads(out)
+        self.assertEqual(sorted(said), ["board", "needs", "runtime", "snapshot", "ticks"])
+        self.assertEqual((said["snapshot"], said["ticks"], said["needs"]), ({"version": 1}, {"version": 1}, self.NEEDS))
+        self.assertRegex(said["board"], r"^\d+\.\d+\.\d+$")
+        return said["runtime"]
+
+    def test_with_neither_runtime_it_still_answers_and_says_what_the_rest_needs(self):
+        self.assertIsNone(self.version())
+        code, out, err = self.board("version")
+        self.assertEqual((code, err), (0, ""))
+        self.assertRegex(out, rf"^board: \d+\.\d+\.\d+\nsnapshot version: 1\nticks version: 1\nruntime: none \(needs {self.NEEDS}\)\n$")
+        for verb in (["snapshot"], ["tick", "a|b|c"], ["version", "--jsn"], []):
+            self.assertEqual(self.board(*verb), (127, "", f"flowkit-board: needs {self.NEEDS}, on PATH\n"))
+
+    def test_a_node_that_does_not_run_typescript_is_no_runtime(self):
+        (self.bin / "node").write_text("#!/bin/sh\nexit 1\n")
+        (self.bin / "node").chmod(0o755)
+        self.assertIsNone(self.version())
+
+    @unittest.skipUnless(shutil.which("bun"), "needs bun")
+    def test_with_bun_on_path_it_names_bun(self):
+        (self.bin / "bun").symlink_to(shutil.which("bun"))
+        self.assertEqual(self.version(), "bun")
+        self.assertEqual(self.board("version")[1].splitlines()[-1], "runtime: bun")
+
+    @unittest.skipUnless(shutil.which("node") and subprocess.run(
+        [shutil.which("node"), "-e", "process.exit(process.features.typescript ? 0 : 1)"]).returncode == 0, "needs Node 22.18 or newer")
+    def test_with_only_a_fitting_node_it_names_node(self):
+        (self.bin / "node").symlink_to(shutil.which("node"))
+        self.assertEqual(self.version(), "node")
+        code, out, err = self.board("tick")
+        self.assertEqual((code, out), (2, ""), "the other verbs run on it")
+        self.assertIn("flowkit-board tick <key>...", err)
 
 
 if __name__ == "__main__":
