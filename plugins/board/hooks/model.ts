@@ -393,9 +393,45 @@ export const filedOf = (file: unknown): Map<string, string> => {
   return filed
 }
 
-// What the export reads beside the board's own: the listed workspaces, the sessions' entries, and
-// status.json as it was parsed, whatever it holds.
-export type Beside = { workspaces?: readonly string[]; filed?: ReadonlyMap<string, string>; status?: unknown }
+// The questions that wait in handoff's answer channel (docs/ask.md, "pending/<nonce>.json"), oldest
+// first, of the records handed in: the caller reads the files and leaves out a hook that is gone.
+const ASK_CONTRACT = 1
+type Asked = { nonce: string; session: string; started: number; said: string | null }
+export const askedOf = (records: readonly unknown[] | undefined): Asked[] => {
+  const found: Asked[] = []
+  for (const record of records ?? []) {
+    const { contract, nonce, session_id: session, started, said } = (record ?? {}) as Record<string, unknown>
+    if (contract !== ASK_CONTRACT || typeof nonce !== 'string' || typeof session !== 'string' || typeof started !== 'number') continue
+    found.push({ nonce, session, started, said: typeof said === 'string' ? said : null })
+  }
+  return found.sort((a, b) => a.started - b.started || (a.nonce < b.nonce ? -1 : 1))
+}
+
+// What the export reads beside the board's own: the listed workspaces, the sessions' entries,
+// status.json as it was parsed, whatever it holds, the pending records of the answer channel and
+// the parked panes.
+export type Beside = {
+  workspaces?: readonly string[]
+  filed?: ReadonlyMap<string, string>
+  status?: unknown
+  asked?: readonly unknown[]
+  parked?: readonly Parked[]
+}
+
+// One thing that waits for the user. `story`, `session` and `name` are null where there is none,
+// `at` where nobody knows since when; `nonce`, `place` and `queueId` are on their kind alone.
+type Need = {
+  kind: 'question' | 'prompt' | 'parked' | 'launch' | 'next'
+  story: string | null
+  workspace: string
+  session: string | null
+  name: string | null
+  text: string
+  at: number | null
+  nonce?: string
+  place?: string | null
+  queueId?: number
+}
 
 // What `flowkit-board snapshot` prints, for scripts: every card with its sessions, the section its
 // newest FOR ME list is in, and each session name the story file gives. A field named here is a
@@ -405,6 +441,78 @@ export const EXPORT_VERSION = 1
 export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, beside: Beside = {}) => {
   const listed = beside.workspaces ?? [DEFAULT_WORKSPACE]
   const named = (name: string | undefined): string => (name !== undefined && listed.includes(name) ? name : DEFAULT_WORKSPACE)
+  const home = (story: string): string => named(stories?.find(s => s.name === story)?.workspace)
+  const gate = gateOf(beside.status)
+  // The needs-you items, by kind: a question of the answer channel, a session at a prompt (left out
+  // when its question is listed), a pane parked at a start-up prompt, a launch that waits for a
+  // tmux server, and a story that needs the user for none of these (its last close's Next line).
+  const sessions = [
+    ...snap.cards.flatMap(c => c.chips.map(chip => ({ chip, story: c.story as string | null, workspace: home(c.story) }))),
+    ...snap.loose.map(chip => ({ chip, story: null, workspace: named(beside.filed?.get(chip.id)) })),
+  ]
+  const asked = askedOf(beside.asked)
+  const waiting: Need[] = [
+    ...asked.map(q => {
+      const s = sessions.find(s => s.chip.id === q.session)
+      return {
+        kind: 'question' as const,
+        story: s?.story ?? null,
+        workspace: s?.workspace ?? named(beside.filed?.get(q.session)),
+        session: q.session,
+        name: s?.chip.name ?? null,
+        text: q.said ?? '',
+        at: Math.round(q.started * 1000),
+        nonce: q.nonce,
+      }
+    }),
+    ...sessions
+      .filter(s => s.chip.state === 'needs-you' && !asked.some(q => q.session === s.chip.id))
+      .map(s => ({
+        kind: 'prompt' as const,
+        story: s.story,
+        workspace: s.workspace,
+        session: s.chip.id || null,
+        name: s.chip.name,
+        text: s.chip.detail ?? '',
+        at: null,
+      })),
+    ...(beside.parked ?? []).map(p => ({
+      kind: 'parked' as const,
+      story: p.story || null,
+      workspace: home(p.story),
+      session: null,
+      name: null,
+      text: p.line,
+      at: p.since === undefined ? null : Math.round(p.since * 1000),
+      place: p.pane ?? null,
+    })),
+  ]
+  const needsYou: Need[] = [
+    ...waiting,
+    ...(gate.capacity?.queue ?? [])
+      .filter(q => q.waits === 'server')
+      .map(q => ({
+        kind: 'launch' as const,
+        story: q.story || null,
+        workspace: home(q.story),
+        session: null,
+        name: q.name,
+        text: q.why,
+        at: q.queuedAt,
+        queueId: q.id,
+      })),
+    ...snap.cards
+      .filter(c => c.state === 'needs-you' && !waiting.some(n => n.story === c.story))
+      .map(c => ({
+        kind: 'next' as const,
+        story: c.story,
+        workspace: home(c.story),
+        session: null,
+        name: null,
+        text: c.why,
+        at: stories?.find(s => s.name === c.story)?.sections.filter(s => !s.isFinal).pop()?.at ?? null,
+      })),
+  ]
   return {
     version: EXPORT_VERSION,
     at: snap.at,
@@ -413,7 +521,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
     stories: snap.cards.map(({ chips, ...card }) => {
       const story = stories?.find(s => s.name === card.story)
       const sections = story?.sections ?? []
-      const workspace = named(story?.workspace)
+      const workspace = home(card.story)
       return {
         ...card,
         workspace,
@@ -429,7 +537,9 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
       }
     }),
     loose: snap.loose.map(c => ({ ...c, workspace: named(beside.filed?.get(c.id)) })),
-    ...gateOf(beside.status),
+    workspaces: [...listed],
+    needsYou,
+    ...gate,
   }
 }
 
@@ -670,8 +780,17 @@ export const parkedOf = (text: string, now: number): Parked[] => {
   try {
     const file = JSON.parse(text) as { at?: unknown; panes?: unknown }
     if (typeof file.at !== 'number' || now - file.at * 1000 > STALE_MS || !Array.isArray(file.panes)) return []
-    return (file.panes as { story?: unknown; line?: unknown }[]).flatMap(p =>
-      typeof p?.story === 'string' && typeof p.line === 'string' ? [{ story: p.story, line: p.line }] : [],
+    return (file.panes as { story?: unknown; line?: unknown; pane?: unknown; since?: unknown }[]).flatMap(p =>
+      typeof p?.story === 'string' && typeof p.line === 'string'
+        ? [
+            {
+              story: p.story,
+              line: p.line,
+              ...(typeof p.pane === 'string' ? { pane: p.pane } : {}),
+              ...(typeof p.since === 'number' ? { since: p.since } : {}),
+            },
+          ]
+        : [],
     )
   } catch {
     return []

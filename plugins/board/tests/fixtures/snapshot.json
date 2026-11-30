@@ -47,6 +47,44 @@
       ]
     },
     {
+      "story": "late",
+      "state": "needs-you",
+      "why": "parked at a start-up prompt: Do you trust the files in this folder?",
+      "closes": 1,
+      "touchedMs": 1786695000000,
+      "next": "started late-s2",
+      "steps": [],
+      "links": [],
+      "tests": [],
+      "workspace": "notes",
+      "sessions": [],
+      "forMeFrom": null,
+      "members": [
+        "late-report",
+        "late-s1",
+        "late-s2"
+      ]
+    },
+    {
+      "story": "held",
+      "state": "needs-you",
+      "why": "launch pending: held-s2",
+      "closes": 1,
+      "touchedMs": 1786694000000,
+      "next": "pending held-s2 (saved prompt)",
+      "steps": [],
+      "links": [],
+      "tests": [],
+      "workspace": "default",
+      "sessions": [],
+      "forMeFrom": null,
+      "members": [
+        "held-report",
+        "held-s1",
+        "held-s2"
+      ]
+    },
+    {
       "story": "fresh",
       "state": "stalled",
       "why": "fresh-s1 sits idle, no close",
@@ -191,6 +229,72 @@
       "cwd": "/Users/me/elsewhere",
       "isReporter": false,
       "workspace": "default"
+    },
+    {
+      "id": "77777777-5555-5555-5555-555555555555",
+      "name": "asker",
+      "state": "needs-you",
+      "detail": "input needed",
+      "startedAt": 1786699600000,
+      "repo": "app",
+      "cwd": "/Users/me/app",
+      "isReporter": false,
+      "workspace": "billing"
+    }
+  ],
+  "workspaces": [
+    "default",
+    "billing",
+    "notes"
+  ],
+  "needsYou": [
+    {
+      "kind": "question",
+      "story": null,
+      "workspace": "billing",
+      "session": "77777777-5555-5555-5555-555555555555",
+      "name": "asker",
+      "text": "Two things are open before I change the importer.\n\nThe export has 14 rows without a date.",
+      "at": 1786700350250,
+      "nonce": "00112233445566778899aabbccddeeff"
+    },
+    {
+      "kind": "prompt",
+      "story": "side",
+      "workspace": "default",
+      "session": "99999999-5555-5555-5555-555555555555",
+      "name": "side-fix-1",
+      "text": "permission prompt",
+      "at": null
+    },
+    {
+      "kind": "parked",
+      "story": "late",
+      "workspace": "notes",
+      "session": null,
+      "name": null,
+      "text": "Do you trust the files in this folder?",
+      "at": 1786700300000,
+      "place": "%21"
+    },
+    {
+      "kind": "launch",
+      "story": "fresh",
+      "workspace": "notes",
+      "session": null,
+      "name": "fresh-s2",
+      "text": "no tmux server 'default' runs: start tmux, and the launch goes to its session 'notes'",
+      "at": 1786700200000,
+      "queueId": 8
+    },
+    {
+      "kind": "next",
+      "story": "held",
+      "workspace": "default",
+      "session": null,
+      "name": null,
+      "text": "launch pending: held-s2",
+      "at": 1786269600000
     }
   ],
   "watches": [
