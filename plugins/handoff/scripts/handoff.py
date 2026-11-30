@@ -1785,8 +1785,9 @@ one no terminal shows: a background session, a thread of the Remote Control brid
 
 The last text the session wrote, from its transcript: its last run of text with no tool call in
 between, of which the last 8000 characters are kept, from the start of a line. Prints the text, and
-nothing for a session that has written none (in its transcript's last megabyte); --json prints one
-object, `session` (its id) and `text` (null then). Exit 0 either way; 3 without a session.
+nothing for a session that has written none; --json prints one object, `session` (its id) and
+`text` (null then). The transcript's last megabyte is read first, and further back only while that
+holds no text. Exit 0 either way; 3 without a session.
 """,
     "tag": """flowkit-session tag <session> [--workspace <name>] [--role <word>]
 
@@ -1933,13 +1934,26 @@ def session_tag(row, workspace, role):
 def session_last(sid):
     """`flowkit-session last`: the last text a session wrote, None when it wrote none, read from its
     transcript by the answer channel's reader (ask.Transcript): the run of text that ends at its
-    last text, as that reader gives the text before a question."""
+    last text, as that reader gives the text before a question. The reader's own look is the
+    transcript's last megabyte; while that holds no text (one tool result can be longer) the look
+    starts twice as far back, at the file's start at most."""
     path = next(CLAUDE.glob(f"projects/*/{sid}.jsonl"), None) if SAFE.match(sid) else None
     if path is None:
         return None
-    reader = ask.Transcript(path)
-    reader.read()
-    return reader.said(max((n + 1 for n, e in enumerate(reader.events) if e[0] == "text"), default=0))
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return None
+    back = ask.TAIL
+    while True:
+        reader = ask.Transcript(path)
+        if back > ask.TAIL:
+            reader.at = max(0, size - back)  # a line this cut goes through says nothing to the reader
+        reader.read()
+        last = max((n + 1 for n, e in enumerate(reader.events) if e[0] == "text"), default=0)
+        if last or back >= size:
+            return reader.said(last)
+        back *= 2
 
 
 def session_cmd(argv):

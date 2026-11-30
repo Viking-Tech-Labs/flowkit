@@ -3079,6 +3079,30 @@ esac
                          "it has not replied")
         self.assertEqual(self.said("last", "nobody"), (3, "flowkit-session: no session answers to 'nobody'"))
 
+    def test_session_last_reads_further_back_than_a_megabyte_while_the_end_holds_no_text(self):
+        """One tool result can be longer than the megabyte the reader looks at first (a file, an
+        image): the reply before it is still the session's last text, not none."""
+        self.retry_setup()
+        transcript = self.tmp / "claude" / "projects" / "-Users-me-repo" / f"{self.SID}.jsonl"
+        transcript.parent.mkdir(parents=True)
+        line = lambda kind, content: json.dumps({"type": kind, "message": {"role": kind, "content": content}}) + "\n"
+        result = lambda size: line("user", [{"type": "tool_result", "tool_use_id": "t1", "content": "x" * size}])
+        head = line("user", "Import last month's export.") + line("assistant", [{"type": "text", "text": "An earlier reply."}]) \
+            + line("user", "And the rows without a date?")
+        said = line("assistant", [{"type": "text", "text": "The export has 14 rows without a date."}]) \
+            + line("assistant", [{"type": "tool_use", "id": "t1", "name": "Read", "input": {}}])
+        for after, why in ((result(3 << 19), "a result of a megabyte and a half after it"),
+                           (result(1 << 20) * 5, "five results of a megabyte each: three looks further back")):
+            transcript.write_text(head + said + after)
+            out = self.reach("last", "s4", "--json")
+            self.assertEqual((out.returncode, json.loads(out.stdout)),
+                             (0, {"session": self.SID, "text": "The export has 14 rows without a date."}), why)
+        self.assertEqual(self.said("last", "s4"), (0, "The export has 14 rows without a date."))
+        transcript.write_text(line("user", "Import last month's export.") + result(3 << 20))
+        none = self.reach("last", "s4", "--json")
+        self.assertEqual((none.returncode, json.loads(none.stdout), self.reach("last", "s4").stdout),
+                         (0, {"session": self.SID, "text": None}, ""), "no text in the whole of it: none, once its start is reached")
+
     def test_the_docs_examples_of_key_pick_last_and_a_text_of_several_lines_run_as_written(self):
         """Each example of docs/extending.md, as it stands there, in a world that has the two sessions
         and the pane the examples name."""
