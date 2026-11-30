@@ -1077,10 +1077,15 @@ def snapshot(path):
 def session_place(row):
     """Where the session a row of Claude Code's list names runs (a sessions file's dict will do), as
     (backend, place): a background session by its id, any other through its process in the terminal's
-    backend. The place is None where that backend has none for it."""
+    backend, and one that backend does not find as a thread of Claude Code's Remote Control bridge,
+    whose place is its own id. The place is None where its backend has none for it."""
     if row.get("kind") == "background":
         return BACKGROUND, BACKGROUND.locate(sid=row.get("sessionId"))
-    return TMUX, TMUX.locate(pid=row["pid"]) if row.get("kind") == "interactive" and row.get("pid") else None
+    if row.get("kind") != "interactive" or not row.get("pid"):
+        return TMUX, None
+    found = TMUX.locate(pid=row["pid"])
+    thread = None if found else backend.REMOTE.locate(pid=row["pid"], sid=row.get("sessionId"))
+    return (backend.REMOTE, thread) if thread else (TMUX, found)
 
 
 def send(row, text, how=backend.FREE):
@@ -1692,8 +1697,10 @@ Where a session runs and which story it was started for. Prints a line each, `ke
   kind        interactive or background
   status      Claude Code's own word, from the session's file: idle, busy, waiting or shell
   cwd         its folder
-  backend     tmux, background, or the name of the outside driver
-  place       the place's id there (a tmux pane's, the driver's own; a background session's id), - when it has none
+  backend     tmux, background, the name of the outside driver, or remote for a thread of Claude
+              Code's Remote Control bridge
+  place       the place's id there (a tmux pane's, the driver's own; a background session's or a
+              thread's own id), - when it has none
   place_pid   the process the place itself started (a pane's shell), - where the backend names none
   copy        yes while the place is in tmux's copy mode, where typed keys reach no session
   story       the story's slug, - outside a story
@@ -1702,6 +1709,11 @@ Where a session runs and which story it was started for. Prints a line each, `ke
 
 --json prints the same as one object (null for -, true and false for copy). Later versions may add
 keys. Exit 0, or 4 with the same lines and no place; 3 without a session; 1 when the driver did not answer.
+
+A thread of the bridge (`claude remote-control`, a Projects thread) is known by two signs: a bridge
+among the processes above it, and the bridge's `--sdk-url` on its own command line. With both its
+backend is remote and its place its own id; with one it has no place (exit 4). Never is it found
+in the pane its bridge runs in.
 """,
     "read": """flowkit-session read <session> [--rows <n>] [--box]
 flowkit-session read --place <id> [--rows <n>] [--box]
@@ -1733,6 +1745,8 @@ into (exit 0), or why it was not, one line (exit 5).
 `not typed` (the driver refused the keys), `not stopped` (a background session's process did not
 go) and `not settled` are reasons too. A line typed with --how free into a session at work is
 queued by Claude Code as its next prompt.
+
+A thread of the Remote Control bridge has no prompt box on this computer: `no prompt box`.
 """,
     "tag": """flowkit-session tag <session> [--workspace <name>] [--role <word>]
 
@@ -3037,7 +3051,9 @@ def register(hook):
     workspace, else the one flowkit-launch was asked for, else the one that lists the session's
     folder, and the role flowkit-launch gave it (backend.TAGS, in the session's environment). One
     outside tmux registers nothing, and neither does one a session started from inside its own
-    pane (`inside`: the processes above this one)."""
+    pane (`inside`: the processes above this one). A thread of Claude Code's Remote Control bridge
+    registers under backend.REMOTE with its own id as its place and no story: that comes with its
+    first close."""
     try:
         told = json.loads(hook)
         sid = told.get("session_id")
@@ -3047,17 +3063,21 @@ def register(hook):
     if not (isinstance(sid, str) and sid):
         return
     try:
-        place = TMUX.locate(pid=int(pid)) if pid.isdigit() else TMUX.here()
+        where, place = TMUX, TMUX.locate(pid=int(pid)) if pid.isdigit() else TMUX.here()
+        story, adhoc, inside = "", False, []
         if place:
-            above, at, inside = backend.parents(), int(pid) if pid.isdigit() else None, []
+            above, at = backend.parents(), int(pid) if pid.isdigit() else None
             while at in above and len(inside) < 8:
                 at = above[at]
                 inside.append(at)
             story, adhoc = TMUX.marked(place)
+        elif pid.isdigit():
+            where, place = backend.REMOTE, backend.REMOTE.locate(pid=int(pid), sid=sid)
+        if place:
             asked, role = (os.environ.get(key, "") for key in backend.TAGS)
             folder = told.get("cwd") if isinstance(told.get("cwd"), str) else ""
             filed, named = backend.workspace("" if adhoc else story, asked, folder=folder)
-            backend.register(sid, TMUX.name, place.id, story, adhoc, int(pid) if pid.isdigit() else None, inside,
+            backend.register(sid, where.name, place.id, story, adhoc, int(pid) if pid.isdigit() else None, inside,
                              workspace=filed if named else "", role=role if SAFE.match(role) else "")
     except (OSError, subprocess.SubprocessError, ValueError):
         pass

@@ -1,0 +1,8 @@
+<wake reason="mention" current-time="2026-11-29T10:25:18Z">
+  <project id="chan_01AbCdEfGhIjKlMnOpQrStUv" type="project">
+    <message trigger="true" from="human" trust="principal" author-id="user_01AbCdEfGhIjKlMnOpQrStUv" id="cmsg_01AbCdEfGhIjKlMnOpQrStUvWxYz" sent-at="2026-11-29T10:24:49Z" mention="true">[Local: work on my computer] Repo: /Users/me/repo   Session: demo-1   Story: demo
+Model: sonnet   Effort: high
+Kind: implementation
+Today: in README.md change &#34;Counter: 0&#34; to &#34;Counter: 1&#34;, commit it on main (&#34;Bump the counter&#34;), do not push. Then run /handoff:close with no spawn.</message>
+  </project>
+</wake>
