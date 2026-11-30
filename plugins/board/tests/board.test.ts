@@ -582,6 +582,45 @@ test('a session of no story is in the workspace its own entry names, default wit
   for (const file of [undefined, null, 'x', { sessions: null }, { sessions: 'x' }]) expect(filedOf(file).size).toBe(0)
 })
 
+test('the export carries the open watches and the capacity of status.json, each time in milliseconds', () => {
+  const first = STATUS.queue[0] as CapacityStatus['queue'][number]
+  const why = "no tmux server 'default' runs: start tmux, and the launch goes to its session 'studio'"
+  const waiting = { ...first, id: 8, name: 'w-s1', story: 'w', needs: [], queued: 1786700200, why, eta: null, waits: 'server' }
+  const out = exportOf(stories(), snap(), { status: { ...STATUS, queue: [first, waiting] } })
+  const watch = { phase: 'pipeline', fix: null, waits: null }
+  expect(out.watches).toEqual([
+    { ...watch, name: 'app!12', story: 'demo', state: 'pending', url: `${MR}/12`, armedAt: 1786699400000, polledAt: 1786699940000, answer: 'pipeline running' },
+    { ...watch, name: 'lib!9', story: 'side', state: 'fixing', url: `${MR}/9`, armedAt: 1786696400000, polledAt: 1786698200000, answer: 'pipeline failed', fix: { name: 'side-fix-1', state: 'started' } },
+    { ...watch, name: 'lib!10', story: 'next', state: 'waiting-base', url: `${MR}/10`, armedAt: 1786697000000, polledAt: 1786698260000, answer: 'pipeline failed', waits: 'lib!9' },
+  ])
+  const queued = { tree: '/Users/me/lib', by: 'coordinator' }
+  expect(out.capacity).toEqual({
+    at: 1786700000000,
+    slots: 3,
+    used: 2,
+    queue: [
+      { ...queued, id: 7, name: 'next-s1', story: 'next', needs: ['simulator'], why: 'slots 2/3', queuedAt: 1786700100000, eta: 1786703100000, waits: null },
+      // a launch that waits for a tmux server: its why is the sentence to show
+      { ...queued, id: 8, name: 'w-s1', story: 'w', needs: [], why, queuedAt: 1786700200000, eta: null, waits: 'server' },
+    ],
+    resources: [
+      { name: 'emulator', session: 'me', holder: 'me', story: '', why: 'test hold', since: 1786700000000, until: 1786701800000 },
+      { name: 'simulator', session: 'aaaaaaaa-5555-5555-5555-555555555555', holder: 'demo-s2', story: 'demo', why: 'take', since: 1786700000000, until: null },
+      { name: 'backend', session: null, holder: null, story: null, why: null, since: null, until: null },
+    ],
+    stalled: [],
+  })
+  const uncounted = { ...STATUS, agents: 'unknown', chains: [{ story: 'demo', sessions: [{ name: 'demo-s2', stalled: true }] }] }
+  const later = exportOf(stories(), snap(), { status: uncounted }).capacity
+  expect([later?.used, later?.stalled]).toEqual([null, ['demo-s2']])
+  // no status.json, one of another version or of another shape: these two keys are not there, the rest is
+  for (const status of [undefined, null, 'x', { ...STATUS, version: 2 }, { version: 3 }]) {
+    const bare = exportOf(stories(), snap(), { status })
+    expect(Object.keys(bare).sort()).toEqual(['at', 'isAgentsKnown', 'isStoriesKnown', 'loose', 'stories', 'version'])
+    expect(bare.stories).toEqual(out.stories)
+  }
+})
+
 const stubWorld = (on: On, agentsOut: string = JSON.stringify(AGENTS), capacity: CapacityStatus = STATUS, parked?: string) => {
   const commands: CommandSpec[] = []
   const store: Record<string, unknown> = {}

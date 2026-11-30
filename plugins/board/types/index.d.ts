@@ -40,8 +40,27 @@ export type CapacityStatus = {
   slots: number
   used: number | null
   chains: { story: string; sessions: { name: string; stalled: boolean }[] }[]
-  resources: { name: string; session: string | null; holder: string | null; since: number | null; why: string | null; until: number | null }[]
-  queue: { name: string; eta: number | null }[]
+  resources: {
+    name: string
+    session: string | null
+    holder: string | null
+    story: string | null
+    since: number | null
+    why: string | null
+    until: number | null
+  }[]
+  queue: {
+    id: number
+    name: string
+    story: string
+    tree: string
+    needs: string[]
+    queued: number | null
+    by: string
+    why: string
+    eta: number | null
+    waits?: string
+  }[]
   watches: Watch[]
 }
 
@@ -51,7 +70,10 @@ export type Watch = {
   story: string
   state: string
   phase: string
+  url: string
   armed: number
+  polled: number | null
+  answer: string
   fix: { name: string; state: string } | null
   waits: string | null
 }
