@@ -1223,7 +1223,9 @@ the time of the last command a session ran on it without the lease) and
 watches as `watches`; a chain's `kind` and `weight` came later without a new version;
 `../board/tests/fixtures/capacity-status.ts` shows its shape). Every change runs under one lock that is
 tried for 10 seconds and then gone on without, with one stderr line, so a stuck holder never
-stalls the machine.
+stalls the machine. New in 0.20.1: a command reads what is slow to get (every story file, the
+sessions' transcripts' times, what `git` says of a tree) before it asks for the lock and holds it
+for the state files alone; before, each command scanned the story files under it, twice.
 
 ## Watches
 
