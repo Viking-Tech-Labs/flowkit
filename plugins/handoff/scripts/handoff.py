@@ -144,6 +144,7 @@ SHIMS = {  # the commands a tmux.conf, the timer or a program outside a session 
     "bin/flowkit-session": HOME / ".local" / "bin" / "flowkit-session",
     "bin/flowkit-launch": HOME / ".local" / "bin" / "flowkit-launch",
     "bin/flowkit-ask": HOME / ".local" / "bin" / "flowkit-ask",
+    "shims/flowkit-board": HOME / ".local" / "bin" / "flowkit-board",  # the board plugin's command, found by the copy
 }
 KIT = {  # the tmux kit: where each file of the plugin is copied, so a tmux.conf never points at a version
     **SHIMS,
@@ -2848,7 +2849,7 @@ def copy_kit(root, files=KIT):
         if not dest.is_file() or dest.read_bytes() != source.read_bytes():
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, dest)
-        if rel.startswith("bin/"):
+        if dest.parent.name == "bin":
             dest.chmod(0o755)
     version = plugin_version(root)
     if version:
