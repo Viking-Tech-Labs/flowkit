@@ -22,7 +22,7 @@ saved prompts and story files. The skills call this with plain arguments; nothin
                                                  those lines are the user's own to write
   handoff.py conf --commands                     the keys of handoff.conf that are run as a command, as
                                                  they are set, one line each, or `runs a command: none`
-  handoff.py launch [--dry-run] <kind> [<repo>] [<claude arguments>…]
+  handoff.py launch [--dry-run] [--workspace <name>] <kind> [<repo>] [<claude arguments>…]
                                                  bin/flowkit-launch: Claude Code in this terminal, at the
                                                  model and effort of the session's kind (`launch --help`)
   handoff.py settings diff|install <key=json>…   values for the user's settings.json (a.b nests)
@@ -2441,7 +2441,7 @@ def chain_end(story, text=None):
 
 LAUNCH = """flowkit-launch: Claude Code in this terminal, at the model and effort of the session's kind.
 
-  flowkit-launch [--dry-run] <kind> [<repo>] [<claude arguments>…]
+  flowkit-launch [--dry-run] [--workspace <name>] <kind> [<repo>] [<claude arguments>…]
 
 <kind>  planning, investigation, implementation, review, docs or config (plan, invest and impl for
         short), or coord: a coordinator, which runs on planning's rung
@@ -2469,13 +2469,20 @@ session compacts itself, and coord_orders=<file> (~/.config/flowkit/coordinator.
 line), added to the end of its system prompt when the file is there. With --resume, -r, --continue
 or -c among the arguments a coordinator keeps the model it has.
 
+--workspace <name> files the session under that workspace, `default` or one of workspaces.conf;
+without it the session belongs to the one workspace that lists <repo>, where one does. A
+coordinator is noted as its workspace's coordinator. Both are written into flowkit's sessions
+file as the session starts, where flowkit registers sessions (inside tmux, or the terminal of an
+outside driver); `flowkit-session tag` does the same for a session that runs already.
+
 --dry-run prints the command line on stdout and starts nothing; the two commands are asked as for
 a launch. The lines that say where the rung came from go to stderr. The exit code is claude's own
 once it has started, and before that
 
   0  --dry-run or --help printed
   1  claude could not be started
-  2  called wrongly, or a value of handoff.conf cannot be used (the line names it)
+  2  called wrongly, a workspace that is not listed, or a value of handoff.conf that cannot be
+     used (the line names it)
   3  rung_cmd is set and gave no rung: it failed, printed nothing, took more than 30 seconds, or
      its first line is no <model>/<effort>
   4  refused: no terminal to start in, or effort max from inside a Claude Code session
@@ -2541,10 +2548,17 @@ def launch(argv):
     if argv[:1] in (["--help"], ["-h"]):
         print(LAUNCH, end="")
         return 0
-    dry = argv[:1] == ["--dry-run"]
-    args = argv[1:] if dry else argv
+    dry, wanted, args = False, None, list(argv)
+    while args[:1] in (["--dry-run"], ["--workspace"]):
+        if args.pop(0) == "--dry-run":
+            dry = True
+        elif not args:
+            say("--workspace needs a name")
+            return 2
+        else:
+            wanted = args.pop(0)
     if not args or args[0] not in KINDS:
-        say(f"{'no such kind: ' + args[0] if args else 'no kind'}; flowkit-launch [--dry-run] "
+        say(f"{'no such kind: ' + args[0] if args else 'no kind'}; flowkit-launch [--dry-run] [--workspace <name>] "
             "planning|investigation|implementation|review|docs|config|coord [<repo>] [<claude arguments>…]")
         return 2
     coord = KINDS[args[0]] == "coord"
@@ -2554,6 +2568,11 @@ def launch(argv):
     if not os.path.isdir(repo):
         say(f"not a folder: {repo}")
         return 2
+    known = backend.workspaces(say)
+    if wanted is not None and wanted not in known:
+        say(f"no workspace named {wanted!r} in {home_short(backend.WORKSPACES)}, which lists: {', '.join(sorted(known))}")
+        return 2
+    filed, named = backend.workspace(asked=wanted or "", folder=repo, known=known)
     if not dry and not os.isatty(0):
         say("no terminal to start in: this starts Claude Code where it is typed (--dry-run prints the command line; "
             "a session starts another with flowkit-spawn)")
@@ -2600,7 +2619,8 @@ def launch(argv):
             say(f"coord_orders={named} in handoff.conf names no file")
             return 2
     say(f"{'a coordinator, on the rung of planning' if coord else kind} → "
-        f"{'the model it has' if kept else rung or 'your defaults'} ({source}) in {repo}" + (f", login {login} (account_cmd: {account})" if login else ""))
+        f"{'the model it has' if kept else rung or 'your defaults'} ({source}) in {repo}" + (f", login {login} (account_cmd: {account})" if login else "")
+        + (f", workspace {filed}" if named else ""))
     for line in notes:
         print(line, file=sys.stderr)
     if compact or orders:
@@ -2610,6 +2630,10 @@ def launch(argv):
     if dry:
         print(shlex.join(line))
         return 0
+    for key, value in zip(backend.TAGS, (wanted, "coordinator" if coord else "")):  # the session's hook at its start reads them
+        os.environ.pop(key, None)
+        if value:
+            os.environ[key] = value
     try:
         backend.become(line, repo)
     except OSError as e:
@@ -2962,11 +2986,14 @@ def prune_spawned():
 
 def register(hook):
     """The session whose start this hook is registers itself in backend.py's file: the pane it
-    runs in and what that pane's tab was opened for. One outside tmux registers nothing, and
-    neither does one a session started from inside its own pane (`inside`: the processes above
-    this one)."""
+    runs in, what that pane's tab was opened for, and its workspace and role: the story's
+    workspace, else the one flowkit-launch was asked for, else the one that lists the session's
+    folder, and the role flowkit-launch gave it (backend.TAGS, in the session's environment). One
+    outside tmux registers nothing, and neither does one a session started from inside its own
+    pane (`inside`: the processes above this one)."""
     try:
-        sid = json.loads(hook).get("session_id")
+        told = json.loads(hook)
+        sid = told.get("session_id")
     except (ValueError, AttributeError):
         return
     pid = os.environ.get("CLAUDE_PID", "")
@@ -2980,7 +3007,11 @@ def register(hook):
                 at = above[at]
                 inside.append(at)
             story, adhoc = TMUX.marked(place)
-            backend.register(sid, TMUX.name, place.id, story, adhoc, int(pid) if pid.isdigit() else None, inside)
+            asked, role = (os.environ.get(key, "") for key in backend.TAGS)
+            folder = told.get("cwd") if isinstance(told.get("cwd"), str) else ""
+            filed, named = backend.workspace("" if adhoc else story, asked, folder=folder)
+            backend.register(sid, TMUX.name, place.id, story, adhoc, int(pid) if pid.isdigit() else None, inside,
+                             workspace=filed if named else "", role=role if SAFE.match(role) else "")
     except (OSError, subprocess.SubprocessError, ValueError):
         pass
 
