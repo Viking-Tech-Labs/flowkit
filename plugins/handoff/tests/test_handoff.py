@@ -1494,6 +1494,14 @@ esac
         coordinator = process()
         self.assertEqual(start("s-2", coordinator, repo, **asked), ("", "mobile", "coordinator"), "as flowkit-launch was asked")
         self.assertEqual(start("s-3", coordinator, repo), ("", "mobile", "coordinator"), "a /clear: no folder takes it back")
+        # a role taken away stays away, though the process still carries the one it was started with
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            tag = self.module().session_tag
+            self.assertEqual(tag({"sessionId": "s-3", "pid": int(coordinator)}, None, "-"), (0, "workspace: mobile\nrole: -"))
+            self.assertEqual(start("s-3", coordinator, repo, **asked), ("", "mobile", ""), "the same session id: a compaction")
+            self.assertEqual(start("s-3b", coordinator, repo, **asked), ("", "mobile", ""), "a new one: a /clear")
+            self.assertEqual(tag({"sessionId": "s-3b", "pid": int(coordinator)}, None, "coordinator"),
+                             (0, "workspace: mobile\nrole: coordinator"), "and is set again by hand")
         tab.write_text("st")
         self.assertEqual(start("s-4", process(), repo, FLOWKIT_WORKSPACE="mobile", FLOWKIT_ROLE="not a word"),
                          ("st", "brain", None), "in a story's tab: the story's own")
@@ -2643,7 +2651,7 @@ esac
         self.assertEqual((where["workspace"], where["role"]), ("studio", "coordinator"))
         self.assertIn("workspace: studio\nrole: coordinator", self.reach("locate", "s4").stdout)
         self.assertEqual(self.said("tag", self.SID, "--role", "-"), (0, "workspace: studio\nrole: -"))
-        self.assertNotIn("role", json.loads(state.read_text())["sessions"][self.SID])
+        self.assertEqual(json.loads(state.read_text())["sessions"][self.SID]["role"], "", "kept, so that it stays away")
         self.assertEqual(self.said("tag", str(self.pid), "--role", "-"), (0, "workspace: studio\nrole: -"), "none to take away")
         self.assertEqual(self.said("tag", "s4", "--workspace", "default"), (0, "workspace: default\nrole: -"))
         self.assertEqual(self.said("tag", "s4", "--workspace", "nope"), (5, f"no workspace named nope in {listed}"))

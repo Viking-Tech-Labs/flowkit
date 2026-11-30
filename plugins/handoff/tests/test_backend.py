@@ -1075,6 +1075,13 @@ class Workspaces(Case):
         resumed = self.b.register("s-cleared", "tmux", "%9", pid=os.getppid(), workspace="mobile")
         self.assertEqual((resumed["workspace"], resumed["role"]), ("mobile", "coordinator"),
                          "taken up again in another process: what that start names counts, what it does not name stays")
+        self.b.note("s-cleared", role="")  # what `flowkit-session tag --role -` leaves
+        compacted = self.b.register("s-cleared", "tmux", "%9", pid=os.getppid(), role="coordinator")
+        cleared = self.b.register("s-new", "tmux", "%9", pid=os.getppid(), role="coordinator")
+        self.assertEqual((compacted["role"], cleared["role"]), ("", ""),
+                         "a role taken away stays away: for the same session id (a compaction) and a new one (a /clear)")
+        self.assertEqual(self.b.register("s-new", "tmux", "%9", pid=me, role="coordinator")["role"], "coordinator",
+                         "another process, started as one")
 
     def test_a_launch_s_workspace_goes_to_the_session_that_starts_in_its_place(self):
         self.assertTrue(self.b.launched("tmux", "%7", "st", name="st-s2", workspace="studio"))
