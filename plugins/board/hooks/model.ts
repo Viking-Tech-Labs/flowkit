@@ -487,9 +487,6 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
       at: p.since === undefined ? null : Math.round(p.since * 1000),
       place: p.pane ?? null,
     })),
-  ]
-  const needsYou: Need[] = [
-    ...waiting,
     ...(gate.capacity?.queue ?? [])
       .filter(q => q.waits === 'server')
       .map(q => ({
@@ -502,6 +499,9 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
         at: q.queuedAt,
         queueId: q.id,
       })),
+  ]
+  const needsYou: Need[] = [
+    ...waiting,
     ...snap.cards
       .filter(c => c.state === 'needs-you' && !waiting.some(n => n.story === c.story))
       .map(c => ({
