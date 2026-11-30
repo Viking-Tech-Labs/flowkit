@@ -833,9 +833,12 @@ class Tmux(Backend):
         """The text and Enter go in one tmux call, so nothing else typing into panes lands in
         between. A `;` that ends the text goes as its key: tmux takes one that ends an argument for
         the end of a command and types the text without it. Why not: copy mode and parked's (FREE,
-        COMMAND), not settled (ESCAPE, when `settled` is given and, called after the Escape, does
-        not answer True), not typed (tmux refused the keys)."""
+        COMMAND), copy mode again for a text of several lines however it is typed, not settled
+        (ESCAPE, when `settled` is given and, called after the Escape, does not answer True), not
+        typed (tmux refused the keys)."""
         pane = self.pane(place)
+        if "\n" in text and (place if isinstance(place, Place) else self.place(pane)).copy:
+            return "copy mode"  # there a paste reaches the program without its brackets, and the Enter after it does not
         if how in (FREE, COMMAND):
             why = "copy mode" if isinstance(place, Place) and place.copy else self.parked(place)
             if why:
