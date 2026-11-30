@@ -560,6 +560,60 @@ class Capacity(unittest.TestCase):
         self.assertEqual(self.cli("idle", at=t + 190).returncode, 0)
         self.assertEqual(capacity.stamps(), {}, "a stamp whose stop line went is removed")
 
+    def test_a_story_file_slow_to_read_is_waited_for_before_the_lock_never_under_it(self):
+        app, _ = self.stops("exit 0")
+        a = "a" * 8 + "-7777-7777-7777-" + "7" * 12
+        rows = [self.row("demo-s1", a, app)]
+        self.agents(rows)
+        t = int(time.time())
+        capacity.take(rows, a, {"simulator"}, t=t)
+        slow = self.claude / "stories" / "slow.md"
+        os.mkfifo(slow)  # a story file that does not come: its reader waits until somebody writes
+        proc = subprocess.Popen(["python3", str(CAPACITY), "idle"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                env={**os.environ, "FLOWKIT_CAPACITY_NOW": str(t + 60)})
+        self.addCleanup(proc.communicate)
+        self.addCleanup(proc.kill)
+        deadline, pipe = time.monotonic() + 30, None
+        while pipe is None:
+            try:
+                pipe = os.open(slow, os.O_WRONLY | os.O_NONBLOCK)  # refused until the pass reads it
+            except OSError:
+                self.assertIsNone(proc.poll(), "the pass ended without reading the story file")
+                self.assertLess(time.monotonic(), deadline, "the pass never read the story file")
+                time.sleep(0.05)
+        self.addCleanup(lambda: pipe is None or os.close(pipe))
+        lock = os.open(self.claude / "capacity" / ".lock", os.O_RDWR | os.O_CREAT)
+        try:
+            capacity.fcntl.flock(lock, capacity.fcntl.LOCK_EX | capacity.fcntl.LOCK_NB)
+            free = True
+        except BlockingIOError:
+            free = False
+        finally:
+            os.close(lock)
+        self.assertTrue(free, "the pass holds the lock while it waits for a story file")
+        os.write(pipe, b"# slow\n> launched slow-s1\n")
+        os.close(pipe)
+        pipe = None
+        _, err = proc.communicate(timeout=30)  # a second read of the pipe, under the lock, would never end
+        self.assertEqual((proc.returncode, err), (0, ""))
+        self.assertEqual(self.mark(), "held", "and the pass did its work")
+
+    def test_what_a_command_read_before_the_lock_it_does_not_read_again(self):
+        app = self.devices()
+        a = "a" * 8 + "-6666-6666-6666-" + "6" * 12
+        rows = [self.row("demo-s1", a, app)]
+        self.story("demo", "# demo\n> launched demo-s1 · 2026-11-30 10:00\n")
+        capacity.write_json(self.claude / "capacity" / "queue" / "1.json", {
+            "name": "next-s1", "story": "next", "tree": str(self.repo("lib")), "queued": time.time(), "by": "user"})
+        with mock.patch.object(capacity, "_SEEN", None):
+            capacity.see(rows)
+            shutil.rmtree(self.claude / "stories")
+            with mock.patch.object(capacity.subprocess, "run", side_effect=AssertionError("a git call under the lock")):
+                data = capacity.status(rows)
+            self.assertEqual([(c["story"], c["repo"]) for c in data["chains"]], [("demo", str(app))])
+            self.assertEqual([q["name"] for q in data["queue"]], ["next-s1"], "a queued launch's repository was read too")
+        self.assertEqual(capacity.stories(), ({}, set()), "a process that called no see() reads at every call")
+
     def test_a_busy_lock_is_waited_for_then_gone_on_without(self):
         self.devices()
         (self.claude / "capacity").mkdir(parents=True)

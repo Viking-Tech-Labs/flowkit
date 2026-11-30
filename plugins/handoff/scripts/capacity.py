@@ -9,6 +9,7 @@ declares no resources. State lives under `${CLAUDE_CONFIG_DIR:-~/.claude}/capaci
 import argparse
 import contextlib
 import fcntl
+import functools
 import importlib.util
 import json
 import os
@@ -169,6 +170,25 @@ def load_config(path=None):
     return cfg
 
 
+_SEEN = None  # see(): what this process read before it asked for the lock, by reader and arguments
+
+
+def kept(read):
+    """Marks a reader of what no lock guards and what is slow to get: a scan of every story file, a
+    git call, a walk over the transcripts. Once see() ran in this process, such a reader answers
+    what it read the first time it was asked with those arguments."""
+    @functools.wraps(read)
+    def reader(*args):
+        if _SEEN is None:
+            return read(*args)
+        key = (read.__name__, *(a.get("sessionId") if isinstance(a, dict) else str(a) for a in args))
+        if key not in _SEEN:
+            _SEEN[key] = read(*args)
+        return _SEEN[key]
+    return reader
+
+
+@kept
 def main_checkout(tree):
     """The main checkout of tree's repository (a worktree's too), realpath; tree itself outside git."""
     out = subprocess.run(["git", "-C", str(tree), "rev-parse", "--git-common-dir"],
@@ -278,6 +298,22 @@ def snapshot():
     return rows
 
 
+def see(rows):
+    """Reads, before the lock is asked for and never under it, what its holder needs and no lock
+    guards: the story files, every live session's last touch and, by working a status snapshot out
+    once, the boards and the tree and repository of each counted session and queued launch. The
+    readers marked `kept` answer from that for the rest of this process, so all of it is as old as
+    the snapshot; a large story file, a slow disk or a process the system throttles then spends
+    its time here, where nobody waits for it, and the lock is held for the state files alone."""
+    global _SEEN
+    _SEEN = {}
+    stories()
+    for row in rows or []:
+        if row.get("pid"):
+            last_touch(row)
+    status_data(rows, now())
+
+
 def liveness(rows, sid):
     """live, dead or unknown."""
     if rows is None:
@@ -285,6 +321,7 @@ def liveness(rows, sid):
     return "live" if any(r.get("sessionId") == sid and r.get("pid") for r in rows) else "dead"
 
 
+@kept
 def stories():
     """Every story session's name with its story's slug (a close heading, a `Next:` name or a
     `> launched` line; a watch's name is there too, and stands for no session), and the session ids
@@ -306,6 +343,7 @@ def stories():
     return members, closed
 
 
+@kept
 def coordinators():
     """The names on the coordination boards (`Coordinator: <name> · …`)."""
     names = set()
@@ -328,6 +366,7 @@ def toplevel(cwd):
     return _TOPLEVEL[cwd]
 
 
+@kept
 def last_touch(row):
     """When the session last wrote its transcript or a fork's, else when it started; None if unknown."""
     sid = row.get("sessionId")
@@ -478,7 +517,8 @@ def state_dir():
 def lock(wait=None):
     """capacity/.lock, tried without blocking for FLOWKIT_CAPACITY_LOCK_WAIT (10 s), then gone on
     without, with one stderr line: a stuck holder must never stall every launch. Yields whether it
-    was got; with wait (seconds) it says nothing and leaves going on to the caller."""
+    was got; with wait (seconds) it says nothing and leaves going on to the caller. A holder reads
+    and writes the state files under it and nothing slow: a command reads the rest before (see)."""
     state_dir().mkdir(parents=True, exist_ok=True)
     fd = os.open(state_dir() / ".lock", os.O_RDWR | os.O_CREAT, 0o644)
     deadline = time.monotonic() + float(os.environ.get("FLOWKIT_CAPACITY_LOCK_WAIT") or 10 if wait is None else wait)
@@ -598,6 +638,7 @@ def take(rows, sid, names, why="take", t=None):
     """All of names for sid, or none of them: (exit code, message). Refused while sid holds anything
     outside names, so a session never waits for more while holding some (no hold-and-wait)."""
     t = now() if t is None else t
+    who = holder(rows, sid)
     with lock():
         refresh(rows, t)
         held = leases()
@@ -609,7 +650,6 @@ def take(rows, sid, names, why="take", t=None):
         others = {n: lease for n, lease in held.items() if n in names and lease["session"] != sid}
         if others:
             return 1, f"busy: {busy_line(others)}"
-        who = holder(rows, sid)
         for name in sorted(names - mine):
             write_json(state_dir() / "resources" / f"{name}.json",
                        {"session": sid, **who, "taken": t, "why": why})
@@ -2141,6 +2181,7 @@ def main(argv=None):
     if args.cmd == "idle" and not idle_pending(load_config()):
         return 0  # no `stop` line, or nothing leased and no clock running: no snapshot, no lock
     rows = snapshot()  # before the lock, never under it
+    see(rows)
     if args.cmd == "idle":
         for line in idle(rows):
             print(line)
