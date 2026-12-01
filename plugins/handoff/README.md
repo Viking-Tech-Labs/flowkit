@@ -311,7 +311,7 @@ mark as before, until the first minor release after 2026-12-11. `flowkit-spawn` 
 `scripts/backend.py` now; its options, its lines and its exit codes are what they were. A queued
 launch and a watch keep where to launch as one word of the launch driver's own (`--target`,
 `<server>/<session>` for tmux) in place of `--tmux-socket` and `--tmux-session`; both options
-stay, and a launch queued or a watch added by 0.15.0 still starts with them. New after 0.20.0:
+stay, and a launch queued or a watch added by 0.15.0 still starts with them. New in 0.22.0:
 the session in that word is asked for by its exact name, and a launch with no `--target` goes to
 its workspace's (see [Workspaces](#workspaces)).
 
@@ -627,7 +627,7 @@ flowkit-session release <session> --by <name>
 
 `<session>` is a session id, a name as `claude agents` lists it, or a process id. `locate` prints
 `key: value` lines (`session`, `name`, `pid`, `kind`, `status`, `cwd`, `backend`, `place`,
-`place_pid`, `copy`, `story`, and new after 0.20.0 `workspace` and `role`), one JSON object with
+`place_pid`, `copy`, `story`, and new in 0.22.0 `workspace` and `role`), one JSON object with
 `--json`. `type` types only into a free prompt box unless `--how` says otherwise, and prints the
 place it typed into or why it did not (`copy mode`, `no prompt box`, `dialog`, `draft`, `waiting`,
 `busy`); `read` and `type` take `--place <id>` in place of a session, for a pane with none in it.
@@ -1526,7 +1526,7 @@ flowkit-launch [--dry-run] [--workspace <name>] <kind> [<repo>] [<claude argumen
 this one when the word after the kind is missing or starts with `-`. What follows goes to `claude`
 as it is, so a prompt of yours comes after the folder: `flowkit-launch impl . "<prompt>"`. Before
 Claude Code starts, one line says the kind, the rung, where the rung came from and the folder.
-`--dry-run` prints the command line and starts nothing. `--workspace <name>` (new after 0.20.0)
+`--dry-run` prints the command line and starts nothing. `--workspace <name>` (new in 0.22.0)
 files the session under a workspace of yours: see "Workspaces".
 
 The rung is the first of these that is there:
@@ -1587,7 +1587,7 @@ cplan='flowkit-launch plan'`.
 
 ## Workspaces
 
-New after 0.20.0, and not yet stable ([`docs/extending.md`](../../docs/extending.md), "Workspaces").
+New in 0.22.0, and not yet stable ([`docs/extending.md`](../../docs/extending.md), "Workspaces").
 When one computer runs several lines of work at once (two products, a client, your own notes), a
 workspace is the group each story and session belongs to, so that what shows them can show one
 line of work at a time. Everyone has the workspace `default`; until you list another, everything
