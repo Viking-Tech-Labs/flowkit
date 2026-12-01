@@ -651,6 +651,18 @@ class SpawnJson(Case):
             self.assertIn(word, out)
         self.assertEqual(self.run_it(SPAWN, "--json", "--help")[1], out, "help is help, no object")
 
+    def test_a_saved_prompt_whose_name_a_shell_would_read_is_refused(self):
+        """A prompt in the store is launched under its own name, which goes into a typed line
+        unquoted: a name a record's `Prompt:` line gave is not run as a command at a start."""
+        store = self.tmp / ".claude" / "spawned"
+        store.mkdir(parents=True)
+        for name in ("x;touch pwned.md", "$(touch pwned).md", "two words.md"):
+            (store / name).write_text("hi\n")
+            code, answer, err = self.spawn("--repo", str(self.shop), "--name", "s2", "--story", "st", str(store / name))
+            self.assertEqual((code, answer["refused"]), (2, "usage"), name)
+            self.assertEqual(answer["text"], f"a prompt file in {store} is named with letters, digits, '.', '_', '-': '{name}'")
+        self.assertEqual((self.started(), list(self.tmp.glob("pwned*")), list(self.shop.glob("pwned*"))), ([], [], []))
+
     def test_a_coordinator_s_options_are_checked(self):
         for more, said in ((["--compact", "0"], "--compact takes a percent (1 to 100): '0'"),
                            (["--compact", "x"], "--compact takes a percent (1 to 100): 'x'"),
