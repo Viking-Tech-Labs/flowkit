@@ -623,6 +623,8 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
     prompt_copy = prompt_arg = copied = ""
     if prompt:
         if os.path.samefile(os.path.dirname(prompt), store):
+            if re.search(r"[^A-Za-z0-9._-]", os.path.basename(prompt)):  # it goes into a typed line unquoted
+                fail(2, f"a prompt file in {store} is named with letters, digits, '.', '_', '-': '{os.path.basename(prompt)}'")
             prompt_copy = os.path.join(store, os.path.basename(prompt))
         else:
             prompt_copy = copied = os.path.join(store, f"{name}-{stamp}.md")
