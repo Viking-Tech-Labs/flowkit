@@ -208,7 +208,22 @@ class Gates(Case):
         code, answer, err = self.start("coord", "shop", "--confirm", "opus/max")
         self.assertEqual((code, answer["refused"]), (13, "effort"), "known by the processes above it")
         self.assertIn("from inside a Claude Code session", answer["text"])
+        # an emptied PATH is no way past it: the current folder is not looked in for `ps`, and where
+        # the processes cannot be listed at all the gate lets nothing through
+        local, planted = self.tmp / ".local" / "bin", self.tmp / "ps"
+        local.mkdir(parents=True)
+        shutil.copy(self.tmp / "bin" / "claude", local / "claude")
+        planted.write_text("#!/bin/sh\n")
+        planted.chmod(0o755)
+
+        def bare(path, *more):
+            code, out, err = self.run_it(sys.executable, str(START), "coord", "shop", "--confirm", "opus/max", *more, PATH=path)
+            return code, json.loads(out)["refused"]
+        self.assertEqual(bare(""), (13, "effort"), "the folder it is called from is not on the path")
+        self.assertEqual(bare(str(self.tmp / "nowhere")), (13, "effort"), "no `ps` to ask: refused")
         mine.unlink()
+        self.assertEqual(bare(str(self.tmp / "nowhere")), (13, "effort"), "and with no session above it too")
+        self.assertEqual(bare("", "--dry-run"), (0, None), "with no PATH the system's own folders are looked in")
         self.assertEqual(self.started(), [])
         code, answer, err = self.start("coord", "shop", "--confirm", "opus/max")
         self.assertEqual((code, answer["result"]), (0, "started"), err)
