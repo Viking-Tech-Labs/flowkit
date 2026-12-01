@@ -1,0 +1,24 @@
+{
+  "file": "/Users/me/.config/flowkit/workspaces.conf",
+  "driver": "background",
+  "workspaces": [
+    {
+      "name": "default",
+      "target": null,
+      "folders": []
+    },
+    {
+      "name": "shop",
+      "target": "default/shop",
+      "folders": [
+        "/Users/me/shop",
+        "/Users/me/shop-api"
+      ]
+    },
+    {
+      "name": "notes",
+      "target": null,
+      "folders": []
+    }
+  ]
+}

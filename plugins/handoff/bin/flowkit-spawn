@@ -52,6 +52,17 @@
 #                          on-green prompt): never taken for the calling session's own next slice,
 #                          its story's slot back at once, the dirty-tree refusal after the gate
 #   --dry-run              print the pick and the command, launch nothing
+#   --json                 the answer as one JSON object on stdout, the last thing printed there; the
+#                          lines this prints without it (SPAWNED, REPORTER, QUEUED, a dry run's rows)
+#                          go to stderr then. See "The answer as JSON" below
+#   --coord                the workspace's coordinator: a one-off (as --single) in the tab `coord`,
+#                          filed with the role `coordinator`. Its name is one the capacity gate
+#                          knows a coordinator by (`coord` at its start or after a `-`). A taken
+#                          name is refused, not given -2, and so is a workspace that has a
+#                          coordinator already (exit 4, naming it)
+#   --no-wait              a launch hold is a refusal (exit 15), not a wait
+#   --compact <percent>    the share of the context window at which the session compacts itself
+#   --orders <file>        a file added to the end of the session's system prompt
 #   --tmux-socket <name>   the tmux server (tmux -L); needed when not run inside tmux
 #   --tmux-session <name>  the tmux session there (default: the current one, else the first)
 #   --target <word>        where to launch, in the driver's own word: what a queued launch and a
@@ -79,7 +90,7 @@
 #       tmux session it goes to is not there and may not be made yet (no server runs, or one that
 #       started under two minutes ago and has not said its restore is over: no try is spent on
 #       that wait); its one line: QUEUED #<n>, ~<HH:MM> · id=<id> · <why>. A one-off (--single)
-#       is not queued in the last three cases: exit 1
+#       is not queued in the last three cases: exit 1 · 15 with --no-wait: a launch hold is set
 # SPAWNED says the launch is real: in tmux its typed line ran (the line first removes a token
 # file, and starts nothing without it), or a process sits under the pane's shell, or Claude Code
 # lists the session; in the background `claude --bg` printed its id; an outside driver still
@@ -95,6 +106,27 @@
 # an outside driver, <id> being its own for the place (try=2 when a place was opened a second time):
 #   REPORTER driver=<name> id=<id> name=<slug>-report rc=<url|pending> try=<1|2> listed=<0|1> [parked=<line>]   (reporter only)
 #   SPAWNED driver=<name> id=<id> story=<slug> name=<name> rc=<url|pending> prompt=<file> created=1 try=<1|2> listed=<0|1> [parked=<line>]
+#
+# The answer as JSON (--json; new, not yet stable: docs/extending.md, "Starting from a program"):
+# one object, with every key there whatever the answer, null where it has nothing to say.
+#   result    started, queued, refused or dry-run
+#   exit      this command's exit code
+#   refused   why not, one word, when refused: usage, workspace (not listed), driver, outside or
+#             nowhere (no place to launch in), running, coordinator (the workspace has one: `session`
+#             says which), busy, dirty, untrusted, start, exited, lock, unstarted, server, restore,
+#             held, failed, interrupted
+#   text      the sentence that goes with a refusal or a queued launch, for a person
+#   model, effort (as they were passed), name, story (null for a one-off), workspace, role, repo, driver
+#   session   what was started: name, id (Claude Code's session id, null while it lists none),
+#             backend, place (as `flowkit-session locate` prints it: a pane's id, a background
+#             session's own id), rc (the Remote Control link, null while there is none), listed
+#             (Claude Code lists it), parked (the first line of a start-up dialog it sits at)
+#   reporter  the same for a reporter this launch started
+#   queue     for a queued launch: id, position, eta (HH:MM) and waits (server or restore when it
+#             waits for tmux, else null)
+#   plan      for a dry run: would (start, queue, or refuse for a one-off that cannot start now
+#             and is never queued), gate (the capacity gate's own words), waits, target (where it
+#             goes, in the driver's word) and where (the tab or the command line)
 #
 # Where a session runs, and everything that is made, typed or read there, is the launch driver's:
 # the plugin's scripts/backend.py answers for it, and nothing here calls tmux or Claude Code's
@@ -119,15 +151,36 @@ ENV = dict(os.environ)  # what the gate and the watch are run with: where this l
 EXITS = {"outside": 3, "nowhere": 3, "busy": 5, "untrusted": 8, "start": 9, "exited": 10}  # why a driver refused
 SOURCES = {"story": "the story's own", "asked": "--workspace", "spawner": "the calling session's",
            "folder": "it lists the repo's folder"}  # what named a launch's workspace, as a dry run says it
+COORD_NAME = re.compile(r"(?:^|-)coord(?:inator)?(?:-\d+)?$")  # capacity.py's: the names it takes for a coordinator's
+WORDS = {2: "usage", 4: "running", 6: "dirty", 7: "driver", 129: "interrupted", 130: "interrupted", 143: "interrupted"}  # a refusal's word by its exit code, where the refusal names none
+KEYS = ("result", "exit", "refused", "text", "model", "effort", "name", "story", "workspace", "role", "repo", "driver",
+        "session", "reporter", "queue", "plan")  # the answer's keys, in the order they are printed
+ANSWER = {}  # what this launch came to so far: printed as one object at its end with --json
+AS_JSON = []  # non-empty with --json
 
 
 def say(line):
     print(line, file=sys.stderr, flush=True)
 
 
-def fail(code, line):
+def tell(line):
+    """A line of the answer: on stdout, and with --json on stderr, where stdout is the object's."""
+    print(line, file=sys.stderr if AS_JSON else sys.stdout, flush=True)
+
+
+def fail(code, line, why=""):
     say(line)
+    ANSWER.update(result="refused", refused=why or WORDS.get(code, "failed"), text=line)
     sys.exit(code)
+
+
+def answer(code):
+    """With --json: the object, once, when this ends. An end that set no result is a refusal."""
+    if not AS_JSON or (not code and "result" not in ANSWER):  # --help
+        return
+    if "result" not in ANSWER:
+        ANSWER.update(result="refused", refused=WORDS.get(code, "failed"))
+    print(json.dumps({key: ANSWER.get(key) for key in KEYS} | {"exit": code}), flush=True)
 
 
 def newer():
@@ -244,9 +297,12 @@ def main(argv):
 
     repo, name, story, model, effort, submodel = os.getcwd(), "", "", "", "", ""
     rc, single, pane, force_new, force, dry, prompt, over_cap, from_queue, from_watch = True, False, "", False, False, False, "", False, "", ""
-    workspace = None
+    workspace, coord, compact, orders, nowait = None, False, "", "", False
     valued = {"--repo", "--name", "--story", "--model", "--effort", "--subagent-model", "--permission", "--pane",
-              "--from-queue", "--from-watch", "--tmux-socket", "--tmux-session", "--target", "--workspace"}
+              "--from-queue", "--from-watch", "--tmux-socket", "--tmux-session", "--target", "--workspace", "--compact",
+              "--orders"}
+    if "--json" in argv:  # before the first refusal: a wrong option is answered as an object too
+        AS_JSON.append(True)
     args = list(argv)
     while args:
         arg = args.pop(0)
@@ -268,12 +324,17 @@ def main(argv):
             elif arg == "--tmux-session": os.environ["FLOWKIT_TMUX_SESSION"] = value
             elif arg == "--target": os.environ["FLOWKIT_TARGET"] = value
             elif arg == "--workspace": workspace = value
+            elif arg == "--compact": compact = value
+            elif arg == "--orders": orders = value
         elif arg == "--no-rc": rc = False
         elif arg == "--single": single = True
         elif arg == "--new": force_new = True
         elif arg == "--force": force = True
         elif arg == "--dry-run": dry = True
         elif arg == "--over-cap": over_cap = True
+        elif arg == "--json": pass
+        elif arg == "--coord": coord = single = True
+        elif arg == "--no-wait": nowait = True
         elif arg in ("-h", "--help"):
             with open(os.path.abspath(__file__)) as f:
                 for line in f.read().splitlines()[1:]:
@@ -318,7 +379,8 @@ def main(argv):
     owed, lock = [bool(from_queue)], []
     try:
         return launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submodel, rc, single, pane, force_new,
-                      force, dry, prompt, over_cap, from_queue, from_watch, capacity, owed, lock, workspace)
+                      force, dry, prompt, over_cap, from_queue, from_watch, capacity, owed, lock, workspace, coord, compact,
+                      orders, nowait)
     finally:
         if lock:
             b.unlock(lock.pop())
@@ -327,7 +389,8 @@ def main(argv):
 
 
 def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submodel, rc, single, pane, force_new, force, dry,
-           prompt, over_cap, from_queue, from_watch, capacity, owed, lock, workspace):
+           prompt, over_cap, from_queue, from_watch, capacity, owed, lock, workspace, coord, compact, orders, nowait):
+    ANSWER.update(driver=driver, model=model or None, effort=effort or None, role="coordinator" if coord else None)
     at = b.driver(driver)
     if at is None:
         fail(7, f"launch driver '{driver}' (set in {CONF}) is not available: no executable flowkit-driver-{driver} on the PATH; "
@@ -336,6 +399,10 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
     for v in (model, effort, submodel, perm):
         if re.search(r"[^A-Za-z0-9._\[\]-]", v):
             fail(2, f"not a model, effort or mode: '{v}'")
+    if compact and not (re.fullmatch(r"[0-9]{1,3}", compact) and 0 < int(compact) <= 100):
+        fail(2, f"--compact takes a percent (1 to 100): '{compact}'")
+    if orders and not os.path.isfile(orders):
+        fail(2, f"--orders names no file: '{orders}'")
     if prompt or not single:
         if not (prompt and os.path.exists(prompt) and os.path.getsize(prompt) > 0):
             fail(2, f"prompt file missing or empty: '{prompt}'")
@@ -351,6 +418,9 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         fail(2, f"session name must start with a letter or digit: '{name}'")
     if re.search(r"[^A-Za-z0-9._-]", name):
         fail(2, f"session name takes letters, digits, '.', '_', '-': '{name}'")
+    if coord and not COORD_NAME.search(name):
+        fail(2, f"a coordinator's name has `coord` at its start or after a `-` (shop-coord, coord-2): '{name}'")
+    ANSWER.update(name=name, repo=repo)
 
     base = ""  # what the reporter shares with the session: Remote Control and the permission mode
     if rc:
@@ -363,6 +433,8 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
     if effort:
         flags += f"--effort {effort} "
     env_json = f'"CLAUDE_CODE_SUBAGENT_MODEL":"{submodel}",' if submodel else ""
+    if compact:  # through --settings, as a session started by hand gets it: an `env` of the user's settings would win over a variable
+        env_json += f'"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"{int(compact)}",'
     # `claude --bg` drops the caller's environment: carry the flowkit config dir, so the next session
     # reads the same handoff.conf and ladder.md.
     # It also works in place: with Claude's default worktree.bgIsolation a background session must
@@ -385,7 +457,7 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
     # session has none: it goes with the one-offs.
     reporter = ""
     if single:
-        slug = "adhoc"
+        slug = "coord" if coord else "adhoc"
     elif story:
         slug = slugify(story)
         reporter = f"{slug}-report" if reporter_on == "on" else ""
@@ -393,6 +465,7 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         slug = (at.story(here) if here else "") or slugify(name)
     if not slug:
         fail(2, f"story '{story}' has no letters or digits")
+    ANSWER.update(story=None if single else slug)
 
     def story_note(line):
         """A line appended to the story's file; a single session has none."""
@@ -414,9 +487,10 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
     # file writes one before its first line there, unless nothing named a workspace.
     known = b.workspaces(say)
     if workspace is not None and workspace not in known:
-        fail(2, f"no workspace named '{workspace}' in {b.WORKSPACES}, which lists: {', '.join(sorted(known))}")
+        fail(2, f"no workspace named '{workspace}' in {b.WORKSPACES}, which lists: {', '.join(sorted(known))}", "workspace")
     filed, named = b.workspace("" if single else slug, workspace or "", "" if from_queue or from_watch else b.spawner(), repo,
                                known)
+    ANSWER.update(workspace=filed)
     if workspace and workspace != filed:
         say(f"workspace: {filed}, the story's own; --workspace {workspace} is not taken")
 
@@ -434,8 +508,8 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         except b.Refused as e:
             if e.why == "outside":
                 by_hand = f' "$(cat {prompt})"' if prompt else ""
-                fail(3, f"{e}; start the session by hand: cd '{repo}' && claude {flags}--name '{name}'{by_hand}")
-            fail(EXITS.get(e.why, 1), str(e))
+                fail(3, f"{e}; start the session by hand: cd '{repo}' && claude {flags}--name '{name}'{by_hand}", e.why)
+            fail(EXITS.get(e.why, 1), str(e), e.why)
     own = "" if pane else known[filed]["target"]
     if own and from_watch and not from_queue:
         os.environ.pop("FLOWKIT_TMUX_SESSION", None)
@@ -465,6 +539,8 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
             if not dry:
                 story_note(f"> hold ignored {name} · {now()} · stale, set {age // 60} min ago · {why}")
             break
+        if nowait:
+            fail(15, f"launch held: {why}; nothing is started until {hold} is gone", "held")
         if dry:
             say(f"launch held: {why}; a launch would wait until {hold} is gone")
             break
@@ -506,17 +582,28 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
     def no_namesake(who):
         """Exit 4 when a session of that name runs or another launch is starting it; run again
         before a second launch is typed. A queued launch refused so is launched: its session runs,
-        and its entry leaves the queue."""
+        and its entry leaves the queue. A coordinator is refused too while its workspace has one,
+        whatever its name and with --force as well: one that runs, or one a launch is starting."""
+        has = b.coordinator(filed) if coord and who == name else None
+        if has:
+            sid, entry = has
+            known_as = next((row.get("name") for row in listed[0] if sid and row.get("sessionId") == sid), None)
+            ANSWER.update(session={"name": known_as or entry.get("name"), "id": sid or None, "backend": entry.get("backend"),
+                                   "place": entry.get("place"), "rc": None, "listed": bool(sid), "parked": None})
+            fail(4, f"workspace '{filed}' has a coordinator: " + (
+                f"{known_as or sid} runs" if sid else f"a launch is starting {entry.get('name') or 'one'}")
+                + "; `flowkit-session tag <session> --role -` takes the role from a session that is none", "coordinator")
         found = "" if force else b.running(at, who, listed[0])
         if found:
             if from_queue and who == name:
                 owed[0] = False
                 capacity("launched", "--pid", str(os.getpid()), "--name", name, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             fail(4, f"a session named '{who}' is already running ({found}); pass --force to spawn another")
-    if single:
+    if single and not coord:
         first, n = name, 2
         while b.running(at, name, listed[0]):
             name, n = f"{first}-{n}", n + 1
+        ANSWER.update(name=name)
     else:
         no_namesake(name)
 
@@ -537,11 +624,11 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
 
     # The place: the driver's pick, nothing made yet. The reporter: whenever the story has none.
     asked = b.Launch(story=slug, name=name, cwd=repo, adhoc=single, rc=rc, reporter=reporter, place=pane, fresh=force_new,
-                     target=target, workspace=filed if named else "")
+                     target=target, workspace=filed if named else "", role="coordinator" if coord else "")
     try:
         plan = at.plan(asked, listed[0])
     except b.Refused as e:
-        fail(EXITS.get(e.why, 1), str(e))
+        fail(EXITS.get(e.why, 1), str(e), e.why)
 
     # The prompt under a space-free path in the store: safe to quote, and a record of what each pane
     # was started with. A prompt already there (`handoff.py save-prompt` writes `<name>.md`) is that
@@ -572,9 +659,12 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
             subprocess.run([sys.executable, os.path.join(ME, "scripts", "watch.py"), "ensure"], env=ENV,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-    def queued(verdict):
-        print(verdict, flush=True)
+    def queued(verdict, waits=""):
+        tell(verdict)
         why = verdict[len("QUEUED "):] if verdict.startswith("QUEUED ") else verdict
+        entry = re.match(r"QUEUED #(\d+), ~(\d\d:\d\d) · id=(\S+) · (.*)", verdict, re.S)
+        ANSWER.update(result="queued", text=entry.group(4) if entry else why, queue=entry and {
+            "id": entry.group(3), "position": int(entry.group(1)), "eta": entry.group(2), "waits": waits or None})
         workspace_note()
         story_note(f"> queued {name} · {now()} · {why}")
         watch_poller()
@@ -604,7 +694,8 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         if code:
             say(f"capacity gate failed (exit {code}); launching without it")
         elif dry:
-            print(f"gate:   {verdict}", flush=True)
+            tell(f"gate:   {verdict}")
+            ANSWER.update(plan={"gate": verdict})
         else:
             owed[0] = True
     if from_watch:
@@ -613,12 +704,16 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
     # A single session shares the tree with any Claude already running in the repo: its system
     # prompt says so.
     shared_file = others = ""
+    if orders:  # first in the file that is added to the system prompt: one flag carries all of it
+        shared_file = os.path.join(store, f"{name}-{stamp}-shared.md")
+        with open(orders, errors="replace") as f, open(shared_file, "w") as out:
+            out.write(f.read().rstrip("\n") + "\n")
     if single:
         others = ", ".join(row.get("name") or "-" for row in listed[0]
                            if (row.get("cwd") or "-") == repo or (row.get("cwd") or "-").startswith(repo + "/"))
         if others:
-            shared_file = os.path.join(store, f"{name}-{stamp}-shared.md")
-            with open(shared_file, "w") as f:
+            shared_file = shared_file or os.path.join(store, f"{name}-{stamp}-shared.md")
+            with open(shared_file, "a") as f:
                 f.write(f"Shared working tree: another Claude session is working in {repo} right now ({others}).\n"
                         "Do not switch branches, commit, stash, reset, rebase, pull or otherwise rewrite the working tree "
                         "unless the user says so in this session. Reading, investigating and running tests are fine.\n")
@@ -653,10 +748,16 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         try:
             told.update(plan.show(asked))
         except b.Refused as e:
-            fail(EXITS.get(e.why, 1), str(e))
+            fail(EXITS.get(e.why, 1), str(e), e.why)
         for label in ("copy", "driver", "story", "workspace", "tab", "pane", "repo", "prompt", "shared", "send", "run"):
             if label in told:
-                print(f"{label}: ".ljust(8) + told[label])
+                tell(f"{label}: ".ljust(8) + told[label])
+        gate_said = (ANSWER.get("plan") or {}).get("gate")
+        waiting = wait or (("", gate_said.partition(" · ")[2]) if (gate_said or "").startswith("QUEUED ") else None)
+        ANSWER.update(result="dry-run", text=waiting[1] if waiting else None, plan={
+            "would": "start" if not waiting else "queue" if gate or from_queue else "refuse", "gate": gate_said,
+            "waits": (wait[0] if wait else None),
+            "target": target or None, "where": told.get("tab") or told.get("run") or None})
         for path in (copied, shared_file):
             if path and os.path.exists(path):
                 os.remove(path)
@@ -671,9 +772,10 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         if from_queue:
             say(why)
             owed[1:] = [waits, why] if waits else []
+            ANSWER.update(result="queued", text=why)
             return 11
         if gate is None:
-            fail(1, f"not started: {why}; launch it again")
+            fail(1, f"not started: {why}; launch it again", waits or ("lock" if why.startswith("behind ") else "unstarted"))
         if owed[0]:
             owed[0] = False
             capacity("launched", "--pid", str(os.getpid()), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -681,7 +783,7 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
                           stdout=subprocess.PIPE, text=True)
         if forced.returncode != 11:
             fail(1, f"not started: {why}; the queue did not take it either (exit {forced.returncode}): launch it again")
-        return queued(forced.stdout.rstrip("\n"))
+        return queued(forced.stdout.rstrip("\n"), waits)
     if wait:
         return instead(wait[1], wait[0])
 
@@ -696,16 +798,17 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
     lock.append(held_lock)
     asked.unlock = lambda: lock and b.unlock(lock.pop())
     listed[0] = sessions()
-    if single:
+    if single and not coord:
         while b.running(at, name, listed[0]):
             name, n = f"{first}-{n}", n + 1
         asked.name, asked.args = name, f"{flags}--name '{name}'{shared_arg}{prompt_arg}"
+        ANSWER.update(name=name)
     else:
         no_namesake(name)
     try:
         plan = at.plan(asked, listed[0])
     except b.Refused as e:
-        fail(EXITS.get(e.why, 1), str(e))
+        fail(EXITS.get(e.why, 1), str(e), e.why)
     workspace_note()
     story_note(f"> launched {name} · {now()}" + (f" · launched-by: watch {from_watch}" if from_watch else ""))
 
@@ -740,16 +843,21 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
                 story_note(f"> parked {opened.name} · {now()} · {opened.parked}")
             tail = (f" try={opened.tried}" if opened.tried else "") + f" listed={int(bool(opened.up))}" + (
                 f" parked={opened.parked}" if opened.parked else "")
+            seen = {"name": opened.name, "id": opened.sid or None, "backend": at.name,
+                    "place": opened.sid if at is b.BACKGROUND and opened.sid else opened.place,  # as the sessions file has it
+                    "rc": opened.rc if opened.rc.startswith("http") else None, "listed": bool(opened.up),
+                    "parked": opened.parked or None}
             if opened.name == name:
                 made = f" created={opened.created}" if opened.tried else ""
-                print(f"SPAWNED {opened.where} story={slug} name={name} rc={opened.rc} prompt={prompt_copy or '-'}{made}{tail}",
-                      flush=True)
+                tell(f"SPAWNED {opened.where} story={slug} name={name} rc={opened.rc} prompt={prompt_copy or '-'}{made}{tail}")
+                ANSWER.update(result="started", session=seen)
             else:
-                print(f"REPORTER {opened.where} name={opened.name} rc={opened.rc}{tail}", flush=True)
+                tell(f"REPORTER {opened.where} name={opened.name} rc={opened.rc}{tail}")
+                ANSWER.update(reporter=seen)
     except b.Refused as e:
         if e.why == "unstarted" or e.why in b.WAITS:
             return instead(str(e), e.why if e.why in b.WAITS else "")
-        fail(EXITS.get(e.why, 1), str(e))
+        fail(EXITS.get(e.why, 1), str(e), e.why)
     # after the SPAWNED line: the launch's resources go to the new session
     owed[0] = False
     capacity("launched", "--pid", str(os.getpid()), "--name", name, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -763,8 +871,13 @@ if __name__ == "__main__":
         os.execve(handed, [handed, *sys.argv[1:]], {**os.environ, "FLOWKIT_SPAWN_REEXEC": "1"})
     for number, code in ((signal.SIGHUP, 129), (signal.SIGINT, 130), (signal.SIGTERM, 143)):
         signal.signal(number, lambda *_, code=code: sys.exit(code))
+    code = 1
     try:
-        sys.exit(main(sys.argv[1:]))
+        code = main(sys.argv[1:])
+    except SystemExit as e:
+        code = e.code if isinstance(e.code, int) else 1
     except (OSError, subprocess.SubprocessError) as e:
         say(f"flowkit-spawn: {e}")
-        sys.exit(1)
+        ANSWER.update(result="refused", refused="failed", text=str(e))
+    answer(code or 0)
+    sys.exit(code)

@@ -1613,6 +1613,41 @@ A shell outside a session finds the command in `~/.local/bin`, where `/handoff:s
 timer's setup copy it ("The tick"). A shell alias makes a kind one word: `alias
 cplan='flowkit-launch plan'`.
 
+## Starting from a program: `flowkit-start`
+
+New after 0.21.0, and not yet stable ([`docs/extending.md`](../../docs/extending.md),
+"`flowkit-start`: a start by a program", which has the whole contract). `flowkit-launch` starts a
+session where you type it, and `flowkit-spawn` is a session's own launcher. A program of yours
+with no terminal (an app, a menu) calls `flowkit-start`, which needs neither a terminal nor
+`$TMUX` and answers with one JSON object:
+
+```text
+flowkit-start workspaces                          the list, with each workspace's target and folders
+flowkit-start coord <workspace>                   the workspace's coordinator
+flowkit-start session <workspace> --kind <kind> (--story <slug> | --single) [<prompt file>]
+                                                  a story's session, or a one-off, at its kind's rung
+```
+
+`coord` and `session` take `--repo <folder>` (else the workspace's first folder), `--dry-run` and
+`--confirm <model>/<effort>`, and `session` a `--name <name>`. The rung is found as
+`flowkit-launch` finds it, and the start is `flowkit-spawn`'s: the workspace's tmux session or the
+background driver, the dirty-tree refusal, the capacity gate and its queue, unchanged; a launch
+hold is a refusal here (exit 15) where a session's launch waits. A coordinator gets what
+`flowkit-launch coord` gives one (`coord_compact`, `coord_orders`, the role `coordinator` under
+its workspace), the name `<workspace>-coord`, a tab `coord` of its own, and a workspace has one: a
+second start is refused and names the one that runs.
+
+A session's launch is seen by the hooks you have on its Bash tool; a program's is seen by none,
+so the command carries two gates itself. While the away flag is in effect it starts nothing
+(exit 12). And a rung above `xhigh` starts only with `--confirm <model>/<effort>`, the rung as
+`--dry-run` named it (exit 13 without): the program passes it once you said yes to that model
+and that effort, and from inside a Claude Code session it is refused whatever is passed. Every
+refusal comes as a word (`refused`) and a sentence with the way out (`text`).
+
+`flowkit-spawn --json` prints the same object for a session's own launch, with its `SPAWNED`,
+`REPORTER` and `QUEUED` lines on stderr; `--coord`, `--compact <percent>`, `--orders <file>` and
+`--no-wait` are what `flowkit-start` passes it.
+
 ## Workspaces
 
 New in 0.22.0, and not yet stable ([`docs/extending.md`](../../docs/extending.md), "Workspaces").

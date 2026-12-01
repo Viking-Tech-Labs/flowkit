@@ -1195,6 +1195,41 @@ class Workspaces(Case):
         asked = self.b.Launch(story="st", name="st-s2", cwd=str(d), args="--name 'st-s2'", rc=False, workspace="studio")
         list(self.b.BACKGROUND.open(asked, self.b.BACKGROUND.plan(asked, []), [].append))
         self.assertEqual(self.b.kept()["sessions"][SID]["workspace"], "studio")
+        self.assertNotIn("role", self.b.kept()["sessions"][SID])
+        chief = self.b.Launch(story="coord", adhoc=True, name="studio-coord", cwd=str(d), args="--name 'studio-coord'", rc=False,
+                              workspace="studio", role="coordinator", reporter="st-report", reporter_args="--name 'st-report'")
+        self.agents([{"id": "abc123", "sessionId": "s-chief", "pid": os.getpid(), "kind": "background", "name": "studio-coord"}])
+        opened = list(self.b.BACKGROUND.open(chief, self.b.BACKGROUND.plan(chief, []), [].append))
+        entry = self.b.kept()["sessions"]["s-chief"]
+        self.assertEqual((entry["workspace"], entry["role"], entry["adhoc"], [o.sid for o in opened]),
+                         ("studio", "coordinator", True, ["s-chief", "s-chief"]), "the session's id comes back with the launch")
+
+    def test_a_launch_s_role_goes_to_its_session_and_a_workspace_has_one_coordinator(self):
+        me, other = os.getpid(), os.getppid()
+        self.assertIsNone(self.b.coordinator("studio"))
+        self.assertTrue(self.b.launched("tmux", "%7", "coord", True, "studio-coord", "studio", "coordinator"))
+        self.assertEqual(self.b.kept()["places"]["tmux %7"]["role"], "coordinator")
+        self.assertIsNone(self.b.coordinator("studio"), "a launch's own claim is not in its way")
+        with mock.patch.object(self.b.os, "getpid", return_value=other):
+            self.assertEqual(self.b.coordinator("studio"), ("", {"backend": "tmux", "place": "%7", "name": "studio-coord"}),
+                             "to another launch it is the one being started")
+            self.assertIsNone(self.b.coordinator("mobile"))
+        entry = self.b.register(SID, "tmux", "%7", pid=me, workspace="mobile", role="")
+        self.assertEqual((entry["workspace"], entry["role"], entry["adhoc"]), ("studio", "coordinator", True),
+                         "the launch's role, with nothing in the session's environment")
+        self.assertEqual(self.b.coordinator("studio"), (SID, {"backend": "tmux", "place": "%7", "name": None}))
+        self.assertIsNone(self.b.coordinator(self.b.DEFAULT))
+        self.b.register("s-own", "tmux", "%8", pid=other, role="coordinator")
+        self.assertEqual(self.b.coordinator(self.b.DEFAULT)[0], "s-own", "one filed under no workspace is default's")
+        self.b.note("s-own", role="")
+        self.assertIsNone(self.b.coordinator(self.b.DEFAULT), "a role taken away")
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        self.b.note(SID, pid=gone.pid)
+        self.assertIsNone(self.b.coordinator("studio"), "a coordinator whose process went is none")
+        self.b.launched("tmux", "%9", "st", name="st-s2", workspace="studio")
+        self.b.launched("tmux", "%9", "st", name="st-report", workspace="studio")
+        self.assertNotIn("role", self.b.kept()["places"]["tmux %9"], "a launch without a role writes none")
 
     def test_a_place_is_made_without_the_caller_s_own_workspace_and_role(self):
         with mock.patch.dict(os.environ, {"FLOWKIT_WORKSPACE": "studio", "FLOWKIT_ROLE": "coordinator", "FLOWKIT_TARGET": "s/m"}):

@@ -1,0 +1,21 @@
+{
+  "result": "refused",
+  "exit": 2,
+  "refused": "workspace",
+  "text": "no workspace named 'nope' in ~/.config/flowkit/workspaces.conf, which lists: default, notes, shop; a workspace is a `[<name>]` line of that file",
+  "kind": "coord",
+  "model": null,
+  "effort": null,
+  "rung": null,
+  "confirm": null,
+  "name": "nope-coord",
+  "story": null,
+  "workspace": "nope",
+  "role": "coordinator",
+  "repo": null,
+  "driver": null,
+  "session": null,
+  "reporter": null,
+  "queue": null,
+  "plan": null
+}

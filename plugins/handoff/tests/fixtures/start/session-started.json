@@ -1,0 +1,37 @@
+{
+  "result": "started",
+  "exit": 0,
+  "refused": null,
+  "text": null,
+  "kind": "implementation",
+  "model": "sonnet",
+  "effort": "high",
+  "rung": "~/.config/flowkit/ladder.md",
+  "confirm": null,
+  "name": "st-s1",
+  "story": "st",
+  "workspace": "shop",
+  "role": null,
+  "repo": "/Users/me/shop",
+  "driver": "background",
+  "session": {
+    "name": "st-s1",
+    "id": "0a1b2c3d-0000-4000-8000-00000000000d",
+    "backend": "background",
+    "place": "0a1b2c3d-0000-4000-8000-00000000000d",
+    "rc": "https://claude.ai/code/session_01AbCdEf",
+    "listed": true,
+    "parked": null
+  },
+  "reporter": {
+    "name": "st-report",
+    "id": "0a1b2c3d-0000-4000-8000-00000000000d",
+    "backend": "background",
+    "place": "0a1b2c3d-0000-4000-8000-00000000000d",
+    "rc": "https://claude.ai/code/session_01AbCdEf",
+    "listed": true,
+    "parked": null
+  },
+  "queue": null,
+  "plan": null
+}

@@ -1,0 +1,425 @@
+"""flowkit-start, and flowkit-spawn's answer as JSON: a start by a program with no terminal.
+
+Each answer a program builds on has a golden file under fixtures/start/, which these tests hold
+the commands to: the folder this test works in reads there as /Users/me, a time of day as 09:30,
+a stamp as 20261201-093000 and the test's tmux server as `default`.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+PLUGIN = Path(__file__).resolve().parent.parent
+START = PLUGIN / "bin" / "flowkit-start"
+SPAWN = PLUGIN / "bin" / "flowkit-spawn"
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "start"
+SID = "0a1b2c3d-0000-4000-8000-00000000000d"
+LINK = "https://claude.ai/code/session_01AbCdEf"
+SERVER = "flowkit-test-start"  # a tmux server that never runs: nothing here starts one
+TABLE = """# My ladder
+
+## Rung
+
+| Kind | Model | Effort |
+|---|---|---|
+| planning | opus | max |
+| implementation | sonnet | high |
+| docs or config | sonnet | medium |
+"""
+KEYS = ["result", "exit", "refused", "text", "kind", "model", "effort", "rung", "confirm", "name", "story", "workspace", "role",
+        "repo", "driver", "session", "reporter", "queue", "plan"]
+SPAWN_KEYS = [key for key in KEYS if key not in ("kind", "rung", "confirm")]
+PLACE = ["name", "id", "backend", "place", "rc", "listed", "parked"]
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp()).resolve()  # the person's home: /Users/me in a golden file
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        for folder in ("bin", ".claude", ".config/flowkit", "shop", "shop-api"):
+            (self.tmp / folder).mkdir(parents=True)
+        self.shop, self.config = self.tmp / "shop", self.tmp / ".config" / "flowkit"
+        subprocess.run(["git", "init", "-q", str(self.shop)], check=True)
+        subprocess.run(["git", "-C", str(self.shop), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty",
+                        "-m", "init"], check=True)
+        self.env = {k: v for k, v in os.environ.items()
+                    if k not in ("CLAUDECODE", "CLAUDE_PID", "TMUX", "TMUX_PANE") and not k.startswith("FLOWKIT_")}
+        self.env.update(HOME=str(self.tmp), CLAUDE_CONFIG_DIR=str(self.tmp / ".claude"), XDG_CONFIG_HOME=str(self.tmp / ".config"),
+                        PATH=f"{self.tmp / 'bin'}{os.pathsep}{self.env.get('PATH', '')}")
+        self.conf, self.calls = self.config / "handoff.conf", self.tmp / "calls"
+        self.conf.write_text("driver=background\n")
+        (self.config / "ladder.md").write_text(TABLE)
+        (self.config / "workspaces.conf").write_text(
+            f"[shop]\ntarget = {SERVER}/shop\nfolder = {self.shop}\nfolder = {self.tmp / 'shop-api'}\n\n[notes]\n")
+        self.agents([])
+        # Claude Code: it lists what agents.json holds, and a session it takes into the background is listed from then on
+        stub = self.tmp / "bin" / "claude"
+        stub.write_text(f"""#!{sys.executable}
+import json, sys
+tmp, args = {str(self.tmp)!r}, sys.argv[1:]
+if args[:1] == ["agents"]:
+    print(open(tmp + "/agents.json").read())
+elif args[:1] == ["logs"]:
+    print("Remote Control: {LINK}")
+elif args[:1] == ["--version"]:
+    print("2.1.0 (Claude Code)")
+elif args[:1] == ["--bg"]:
+    open(tmp + "/calls", "a").write(json.dumps(args) + "\\n")
+    rows = json.load(open(tmp + "/agents.json"))
+    rows.append({{"id": "abc123", "name": args[args.index("--name") + 1], "sessionId": {SID!r}, "pid": {os.getpid()},
+                 "kind": "background"}})
+    open(tmp + "/agents.json", "w").write(json.dumps(rows))
+    print("backgrounded · abc123")
+""")
+        stub.chmod(0o755)
+
+    def agents(self, rows):
+        (self.tmp / "agents.json").write_text(json.dumps(rows))
+
+    def run_it(self, program, *args, **env):
+        done = subprocess.run([str(program), *args], capture_output=True, text=True, env={**self.env, **env}, cwd=self.tmp,
+                              timeout=120)
+        return done.returncode, done.stdout, done.stderr
+
+    def start(self, *args, **env):
+        """(exit code, the answer, stderr): stdout is one JSON object and nothing else."""
+        code, out, err = self.run_it(START, *args, **env)
+        self.assertEqual(out.count("\n"), 1, (out, err))
+        return code, json.loads(out), err
+
+    def spawn(self, *args, **env):
+        code, out, err = self.run_it(SPAWN, "--json", *args, **env)
+        self.assertEqual(out.count("\n"), 1, (out, err))
+        return code, json.loads(out), err
+
+    def started(self):
+        """The command lines `claude --bg` was called with, read once."""
+        lines = [json.loads(line) for line in self.calls.read_text().splitlines()] if self.calls.exists() else []
+        self.calls.unlink(missing_ok=True)
+        return lines
+
+    def golden(self, name, answer):
+        """The answer is the golden file's, once what differs from run to run reads as the file has it."""
+        text = json.dumps(answer).replace(str(self.tmp), "/Users/me").replace(SERVER, "default")
+        text = re.sub(r"-\d{8}-\d{6}\b", "-20261201-093000", re.sub(r"\b\d\d:\d\d\b", "09:30", text))
+        self.assertEqual(json.loads(text), json.loads((FIXTURES / name).read_text()), name)
+
+    def away(self):
+        (self.tmp / ".claude" / "away").write_text("2026-12-01 09:00\nby: night\nset: 2026-12-01 08:55\n")
+
+
+class Workspaces(Case):
+    def test_the_list_is_printed_with_each_workspace_s_target_and_folders(self):
+        code, answer, err = self.start("workspaces")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual([w["name"] for w in answer["workspaces"]], ["default", "shop", "notes"], "default first, then as listed")
+        self.golden("workspaces.json", answer)
+        (self.config / "workspaces.conf").write_text("[Shop]\nfolder = relative\n")
+        code, answer, err = self.start("workspaces")
+        self.assertEqual((code, answer["workspaces"]), (0, [{"name": "default", "target": None, "folders": []}]))
+        self.assertIn("workspaces.conf:1: not a workspace's name", err, "a line that does not parse is said on stderr")
+        (self.config / "workspaces.conf").unlink()
+        self.assertEqual(self.start("workspaces")[1]["workspaces"], [{"name": "default", "target": None, "folders": []}])
+        code, out, err = self.run_it(START, "workspaces", "--json")
+        self.assertEqual((code, json.loads(out)["refused"]), (2, "usage"))
+
+    def test_help_and_a_wrong_call(self):
+        code, out, err = self.run_it(START, "--help")
+        self.assertEqual((code, err), (0, ""))
+        for word in ("flowkit-start workspaces", "flowkit-start coord <workspace>", "flowkit-start session <workspace>", "--confirm",
+                     *KEYS, *PLACE, "12  away", "13  the effort", "14  rung_cmd", "15  a launch hold"):
+            self.assertIn(word, out)
+        self.assertEqual(self.run_it(START)[0], 2)
+        for args in (["nope"], ["coord"], ["coord", "shop", "a", "b"], ["coord", "shop", "--kind", "impl"], ["session", "shop"],
+                     ["session", "shop", "--kind", "impl"], ["session", "shop", "--kind", "impl", "--single", "--story", "st"],
+                     ["session", "shop", "--kind", "coord", "--single"], ["session", "shop", "--kind", "nope", "--single"],
+                     ["coord", "shop", "--name", "shop-lead"], ["session", "shop", "--kind", "impl", "--single", "--name", ""],
+                     ["coord", "shop", "--force"]):
+            code, answer, err = self.start(*args)
+            self.assertEqual((code, answer["result"], answer["refused"], answer["exit"], list(answer)),
+                             (2, "refused", "usage", 2, KEYS), args)
+            self.assertIn("flowkit-start: called wrongly", err)
+        self.assertEqual(self.started(), [])
+
+
+class Gates(Case):
+    def test_a_workspace_that_is_not_listed_and_one_without_a_folder(self):
+        code, answer, err = self.start("coord", "nope")
+        self.assertEqual((code, answer["refused"]), (2, "workspace"))
+        self.golden("refused-workspace.json", answer)
+        code, answer, err = self.start("coord", "notes")
+        self.assertEqual((code, answer["refused"], answer["name"]), (2, "folder", "notes-coord"))
+        self.assertIn("pass --repo <folder>", answer["text"])
+        code, answer, err = self.start("coord", "notes", "--repo", str(self.tmp / "gone"))
+        self.assertEqual((code, answer["refused"], answer["text"]), (2, "folder", f"not a folder: {self.tmp / 'gone'}"))
+        self.assertEqual(self.started(), [])
+
+    def test_nothing_is_started_while_the_away_flag_is_in_effect(self):
+        asked = self.tmp / "asked"
+        self.conf.write_text(f"driver=background\nrung_cmd=touch {asked}; echo sonnet/high\n")
+        self.away()
+        for args in (["coord", "shop"], ["coord", "shop", "--dry-run"], ["session", "shop", "--kind", "impl", "--single"]):
+            code, answer, err = self.start(*args)
+            self.assertEqual((code, answer["result"], answer["refused"]), (12, "refused", "away"), args)
+        self.golden("refused-away.json", self.start("coord", "shop")[1])
+        self.assertEqual((asked.exists(), self.started()), (False, []), "no command of the conf is run for a start that is refused")
+        soon = time.strftime("%Y-%m-%d %H:%M", time.localtime(time.time() + 300))
+        (self.tmp / ".claude" / "away").write_text(f"{soon}\nby: night\nset: now\n")
+        code, answer, err = self.start("session", "shop", "--kind", "impl", "--single", "--name", "one")
+        self.assertEqual((code, answer["result"]), (0, "started"), "a flag that is set and not yet in effect stops nothing")
+
+    def test_an_effort_above_xhigh_starts_only_with_the_rung_confirmed(self):
+        code, answer, err = self.start("coord", "shop", "--dry-run")
+        self.assertEqual((code, answer["result"], answer["model"], answer["effort"], answer["confirm"]),
+                         (0, "dry-run", "opus", "max", "opus/max"), "the dry run names what a start must carry")
+        self.golden("coord-dry-run.json", answer)
+        for more in ([], ["--confirm", "max"], ["--confirm", "sonnet/max"], ["--confirm", "opus/xhigh"]):
+            code, answer, err = self.start("coord", "shop", *more)
+            self.assertEqual((code, answer["refused"], answer["confirm"]), (13, "effort", "opus/max"), more)
+        self.golden("refused-effort.json", self.start("coord", "shop")[1])
+        self.assertEqual(self.started(), [])
+        code, answer, err = self.start("coord", "shop", "--confirm", "opus/max", "--dry-run")
+        self.assertEqual((code, answer["result"], answer["confirm"]), (0, "dry-run", None))
+        code, answer, err = self.start("coord", "shop", "--confirm", "opus/max", CLAUDECODE="1")
+        self.assertEqual((code, answer["refused"], answer["confirm"]), (13, "effort", None), "a session cannot say yes for the person")
+        self.assertIn("from inside a Claude Code session", answer["text"])
+        self.assertEqual(self.start("coord", "shop", "--dry-run", CLAUDECODE="1")[0], 13)
+        # the variable taken out of the environment: a session's process is still above this one
+        mine = self.tmp / ".claude" / "sessions" / f"{os.getpid()}.json"
+        mine.parent.mkdir()
+        mine.write_text(json.dumps({"sessionId": SID, "name": "a-session"}))
+        code, answer, err = self.start("coord", "shop", "--confirm", "opus/max")
+        self.assertEqual((code, answer["refused"]), (13, "effort"), "known by the processes above it")
+        self.assertIn("from inside a Claude Code session", answer["text"])
+        mine.unlink()
+        self.assertEqual(self.started(), [])
+        code, answer, err = self.start("coord", "shop", "--confirm", "opus/max")
+        self.assertEqual((code, answer["result"]), (0, "started"), err)
+        (line,) = self.started()
+        self.assertEqual(line[line.index("--model"):line.index("--model") + 4], ["--model", "opus", "--effort", "max"])
+        # a rung that needs no yes takes none, and one given for it is in nobody's way
+        code, answer, err = self.start("session", "shop", "--kind", "impl", "--single", "--name", "one", "--confirm", "opus/max")
+        self.assertEqual((code, answer["result"], answer["confirm"], answer["effort"]), (0, "started", None, "high"), err)
+        code, answer, err = self.start("session", "shop", "--kind", "impl", "--single", "--name", "one", CLAUDECODE="1")
+        self.assertEqual((code, answer["name"]), (0, "one-2"), "from a session too, below the gate")
+
+    def test_a_launch_hold_is_a_refusal_at_once_not_a_wait(self):
+        hold = self.tmp / ".claude" / "load-hold"
+        hold.write_text(time.strftime("%Y-%m-%dT%H:%M:%S") + "\nmemory is short\n")
+        for args in (["coord", "shop", "--confirm", "opus/max"], ["coord", "shop", "--dry-run"],
+                     ["session", "shop", "--kind", "impl", "--single", "--name", "one"]):
+            began = time.time()
+            code, answer, err = self.start(*args, FLOWKIT_HOLD_POLL="30")
+            self.assertEqual((code, answer["result"], answer["refused"]), (15, "refused", "held"), args)
+            self.assertLess(time.time() - began, 20, "answered without the wait")
+        self.assertEqual(answer["text"], f"launch held: memory is short; nothing is started until {hold} is gone")
+        self.golden("refused-held.json", self.start("coord", "shop", "--confirm", "opus/max")[1])
+        self.assertEqual(self.started(), [])
+
+    def test_the_rung_is_found_as_flowkit_launch_finds_it(self):
+        self.conf.write_text("driver=background\nrung_cmd=echo \"$FLOWKIT_KIND haiku/low\" | cut -d' ' -f2; echo a note >&2\n")
+        code, answer, err = self.start("session", "shop", "--kind", "docs", "--single", "--name", "one", "--dry-run")
+        self.assertEqual((code, answer["kind"], answer["model"], answer["effort"]), (0, "docs", "haiku", "low"))
+        self.assertTrue(answer["rung"].startswith("rung_cmd: echo "))
+        self.conf.write_text("driver=background\nrung_cmd=exit 3\n")
+        code, answer, err = self.start("coord", "shop")
+        self.assertEqual((code, answer["refused"]), (14, "rung"))
+        self.assertIn("rung_cmd gave no rung (exit 3), nothing started", answer["text"])
+        self.conf.write_text("driver=background\n")
+        (self.config / "ladder.md").unlink()
+        code, answer, err = self.start("session", "shop", "--kind", "review", "--single", "--name", "one")
+        self.assertEqual((code, answer["model"], answer["effort"], answer["rung"]), (0, None, None, "no ladder file at ~/.config/flowkit/ladder.md"))
+        (line,) = self.started()
+        self.assertNotIn("--model", line)
+        self.assertNotIn("--effort", line)
+        self.conf.write_text("driver=background\ncoord_compact=0\n")
+        code, answer, err = self.start("coord", "shop")
+        self.assertEqual((code, answer["refused"], answer["text"]), (2, "conf", "coord_compact=0 in handoff.conf is no percent (1 to 100)"))
+
+
+class Coordinator(Case):
+    def setUp(self):
+        super().setUp()
+        (self.config / "ladder.md").write_text(TABLE.replace("| opus | max |", "| opus | xhigh |"))
+        self.conf.write_text("driver=background\ncoord_compact=30\n")
+        (self.config / "coordinator.md").write_text("Route, never build.\n")
+
+    def test_a_coordinator_starts_with_what_coord_gives_one_and_is_filed_as_its_workspace_s(self):
+        code, answer, err = self.start("coord", "shop")
+        self.assertEqual((code, list(answer), list(answer["session"])), (0, KEYS, PLACE), err)
+        self.golden("coord-started.json", answer)
+        self.assertIn("flowkit-start: a coordinator, on the rung of planning → opus/xhigh (~/.config/flowkit/ladder.md)", err)
+        self.assertIn("SPAWNED driver=background id=abc123 story=coord name=shop-coord ", err, "flowkit-spawn's lines go to stderr")
+        (line,) = self.started()
+        settings = json.loads(line[line.index("--settings") + 1])
+        self.assertEqual(settings["env"]["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"], "30")
+        self.assertEqual((line[:6], line[line.index("--name") + 1], line[line.index("--append-system-prompt") + 1]),
+                         (["--bg", "--remote-control", "--model", "opus", "--effort", "xhigh"], "shop-coord", "Route, never build."))
+        entry = json.loads((self.tmp / ".claude" / "flowkit" / "sessions.json").read_text())["sessions"][SID]
+        self.assertEqual((entry["workspace"], entry["role"], entry["story"], entry["adhoc"]), ("shop", "coordinator", "", True))
+        self.assertFalse((self.tmp / ".claude" / "stories").exists(), "a coordinator is no story's")
+
+    def test_a_workspace_has_one_coordinator_and_a_second_start_says_who_runs(self):
+        self.assertEqual(self.start("coord", "shop")[0], 0)
+        for more in ([], ["--dry-run"]):
+            code, answer, err = self.start("coord", "shop", *more)
+            self.assertEqual((code, answer["result"], answer["refused"], answer["session"]["name"], answer["session"]["id"]),
+                             (4, "refused", "coordinator", "shop-coord", SID), more)
+        self.golden("refused-coordinator.json", self.start("coord", "shop")[1])
+        self.assertEqual(len(self.started()), 1)
+        code, answer, err = self.start("coord", "notes", "--repo", str(self.shop))
+        self.assertEqual((code, answer["name"], answer["workspace"]), (0, "notes-coord", "notes"), "another workspace has its own")
+        # one whose role was taken away is none: its name is what still stands in the way, until it has ended
+        sessions = self.tmp / ".claude" / "flowkit" / "sessions.json"
+        doc = json.loads(sessions.read_text())
+        for entry in doc["sessions"].values():
+            entry["role"] = ""
+        sessions.write_text(json.dumps(doc))
+        code, answer, err = self.start("coord", "shop")
+        self.assertEqual((code, answer["refused"], answer["session"]), (4, "running", None), err)
+        self.agents([])
+        code, answer, err = self.start("coord", "shop")
+        self.assertEqual((code, answer["result"]), (0, "started"), err)
+
+    def test_a_coordinator_takes_a_first_prompt_and_a_folder(self):
+        prompt = self.tmp / "first.md"
+        prompt.write_text("Read the board.\n")
+        code, answer, err = self.start("coord", "shop", str(prompt), "--repo", str(self.tmp / "shop-api"))
+        self.assertEqual((code, answer["name"], answer["repo"], answer["role"]),
+                         (0, "shop-coord", str(self.tmp / "shop-api"), "coordinator"))
+        (line,) = self.started()
+        self.assertEqual(line[-1], "Read the board.")
+
+
+class Session(Case):
+    def prompt(self, header=""):
+        path = self.tmp / "one.md"
+        path.write_text(f"Repo: {self.shop}   Session: st-s1\nKind: implementation\n{header}\nToday: the first slice.\n")
+        return str(path)
+
+    def test_a_story_s_session_starts_at_its_kind_s_rung_with_its_reporter(self):
+        self.conf.write_text("driver=background\nreporter=on\n")
+        code, answer, err = self.start("session", "shop", "--kind", "impl", "--story", "st", "--name", "st-s1", self.prompt())
+        self.assertEqual((code, list(answer["session"]), list(answer["reporter"])), (0, PLACE, PLACE), err)
+        self.golden("session-started.json", answer)
+        report, line = self.started()
+        self.assertEqual((report[report.index("--name") + 1], line[1:6], line[line.index("--name") + 1]),
+                         ("st-report", ["--remote-control", "--model", "sonnet", "--effort", "high"], "st-s1"))
+        story = (self.tmp / ".claude" / "stories" / "st.md").read_text()
+        self.assertRegex(story, r"> workspace st-s1 · [\d :-]+ · shop\n> launched st-s1 · ")
+
+    def test_a_one_off_and_its_dry_run(self):
+        code, answer, err = self.start("session", "shop", "--kind", "docs", "--single", "--name", "note", "--dry-run")
+        self.assertEqual((code, answer["plan"]["would"], answer["story"]), (0, "start", None), err)
+        self.golden("session-dry-run.json", answer)
+        self.assertEqual(self.started(), [])
+        (self.shop / "work.txt").write_text("not committed\n")
+        code, answer, err = self.start("session", "shop", "--kind", "docs", "--single", "--name", "note")
+        self.assertEqual((code, answer["result"], answer["model"], answer["effort"]), (0, "started", "sonnet", "medium"),
+                         "a one-off shares the tree as it is")
+        code, answer, err = self.start("session", "shop", "--kind", "impl", "--story", "st", "--name", "st-s1", self.prompt())
+        self.assertEqual((code, answer["refused"]), (6, "dirty"), "what flowkit-spawn refuses is refused here")
+        self.assertIn("?? work.txt", answer["text"])
+
+    def test_a_launch_the_gate_holds_is_queued_and_says_why(self):
+        (self.config / "capacity.conf").write_text(f"[{self.shop}]\nresource simulator = a device check\n")
+        lease = self.tmp / ".claude" / "capacity" / "resources" / "simulator.json"
+        lease.parent.mkdir(parents=True)
+        lease.write_text(json.dumps({"session": f"launch:{os.getpid()}", "name": "other-s2", "taken": time.time()}))
+        args = ("session", "shop", "--kind", "impl", "--story", "st", "--name", "st-s1")
+        code, answer, err = self.start(*args, "--dry-run", self.prompt("Needs: simulator\n"))
+        self.assertEqual((code, answer["result"], answer["plan"]["would"]), (0, "dry-run", "queue"), err)
+        self.assertIn("simulator is held by other-s2", answer["text"])
+        code, answer, err = self.start(*args, self.prompt("Needs: simulator\n"))
+        self.assertEqual((code, answer["result"], answer["queue"]["id"], answer["queue"]["position"], answer["queue"]["waits"]),
+                         (11, "queued", "1", 1, None), err)
+        self.golden("session-queued.json", answer)
+        self.assertRegex(err, r"QUEUED #1, ~\d\d:\d\d · id=1 · busy: simulator is held by other-s2")
+        self.assertEqual(self.started(), [])
+
+    @unittest.skipUnless(shutil.which("tmux"), "needs tmux")
+    def test_with_tmux_a_start_needs_a_place_and_waits_for_a_server_or_says_so(self):
+        """The tmux driver, outside tmux: a workspace without a target has no place (exit 3, with the
+        way out in the list); one whose server does not run queues a story's session, which waits
+        for it, and refuses a coordinator and a one-off, which nothing would start later. No
+        server is started."""
+        self.conf.write_text("driver=tmux\n")
+        (self.config / "ladder.md").write_text(TABLE.replace("| opus | max |", "| opus | xhigh |"))
+        code, answer, err = self.start("coord", "notes", "--repo", str(self.shop))
+        self.assertEqual((code, answer["refused"]), (3, "outside"))
+        self.golden("refused-outside.json", answer)
+        code, answer, err = self.start("session", "shop", "--kind", "impl", "--story", "st", "--name", "st-s1", self.prompt())
+        self.assertEqual((code, answer["result"], answer["queue"]["waits"]), (11, "queued", "server"), err)
+        self.golden("session-waits-for-tmux.json", answer)
+        for args in (("coord", "shop"), ("session", "shop", "--kind", "impl", "--single", "--name", "one")):
+            code, answer, err = self.start(*args)
+            self.assertEqual((code, answer["result"], answer["refused"]), (1, "refused", "server"), err)
+            self.assertIn(f"no tmux server '{SERVER}' runs", answer["text"])
+        self.golden("refused-server.json", self.start("coord", "shop")[1])
+        code, answer, err = self.start("coord", "shop", "--dry-run")
+        self.assertEqual((code, answer["plan"]["would"], answer["plan"]["waits"], answer["plan"]["target"]),
+                         (0, "refuse", "server", f"{SERVER}/shop"), "a coordinator is never queued")
+        listed = subprocess.run(["tmux", "-L", SERVER, "list-sessions"], capture_output=True, text=True, env=self.env)
+        self.assertNotEqual(listed.returncode, 0, "no server was started")
+
+
+class SpawnJson(Case):
+    """flowkit-spawn --json, which flowkit-start passes on: the same object without the rung's keys."""
+
+    def test_every_end_is_one_object_and_the_lines_go_to_stderr(self):
+        prompt = self.tmp / "p.md"
+        prompt.write_text("hi\n")
+        base = ("--repo", str(self.shop), "--name", "s2", "--story", "st")
+        code, answer, err = self.spawn(*base, "--model", "opus", "--effort", "high", "--dry-run", str(prompt))
+        self.assertEqual((code, list(answer), answer["result"], answer["exit"], answer["model"], answer["effort"], answer["plan"]["would"]),
+                         (0, SPAWN_KEYS, "dry-run", 0, "opus", "high", "start"))
+        self.assertIn("driver: background\n", err)
+        self.assertEqual(answer["plan"]["gate"], "new chain")
+        code, answer, err = self.spawn(*base, str(prompt))
+        self.assertEqual((code, answer["result"], answer["story"], answer["workspace"], answer["role"], answer["session"]),
+                         (0, "started", "st", "shop", None, {"name": "s2", "id": SID, "backend": "background", "place": SID,
+                                                             "rc": LINK, "listed": True, "parked": None}))
+        self.assertRegex(err, r"(?m)^SPAWNED driver=background id=abc123 story=st name=s2 ")
+        code, answer, err = self.spawn(*base, str(prompt))
+        self.assertEqual((code, answer["result"], answer["refused"], answer["exit"]), (4, "refused", "running", 4))
+        self.assertIn("a session named 's2' is already running", answer["text"])
+        for args, word, exit_code in ((["--nope"], "usage", 2), ([*base, str(self.tmp / "gone.md")], "usage", 2),
+                                      ([*base, "--workspace", "nope", str(prompt)], "workspace", 2)):
+            code, answer, err = self.spawn(*args)
+            self.assertEqual((code, answer["result"], answer["refused"], list(answer)), (exit_code, "refused", word, SPAWN_KEYS), args)
+        self.conf.write_text("driver=nope\n")
+        code, answer, err = self.spawn(*base, str(prompt))
+        self.assertEqual((code, answer["refused"], answer["driver"]), (7, "driver", "nope"))
+        # without --json nothing changed: the lines on stdout, and no object
+        self.conf.write_text("driver=background\n")
+        code, out, err = self.run_it(SPAWN, "--repo", str(self.shop), "--name", "s3", "--story", "st", str(prompt))
+        self.assertEqual(code, 0, err)
+        self.assertRegex(out, r"^SPAWNED driver=background id=abc123 story=st name=s3 rc=\S+ prompt=\S+ listed=1\n$")
+        code, out, err = self.run_it(SPAWN, "--help")
+        self.assertEqual((code, err), (0, ""))
+        for word in ("--json", "--coord", "--compact <percent>", "--orders <file>", "The answer as JSON"):
+            self.assertIn(word, out)
+        self.assertEqual(self.run_it(SPAWN, "--json", "--help")[1], out, "help is help, no object")
+
+    def test_a_coordinator_s_options_are_checked(self):
+        for more, said in ((["--compact", "0"], "--compact takes a percent (1 to 100): '0'"),
+                           (["--compact", "x"], "--compact takes a percent (1 to 100): 'x'"),
+                           (["--orders", str(self.tmp / "gone.md")], f"--orders names no file: '{self.tmp / 'gone.md'}'")):
+            code, answer, err = self.spawn("--coord", "--repo", str(self.shop), "--name", "coord", *more)
+            self.assertEqual((code, answer["refused"], answer["text"]), (2, "usage", said))
+        for name, fits in (("lead", False), ("coordinate", False), ("shop-coord", True), ("coord-2", True), ("shop-coordinator", True)):
+            code, answer, err = self.spawn("--coord", "--repo", str(self.shop), "--name", name, "--dry-run")
+            self.assertEqual((code, answer["refused"]), (0, None) if fits else (2, "usage"), name)
+        self.assertEqual(self.spawn("--coord", "--repo", str(self.shop), "--name", "lead")[1]["text"],
+                         "a coordinator's name has `coord` at its start or after a `-` (shop-coord, coord-2): 'lead'")
+        self.assertEqual(self.started(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

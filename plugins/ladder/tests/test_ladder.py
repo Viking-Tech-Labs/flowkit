@@ -106,6 +106,11 @@ class Ladder(unittest.TestCase):
         self.run_("write", "max=on")
         self.assertEqual(self.gate("flowkit-spawn --effort max x")["permissionDecision"], "ask")
         self.assertEqual(self.gate("CLAUDE_CODE_EFFORT_LEVEL=max claude")["permissionDecision"], "ask")
+        for said in ("flowkit-start coord shop --confirm opus/max", "env -u CLAUDECODE flowkit-start coord shop --confirm='opus[1m]/max'",
+                     "~/.local/bin/flowkit-start session shop --kind plan --single --confirm \"claude-opus-5-5/max\" p.md"):
+            self.assertEqual(self.gate(said)["permissionDecision"], "ask", said)
+        for said in ("flowkit-start coord shop --confirm opus/xhigh", "flowkit-start coord shop --dry-run", "flowkit-start workspaces"):
+            self.assertIsNone(self.gate(said), said)
         self.assertIsNone(self.gate("claude --effort xhigh -p hi"))
         self.assertIsNone(self.gate("cat ~/.claude/x --effort max"))
         ahead = time.strftime("%Y-%m-%d %H:%M", time.localtime(time.time() + 300))

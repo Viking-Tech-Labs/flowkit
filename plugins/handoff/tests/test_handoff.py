@@ -956,6 +956,43 @@ class Handoff(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual((tabs(), sessions()), (["my.pro:near", "my.proj:dot"], ["main", "my.pro", "my.proj"]))
 
+    def test_a_coordinator_starts_in_the_tab_coord_of_its_workspace_s_tmux_session(self):
+        """A coordinator through the tmux driver, started from outside tmux: its pane is in the tab
+        `coord` of the workspace's session, the launch's record carries the role for the session
+        that registers there, the answer names the pane and the session, and a second start says
+        which one the workspace has."""
+        env, sock, real, spawn, tabs, sessions = self.workspace_world("[web]\ntarget = {sock}/studio\n")
+        real("new-session", "-d", "-s", "studio")
+        real("set-option", "-g", "@flowkit_restored", "1")
+
+        def coord(name):
+            out = subprocess.run([str(SPAWN_BIN), "--json", "--no-rc", "--coord", "--workspace", "web", "--repo",
+                                  str(self.tmp / "repo"), "--name", name], capture_output=True, text=True, env=env)
+            return out.returncode, json.loads(out.stdout), out.stderr
+
+        code, answer, err = coord("web-coord")
+        self.assertEqual((code, answer["result"], answer["role"], answer["story"], answer["workspace"]),
+                         (0, "started", "coordinator", None, "web"), err)
+        (live,) = (self.tmp / "fake").glob("live-*")
+        row = json.loads(live.read_text())
+        self.addCleanup(lambda: subprocess.run(["kill", str(row["pid"])], capture_output=True))
+        place = answer["session"]["place"]
+        self.assertEqual(answer["session"], {"name": "web-coord", "id": row["sessionId"], "backend": "tmux", "place": place,
+                                             "rc": None, "listed": True, "parked": None})
+        self.assertRegex(err, rf"(?m)^SPAWNED pane=\d+ id={place} tab=coord story=coord name=web-coord rc=off ")
+        self.assertEqual(real("display-message", "-p", "-t", place, "#{session_name}:#{window_name}:#{@flowkit_adhoc}").stdout.strip(),
+                         "studio:coord:coord")
+        record = json.loads((self.tmp / "claude" / "flowkit" / "sessions.json").read_text())["places"][f"tmux {place}"]
+        self.assertEqual((record["role"], record["workspace"], record["adhoc"], record["story"], record["name"]),
+                         ("coordinator", "web", True, "", "web-coord"))
+        self.assertEqual(tabs(), [], "no story's tab, and no story file")
+        self.assertEqual(list((self.tmp / "claude" / "stories").iterdir()), [])
+        code, answer, err = coord("web-coord-2")
+        self.assertEqual((code, answer["result"], answer["refused"], answer["session"]["name"], answer["session"]["place"]),
+                         (4, "refused", "coordinator", "web-coord", place), err)
+        self.assertIn("workspace 'web' has a coordinator: a launch is starting web-coord", answer["text"])
+        self.assertEqual(len(list((self.tmp / "fake").glob("live-*"))), 1, "nothing more was started")
+
     def test_a_launch_waits_untried_for_a_tmux_session_that_may_not_be_made_yet(self):
         """The workspace's session is not there and the server started a moment ago: whatever
         restores its sessions may still be at work, so the launch is queued and nothing is made,
@@ -1241,7 +1278,7 @@ class Handoff(unittest.TestCase):
     def plugin_root(self, version):
         root = self.tmp / f"root-{version}"
         for rel in ("tmux/tmux.conf", "tmux/cheatsheet.md", "tmux/capacity-shim.py", "bin/flowkit-tick",
-                    "bin/flowkit-tmux", "bin/flowkit-away", "bin/flowkit-usage", "bin/flowkit-session", "bin/flowkit-launch", "bin/flowkit-ask",
+                    "bin/flowkit-tmux", "bin/flowkit-away", "bin/flowkit-usage", "bin/flowkit-session", "bin/flowkit-launch", "bin/flowkit-start", "bin/flowkit-ask",
                     "shims/flowkit-board"):
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
             (root / rel).write_text(f"{rel} {version}\n")
@@ -1400,7 +1437,7 @@ esac
                 "CLAUDE_CONFIG_DIR": str(self.tmp / "claude"), "XDG_CONFIG_HOME": str(conf.parent), "LANG": "en_US.UTF-8"}})
         domain = f"gui/{os.getuid()}"
         self.assertEqual(self.launchctl_calls(), [f"bootout {domain}/flowkit.tick", f"bootstrap {domain} {plist}"])
-        for name in ("flowkit-tick", "flowkit-tmux", "flowkit-away", "flowkit-usage", "flowkit-session", "flowkit-launch", "flowkit-ask",
+        for name in ("flowkit-tick", "flowkit-tmux", "flowkit-away", "flowkit-usage", "flowkit-session", "flowkit-launch", "flowkit-start", "flowkit-ask",
                      "flowkit-board"):
             copy = home / ".local" / "bin" / name
             self.assertEqual(copy.read_bytes(), (PLUGIN / ("shims" if name == "flowkit-board" else "bin") / name).read_bytes())
@@ -1479,7 +1516,7 @@ esac
                          dry.stdout, "the dry run named what went")
         gone = [plist, conf / "tmux.conf", conf / "tmux-cheatsheet.md", conf / "kit-version", home / ".local" / "scripts" / "capacity.py",
                 *(home / ".local" / "bin" / n for n in ("flowkit-tick", "flowkit-tmux", "flowkit-away", "flowkit-usage",
-                                                           "flowkit-session", "flowkit-launch", "flowkit-ask", "flowkit-board"))]
+                                                           "flowkit-session", "flowkit-launch", "flowkit-start", "flowkit-ask", "flowkit-board"))]
         self.assertEqual([str(p) for p in gone if p.exists()], [])
         for path in gone:
             self.assertIn(f"removed: {path}", out.stdout)

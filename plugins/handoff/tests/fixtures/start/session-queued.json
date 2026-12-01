@@ -1,0 +1,26 @@
+{
+  "result": "queued",
+  "exit": 11,
+  "refused": null,
+  "text": "busy: simulator is held by other-s2 since 09:30",
+  "kind": "implementation",
+  "model": "sonnet",
+  "effort": "high",
+  "rung": "~/.config/flowkit/ladder.md",
+  "confirm": null,
+  "name": "st-s1",
+  "story": "st",
+  "workspace": "shop",
+  "role": null,
+  "repo": "/Users/me/shop",
+  "driver": "background",
+  "session": null,
+  "reporter": null,
+  "queue": {
+    "id": "1",
+    "position": 1,
+    "eta": "09:30",
+    "waits": null
+  },
+  "plan": null
+}

@@ -90,7 +90,7 @@ bar runs that pass, so it stops while no tmux client is attached and never runs 
    to the next part. If it says `not on this system`, relay that line and go on: there is nothing
    to install.
 2. Show the user what it printed, and say in plain words what changes: eight commands are copied to
-   `~/.local/bin/` (`flowkit-tick`, `flowkit-tmux`, `flowkit-away`, `flowkit-usage`, `flowkit-session`, `flowkit-launch`, `flowkit-ask`, `flowkit-board`, kept at the
+   `~/.local/bin/` (`flowkit-tick`, `flowkit-tmux`, `flowkit-away`, `flowkit-usage`, `flowkit-session`, `flowkit-launch`, `flowkit-start`, `flowkit-ask`, `flowkit-board`, kept at the
    plugin's version at every session start), and `~/Library/LaunchAgents/flowkit.tick.plist` is
    written and loaded. It runs `flowkit-tick --timer` every 15 seconds from login on, with this
    session's `PATH` and, where they are set, `CLAUDE_CONFIG_DIR`, `XDG_CONFIG_HOME` and `LANG`
@@ -286,8 +286,9 @@ session then has a message to relay and act on.
 ## The keys that are run as a command
 
 Three keys of `handoff.conf` are run as a command: `notify` by the tick ("Reminders" above), and
-`rung_cmd` and `account_cmd` by `flowkit-launch` when the user types it (the plugin README's
-"Starting a session by hand"). The last two are the user's own to write: `handoff.py conf` refuses
+`rung_cmd` and `account_cmd` by `flowkit-launch` when the user types it and by `flowkit-start`
+when a program of theirs calls it (the plugin README's "Starting a session by hand" and "Starting
+from a program"). The last two are the user's own to write: `handoff.py conf` refuses
 them, and this skill never offers to set them or writes them another way.
 
 1. Run `handoff.py conf --commands` and show the user its lines as they are: each key with the

@@ -1,0 +1,27 @@
+{
+  "result": "dry-run",
+  "exit": 0,
+  "refused": null,
+  "text": null,
+  "kind": "docs",
+  "model": "sonnet",
+  "effort": "medium",
+  "rung": "~/.config/flowkit/ladder.md",
+  "confirm": null,
+  "name": "note",
+  "story": null,
+  "workspace": "shop",
+  "role": null,
+  "repo": "/Users/me/shop",
+  "driver": "background",
+  "session": null,
+  "reporter": null,
+  "queue": null,
+  "plan": {
+    "would": "start",
+    "gate": null,
+    "waits": null,
+    "target": null,
+    "where": "cd '/Users/me/shop' && claude --bg --remote-control --model sonnet --effort medium --settings '{\"env\":{\"XDG_CONFIG_HOME\":\"/Users/me/.config\"},\"worktree\":{\"bgIsolation\":\"none\"}}' --name 'note'"
+  }
+}

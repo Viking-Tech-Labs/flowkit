@@ -25,6 +25,9 @@ saved prompts and story files. The skills call this with plain arguments; nothin
   handoff.py launch [--dry-run] [--workspace <name>] <kind> [<repo>] [<claude arguments>…]
                                                  bin/flowkit-launch: Claude Code in this terminal, at the
                                                  model and effort of the session's kind (`launch --help`)
+  handoff.py start workspaces|coord|session …    bin/flowkit-start: a session started by a program with no
+                                                 terminal, through flowkit-spawn, with the gates of a start
+                                                 by hand and one JSON object as its answer (`start --help`)
   handoff.py settings diff|install <key=json>…   values for the user's settings.json (a.b nests)
   handoff.py away [--by <session>]               the ~/.claude/away flag: in effect 5 minutes from now (its
                                                  first line), for 12 hours; names who set it and when; a
@@ -144,6 +147,7 @@ SHIMS = {  # the commands a tmux.conf, the timer or a program outside a session 
     "bin/flowkit-usage": HOME / ".local" / "bin" / "flowkit-usage",
     "bin/flowkit-session": HOME / ".local" / "bin" / "flowkit-session",
     "bin/flowkit-launch": HOME / ".local" / "bin" / "flowkit-launch",
+    "bin/flowkit-start": HOME / ".local" / "bin" / "flowkit-start",
     "bin/flowkit-ask": HOME / ".local" / "bin" / "flowkit-ask",
     "shims/flowkit-board": HOME / ".local" / "bin" / "flowkit-board",  # the board plugin's command, found by the copy
 }
@@ -225,8 +229,8 @@ CHAIN_ENDS = {  # a chain's end: what its slices do about pushing, the MR and th
 }
 COMMANDS = {  # the keys of handoff.conf whose value is run as a command, and when
     "notify": "the tick runs it for a reminder nothing else carried",
-    "rung_cmd": "flowkit-launch runs it when you type it",
-    "account_cmd": "flowkit-launch runs it when you type it",
+    "rung_cmd": "flowkit-launch runs it when you type it, flowkit-start when a program calls it",
+    "account_cmd": "flowkit-launch runs it when you type it, flowkit-start when a program calls it",
 }
 BY_HAND = ("rung_cmd", "account_cmd")  # of those, the lines only the user writes: `conf` refuses them
 KINDS = {"planning": "planning", "plan": "planning", "investigation": "investigation", "invest": "investigation",
@@ -2695,10 +2699,60 @@ def ladder_rung(kind):
     return "", f"no row for {kind} in the `## Rung` table of {home_short(LADDER)}"
 
 
+def rung_of(kind, repo, kept, say):
+    """The rung a session of a kind starts on in a folder, (0, {rung, notes, source, login, account}),
+    or (3, None) when rung_cmd is set and gave none: account_cmd is asked first, then rung_cmd, else
+    the ladder file's row, else no rung ("": Claude Code's own defaults). `kept`: the session is
+    taken up again and keeps the model it has. The two command keys are read from handoff.conf
+    alone, never from the environment or from a file of the repo: what a launch runs is what the
+    user wrote there."""
+    env = {**os.environ, "FLOWKIT_KIND": kind, "FLOWKIT_REPO": repo, "FLOWKIT_ACCOUNT": ""}
+    account, rung_cmd = setting("account_cmd", ""), setting("rung_cmd", "")
+    login = ""
+    if account:
+        out, why = asked(account, env, repo)
+        login = env["FLOWKIT_ACCOUNT"] = (out.split() or [""])[0]
+        if why:
+            say(f"account_cmd gave no login ({why}), so the rung is asked for without one: {account}")
+    rung, notes = "", []
+    if kept:
+        source = "taken up again"
+    elif rung_cmd:
+        out, why = asked(rung_cmd, env, repo)
+        lines = out.strip().splitlines()
+        rung, notes = (lines[0].strip(), lines[1:]) if lines else ("", [])
+        if not why and not RUNG.fullmatch(rung):
+            why = f"its first line is no <model>/<effort>: {rung[:60]!r}"
+        if why:
+            say(f"rung_cmd gave no rung ({why}), nothing started: {rung_cmd}")
+            return 3, None
+        source = f"rung_cmd: {rung_cmd}"
+    else:
+        rung, why = ladder_rung(kind)
+        source = why or home_short(LADDER)
+    return 0, {"rung": rung, "notes": notes, "source": source, "login": login, "account": account}
+
+
+def coord_adds(say):
+    """What handoff.conf adds to a coordinator, (0, compact, orders): coord_compact, a percent or "",
+    and the file coord_orders names where it is there, else None. (2, "", None) for a value that
+    cannot be used."""
+    compact, given = setting("coord_compact", ""), setting("coord_orders", "")
+    if compact and not (re.fullmatch(r"[0-9]{1,3}", compact) and 0 < int(compact) <= 100):
+        say(f"coord_compact={compact} in handoff.conf is no percent (1 to 100)")
+        return 2, "", None
+    path = CONFIG / os.path.expanduser(given) if given else ORDERS
+    if path.is_file():
+        return 0, compact, path
+    if given:
+        say(f"coord_orders={given} in handoff.conf names no file")
+        return 2, "", None
+    return 0, compact, None
+
+
 def launch(argv):
     """`handoff.py launch …`, which bin/flowkit-launch runs: the exit code where nothing was started
-    (LAUNCH has them). The two command keys are read from handoff.conf alone, never from the
-    environment or from a file of the repo: what a launch runs is what the user wrote there."""
+    (LAUNCH has them)."""
     def say(text):
         print(f"flowkit-launch: {text}", file=sys.stderr)
 
@@ -2734,47 +2788,21 @@ def launch(argv):
         say("no terminal to start in: this starts Claude Code where it is typed (--dry-run prints the command line; "
             "a session starts another with flowkit-spawn)")
         return 4
-    env = {**os.environ, "FLOWKIT_KIND": kind, "FLOWKIT_REPO": repo, "FLOWKIT_ACCOUNT": ""}
-    account, rung_cmd = setting("account_cmd", ""), setting("rung_cmd", "")
-    login = ""
-    if account:
-        out, why = asked(account, env, repo)
-        login = env["FLOWKIT_ACCOUNT"] = (out.split() or [""])[0]
-        if why:
-            say(f"account_cmd gave no login ({why}), so the rung is asked for without one: {account}")
-    rung, notes, compact, orders = "", [], "", None
+    compact, orders = "", None
     kept = coord and backend.resumes(args)
-    if kept:
-        source = "taken up again"
-    elif rung_cmd:
-        out, why = asked(rung_cmd, env, repo)
-        lines = out.strip().splitlines()
-        rung, notes = (lines[0].strip(), lines[1:]) if lines else ("", [])
-        if not why and not RUNG.fullmatch(rung):
-            why = f"its first line is no <model>/<effort>: {rung[:60]!r}"
-        if why:
-            say(f"rung_cmd gave no rung ({why}), nothing started: {rung_cmd}")
-            return 3
-        source = f"rung_cmd: {rung_cmd}"
-    else:
-        rung, why = ladder_rung(kind)
-        source = why or home_short(LADDER)
+    code, got = rung_of(kind, repo, kept, say)
+    if code:
+        return code
+    rung, notes, source, login, account = (got[key] for key in ("rung", "notes", "source", "login", "account"))
     model, _, effort = rung.partition("/")
     if effort == "max" and not dry and os.environ.get("CLAUDECODE"):
         say(f"{kind} is at {rung}, and a launch at effort max from inside a Claude Code session is refused here: "
             "start it as `claude --effort max` yourself, where a gate of yours sees it")
         return 4
     if coord:
-        compact, given = setting("coord_compact", ""), setting("coord_orders", "")
-        if compact and not (re.fullmatch(r"[0-9]{1,3}", compact) and 0 < int(compact) <= 100):
-            say(f"coord_compact={compact} in handoff.conf is no percent (1 to 100)")
-            return 2
-        path = CONFIG / os.path.expanduser(given) if given else ORDERS
-        if path.is_file():
-            orders = path
-        elif given:
-            say(f"coord_orders={given} in handoff.conf names no file")
-            return 2
+        code, compact, orders = coord_adds(say)
+        if code:
+            return code
     say(f"{'a coordinator, on the rung of planning' if coord else kind} → "
         f"{'the model it has' if kept else rung or 'your defaults'} ({source}) in {repo}" + (f", login {login} (account_cmd: {account})" if login else "")
         + (f", workspace {filed}" if named else ""))
@@ -2796,6 +2824,225 @@ def launch(argv):
     except OSError as e:
         say(f"claude could not be started: {e}")
         return 1
+
+
+START = """flowkit-start: a session started by a program of yours, with no terminal, answered as JSON.
+
+  flowkit-start workspaces
+  flowkit-start coord <workspace> [<prompt file>] [--repo <folder>]
+                      [--confirm <model>/<effort>] [--dry-run]
+  flowkit-start session <workspace> --kind <kind> (--story <slug> | --single) [<prompt file>]
+                      [--repo <folder>] [--name <name>] [--confirm <model>/<effort>] [--dry-run]
+
+workspaces  the list of workspaces.conf, `default` first: {"file": <the list's path>, "driver":
+            <the launch driver>, "workspaces": [{"name", "target" (null without one), "folders"}]}.
+            Exit 0.
+coord       the workspace's coordinator: on planning's rung, with coord_compact and coord_orders
+            of handoff.conf, named <workspace>-coord (the name the capacity gate knows a
+            coordinator by), filed under the workspace with the role coordinator. A workspace has
+            one: a second start is refused and says which runs.
+session     a session of a story (--story, which the capacity gate may queue) or a one-off
+            (--single), at the rung of <kind>: planning, investigation, implementation, review,
+            docs or config (plan, invest and impl for short).
+
+<workspace> is `default` or a workspace of workspaces.conf. The folder is --repo, else the first
+folder the workspace lists. The rung is found as flowkit-launch finds it (rung_cmd= of
+handoff.conf, else the ladder file, else your own defaults; the two commands are asked at a dry
+run and again at the start), and the session is started by flowkit-spawn, in the workspace's
+`target` or in the background (driver= of handoff.conf): what flowkit-spawn refuses or queues, it
+refuses or queues here. A launch hold (~/.claude/load-hold) is a refusal here, not a wait (exit
+15): the answer comes at once. ~/.local/bin, /opt/homebrew/bin and /usr/local/bin are looked in
+after the caller's own PATH, since a program started by the system has none of them.
+
+A start by a program has the gates of a start by hand:
+
+  away      nothing is started while the away flag is in effect (exit 12)
+  effort    an effort above xhigh is started only with --confirm <model>/<effort>, the rung as
+            the dry run named it: a program passes it once the person said yes to that model and
+            that effort. Without it, or with another rung, exit 13; from inside a Claude Code
+            session exit 13 whatever is passed, since a session cannot say yes for the person
+            (a session is known by its variable, or by a session's process above this one)
+
+They gate the call. A launch they let through that the capacity gate then queues starts when its
+turn comes, as every queued launch does, the away flag set by then or not.
+
+--dry-run starts nothing and answers what a start would: the rung, `confirm` (what --confirm must
+carry, null when the rung needs none), and in `plan` whether it would start, be queued or be
+refused for want of a tmux server.
+
+The answer is one JSON object on stdout, every key there whatever the answer (null where it has
+nothing to say); what flowkit-spawn prints goes to stderr with the lines about the rung.
+
+  result    started, queued, refused or dry-run
+  exit      the exit code
+  refused   why not, one word: usage, workspace (not listed), folder, away, rung, conf, effort,
+            and flowkit-spawn's: driver, outside, nowhere, running, coordinator, busy, dirty,
+            untrusted, start, exited, lock, unstarted, server, restore, held, failed, interrupted
+  text      the sentence that goes with a refusal or a queued launch, for a person
+  kind, model, effort (null: your own defaults), rung (where the rung came from), confirm
+  name, story (null for a one-off and a coordinator), workspace, role, repo, driver
+  session   what was started: name, id (Claude Code's session id, null while it lists none),
+            backend, place, rc (the Remote Control link, null while there is none), listed, parked;
+            for the refusal `coordinator`, the one that runs
+  reporter  the same for a reporter the launch started
+  queue     for a queued launch: id, position, eta (HH:MM), waits (server, restore or null)
+  plan      for a dry run: would (start, queue, or refuse for a coordinator or a one-off that
+            cannot start now and is never queued), gate, waits, target, where
+
+Exit codes are flowkit-spawn's, and three of its own:
+
+  0   started, a dry run answered, the list printed
+  1   not started, and not queued
+  2   called wrongly, a workspace that is not listed, no folder, or a value of handoff.conf that
+      cannot be used
+  3   no place to launch in: not inside tmux and the workspace has no `target`
+  4   a session of that name runs, or the workspace has a coordinator
+  5 to 10  flowkit-spawn's: a busy place, uncommitted changes, no driver, a folder not trusted,
+      a start that failed, a session that exited twice
+  11  queued
+  12  away
+  13  the effort needs --confirm, or cannot be confirmed here
+  14  rung_cmd is set and gave no rung
+  15  a launch hold is set
+"""
+START_KEYS = ("result", "exit", "refused", "text", "kind", "model", "effort", "rung", "confirm", "name", "story", "workspace",
+              "role", "repo", "driver", "session", "reporter", "queue", "plan")  # the answer's keys, in the order printed
+PLAIN = ("low", "medium", "high", "xhigh")  # the efforts a program starts without the person's own yes
+SPAWN_BIN = Path(__file__).resolve().parent.parent / "bin" / "flowkit-spawn"
+
+
+def in_session():
+    """Whether this runs inside a Claude Code session: its variable is in the environment, or a
+    live session's process is among the processes above this one. The variable alone is one
+    `env -u` away from saying nothing."""
+    if os.environ.get("CLAUDECODE"):
+        return True
+    try:
+        above, live = backend.parents(), {info["pid"] for info in sessions()}
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+    at = os.getpid()
+    for _ in range(32):
+        at = above.get(at)
+        if at is None:
+            return False
+        if at in live:
+            return True
+    return False
+
+
+def start(argv):
+    """`handoff.py start …`, which bin/flowkit-start runs: the answer as one JSON object on stdout
+    and the exit code (START has both). The gates of its own come before anything is asked of
+    flowkit-spawn, the cheap ones first: the away flag before the rung, which may run a command."""
+    said = []
+
+    def say(text):
+        said.append(text)
+        print(f"flowkit-start: {text}", file=sys.stderr)
+
+    known = {}
+
+    def out(code, **fields):
+        print(json.dumps({key: {**known, **fields}.get(key) for key in START_KEYS} | {"exit": code}), flush=True)
+        return code
+
+    def refuse(code, word, text, **more):
+        if text not in said:
+            say(text)
+        return out(code, result="refused", refused=word, text=text, **more)
+
+    if not argv or argv[0] in ("--help", "-h", "help"):
+        print(START, end="", file=sys.stdout if argv else sys.stderr)
+        return 0 if argv else 2
+    verb, args = argv[0], argv[1:]
+    os.environ["PATH"] = os.pathsep.join([os.environ.get("PATH", ""), str(HOME / ".local/bin"), "/opt/homebrew/bin",
+                                          "/usr/local/bin"])  # behind the caller's own: a program the system starts has none of them
+    if verb == "workspaces" and not args:
+        print(json.dumps({"file": str(backend.WORKSPACES), "driver": backend.configured(), "workspaces": [
+            {"name": name, "target": w["target"] or None, "folders": w["folders"]}
+            for name, w in backend.workspaces(say).items()]}))
+        return 0
+    takes = {"--repo": 1, "--confirm": 1, "--dry-run": 0,
+             **({"--kind": 1, "--story": 1, "--single": 0, "--name": 1} if verb == "session" else {})}
+    opts, words, wrong = {}, [], verb not in ("coord", "session")
+    while args:
+        word = args.pop(0)
+        if word in takes and len(args) >= takes[word]:
+            opts[word] = args.pop(0) if takes[word] else True
+        elif word.startswith("-"):
+            wrong = True
+        else:
+            words.append(word)
+    coord = verb == "coord"
+    kind = "coord" if coord else KINDS.get(opts.get("--kind") or "")
+    if wrong or not 1 <= len(words) <= 2 or not kind or (not coord and (kind == "coord" or ("--story" in opts) == ("--single" in opts))) \
+            or any(not opts[key] for key in ("--repo", "--name", "--story", "--confirm") if key in opts):
+        return refuse(2, "usage", "called wrongly: flowkit-start workspaces | coord <workspace> [<prompt file>] | session "
+                      "<workspace> --kind <kind> (--story <slug> | --single) [--name <name>] [<prompt file>], each with "
+                      "[--repo <folder>] [--confirm <model>/<effort>] [--dry-run] (flowkit-start --help)")
+    wanted, prompt, dry = words[0], (words[1:] or [""])[0], "--dry-run" in opts
+    name = f"{wanted}-coord" if coord else opts.get("--name") or ""
+    known.update(kind=kind, name=name or None, workspace=wanted, role="coordinator" if coord else None,
+                 story=opts.get("--story"))
+    listed = backend.workspaces(say)
+    if wanted not in listed:
+        return refuse(2, "workspace", f"no workspace named {wanted!r} in {home_short(backend.WORKSPACES)}, which lists: "
+                      f"{', '.join(sorted(listed))}; a workspace is a `[<name>]` line of that file")
+    repo = opts.get("--repo") or (listed[wanted]["folders"] or [""])[0]
+    if not repo:
+        return refuse(2, "folder", f"workspace {wanted} lists no folder in {home_short(backend.WORKSPACES)}: pass --repo <folder>, "
+                      f"or give it a `folder = <path>` line")
+    repo = os.path.abspath(os.path.expanduser(repo))
+    if not os.path.isdir(repo):
+        return refuse(2, "folder", f"not a folder: {repo}")
+    known.update(repo=repo)
+    flag = away_flag()
+    if flag and flag["at"] <= time.time():
+        return refuse(12, "away", f"you are marked away since {flag['stamp']} (set by {flag['by']}), and nothing is started "
+                      "while that flag is in effect: `flowkit-away back` clears it")
+    code, got = rung_of("planning" if coord else kind, repo, False, say)
+    if code:
+        return refuse(14, "rung", said[-1])
+    model, _, effort = got["rung"].partition("/")
+    known.update(model=model or None, effort=effort or None, rung=got["source"])
+    what = "a coordinator, on the rung of planning," if coord else kind
+    say(f"{what.rstrip(',')} → {got['rung'] or 'your defaults'} ({got['source']}) in {repo}, workspace {wanted}"
+        + (f", login {got['login']} (account_cmd: {got['account']})" if got["login"] else ""))
+    for line in got["notes"]:
+        print(line, file=sys.stderr)
+    compact, orders = "", None
+    if coord:
+        code, compact, orders = coord_adds(say)
+        if code:
+            return refuse(2, "conf", said[-1])
+    needs = got["rung"] if effort and effort not in PLAIN else None
+    if needs and in_session():
+        return refuse(13, "effort", f"{what} is at {needs}, and a start above xhigh from inside a Claude Code session is refused "
+                      "here: a session cannot say yes for the person. Start it yourself, where a gate of yours sees it")
+    confirm = needs if needs and opts.get("--confirm") != needs else None
+    known.update(confirm=confirm)
+    if confirm and not dry:
+        return refuse(13, "effort", f"{what} is at {needs}: an effort above xhigh is started only with --confirm {needs}, which "
+                      "a program passes once the person said yes to that model and that effort"
+                      + (f" (--confirm {opts['--confirm']} names another rung)" if "--confirm" in opts else ""))
+    line = [str(SPAWN_BIN), "--json", "--no-wait", "--workspace", wanted, "--repo", repo, *(["--name", name] if name else []),
+            *(["--model", model] if model else []), *(["--effort", effort] if effort else []),
+            *(["--coord", *(["--compact", compact] if compact else []), *(["--orders", str(orders)] if orders else [])] if coord
+              else ["--story", opts["--story"]] if "--story" in opts else ["--single"]),
+            *(["--dry-run"] if dry else []), *([prompt] if prompt else [])]
+    try:
+        done = subprocess.run(line, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, errors="replace")
+        answer = json.loads((done.stdout.strip().splitlines() or [""])[-1])
+        if not isinstance(answer, dict):
+            raise ValueError
+    except (OSError, ValueError) as e:
+        return refuse(1, "failed", f"flowkit-spawn gave no answer ({e if isinstance(e, OSError) else 'exit ' + str(done.returncode)})")
+    if answer.get("refused") == "outside":  # the way out of a program's start is the list, not a line typed by hand
+        answer["text"] = (f"no place to start in: this runs outside tmux and workspace {answer.get('workspace') or wanted} has no "
+                          f"`target = <server>/<session>` line in {home_short(backend.WORKSPACES)}")
+    return out(done.returncode, **{key: value for key, value in answer.items() if key in START_KEYS and key != "exit"
+                                   and (value is not None or key not in known)})
 
 
 def conf_commands():
@@ -3272,6 +3519,8 @@ def main(argv):
             pass
     elif cmd == "launch":
         sys.exit(launch(args))
+    elif cmd == "start":
+        sys.exit(start(args))
     elif cmd == "conf" and args == ["--commands"]:
         conf_commands()
     elif cmd == "conf" and len(args) == 2:

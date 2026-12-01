@@ -377,10 +377,11 @@ class Launch(types.SimpleNamespace):
     story has none, and its arguments; `place`: this place, an idle one, instead of the group's
     next; `fresh`: never a place that is there already; `target`: the word target() gave;
     `workspace`: the one the session and the story's reporter are filed under, "" when nothing
-    named one; `program`: what is started in a terminal's place, `claude` unless a driver is being
+    named one; `role`: the session's own there (coordinator), never the reporter's; `program`:
+    what is started in a terminal's place, `claude` unless a driver is being
     tried; `unlock`: called, when given, once every place is made and every line typed: the
     launcher's lock on the story goes before the wait for the sessions."""
-    args = reporter = reporter_args = place = target = workspace = ""
+    args = reporter = reporter_args = place = target = workspace = role = ""
     program = "claude"
     unlock = None
     adhoc = fresh = False
@@ -389,12 +390,13 @@ class Launch(types.SimpleNamespace):
 
 class Opened(types.SimpleNamespace):
     """A session open() started. `name`; `place`; `where`: the place in the backend's own words,
-    for the launcher's line; `up`: Claude Code lists it; `rc`: its Remote Control link, pending or
+    for the launcher's line; `up`: Claude Code lists it, and then `sid` is its session id there;
+    `rc`: its Remote Control link, pending or
     off. Where the launch was typed into a place: `created` (1 when the place was made for it),
     `tried` (1, or 2 when it was typed a second time) and `parked` (the first line of the start-up
     dialog it sits at)."""
     created = tried = 0
-    parked = ""
+    parked = sid = ""
 
 
 def running(backend, name, listed):
@@ -465,8 +467,8 @@ def register(sid, backend, place, story="", adhoc=False, pid=None, inside=(), wo
     `claude -p` a session runs), and it registers nothing. What was noted for the session stays.
     Another session's entry at the same place goes, since that session has left it, and so does
     any entry whose process went more than a day ago. What a launch wrote for the place is the
-    session's from here on: its story, its launch stamp and its workspace, in place of the ones
-    given. Without a launch the `workspace` and the `role` given are the session's, unless the
+    session's from here on: its story, its launch stamp, its workspace and the role the launch
+    gave it, in place of the ones given. Without a launch the `workspace` and the `role` given are the session's, unless the
     same process registers once more (a /clear gives it a new session id): then what it was
     filed under since its start stays, a tag set from outside too, and a role taken away, which
     the entry keeps as an empty one."""
@@ -492,7 +494,7 @@ def register(sid, backend, place, story="", adhoc=False, pid=None, inside=(), wo
         tags = {"workspace": workspace, "role": role}
         if "story" in record:
             entry.update(story=record["story"] or "", adhoc=bool(record.get("adhoc")), born=record.get("born"))
-            tags = {"workspace": record.get("workspace")}
+            tags = {"workspace": record.get("workspace"), "role": record.get("role")}
         stays = bool(was) or bool(pid) and before.get("pid") == pid
         for key, value in tags.items():
             if value and not (stays and key in entry):
@@ -523,9 +525,10 @@ def launching(name):
                  if record.get("name") == name and claimed(record)), "")
 
 
-def launched(backend, place, story, adhoc=False, name="", workspace=""):
+def launched(backend, place, story, adhoc=False, name="", workspace="", role=""):
     """A launch into a place, written before its session runs: what the place was opened for and
-    when, under which workspace where one was named, and for whom (`name`, the session, which
+    when, under which workspace where one was named, with which role where the launch gives one,
+    and for whom (`name`, the session, which
     makes the record this launcher's claim on the place). It replaces what was known of the
     place, a start-up dialog seen for its last session too. False, with nothing written, when
     another launch's claim holds the place: compared and set under the file's lock, so of two
@@ -541,7 +544,7 @@ def launched(backend, place, story, adhoc=False, name="", workspace=""):
             if other.startswith(f"{BACKGROUND.name} ") and not claimed(record, False):
                 del doc["places"][other]
         doc["places"][key] = {"story": "" if adhoc else story, "adhoc": bool(adhoc), "born": int(time.time()),
-                              **({"workspace": workspace} if workspace else {}),
+                              **({"workspace": workspace} if workspace else {}), **({"role": role} if role else {}),
                               **({"name": name, "by": os.getpid()} if name else {})}
         won.append(key)
     try:
@@ -590,6 +593,20 @@ def locked(story):
 def unlock(held):
     held.truncate(0)
     held.close()
+
+
+def coordinator(workspace):
+    """The coordinator a workspace has, None without one: (its session id, {backend, place, name})
+    for a session filed there with that role whose process lives, ("", the same) for the place
+    another launch is starting one in. A session filed under no workspace is DEFAULT's."""
+    doc = kept()
+    for sid, entry in doc["sessions"].items():
+        if entry.get("role") == "coordinator" and (entry.get("workspace") or DEFAULT) == workspace and alive(entry.get("pid")):
+            return sid, {"backend": entry.get("backend"), "place": entry.get("place"), "name": None}
+    for key, record in doc["places"].items():
+        if record.get("role") == "coordinator" and (record.get("workspace") or DEFAULT) == workspace and claimed(record):
+            return "", {"backend": key.partition(" ")[0], "place": key.partition(" ")[2], "name": record.get("name")}
+    return None
 
 
 def registered(backend, place):
@@ -1128,13 +1145,13 @@ class Tmux(Backend):
             reporter = self.split(win, launch.cwd) if plan.reporter else ""
             pane, created = self.split(win, launch.cwd), 1
         else:
-            if not launched(self.name, pane, launch.story, launch.adhoc, launch.name, launch.workspace):
+            if not launched(self.name, pane, launch.story, launch.adhoc, launch.name, launch.workspace, launch.role):
                 raise Refused("busy", f"pane {pane} is another launch's: its session is starting there")
             if plan.claim:
                 self.mark(plan.claim, plan, launch)
             reporter = self.split(win, launch.cwd) if plan.reporter else ""
         for made, name in ([(reporter, launch.reporter)] if reporter else []) + ([(pane, launch.name)] if created else []):
-            launched(self.name, made, launch.story, launch.adhoc, name, launch.workspace)
+            launched(self.name, made, launch.story, launch.adhoc, name, launch.workspace, launch.role if made == pane else "")
         tab = self.ask("display-message", "-p", "-t", pane, "#{window_name}")
         tokens = [self.typed(reporter, launch.reporter, launch.reporter_args, launch)] if reporter else []
         tokens.append(self.typed(pane, launch.name, launch.args, launch))
@@ -1174,7 +1191,7 @@ class Tmux(Backend):
         the line ran, and a launcher that removes it first has taken the line back for good. The
         stamp in the pane is for a tick of 0.15.0, which reads the launch from there; what an
         older tick kept of the pane's last session goes with it."""
-        launched(self.name, pane, launch.story, launch.adhoc, name, launch.workspace)
+        launched(self.name, pane, launch.story, launch.adhoc, name, launch.workspace, launch.role if name == launch.name else "")
         tokens = STATE.parent / "typed"
         tokens.mkdir(parents=True, exist_ok=True)
         for old in tokens.iterdir():  # of a line that never ran: it starts nothing later either
@@ -1208,7 +1225,7 @@ class Tmux(Backend):
             return tmux("capture-pane", "-p", "-J", *more, "-t", pane).stdout
 
         shell = self.ask("display-message", "-p", "-t", pane, "#{pane_pid}")
-        link, tried, up, seen, i = None, 1, False, False, 0
+        link, tried, up, seen, i, sid = None, 1, False, False, 0, ""
         while i < STARTING:
             i += 1
             time.sleep(1)
@@ -1217,8 +1234,9 @@ class Tmux(Backend):
                 listed, above = agents(), parents()
             except (OSError, ValueError, subprocess.SubprocessError):
                 listed, above = [], {}
-            up = up or any(isinstance(a, dict) and a.get("name") == name and a.get("pid")
-                           and str(above.get(a["pid"])) == shell for a in listed)
+            row = next((a for a in listed if isinstance(a, dict) and a.get("name") == name and a.get("pid")
+                        and str(above.get(a["pid"])) == shell), None)
+            up, sid = up or bool(row), (row or {}).get("sessionId") or sid
             link = LINK.search(screen)
             if up and (link or not launch.rc):
                 break
@@ -1269,7 +1287,7 @@ class Tmux(Backend):
                 say(f"warning: no session '{name}' came up in {pane} within 15s; check the pane (a folder trust prompt?)")
         index = self.ask("display-message", "-p", "-t", pane, "#{pane_index}")
         return Opened(name=name, place=pane, where=f"pane={index} id={pane} tab={tab}", up=up, created=created, tried=tried,
-                      rc=(link.group(0) if link else "pending") if launch.rc else "off", parked=parked)
+                      rc=(link.group(0) if link else "pending") if launch.rc else "off", parked=parked, sid=sid)
 
 
 class Background(Backend):
@@ -1346,7 +1364,8 @@ class Background(Backend):
         found = re.search(r"^backgrounded · ([0-9a-f]+)", said, re.M)
         if not found:
             raise Refused("start", f"claude --bg printed no session id:\n{said}")
-        launched(self.name, found.group(1), launch.story, launch.adhoc, name, launch.workspace)
+        launched(self.name, found.group(1), launch.story, launch.adhoc, name, launch.workspace,
+                 launch.role if name == launch.name else "")
         return found.group(1)
 
     def start(self, name, short, launch, say):
@@ -1367,7 +1386,7 @@ class Background(Backend):
         if row and row.get("sessionId"):
             try:
                 register(row["sessionId"], self.name, row["sessionId"], "" if launch.adhoc else launch.story, launch.adhoc,
-                         row.get("pid"), workspace=launch.workspace)
+                         row.get("pid"), workspace=launch.workspace, role=launch.role if name == launch.name else "")
             except OSError:
                 pass
         elif not row and say:
@@ -1380,7 +1399,7 @@ class Background(Backend):
                 break
             time.sleep(1)
         return Opened(name=name, place=short, where=f"driver={self.name} id={short}", up=bool(row),
-                      rc=(link.group(0) if link else "pending") if launch.rc else "off")
+                      rc=(link.group(0) if link else "pending") if launch.rc else "off", sid=(row or {}).get("sessionId") or "")
 
 
 class Driver(Backend):
@@ -1597,7 +1616,7 @@ class Driver(Backend):
         place = said.strip() if answered else ""
         if not place:
             raise Refused("failed", (said if answered is False else "") or f"{self.program} open gave no place")
-        launched(self.name, place, launch.story, launch.adhoc, name, launch.workspace)
+        launched(self.name, place, launch.story, launch.adhoc, name, launch.workspace, launch.role if name == launch.name else "")
         return place
 
     def start(self, place, name, args, launch, say, again, dialog):
@@ -1617,7 +1636,7 @@ class Driver(Backend):
                 pid = above.get(pid)
             return False
 
-        link, tried, up, i = None, 1, False, 0
+        link, tried, up, i, sid = None, 1, False, 0, ""
         while i < STARTING:
             i += 1
             time.sleep(1)
@@ -1627,8 +1646,9 @@ class Driver(Backend):
                 listed, above = [], {}
             there = self.listed()
             top = (there or {}).get(place)
-            up = up or any(isinstance(a, dict) and a.get("name") == name and a.get("pid")
-                           and (top is None or under(a["pid"], top, above)) for a in listed)
+            row = next((a for a in listed if isinstance(a, dict) and a.get("name") == name and a.get("pid")
+                        and (top is None or under(a["pid"], top, above))), None)
+            up, sid = up or bool(row), (row or {}).get("sessionId") or sid
             link = LINK.search(self.shown(place)) if launch.rc else None
             if up and (link or not launch.rc or "screen" in self.silent):
                 break
@@ -1656,7 +1676,7 @@ class Driver(Backend):
             elif say:
                 say(f"warning: no session '{name}' came up in {place} within 15s; look at it (a folder trust prompt?)")
         return Opened(name=name, place=place, where=f"driver={self.name} id={place}", up=up, created=1, tried=tried,
-                      rc=(link.group(0) if link else "pending") if launch.rc else "off", parked=parked)
+                      rc=(link.group(0) if link else "pending") if launch.rc else "off", parked=parked, sid=sid)
 
 
 class Remote(Backend):

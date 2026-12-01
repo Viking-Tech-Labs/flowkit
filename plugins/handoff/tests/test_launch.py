@@ -380,7 +380,8 @@ class Conf(Case):
             for value in ("echo opus/high", ""):
                 out = self.handoff("conf", key, value)
                 self.assertEqual((out.returncode, out.stdout), (1, ""), key)
-                self.assertEqual(out.stderr, f"{key} is run as a command (flowkit-launch runs it when you type it): only the user "
+                self.assertEqual(out.stderr, f"{key} is run as a command (flowkit-launch runs it when you type it, flowkit-start when a program "
+                                 "calls it): only the user "
                                              f"writes that line, by hand, into {self.conf}. No flowkit command writes it, and a "
                                              "session does not write it another way: it says which line is wanted and leaves the "
                                              "edit to the user\n")
@@ -461,7 +462,8 @@ class Conf(Case):
                              "account_cmd=my-logins which\ncoord_compact=30\n")
         out = self.handoff("conf", "--commands")
         self.assertEqual((out.returncode, out.stderr), (0, ""))
-        by_hand = "flowkit-launch runs it when you type it; written by hand, `handoff.py conf` refuses it"
+        by_hand = ("flowkit-launch runs it when you type it, flowkit-start when a program calls it; written by hand, "
+                   "`handoff.py conf` refuses it")
         self.assertEqual(out.stdout.splitlines(), [
             "runs a command: notify=curl -s -d @- push.example/topic (the tick runs it for a reminder nothing else carried)",
             f'runs a command: rung_cmd=my-ladder rung "$FLOWKIT_KIND" ({by_hand})',
