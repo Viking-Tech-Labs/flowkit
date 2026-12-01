@@ -236,7 +236,7 @@ launches, and the stories. Every item has:
 | `kind` | `question`, `prompt`, `parked`, `launch` or `next`, as below |
 | `story` | the story it belongs to, or `null` |
 | `workspace` | its story's workspace; of a session of no story, the one its entry names; `default` where neither is known |
-| `session`, `name` | the session's id and its name, `null` where there is none or `claude agents` does not list it; a `launch` has the name of the session it starts |
+| `session`, `name` | the session's id and its name, `null` where there is none or `claude agents` does not list it; a `launch` has the name of the session it starts, and a `next` (new with `flowkit-start next`, not yet stable) the name of the session its story's last close left pending, the first where it left several, `null` for a free-text `Next:` |
 | `text` | what to show |
 | `at` | since when it waits, or `null` where nobody knows |
 
@@ -246,7 +246,7 @@ launches, and the stories. Every item has:
 | `prompt` | a session that waits at a prompt (a permission, a dialog); left out when a `question` of that session is listed, which is what it waits for | what it waits for, as the session's `detail`; empty when not known | none: its `session` |
 | `parked` | a pane that sits at a start-up prompt, before a session exists | the prompt's first line | `place`: the pane, as `flowkit-session read --place` takes it, or `null` |
 | `launch` | a launch that waits because no tmux server runs: a `capacity.queue` row whose `waits` is `server` | the row's `why` | `queueId`: the row's `id` |
-| `next` | a story that needs you for none of these: its last close left a launch pending, or a free-text `Next:` | the story's `why` | none |
+| `next` | a story that needs you for none of these: its last close left a launch pending, or a free-text `Next:` | the story's `why` | none: its `name`, where it has one, is what `flowkit-start next <name>` starts, and that command's dry run says whether the session still waits |
 
 Every story whose `state` is `needs-you` has an item. A story's reporter that waits at a prompt has
 one too, though it does not turn its story's card. A kind whose source cannot be read (no pending
