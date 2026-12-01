@@ -3014,13 +3014,14 @@ SPAWN_BIN = Path(__file__).resolve().parent.parent / "bin" / "flowkit-spawn"
 def in_session():
     """Whether this runs inside a Claude Code session: its variable is in the environment, or a
     live session's process is among the processes above this one. The variable alone is one
-    `env -u` away from saying nothing."""
+    `env -u` away from saying nothing, and so is a PATH without `ps`: when the processes cannot be
+    listed the answer is yes, since a gate that cannot look lets nothing through."""
     if os.environ.get("CLAUDECODE"):
         return True
     try:
         above, live = backend.parents(), {info["pid"] for info in sessions()}
     except (OSError, subprocess.SubprocessError, ValueError):
-        return False
+        return True
     at = os.getpid()
     for _ in range(32):
         at = above.get(at)
@@ -3057,8 +3058,8 @@ def start(argv):
         print(START, end="", file=sys.stdout if argv else sys.stderr)
         return 0 if argv else 2
     verb, args = argv[0], argv[1:]
-    os.environ["PATH"] = os.pathsep.join([os.environ.get("PATH", ""), str(HOME / ".local/bin"), "/opt/homebrew/bin",
-                                          "/usr/local/bin"])  # behind the caller's own: a program the system starts has none of them
+    os.environ["PATH"] = os.pathsep.join([os.environ.get("PATH") or os.defpath, str(HOME / ".local/bin"), "/opt/homebrew/bin",
+                                          "/usr/local/bin"])  # behind the caller's own: a program the system starts has none of them (an empty PATH would put the current folder first)
     if verb == "workspaces" and not args:
         print(json.dumps({"file": str(backend.WORKSPACES), "driver": backend.configured(), "workspaces": [
             {"name": name, "target": w["target"] or None, "folders": w["folders"]}
