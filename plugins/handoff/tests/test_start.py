@@ -454,8 +454,8 @@ class Waiting(Case):
         self.close("st-s2")  # it ran after all, and closed
         self.assertEqual(self.names(), [])
         self.close("st-s1", "st-s2")
-        self.handoff("record", "st", stdin="## Final report · 2026-12-01 10:00\nChain end line: reached\n")
-        self.assertEqual(self.names(), [])
+        self.handoff("record", "st", stdin="## Final report · 2026-12-01 10:00\nstopped short\nFOR ME\n1. start st-s2\n")
+        self.assertEqual(self.names(), ["st-s2"], "a reporter writes its final report while the session still waits: it ends nothing")
         self.close("st-s1", "st-s2", rung="")
         self.assertEqual([(e["model"], e["effort"]) for e in self.waiting()["waiting"]], [(None, None)],
                          "a launch line with no model and no effort: the user's own defaults")

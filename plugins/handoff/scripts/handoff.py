@@ -2549,9 +2549,10 @@ LAUNCH_LINE = re.compile(r"^Prompt: (.+?) — launch: cd (.+?) && claude -n (\S+
 def waits(slug, by, text):
     """What a close leaves for the user to start, as data: one file per session under
     backend.WAITING, which `flowkit-start waiting` lists and `flowkit-start next` starts. First the
-    story's entries this close ends: the closing session's own (it ran), those its earlier close
-    left (it closes again), and all of them at the Final report; another session's close and a
-    watch's section end none. Then an entry for the record's `Next: pending <name>` with its
+    story's entries this close ends: the closing session's own (it ran) and those its earlier close
+    left (it closes again); another session's close, a watch's section and the Final report end
+    none (a reporter writes that report while the session still waits, its launch line under
+    FOR ME). Then an entry for the record's `Next: pending <name>` with its
     `Prompt:` line, whose launch line gives the folder, the model and the effort as the close
     picked them; the kind is the saved prompt's own `Kind:`, the workspace the one a launch by
     this session would be filed under, and a `Waits:` line says why nothing launched it. The
@@ -2559,7 +2560,7 @@ def waits(slug, by, text):
     for path in backend.WAITING.glob("*.json"):
         with contextlib.suppress(OSError, ValueError, AttributeError):
             old = json.loads(path.read_text())
-            if old.get("story") == slug and (by == "Final report" or by in (old.get("name"), old.get("by"))):
+            if old.get("story") == slug and by in (old.get("name"), old.get("by")):
                 backend.waited(path.stem)
     names = {name.strip() for line in PENDING.findall(text) for name in re.sub(r"\([^)]*\)", "", line).split(",")}
     why = re.search(r"^Waits: (.+)$", text, re.M)
@@ -2920,8 +2921,8 @@ waiting     the sessions that wait for your start: a close drafted the prompt an
 next        one of them, started: the story's session <name>, with its saved prompt, in its folder,
             on the model and the effort its close picked (the launch line in the story file, not
             the ladder asked again). Once it is started or queued it waits no more, as after a
-            close of its own, another close of the session that left it, or its story's final
-            report.
+            close of its own or another close of the session that left it; its story's final
+            report ends nothing.
 tmux        the tmux server of the workspace's `target = <server>/<session>`, when none runs:
             started by tmux_cmd= of handoff.conf and by nothing else, since flowkit knows no
             restore of yours and a server started beside one would keep it from running. The
