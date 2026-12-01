@@ -107,7 +107,7 @@
 #   REPORTER driver=<name> id=<id> name=<slug>-report rc=<url|pending> try=<1|2> listed=<0|1> [parked=<line>]   (reporter only)
 #   SPAWNED driver=<name> id=<id> story=<slug> name=<name> rc=<url|pending> prompt=<file> created=1 try=<1|2> listed=<0|1> [parked=<line>]
 #
-# The answer as JSON (--json; new, not yet stable: docs/extending.md, "Starting from a program"):
+# The answer as JSON (--json; new, not yet stable: docs/extending.md, "flowkit-start: a start by a program"):
 # one object, with every key there whatever the answer, null where it has nothing to say.
 #   result    started, queued, refused or dry-run
 #   exit      this command's exit code
