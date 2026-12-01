@@ -1,0 +1,31 @@
+{
+  "result": "started",
+  "exit": 0,
+  "refused": null,
+  "text": null,
+  "kind": null,
+  "model": null,
+  "effort": null,
+  "rung": null,
+  "confirm": null,
+  "name": null,
+  "story": null,
+  "workspace": "shop",
+  "role": null,
+  "repo": null,
+  "driver": "tmux",
+  "session": null,
+  "reporter": null,
+  "queue": null,
+  "plan": null,
+  "tmux": {
+    "server": "default",
+    "session": "shop",
+    "runs": true,
+    "since": 1796110200,
+    "settled": false,
+    "sessions": 1,
+    "there": true,
+    "command": "tmux -L \"$2\" -f /dev/null new-session -d -s \"$3\""
+  }
+}

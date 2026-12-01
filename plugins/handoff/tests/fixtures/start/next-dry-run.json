@@ -1,0 +1,27 @@
+{
+  "result": "dry-run",
+  "exit": 0,
+  "refused": null,
+  "text": null,
+  "kind": "implementation",
+  "model": "sonnet",
+  "effort": "high",
+  "rung": "the close of st-s1",
+  "confirm": null,
+  "name": "st-s2",
+  "story": "st",
+  "workspace": "shop",
+  "role": null,
+  "repo": "/Users/me/shop",
+  "driver": "background",
+  "session": null,
+  "reporter": null,
+  "queue": null,
+  "plan": {
+    "would": "start",
+    "gate": "new chain",
+    "waits": null,
+    "target": null,
+    "where": "cd '/Users/me/shop' && claude --bg --remote-control --model sonnet --effort high --settings '{\"env\":{\"XDG_CONFIG_HOME\":\"/Users/me/.config\"},\"worktree\":{\"bgIsolation\":\"none\"}}' --name 'st-s2' \"$(cat /Users/me/.claude/spawned/st-s2.md)\""
+  }
+}

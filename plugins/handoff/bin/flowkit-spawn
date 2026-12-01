@@ -232,23 +232,6 @@ def now():
     return datetime.now().strftime("%Y-%m-%d %H:%M")
 
 
-def hold_info(hold):
-    """(age in s, reason) of the flag, None when there is none."""
-    if not os.path.isfile(hold):
-        return None
-    try:
-        with open(hold, errors="replace") as f:
-            lines = f.read().splitlines()
-        at = os.stat(hold).st_mtime
-    except OSError:
-        return None
-    try:
-        at = datetime.fromisoformat(lines[0].strip().replace("Z", "+00:00")).timestamp()
-    except (IndexError, ValueError):
-        pass  # no readable time: the file's own
-    return max(0, int(time.time() - at)), " ".join(" ".join(lines[1:]).split())[:200] or "no reason given"
-
-
 def no_chrome(b):
     """A start-up prompt nobody sees (the README's "Start-up prompts"): until it has been answered
     once, Claude Code asks at a session's start whether to use Chrome by default, and a spawned pane
@@ -527,7 +510,7 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
     poll = os.environ.get("FLOWKIT_HOLD_POLL") or "30"
     held, held_at = False, int(time.time())
     while True:
-        info = hold_info(hold)
+        info = b.hold_info(hold)
         if not info:
             break
         age, why = info
@@ -667,6 +650,7 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
             "id": entry.group(3), "position": int(entry.group(1)), "eta": entry.group(2), "waits": waits or None})
         workspace_note()
         story_note(f"> queued {name} · {now()} · {why}")
+        b.waited(name)  # it starts by itself now: no longer the user's to start
         watch_poller()
         return 11
     gate = again = None
@@ -861,6 +845,7 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
     # after the SPAWNED line: the launch's resources go to the new session
     owed[0] = False
     capacity("launched", "--pid", str(os.getpid()), "--name", name, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    b.waited(name)  # started: no longer the user's to start
     watch_poller()
     return 0
 

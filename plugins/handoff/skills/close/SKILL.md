@@ -256,6 +256,7 @@ other session still uses them, and ends with what is ready for the user to try i
     Resume: cd <path> && claude -r ${CLAUDE_SESSION_ID}
     Next: started <name> | queued <name> | pending <name> | watching <name> (<link>) | none
     [Prompt: <saved path> — launch: <launch line>]
+    [Waits: <why nothing launched it, one line>]
     <the DONE / FOR ME / OPEN / LEFT of step 7, verbatim>
     ```
     This session's name is the `Session:` of its prompt; with none, `<repo>-<branch>`. `Next` says
@@ -264,7 +265,12 @@ other session still uses them, and ends with what is ready for the user to try i
     - `queued <name>` when the launch was queued (exit 11): it starts by itself;
     - `pending <name>` when step 5 drafted a prompt and nothing launched it. The prompt must be
       saved: if step 9 did not save it, run `handoff.py save-prompt <name>` now, and add the
-      `Prompt:` line with the path it printed and the launch line of step 9.1;
+      `Prompt:` line with the path it printed and the launch line of step 9.1, and under it a
+      `Waits:` line with the reason in one line (`the close ran without spawn`, `flowkit-spawn
+      exit 6, uncommitted changes`). `handoff.py record` then prints `waiting: <name>`: the
+      session is listed by `flowkit-start waiting`, where a program of the user's can start it.
+      No such line means the `Prompt:` line was not in step 9.1's form: the launch line under
+      FOR ME still starts the session, so record nothing twice;
     - `watching <name> (<link>)` when step 9a registered a watch: the name `flowkit-watch add`
       printed, several joined by `, ` before the one bracket. The story is not done until each
       has its own section. A close that also started a session writes that `Next:` line first
