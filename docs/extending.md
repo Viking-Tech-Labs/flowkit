@@ -111,7 +111,7 @@ runs, `story` which story it was started for (`""` outside one, and for a one-of
 `"adhoc": true`), `born` when its launch was typed. `places` holds what a launch wrote for a place
 no session has registered in yet; since 0.19.0 with `name`, the session it starts there, and `by`,
 the launcher's pid, which make the place that launch's while the launcher runs and for three
-minutes from `born`. Stable to read: those keys, with those meanings. New after 0.20.0, and not
+minutes from `born`. Stable to read: those keys, with those meanings. New in 0.22.0, and not
 yet stable: `workspace`, the [workspace](#workspaces) a session is filed under, absent when
 nothing named one (read that as `default`), and `role`, `coordinator` for a session started as
 one or tagged so, and `""` once `flowkit-session tag --role -` took it away (read that as none,
@@ -133,7 +133,7 @@ flowkit-session read <session> --box            one word: free, or what is in a 
 flowkit-session type <session> <text> [--how free|line|over|escape|command]
                                                 one line as its next prompt
 flowkit-session tag <session> [--workspace <name>] [--role <word>]
-                                                its workspace and its role (new after 0.20.0)
+                                                its workspace and its role (new in 0.22.0)
 ```
 
 `<session>` is a session id, a name as `claude agents` lists it, or a process id (digits alone).
@@ -162,7 +162,7 @@ or `shell` today, so test for the one you need. `place_pid` is the process the p
 (a pane's shell): when it is the parent of `pid`, the shell takes the keyboard back once the
 session ends. `-` (JSON `null`) stands for what is not known. It exits 4, with the same lines and
 no place, for a session that runs where flowkit cannot reach it. `workspace` and `role` are new
-after 0.20.0: what the session's own entry says ([Workspaces](#workspaces)), `default` when
+in 0.22.0: what the session's own entry says ([Workspaces](#workspaces)), `default` when
 nothing named a workspace.
 
 **`type`** types only into a free prompt box unless told otherwise: on screen, empty, no dialog
@@ -289,7 +289,7 @@ README, "Starting a session by hand", has the whole of it. Stable:
 
 Not stable: the words of the lines it writes to stderr (the kind, the rung and where it came
 from), and how Claude Code is told the compaction percent and the orders file. Nor, yet,
-`--workspace <name>` (new after 0.20.0, before the kind like `--dry-run`, in either order): it
+`--workspace <name>` (new in 0.22.0, before the kind like `--dry-run`, in either order): it
 files the session under that [workspace](#workspaces), exit 2 for one that is not listed, and
 the session reads it, and a coordinator's role, from `FLOWKIT_WORKSPACE` and `FLOWKIT_ROLE` in its
 environment as it registers.
