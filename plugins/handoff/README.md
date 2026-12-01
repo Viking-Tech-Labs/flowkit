@@ -631,7 +631,7 @@ flowkit-session release <session> --by <name>
 
 `<session>` is a session id, a name as `claude agents` lists it, or a process id. `locate` prints
 `key: value` lines (`session`, `name`, `pid`, `kind`, `status`, `cwd`, `backend`, `place`,
-`place_pid`, `copy`, `story`, new in 0.22.0 `workspace` and `role`, and new after 0.22.0 `rc`), one
+`place_pid`, `copy`, `story`, new in 0.22.0 `workspace` and `role`, and new in 0.23.0 `rc`), one
 JSON object with `--json`. `type` types only into a free prompt box unless `--how` says otherwise, and prints the
 place it typed into or why it did not (`copy mode`, `no prompt box`, `dialog`, `draft`, `waiting`,
 `busy`); `read` and `type` take `--place <id>` in place of a session, for a pane with none in it.
@@ -667,7 +667,7 @@ word `no-stop` as its first line, which tells it from exit 3 for no such session
 printed); the sentence 0.18.0 wrote to stderr is still written there, and in this release as a
 second line after the word too.
 
-New after 0.20.0, and not yet stable (`docs/extending.md` has each in full):
+New in 0.23.0, and not yet stable (`docs/extending.md` has each in full):
 
 - `type` takes a text of several lines as one prompt: it is pasted (in brackets, where the program
   in the pane asked for them, as Claude Code does), and Enter follows once. A pane in copy mode
@@ -1616,7 +1616,7 @@ cplan='flowkit-launch plan'`.
 
 ## Starting from a program: `flowkit-start`
 
-New after 0.21.0, and not yet stable ([`docs/extending.md`](../../docs/extending.md),
+New in 0.23.0, and not yet stable ([`docs/extending.md`](../../docs/extending.md),
 "`flowkit-start`: a start by a program", which has the whole contract). `flowkit-launch` starts a
 session where you type it, and `flowkit-spawn` is a session's own launcher. A program of yours
 with no terminal (an app, a menu) calls `flowkit-start`, which needs neither a terminal nor

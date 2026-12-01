@@ -400,7 +400,7 @@ commands it ran.
 
 ## `flowkit-start`: a start by a program
 
-New after `handoff` 0.21.0, and not yet stable: its verbs, the answer's keys, the refusals' words
+New in `handoff` 0.23.0, and not yet stable: its verbs, the answer's keys, the refusals' words
 and its own exit codes may still change until a release's notes say they stay. A program of yours
 that has no terminal (an app, a menu, a script behind a key) starts a session with it, and reads
 the list of [workspaces](#workspaces):
@@ -630,7 +630,7 @@ goes with it.
 
 ## Workspaces
 
-New after `handoff` 0.20.0, and not yet stable: the file's form and the keys below may still change
+New in `handoff` 0.22.0, and not yet stable: the file's form and the keys below may still change
 until a release's notes say they stay. A workspace groups the stories and sessions of one line of
 work (a product, a client, your own notes), so that whatever shows them can show one group at a
 time. Everyone has the workspace `default`, and with no list everything is in it: nothing below
@@ -736,7 +736,7 @@ the live sessions of no story. Its `version` field is raised when a field is ren
 The format is the promise, the code behind it is not: the `board` README, "`flowkit-board
 snapshot`: the stories as JSON". It needs `bun`, or Node 22.18 or newer.
 
-New after `board` 0.2.0, and not yet stable: their names and what they hold may still change
+New in `board` 0.3.0, and not yet stable: their names and what they hold may still change
 until a release's notes say they stay, and while they do `version` does not count them.
 
 - `workspace` on every story, on each of its sessions and on each session of no story: the
