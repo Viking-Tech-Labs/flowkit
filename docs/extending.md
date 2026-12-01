@@ -420,7 +420,9 @@ It needs no terminal and no `$TMUX`, and it answers with one JSON object on stan
 nothing else there; the lines `flowkit-spawn` prints, and the line that says where the rung came
 from, go to standard error. It looks for `claude` and `tmux` in `~/.local/bin`,
 `/opt/homebrew/bin` and `/usr/local/bin` after the caller's own `PATH`: a program the system
-starts has none of them.
+starts has none of them, and with no `PATH` at all the system's own folders come first, never
+the folder it is called from. An option's value is never a word that starts with `-`: `--confirm
+--dry-run` is a wrong call (exit 2), not a start.
 
 **`workspaces`** prints the list, `default` first and then as `workspaces.conf` has them, read
 only. `target` is `null` for a workspace that names none, and `driver` is the launch driver of
@@ -473,7 +475,8 @@ and one whose saved prompt is gone.
 
 **`next`** starts one of them: the story's session `<name>` with its saved prompt, in its folder
 and its workspace, on the model and the effort its close picked. The ladder is not asked again:
-the session's own header and whatever the close logged name that rung. The gates below apply, and
+the session's own header and whatever the close logged name that rung (`confirm` reads `/max`
+for a launch line with that effort and no model). The gates below apply, and
 the start is `flowkit-spawn`'s as for `session`. A name that does not wait is exit 16, `"refused":
 "gone"`. `rung` in the answer reads `the close of <session>`. An entry whose workspace is `default`
 is started with no workspace asked for: nothing named one, and the story is not held in `default`
@@ -490,7 +493,8 @@ tmux_cmd=tmux -L "$2" new-session -d -s "$3"
 ```
 
 The command is run through the shell with the workspace, the server and the session as `$1`, `$2`
-and `$3`, from your home folder, with 120 seconds. They are arguments and not variables because a
+and `$3`, from your home folder, with 120 seconds: past them its shell is ended and the answer is
+`failed`, while what the command started by then (a restore) is not ended. They are arguments and not variables because a
 tmux server keeps the environment it is started with for every pane: the command gets no
 `FLOWKIT_` and no `TMUX` variable. A command that starts another server than `$2` is answered as
 failed. `handoff.py conf` refuses the key, as it does `rung_cmd`: the line is yours to write.
@@ -537,7 +541,8 @@ launch passes none of them, so the command carries two itself:
   model and that effort. Without it, or with another rung, exit 13, `"refused": "effort"`, and
   `confirm` holds what must be passed. From inside a Claude Code session it is exit 13 whatever
   is passed: a session cannot say yes for the person. A session is known by `CLAUDECODE` in the
-  environment, or by a session's process among the processes above the command; and the `ladder`
+  environment, or by a session's process among the processes above the command, and where those
+  cannot be listed (no `ps` on the `PATH`) the start is refused the same way; and the `ladder`
   plugin's effort gate asks before a Bash command that holds `flowkit-start` and `--confirm
   <model>/max`, as it does for `--effort max`.
 

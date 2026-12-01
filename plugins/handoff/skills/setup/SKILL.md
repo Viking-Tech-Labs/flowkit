@@ -89,7 +89,7 @@ bar runs that pass, so it stops while no tmux client is attached and never runs 
 1. Run `handoff.py timer diff "${CLAUDE_PLUGIN_ROOT}"`. If it says `installed`, say so and go on
    to the next part. If it says `not on this system`, relay that line and go on: there is nothing
    to install.
-2. Show the user what it printed, and say in plain words what changes: eight commands are copied to
+2. Show the user what it printed, and say in plain words what changes: nine commands are copied to
    `~/.local/bin/` (`flowkit-tick`, `flowkit-tmux`, `flowkit-away`, `flowkit-usage`, `flowkit-session`, `flowkit-launch`, `flowkit-start`, `flowkit-ask`, `flowkit-board`, kept at the
    plugin's version at every session start), and `~/Library/LaunchAgents/flowkit.tick.plist` is
    written and loaded. It runs `flowkit-tick --timer` every 15 seconds from login on, with this

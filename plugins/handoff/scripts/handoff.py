@@ -2935,9 +2935,9 @@ tmux        the tmux server of the workspace's `target = <server>/<session>`, wh
             restore of yours and a server started beside one would keep it from running. The
             line is yours to write (`handoff.py conf` refuses the key), your restore where you
             have one; it is run through the shell with the workspace, the server and the session
-            as $1, $2 and $3, has 120 seconds and gets no FLOWKIT_ or TMUX variable, since a
-            server keeps the environment it starts with for every pane. Started means it ended
-            well and the server runs. A server that runs is never touched: the answer is `up`,
+            as $1, $2 and $3, has 120 seconds (then its shell is ended, and what it started is
+            not) and gets no FLOWKIT_ or TMUX variable, since a server keeps the environment
+            it starts with for every pane. Started means it ended well and the server runs. A server that runs is never touched: the answer is `up`,
             exit 0. One call at a time.
 
 <workspace> is `default` or a workspace of workspaces.conf. The folder is --repo, else the first
@@ -2958,7 +2958,8 @@ A start by a program has the gates of a start by hand:
             the dry run named it: a program passes it once the person said yes to that model and
             that effort. Without it, or with another rung, exit 13; from inside a Claude Code
             session exit 13 whatever is passed, since a session cannot say yes for the person
-            (a session is known by its variable, or by a session's process above this one)
+            (a session is known by its variable, or by a session's process above this one;
+            where the processes cannot be listed the start is refused the same way)
 
 They gate the call. A launch they let through that the capacity gate then queues starts when its
 turn comes, as every queued launch does, the away flag set by then or not.
@@ -2995,7 +2996,7 @@ nothing to say); what flowkit-spawn prints goes to stderr with the lines about t
 
 Exit codes are flowkit-spawn's, and five of its own (12, 13, 14, 16 and 17):
 
-  0   started, a dry run answered, the list printed
+  0   started, a dry run answered, a list printed, or (tmux) a server that runs already
   1   not started, and not queued
   2   called wrongly, a workspace that is not listed, no folder, or a value of handoff.conf that
       cannot be used (tmux: no tmux_cmd= line)
