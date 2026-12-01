@@ -231,8 +231,9 @@ COMMANDS = {  # the keys of handoff.conf whose value is run as a command, and wh
     "notify": "the tick runs it for a reminder nothing else carried",
     "rung_cmd": "flowkit-launch runs it when you type it, flowkit-start when a program calls it",
     "account_cmd": "flowkit-launch runs it when you type it, flowkit-start when a program calls it",
+    "tmux_cmd": "flowkit-start tmux runs it when a program calls it and no tmux server runs",
 }
-BY_HAND = ("rung_cmd", "account_cmd")  # of those, the lines only the user writes: `conf` refuses them
+BY_HAND = ("rung_cmd", "account_cmd", "tmux_cmd")  # of those, the lines only the user writes: `conf` refuses them
 KINDS = {"planning": "planning", "plan": "planning", "investigation": "investigation", "invest": "investigation",
          "implementation": "implementation", "impl": "implementation", "review": "review", "docs": "docs",
          "config": "config", "coord": "coord", "coordinator": "coord"}  # what flowkit-launch takes: a ladder's kinds
@@ -2534,8 +2535,71 @@ def record(story):
     print(path)
     if section.group(1) != "Final report":
         print(f"reporter: {ring(slug, section.group(1))}")
+    left = waits(slug, re.sub(r"\s*\(.*\)\s*$", "", section.group(1)), text)
+    if left:
+        print(f"waiting: {', '.join(left)}")
     drain(text)
     watch_poller()
+
+
+PENDING = re.compile(r"^Next: pending (.+)$", re.M)  # a close's line for a session nothing launched
+LAUNCH_LINE = re.compile(r"^Prompt: (.+?) — launch: cd (.+?) && claude -n (\S+)(.*)$", re.M)  # and the line under it
+
+
+def waits(slug, by, text):
+    """What a close leaves for the user to start, as data: one file per session under
+    backend.WAITING, which `flowkit-start waiting` lists and `flowkit-start next` starts. First the
+    story's entries this close ends: the closing session's own (it ran), those its earlier close
+    left (it closes again), and all of them at the Final report; another session's close and a
+    watch's section end none. Then an entry for the record's `Next: pending <name>` with its
+    `Prompt:` line, whose launch line gives the folder, the model and the effort as the close
+    picked them; the kind is the saved prompt's own `Kind:`, the workspace the one a launch by
+    this session would be filed under, and a `Waits:` line says why nothing launched it. The
+    names written."""
+    for path in backend.WAITING.glob("*.json"):
+        with contextlib.suppress(OSError, ValueError, AttributeError):
+            old = json.loads(path.read_text())
+            if old.get("story") == slug and (by == "Final report" or by in (old.get("name"), old.get("by"))):
+                backend.waited(path.stem)
+    names = {name.strip() for line in PENDING.findall(text) for name in re.sub(r"\([^)]*\)", "", line).split(",")}
+    why = re.search(r"^Waits: (.+)$", text, re.M)
+    left = []
+    for prompt, repo, name, rest in LAUNCH_LINE.findall(text):
+        if name not in names or not SAFE.match(name):
+            continue
+        prompt, repo = (os.path.expanduser(word.strip().strip("'\"")) for word in (prompt, repo))
+        try:
+            head = Path(prompt).read_text(encoding="utf-8", errors="replace").split("\n\n", 1)[0]
+        except OSError:
+            continue  # no saved prompt, nothing to start
+        kind = re.search(r"(?:^|\s{2,})Kind:\s*([A-Za-z0-9][A-Za-z0-9._-]*)", head, re.M)
+        model, effort = (re.search(rf"(?:^|\s)--{flag} (\S+)", rest) for flag in ("model", "effort"))
+        entry = {"name": name, "story": slug, "workspace": backend.workspace(slug, "", backend.spawner(), repo)[0], "repo": repo,
+                 "prompt": prompt, "kind": kind.group(1).lower() if kind else None, "model": model.group(1) if model else None,
+                 "effort": effort.group(1) if effort else None,
+                 "why": why.group(1).strip() if why else "its close left the start to you", "by": by, "at": int(time.time())}
+        backend.WAITING.mkdir(parents=True, exist_ok=True)
+        fresh = backend.WAITING / f".{name}.{os.getpid()}"
+        fresh.write_text(json.dumps(entry) + "\n")
+        os.replace(fresh, backend.WAITING / f"{name}.json")  # whole, so a reader never takes half an entry
+        left.append(name)
+    return left
+
+
+def waiting():
+    """The sessions that wait for the user's start, oldest first: the entries closes left (waits())
+    whose saved prompt is still there and whose name no live session carries, as one started by
+    hand with the launch line does. An entry that does not parse is none."""
+    live, found = {info.get("name") for info in sessions()}, []
+    for path in backend.WAITING.glob("*.json"):
+        try:
+            entry = json.loads(path.read_text())
+            if entry["name"] == path.stem and entry["name"] not in live and os.path.isfile(entry["prompt"]):
+                found.append({key: entry.get(key) for key in ("name", "story", "workspace", "repo", "prompt", "kind", "model",
+                                                              "effort", "why", "by", "at")})
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return sorted(found, key=lambda entry: (entry["at"] if isinstance(entry["at"], (int, float)) else 0, entry["name"]))
 
 
 def watch_poller():
@@ -2833,6 +2897,9 @@ START = """flowkit-start: a session started by a program of yours, with no termi
                       [--confirm <model>/<effort>] [--dry-run]
   flowkit-start session <workspace> --kind <kind> (--story <slug> | --single) [<prompt file>]
                       [--repo <folder>] [--name <name>] [--confirm <model>/<effort>] [--dry-run]
+  flowkit-start waiting
+  flowkit-start next <name> [--confirm <model>/<effort>] [--dry-run]
+  flowkit-start tmux <workspace> [--dry-run]
 
 workspaces  the list of workspaces.conf, `default` first: {"file": <the list's path>, "driver":
             <the launch driver>, "workspaces": [{"name", "target" (null without one), "folders"}]}.
@@ -2844,6 +2911,26 @@ coord       the workspace's coordinator: on planning's rung, with coord_compact 
 session     a session of a story (--story, which the capacity gate may queue) or a one-off
             (--single), at the rung of <kind>: planning, investigation, implementation, review,
             docs or config (plan, invest and impl for short).
+waiting     the sessions that wait for your start: a close drafted the prompt and nothing launched
+            it (`Next: pending <name>` in the story file). {"folder": <where the entries are>,
+            "waiting": [{"name", "story", "workspace", "repo", "prompt" (the saved prompt's file),
+            "kind", "model", "effort" (null: your own defaults), "why" (why nothing launched it),
+            "by" (the session whose close left it), "at" (when, in seconds)}]}, the oldest first.
+            Exit 0.
+next        one of them, started: the story's session <name>, with its saved prompt, in its folder,
+            on the model and the effort its close picked (the launch line in the story file, not
+            the ladder asked again). Once it is started or queued it waits no more, as after a
+            close of its own, another close of the session that left it, or its story's final
+            report.
+tmux        the tmux server of the workspace's `target = <server>/<session>`, when none runs:
+            started by tmux_cmd= of handoff.conf and by nothing else, since flowkit knows no
+            restore of yours and a server started beside one would keep it from running. The
+            line is yours to write (`handoff.py conf` refuses the key), your restore where you
+            have one; it is run through the shell with the workspace, the server and the session
+            as $1, $2 and $3, has 120 seconds and gets no FLOWKIT_ or TMUX variable, since a
+            server keeps the environment it starts with for every pane. Started means it ended
+            well and the server runs. A server that runs is never touched: the answer is `up`,
+            exit 0. One call at a time.
 
 <workspace> is `default` or a workspace of workspaces.conf. The folder is --repo, else the first
 folder the workspace lists. The rung is found as flowkit-launch finds it (rung_cmd= of
@@ -2857,6 +2944,8 @@ after the caller's own PATH, since a program started by the system has none of t
 A start by a program has the gates of a start by hand:
 
   away      nothing is started while the away flag is in effect (exit 12)
+  inside    tmux is not started from inside a Claude Code session (exit 17): what starts it
+            may bring back every session a restore saved
   effort    an effort above xhigh is started only with --confirm <model>/<effort>, the rung as
             the dry run named it: a program passes it once the person said yes to that model and
             that effort. Without it, or with another rung, exit 13; from inside a Claude Code
@@ -2868,18 +2957,21 @@ turn comes, as every queued launch does, the away flag set by then or not.
 
 --dry-run starts nothing and answers what a start would: the rung, `confirm` (what --confirm must
 carry, null when the rung needs none), and in `plan` whether it would start, be queued or be
-refused for want of a tmux server.
+refused for want of a tmux server. For tmux: the refusal a start would get, else `would: start`
+with the line that would run in `tmux.command`.
 
 The answer is one JSON object on stdout, every key there whatever the answer (null where it has
 nothing to say); what flowkit-spawn prints goes to stderr with the lines about the rung.
 
-  result    started, queued, refused or dry-run
+  result    started, queued, refused or dry-run; from tmux also up (a server runs: nothing done)
   exit      the exit code
   refused   why not, one word: usage, workspace (not listed), folder, away, rung, conf, effort,
+            gone (next: no session of that name waits), inside,
             and flowkit-spawn's: driver, outside, nowhere, running, coordinator, busy, dirty,
             untrusted, start, exited, lock, unstarted, server, restore, held, failed, interrupted
   text      the sentence that goes with a refusal or a queued launch, for a person
-  kind, model, effort (null: your own defaults), rung (where the rung came from), confirm
+  kind, model, effort (null: your own defaults), rung (where the rung came from: a file, a
+            command, or `the close of <session>` for next), confirm
   name, story (null for a one-off and a coordinator), workspace, role, repo, driver
   session   what was started: name, id (Claude Code's session id, null while it lists none),
             backend, place, rc (the Remote Control link, null while there is none), listed, parked;
@@ -2888,13 +2980,17 @@ nothing to say); what flowkit-spawn prints goes to stderr with the lines about t
   queue     for a queued launch: id, position, eta (HH:MM), waits (server, restore or null)
   plan      for a dry run: would (start, queue, or refuse for a coordinator or a one-off that
             cannot start now and is never queued), gate, waits, target, where
+  tmux      in the answer of tmux alone: server, session (the target's two halves), runs, since
+            (the server's start, in seconds), settled (two minutes old, or its restore has said
+            it is over), sessions (how many it has), there (the target's session among them),
+            command (tmux_cmd as it is set, null without); null before the target is known
 
-Exit codes are flowkit-spawn's, and three of its own:
+Exit codes are flowkit-spawn's, and five of its own (12, 13, 14, 16 and 17):
 
   0   started, a dry run answered, the list printed
   1   not started, and not queued
   2   called wrongly, a workspace that is not listed, no folder, or a value of handoff.conf that
-      cannot be used
+      cannot be used (tmux: no tmux_cmd= line)
   3   no place to launch in: not inside tmux and the workspace has no `target`
   4   a session of that name runs, or the workspace has a coordinator
   5 to 10  flowkit-spawn's: a busy place, uncommitted changes, no driver, a folder not trusted,
@@ -2904,10 +3000,14 @@ Exit codes are flowkit-spawn's, and three of its own:
   13  the effort needs --confirm, or cannot be confirmed here
   14  rung_cmd is set and gave no rung
   15  a launch hold is set
+  16  no session of that name waits (next)
+  17  tmux is not started from inside a Claude Code session
 """
 START_KEYS = ("result", "exit", "refused", "text", "kind", "model", "effort", "rung", "confirm", "name", "story", "workspace",
               "role", "repo", "driver", "session", "reporter", "queue", "plan")  # the answer's keys, in the order printed
+TMUX_KEYS = (*START_KEYS, "tmux")  # the keys of `flowkit-start tmux`'s answer: the same, and the server's state
 PLAIN = ("low", "medium", "high", "xhigh")  # the efforts a program starts without the person's own yes
+TMUX_ASK = 120  # seconds tmux_cmd has
 SPAWN_BIN = Path(__file__).resolve().parent.parent / "bin" / "flowkit-spawn"
 
 
@@ -2944,7 +3044,8 @@ def start(argv):
     known = {}
 
     def out(code, **fields):
-        print(json.dumps({key: {**known, **fields}.get(key) for key in START_KEYS} | {"exit": code}), flush=True)
+        print(json.dumps({key: {**known, **fields}.get(key) for key in (TMUX_KEYS if argv[0] == "tmux" else START_KEYS)}
+                         | {"exit": code}), flush=True)
         return code
 
     def refuse(code, word, text, **more):
@@ -2963,9 +3064,15 @@ def start(argv):
             {"name": name, "target": w["target"] or None, "folders": w["folders"]}
             for name, w in backend.workspaces(say).items()]}))
         return 0
-    takes = {"--repo": 1, "--confirm": 1, "--dry-run": 0,
+    if verb == "waiting" and not args:
+        listed = backend.workspaces(say)
+        print(json.dumps({"folder": str(backend.WAITING), "waiting": [
+            {**entry, "workspace": entry["workspace"] if entry["workspace"] in listed
+             else backend.workspace(entry["story"] or "", "", "", entry["repo"] or "", listed)[0]} for entry in waiting()]}))
+        return 0
+    takes = {"--dry-run": 0, **({} if verb == "tmux" else {"--confirm": 1}), **({"--repo": 1} if verb in ("coord", "session") else {}),
              **({"--kind": 1, "--story": 1, "--single": 0, "--name": 1} if verb == "session" else {})}
-    opts, words, wrong = {}, [], verb not in ("coord", "session")
+    opts, words, wrong = {}, [], verb not in ("coord", "session", "next", "tmux")
     while args:
         word = args.pop(0)
         if word in takes and len(args) >= takes[word]:
@@ -2975,48 +3082,75 @@ def start(argv):
         else:
             words.append(word)
     coord = verb == "coord"
-    kind = "coord" if coord else KINDS.get(opts.get("--kind") or "")
-    if wrong or not 1 <= len(words) <= 2 or not kind or (not coord and (kind == "coord" or ("--story" in opts) == ("--single" in opts))) \
+    kind = "coord" if coord else KINDS.get(opts.get("--kind") or "") if verb == "session" else None
+    if wrong or not 1 <= len(words) <= (2 if verb in ("coord", "session") else 1) \
+            or (verb == "session" and (kind in (None, "coord") or ("--story" in opts) == ("--single" in opts))) \
+            or (verb == "next" and not SAFE.match(words[0])) \
             or any(not opts[key] for key in ("--repo", "--name", "--story", "--confirm") if key in opts):
-        return refuse(2, "usage", "called wrongly: flowkit-start workspaces | coord <workspace> [<prompt file>] | session "
-                      "<workspace> --kind <kind> (--story <slug> | --single) [--name <name>] [<prompt file>], each with "
-                      "[--repo <folder>] [--confirm <model>/<effort>] [--dry-run] (flowkit-start --help)")
-    wanted, prompt, dry = words[0], (words[1:] or [""])[0], "--dry-run" in opts
-    name = f"{wanted}-coord" if coord else opts.get("--name") or ""
-    known.update(kind=kind, name=name or None, workspace=wanted, role="coordinator" if coord else None,
-                 story=opts.get("--story"))
-    listed = backend.workspaces(say)
-    if wanted not in listed:
-        return refuse(2, "workspace", f"no workspace named {wanted!r} in {home_short(backend.WORKSPACES)}, which lists: "
-                      f"{', '.join(sorted(listed))}; a workspace is a `[<name>]` line of that file")
-    repo = opts.get("--repo") or (listed[wanted]["folders"] or [""])[0]
-    if not repo:
-        return refuse(2, "folder", f"workspace {wanted} lists no folder in {home_short(backend.WORKSPACES)}: pass --repo <folder>, "
-                      f"or give it a `folder = <path>` line")
-    repo = os.path.abspath(os.path.expanduser(repo))
+        return refuse(2, "usage", "called wrongly: flowkit-start workspaces | waiting | coord <workspace> [<prompt file>] | session "
+                      "<workspace> --kind <kind> (--story <slug> | --single) [--name <name>] [<prompt file>] | next <name> | tmux "
+                      "<workspace>, with [--repo <folder>] for coord and session, [--confirm <model>/<effort>] for all that "
+                      "start a session and [--dry-run] for each that starts (flowkit-start --help)")
+    dry, listed, story = "--dry-run" in opts, backend.workspaces(say), opts.get("--story")
+
+    def away(**more):
+        flag = away_flag()
+        return flag and flag["at"] <= time.time() and refuse(
+            12, "away", f"you are marked away since {flag['stamp']} (set by {flag['by']}), and nothing is started "
+            "while that flag is in effect: `flowkit-away back` clears it", **more)
+
+    if verb == "next":
+        name = words[0]
+        known.update(name=name)
+        entry = next((e for e in waiting() if e["name"] == name), None)
+        if not entry:
+            return refuse(16, "gone", f"no session named {name!r} waits for a start: it was started, it closed, or its saved "
+                          "prompt is gone (`flowkit-start waiting` lists what waits)")
+        repo, prompt, story = entry["repo"] or "", entry["prompt"], entry["story"]
+        wanted = entry["workspace"] if entry["workspace"] in listed else backend.workspace(story or "", "", "", repo, listed)[0]
+        known.update(kind=entry["kind"], story=story, workspace=wanted)
+    else:
+        wanted, prompt = words[0], (words[1:] or [""])[0]
+        name = f"{wanted}-coord" if coord else opts.get("--name") or ""
+        known.update(kind=kind, name=name or None, workspace=wanted, role="coordinator" if coord else None, story=story)
+        if wanted not in listed:
+            return refuse(2, "workspace", f"no workspace named {wanted!r} in {home_short(backend.WORKSPACES)}, which lists: "
+                          f"{', '.join(sorted(listed))}; a workspace is a `[<name>]` line of that file")
+        if verb == "tmux":
+            return start_tmux(wanted, listed[wanted]["target"], dry, away, refuse, out)
+        repo = opts.get("--repo") or (listed[wanted]["folders"] or [""])[0]
+        if not repo:
+            return refuse(2, "folder", f"workspace {wanted} lists no folder in {home_short(backend.WORKSPACES)}: pass --repo <folder>, "
+                          f"or give it a `folder = <path>` line")
+        repo = os.path.abspath(os.path.expanduser(repo))
     if not os.path.isdir(repo):
         return refuse(2, "folder", f"not a folder: {repo}")
     known.update(repo=repo)
-    flag = away_flag()
-    if flag and flag["at"] <= time.time():
-        return refuse(12, "away", f"you are marked away since {flag['stamp']} (set by {flag['by']}), and nothing is started "
-                      "while that flag is in effect: `flowkit-away back` clears it")
-    code, got = rung_of("planning" if coord else kind, repo, False, say)
-    if code:
-        return refuse(14, "rung", said[-1])
-    model, _, effort = got["rung"].partition("/")
-    known.update(model=model or None, effort=effort or None, rung=got["source"])
-    what = "a coordinator, on the rung of planning," if coord else kind
-    say(f"{what.rstrip(',')} → {got['rung'] or 'your defaults'} ({got['source']}) in {repo}, workspace {wanted}"
-        + (f", login {got['login']} (account_cmd: {got['account']})" if got["login"] else ""))
-    for line in got["notes"]:
-        print(line, file=sys.stderr)
+    if away():
+        return 12
     compact, orders = "", None
-    if coord:
-        code, compact, orders = coord_adds(say)
+    if verb == "next":  # the rung its close picked, as the launch line in the story file has it
+        model, effort = entry["model"] or "", entry["effort"] or ""
+        rung, what = f"{model}/{effort}" if effort else model, f"session {name}"
+        known.update(model=model or None, effort=effort or None, rung=f"the close of {entry['by']}")
+        say(f"{name} → {rung or 'your defaults'} (as the close of {entry['by']} wrote it) in {repo}, workspace {wanted}")
+    else:
+        code, got = rung_of("planning" if coord else kind, repo, False, say)
         if code:
-            return refuse(2, "conf", said[-1])
-    needs = got["rung"] if effort and effort not in PLAIN else None
+            return refuse(14, "rung", said[-1])
+        rung = got["rung"]
+        model, _, effort = rung.partition("/")
+        known.update(model=model or None, effort=effort or None, rung=got["source"])
+        what = "a coordinator, on the rung of planning," if coord else kind
+        say(f"{what.rstrip(',')} → {rung or 'your defaults'} ({got['source']}) in {repo}, workspace {wanted}"
+            + (f", login {got['login']} (account_cmd: {got['account']})" if got["login"] else ""))
+        for line in got["notes"]:
+            print(line, file=sys.stderr)
+        if coord:
+            code, compact, orders = coord_adds(say)
+            if code:
+                return refuse(2, "conf", said[-1])
+    needs = rung if effort and effort not in PLAIN else None
     if needs and in_session():
         return refuse(13, "effort", f"{what} is at {needs}, and a start above xhigh from inside a Claude Code session is refused "
                       "here: a session cannot say yes for the person. Start it yourself, where a gate of yours sees it")
@@ -3029,7 +3163,7 @@ def start(argv):
     line = [str(SPAWN_BIN), "--json", "--no-wait", "--workspace", wanted, "--repo", repo, *(["--name", name] if name else []),
             *(["--model", model] if model else []), *(["--effort", effort] if effort else []),
             *(["--coord", *(["--compact", compact] if compact else []), *(["--orders", str(orders)] if orders else [])] if coord
-              else ["--story", opts["--story"]] if "--story" in opts else ["--single"]),
+              else ["--story", story] if story else ["--single"]),
             *(["--dry-run"] if dry else []), *([prompt] if prompt else [])]
     try:
         done = subprocess.run(line, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, errors="replace")
@@ -3043,6 +3177,84 @@ def start(argv):
                           f"`target = <server>/<session>` line in {home_short(backend.WORKSPACES)}")
     return out(done.returncode, **{key: value for key, value in answer.items() if key in START_KEYS and key != "exit"
                                    and (value is not None or key not in known)})
+
+
+def start_tmux(wanted, target, dry, away, refuse, out):
+    """`flowkit-start tmux <workspace>`: the tmux server of the workspace's `target`, started by
+    tmux_cmd= of handoff.conf and by nothing else: flowkit knows no restore, and a server started
+    beside one would keep it from running. A server that runs is never touched (`up`, exit 0).
+    The command is the user's own line, run through the shell with the workspace, the server and
+    the session as $1, $2 and $3 and with no FLOWKIT_ or TMUX variable, since a server keeps the
+    environment it is started with for every pane. It may bring back every session a restore
+    saved, so the start is refused while away, from inside a session and under a launch hold, and
+    one call at a time holds the lock from the look at the server to the command's end. Started
+    is the command ended well and the server running: a restore that failed leaves a server too."""
+    driver, (sock, _, sess) = backend.configured(), target.partition("/")
+    if driver != backend.TMUX.name or not shutil.which("tmux"):
+        return refuse(7, "driver", f"the launch driver is {driver} (driver= of {home_short(SETTINGS_FILE)}): nothing waits for a "
+                      "tmux server" if driver != backend.TMUX.name else "no tmux on the PATH", driver=driver)
+    if not sock or not sess:
+        return refuse(3, "outside", f"workspace {wanted} has no `target = <server>/<session>` line in "
+                      f"{home_short(backend.WORKSPACES)}: no tmux server is named for it", driver=driver)
+    command = setting("tmux_cmd", "")
+
+    def state():
+        server = backend.server(sock, sess)
+        return server, dict(driver=driver, tmux={**server, "command": command or None})
+
+    def up(server, now):
+        since = server["since"]
+        return out(0, result="up", text=f"tmux server '{sock}' runs" + (f" since {time.strftime('%H:%M', time.localtime(since))}"
+                                                                         if since else "") + ": nothing was started", **now)
+
+    server, now = state()
+    if server["runs"]:
+        return up(server, now)
+    if away(**now):
+        return 12
+    if in_session():
+        return refuse(17, "inside", "a tmux server is not started from inside a Claude Code session: what starts it may bring "
+                      "back every session a restore saved, and those are the person's to start", **now)
+    hold = backend.hold_info(CLAUDE / "load-hold")
+    if hold and hold[0] < 7200 and not os.environ.get("FLOWKIT_IGNORE_HOLD"):
+        return refuse(15, "held", f"launch held: {hold[1]}; nothing is started until {CLAUDE / 'load-hold'} is gone", **now)
+    if not command:
+        return refuse(2, "conf", f"no `tmux_cmd=` line in {home_short(SETTINGS_FILE)}, and flowkit starts no tmux server by "
+                      "itself: write the command that brings your tmux up into that file by hand, your restore where you "
+                      "have one, else `tmux_cmd=tmux -L \"$2\" new-session -d -s \"$3\"` (it is handed the workspace, the "
+                      "server and the session as $1, $2 and $3)", **now)
+    if dry:
+        return out(0, result="dry-run", plan={"would": "start", "gate": None, "waits": None, "target": target, "where": None}, **now)
+    lock = backend.STATE.parent / "tmux-start.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with lock.open("w") as held, tempfile.TemporaryFile("w+", errors="replace") as err:
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return refuse(1, "lock", "another start of tmux is under way: nothing is started twice", **now)
+        server, now = state()
+        if server["runs"]:
+            return up(server, now)
+        env = {key: value for key, value in os.environ.items() if key not in ("TMUX", "TMUX_PANE") and not key.startswith("FLOWKIT_")}
+        try:
+            proc = subprocess.Popen([command, "flowkit-start", wanted, sock, sess], shell=True, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.DEVNULL, stderr=err, env=env, cwd=str(HOME))
+        except OSError as e:
+            return refuse(1, "failed", f"tmux_cmd could not be run: {e}", **now)
+        try:
+            ended = f"exit {proc.wait(timeout=TMUX_ASK)}"
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+            ended = f"it took more than {TMUX_ASK} seconds"
+        err.seek(0)
+        said = (err.read().strip().splitlines() or [""])[-1]
+        server, now = state()
+    if ended == "exit 0" and server["runs"]:
+        return out(0, result="started", **now)
+    return refuse(1, "failed", f"tmux_cmd ({command}): {ended}" + (f": {said}" if said else "") + "; "
+                  + (f"a tmux server '{sock}' runs now, and what the command left undone is yours to look at"
+                     if server["runs"] else f"no tmux server '{sock}' runs"), **now)
 
 
 def conf_commands():

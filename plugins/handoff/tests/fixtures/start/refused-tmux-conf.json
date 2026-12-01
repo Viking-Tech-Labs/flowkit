@@ -1,0 +1,31 @@
+{
+  "result": "refused",
+  "exit": 2,
+  "refused": "conf",
+  "text": "no `tmux_cmd=` line in ~/.config/flowkit/handoff.conf, and flowkit starts no tmux server by itself: write the command that brings your tmux up into that file by hand, your restore where you have one, else `tmux_cmd=tmux -L \"$2\" new-session -d -s \"$3\"` (it is handed the workspace, the server and the session as $1, $2 and $3)",
+  "kind": null,
+  "model": null,
+  "effort": null,
+  "rung": null,
+  "confirm": null,
+  "name": null,
+  "story": null,
+  "workspace": "shop",
+  "role": null,
+  "repo": null,
+  "driver": "tmux",
+  "session": null,
+  "reporter": null,
+  "queue": null,
+  "plan": null,
+  "tmux": {
+    "server": "default",
+    "session": "shop",
+    "runs": false,
+    "since": null,
+    "settled": null,
+    "sessions": null,
+    "there": null,
+    "command": null
+  }
+}

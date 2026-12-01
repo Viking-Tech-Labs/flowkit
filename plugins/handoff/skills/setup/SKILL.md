@@ -285,11 +285,12 @@ session then has a message to relay and act on.
 
 ## The keys that are run as a command
 
-Three keys of `handoff.conf` are run as a command: `notify` by the tick ("Reminders" above), and
+Four keys of `handoff.conf` are run as a command: `notify` by the tick ("Reminders" above),
 `rung_cmd` and `account_cmd` by `flowkit-launch` when the user types it and by `flowkit-start`
-when a program of theirs calls it (the plugin README's "Starting a session by hand" and "Starting
-from a program"). The last two are the user's own to write: `handoff.py conf` refuses
-them, and this skill never offers to set them or writes them another way.
+when a program of theirs calls it, and `tmux_cmd` by `flowkit-start tmux` (the plugin README's
+"Starting a session by hand" and "Starting from a program"). The last three are the user's own to
+write: `handoff.py conf` refuses them, and this skill never offers to set them or writes them
+another way.
 
 1. Run `handoff.py conf --commands` and show the user its lines as they are: each key with the
    command it holds, or `runs a command: none`.

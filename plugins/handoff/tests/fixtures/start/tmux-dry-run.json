@@ -1,0 +1,37 @@
+{
+  "result": "dry-run",
+  "exit": 0,
+  "refused": null,
+  "text": null,
+  "kind": null,
+  "model": null,
+  "effort": null,
+  "rung": null,
+  "confirm": null,
+  "name": null,
+  "story": null,
+  "workspace": "shop",
+  "role": null,
+  "repo": null,
+  "driver": "tmux",
+  "session": null,
+  "reporter": null,
+  "queue": null,
+  "plan": {
+    "would": "start",
+    "gate": null,
+    "waits": null,
+    "target": "default/shop",
+    "where": null
+  },
+  "tmux": {
+    "server": "default",
+    "session": "shop",
+    "runs": false,
+    "since": null,
+    "settled": null,
+    "sessions": null,
+    "there": null,
+    "command": "tmux -L \"$2\" -f /dev/null new-session -d -s \"$3\""
+  }
+}

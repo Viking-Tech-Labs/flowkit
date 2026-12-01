@@ -112,6 +112,7 @@ import subprocess
 import sys
 import time
 import types
+from datetime import datetime
 from pathlib import Path
 
 Place = collections.namedtuple("Place", "id copy row")
@@ -152,6 +153,7 @@ SLUG = re.compile(r"[a-z0-9][a-z0-9-]*$")  # a workspace's name
 SETTLING = 120  # seconds from a tmux server's start in which whatever restores its sessions may still be at work
 RESTORED = "@flowkit_restored"  # the tmux server option a restore sets, to anything, once it is over
 WAITS = ("restore", "server")  # what a launch waits for, nothing made: a server that settles, a server at all
+WAITING = STATE.parent / "waiting"  # <name>.json: a session a close left for the user to start (`handoff.py record` writes it)
 TAGS = ("FLOWKIT_WORKSPACE", "FLOWKIT_ROLE")  # what flowkit-launch hands its own session, and no session it starts inherits
 
 PROMPT_LINE = re.compile(r"^[│|\s]*[>❯]\s?(.*?)[\s│|]*$")
@@ -183,6 +185,29 @@ def tmux(*args, env=None, input=None):
     return subprocess.run(
         ["tmux", *(["-L", sock] if sock else []), *args], capture_output=True, text=True, timeout=10, env=env, input=input
     )
+
+
+def server(sock, sess):
+    """A tmux server by the name `tmux -L` takes, with the session a target names in it: whether
+    it runs and since when, whether it has settled (Tmux.absent's rule: SETTLING old, or its
+    RESTORED option set), how many sessions it has and whether that one is there. Asking starts
+    none."""
+    def ask(*args):
+        try:
+            done = subprocess.run(["tmux", "-L", sock, *args], capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return None if done.returncode else done.stdout
+
+    born = ask("display-message", "-p", "#{start_time}")
+    if born is None:
+        return {"server": sock, "session": sess, "runs": False, "since": None, "settled": None, "sessions": None, "there": None}
+    since = int(born.strip()) if born.strip().isdigit() else None
+    names = (ask("list-sessions", "-F", "#{session_name}") or "").splitlines()
+    return {"server": sock, "session": sess, "runs": True, "since": since,
+            "settled": bool(since is not None and time.time() - since >= SETTLING
+                            or (ask("show-options", "-gqv", RESTORED) or "").strip()),
+            "sessions": len(names), "there": sess in names}
 
 
 def only(sess):
@@ -552,6 +577,32 @@ def launched(backend, place, story, adhoc=False, name="", workspace="", role="")
     except OSError:
         return True
     return bool(won)
+
+
+def waited(name):
+    """The entry of a session that waited for the user's start (WAITING), taken away: a launch
+    started or queued it, or a close says it waits no more. One that cannot be removed stays, and
+    stops nothing."""
+    if NAMED.match(name or ""):
+        with contextlib.suppress(OSError):
+            (WAITING / f"{name}.json").unlink()
+
+
+def hold_info(hold):
+    """(age in s, reason) of the launch hold's flag, None when there is none."""
+    if not os.path.isfile(hold):
+        return None
+    try:
+        with open(hold, errors="replace") as f:
+            lines = f.read().splitlines()
+        at = os.stat(hold).st_mtime
+    except OSError:
+        return None
+    try:
+        at = datetime.fromisoformat(lines[0].strip().replace("Z", "+00:00")).timestamp()
+    except (IndexError, ValueError):
+        pass  # no readable time: the file's own
+    return max(0, int(time.time() - at)), " ".join(" ".join(lines[1:]).split())[:200] or "no reason given"
 
 
 def released(backend, place):

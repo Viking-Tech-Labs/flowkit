@@ -165,13 +165,14 @@ file is UTF-8: `handoff.py conf` writes it so and reads it so, whatever the loca
 | `report_to` | `off` | `on` writes `Report-to: <the launching session>` into the brief of a helper (`/handoff:spawn` with a prompt, or a close's review or investigation beside the chain), so its close sends the verdict back (see "A helper reports back"); a name sends every helper's verdict to that session. `/handoff:setup` offers it. |
 | `rung_cmd` | empty | A shell command that prints the rung `flowkit-launch` starts a session at (see "Starting a session by hand"). Yours to write: `handoff.py conf` refuses it. |
 | `account_cmd` | empty | A shell command that prints the login a session in a folder gets, for `rung_cmd` (the same section). Yours to write as well. |
+| `tmux_cmd` | empty | A shell command that brings your tmux up when no server runs, your restore where you have one: what `flowkit-start tmux` runs, and all it runs (see "Starting from a program"). Yours to write as well. |
 | `coord_compact` | empty | A percent: the share of the context window at which a coordinator started with `flowkit-launch coord` compacts itself. Empty leaves it to Claude Code. |
 | `coord_orders` | `~/.config/flowkit/coordinator.md` | A file added to the end of the system prompt of a coordinator started with `flowkit-launch coord`, when it is there. |
 
-Three of the keys are run as a command: `notify` by the tick, `rung_cmd` and `account_cmd` by
-`flowkit-launch` when you type it. A session cannot set the last two: `handoff.py conf`, which the
-skills write this file with, refuses both keys and any value with a line break in it, so those two
-lines get into the file by your own edit only. `/handoff:setup` lists all three as they are set
+Four of the keys are run as a command: `notify` by the tick, `rung_cmd` and `account_cmd` by
+`flowkit-launch` when you type it, `tmux_cmd` by `flowkit-start tmux`. A session cannot set the last three: `handoff.py conf`, which the
+skills write this file with, refuses those keys and any value with a line break in it, so those three
+lines get into the file by your own edit only. `/handoff:setup` lists all four as they are set
 (`handoff.py conf --commands`). A session that may write any file can still write this one: that
 list, and the first line of every launch, are where a line you did not write shows.
 
@@ -909,7 +910,7 @@ requests hear nothing, and without the status line the hook stays silent.
 - **The story file**, `~/.claude/stories/<slug>.md`, when the session's prompt names a `Story:`:
   one section per close with the session id, how to resume it, the four close blocks and a
   `Next:` line: `started <name>`, `queued <name>` (the capacity gate holds the launch),
-  `pending <name>` (a saved prompt nothing started), `watching <name>` (the last slice pushed and
+  `pending <name>` (a saved prompt nothing started, which `flowkit-start waiting` lists), `watching <name>` (the last slice pushed and
   a watch has its pipeline, see "Watches") or `none`. `Next: none` is written only when no repo
   work is left; on the last close (a watch's own section is one), with no session of the story
   still live, it is what marks the story done. Its header carries the story's
@@ -1626,6 +1627,9 @@ flowkit-start workspaces                          the list, with each workspace'
 flowkit-start coord <workspace>                   the workspace's coordinator
 flowkit-start session <workspace> --kind <kind> (--story <slug> | --single) [<prompt file>]
                                                   a story's session, or a one-off, at its kind's rung
+flowkit-start waiting                             the sessions a close left for you to start
+flowkit-start next <name>                         one of them, on the rung its close picked
+flowkit-start tmux <workspace>                    the workspace's tmux server, by your own tmux_cmd
 ```
 
 `coord` and `session` take `--repo <folder>` (else the workspace's first folder), `--dry-run` and
@@ -1643,6 +1647,20 @@ so the command carries two gates itself. While the away flag is in effect it sta
 `--dry-run` named it (exit 13 without): the program passes it once you said yes to that model
 and that effort, and from inside a Claude Code session it is refused whatever is passed. Every
 refusal comes as a word (`refused`) and a sentence with the way out (`text`).
+
+A close that drafted the next prompt and launched nothing (`Next: pending <name>`) is kept as
+`~/.claude/flowkit/waiting/<name>.json` too: `waiting` lists those, and `next <name>` starts one
+behind the same two gates, with the model and the effort of its launch line. It waits no more once
+it is started or queued, once it closed, once the session that left it closes again, or at the
+story's final report.
+
+`tmux <workspace>` is for a computer where no tmux server runs (after a restart): it runs
+`tmux_cmd=` of `handoff.conf`, a line only you write, and nothing else, because flowkit knows no
+restore and a server started beside one can keep it from running. Without the line it refuses and
+names it; where you have no restore, `tmux_cmd=tmux -L "$2" new-session -d -s "$3"` is enough (the
+workspace, the server and the session are `$1`, `$2` and `$3`). A server that runs is never
+touched (`"result": "up"`, exit 0), and the start is refused while away, under a launch hold and
+from inside a session.
 
 `flowkit-spawn --json` prints the same object for a session's own launch, with its `SPAWNED`,
 `REPORTER` and `QUEUED` lines on stderr; `--coord`, `--compact <percent>`, `--orders <file>` and

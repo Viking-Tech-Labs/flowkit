@@ -1,0 +1,21 @@
+{
+  "result": "refused",
+  "exit": 16,
+  "refused": "gone",
+  "text": "no session named 'st-s2' waits for a start: it was started, it closed, or its saved prompt is gone (`flowkit-start waiting` lists what waits)",
+  "kind": null,
+  "model": null,
+  "effort": null,
+  "rung": null,
+  "confirm": null,
+  "name": "st-s2",
+  "story": null,
+  "workspace": null,
+  "role": null,
+  "repo": null,
+  "driver": null,
+  "session": null,
+  "reporter": null,
+  "queue": null,
+  "plan": null
+}
