@@ -419,7 +419,8 @@ export type Beside = {
   ticks?: Ticks
 }
 
-// One thing that waits for the user. `story`, `session` and `name` are null where there is none,
+// One thing that waits for the user. `story`, `session` and `name` are null where there is none
+// (a `launch` and a `next` name the session they would start, which has no id yet),
 // `at` where nobody knows since when; `nonce`, `place` and `queueId` are on their kind alone.
 type Need = {
   kind: 'question' | 'prompt' | 'parked' | 'launch' | 'next'
@@ -504,15 +505,19 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
     ...waiting,
     ...snap.cards
       .filter(c => c.state === 'needs-you' && !waiting.some(n => n.story === c.story))
-      .map(c => ({
-        kind: 'next' as const,
-        story: c.story,
-        workspace: home(c.story),
-        session: null,
-        name: null,
-        text: c.why,
-        at: stories?.find(s => s.name === c.story)?.sections.filter(s => !s.isFinal).pop()?.at ?? null,
-      })),
+      .map(c => {
+        const last = stories?.find(s => s.name === c.story)?.sections.filter(s => !s.isFinal).pop()
+        return {
+          kind: 'next' as const,
+          story: c.story,
+          workspace: home(c.story),
+          session: null,
+          // The session its last close left for the user to start: what `flowkit-start next` takes.
+          name: last?.next.kind === 'pending' ? (last.next.names[0] ?? null) : null,
+          text: c.why,
+          at: last?.at ?? null,
+        }
+      }),
   ]
   return {
     version: EXPORT_VERSION,

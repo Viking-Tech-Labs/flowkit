@@ -671,7 +671,8 @@ test('the needs-you items are what waits for the user, each with its story and i
     // a launch that waits for a restore resolves by itself
     { kind: 'launch', story: 'fresh', workspace: 'studio', session: null, name: 'f-s3', text: why, at: 1786700200000, queueId: 8 },
     { kind: 'launch', story: null, workspace: 'default', session: null, name: 'adhoc-2', text: why, at: null, queueId: 10 },
-    { kind: 'next', story: 'pend', workspace: 'default', ...none, text: 'launch pending: p-s2', at: NOW - 5 * HOUR },
+    // the session a close left pending is named: `flowkit-start next` takes it
+    { kind: 'next', story: 'pend', workspace: 'default', session: null, name: 'p-s2', text: 'launch pending: p-s2', at: NOW - 5 * HOUR },
   ])
   const needy = out.stories.filter(s => s.state === 'needs-you').map(s => s.story)
   expect(needy.sort()).toEqual(['fin', 'needy', 'pend'])
@@ -687,7 +688,7 @@ test('the needs-you items are what waits for the user, each with its story and i
     ['prompt', 'n-s2'],
     ['prompt', 'chain-report'],
     ['prompt', 'brain-55'],
-    ['next', 'pend'],
+    ['next', 'p-s2'],
     ['next', 'fin'],
   ])
   expect(bare.needsYou.find(n => n.story === 'fin')?.text).toBe('parked at a start-up prompt: Accessing workspace:')
@@ -705,6 +706,7 @@ test('the needs-you items are what waits for the user, each with its story and i
     ['launch', null],
     ['next', 'pend'],
   ])
+  expect(blind.needsYou.find(n => n.kind === 'next')?.name).toBe('p-s2')
 })
 
 test('the ticks file is read by its version, and a step of the export says whether it is ticked', () => {
