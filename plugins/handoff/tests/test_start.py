@@ -463,6 +463,15 @@ class Waiting(Case):
         self.assertEqual(self.names(), [], "nothing to start without its saved prompt")
         self.assertEqual(self.started(), [])
 
+    def test_an_entry_that_cannot_be_written_never_fails_the_close(self):
+        folder = self.tmp / ".claude" / "flowkit" / "waiting"
+        folder.parent.mkdir(parents=True)
+        folder.write_text("in the way\n")
+        out = self.close("st-s1", "st-s2")  # exit 0, or this fails
+        self.assertNotIn("waiting:", out)
+        self.assertIn("Next: pending st-s2\n", (self.tmp / ".claude" / "stories" / "st.md").read_text(), "the close is recorded")
+        self.assertEqual(self.names(), [])
+
     def test_next_starts_it_on_the_rung_its_close_picked_behind_the_gates(self):
         self.close("st-s1", "st-s2")
         code, answer, err = self.start("next", "st-s2", "--dry-run")

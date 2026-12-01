@@ -2579,10 +2579,13 @@ def waits(slug, by, text):
                  "prompt": prompt, "kind": kind.group(1).lower() if kind else None, "model": model.group(1) if model else None,
                  "effort": effort.group(1) if effort else None,
                  "why": why.group(1).strip() if why else "its close left the start to you", "by": by, "at": int(time.time())}
-        backend.WAITING.mkdir(parents=True, exist_ok=True)
-        fresh = backend.WAITING / f".{name}.{os.getpid()}"
-        fresh.write_text(json.dumps(entry) + "\n")
-        os.replace(fresh, backend.WAITING / f"{name}.json")  # whole, so a reader never takes half an entry
+        try:
+            backend.WAITING.mkdir(parents=True, exist_ok=True)
+            fresh = backend.WAITING / f".{name}.{os.getpid()}"
+            fresh.write_text(json.dumps(entry) + "\n")
+            os.replace(fresh, backend.WAITING / f"{name}.json")  # whole, so a reader never takes half an entry
+        except OSError:
+            continue  # the close is recorded and its launch line starts the session: this never fails a close
         left.append(name)
     return left
 
