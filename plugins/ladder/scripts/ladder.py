@@ -56,7 +56,7 @@ FULL_PLANS = {"max", "team", "enterprise"}
 # claude-* tools, or a backtick code span in prose); at effort max by flag or environment, or by
 # the rung flowkit-start is told the person said yes to (--confirm <model>/max).
 LAUNCH = re.compile(r"flowkit-spawn|flowkit-start|(^|[^\w.`-])claude(\s|$)")
-MAX = re.compile(r"(--effort[= ]+|CLAUDE_CODE_EFFORT_LEVEL=|--confirm[= ]+[\"']?[\w.:\[\]-]+/)([\"']?)max([^\w-]|$)")
+MAX = re.compile(r"(--effort[= ]+|CLAUDE_CODE_EFFORT_LEVEL=|--confirm[= ]+[\"']?[\w.:\[\]-]*/)([\"']?)max([^\w-]|$)")
 
 
 def fail(msg, code=2):
