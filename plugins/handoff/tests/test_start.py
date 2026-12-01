@@ -472,6 +472,18 @@ class Waiting(Case):
         self.assertIn("Next: pending st-s2\n", (self.tmp / ".claude" / "stories" / "st.md").read_text(), "the close is recorded")
         self.assertEqual(self.names(), [])
 
+    def test_an_entry_that_holds_no_text_where_text_belongs_is_none(self):
+        """A file of the folder that parses and is no entry: the list is still one object, without it."""
+        self.close("st-s1", "st-s2")
+        self.close("st-s3", "st-s4")
+        path = self.tmp / ".claude" / "flowkit" / "waiting" / "st-s2.json"
+        good = json.loads(path.read_text())
+        for key, value in (("workspace", ["a"]), ("model", 5), ("repo", 7), ("story", {"a": 1}), ("prompt", 3), (None, None)):
+            path.write_text(json.dumps({**good, key: value} if key else [good]))
+            self.assertEqual(self.names(), ["st-s4"], key)
+            code, answer, err = self.start("next", "st-s2", "--dry-run")
+            self.assertEqual((code, answer["refused"]), (16, "gone"), key)
+
     def test_next_starts_it_on_the_rung_its_close_picked_behind_the_gates(self):
         self.close("st-s1", "st-s2")
         code, answer, err = self.start("next", "st-s2", "--dry-run")

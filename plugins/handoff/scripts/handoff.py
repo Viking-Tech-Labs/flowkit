@@ -2593,12 +2593,16 @@ def waits(slug, by, text):
 def waiting():
     """The sessions that wait for the user's start, oldest first: the entries closes left (waits())
     whose saved prompt is still there and whose name no live session carries, as one started by
-    hand with the launch line does. An entry that does not parse is none."""
+    hand with the launch line does. An entry that does not parse, or holds anything but text
+    where text belongs, is none."""
     live, found = {info.get("name") for info in sessions()}, []
     for path in backend.WAITING.glob("*.json"):
         try:
             entry = json.loads(path.read_text())
-            if entry["name"] == path.stem and entry["name"] not in live and os.path.isfile(entry["prompt"]):
+            if entry["name"] == path.stem and entry["name"] not in live and isinstance(entry["prompt"], str) \
+                    and all(entry.get(key) is None or isinstance(entry[key], str) for key in
+                            ("story", "workspace", "repo", "kind", "model", "effort", "why", "by")) \
+                    and os.path.isfile(entry["prompt"]):
                 found.append({key: entry.get(key) for key in ("name", "story", "workspace", "repo", "prompt", "kind", "model",
                                                               "effort", "why", "by", "at")})
         except (OSError, ValueError, KeyError, TypeError):
