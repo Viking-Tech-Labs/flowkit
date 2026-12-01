@@ -1,0 +1,27 @@
+{
+  "result": "dry-run",
+  "exit": 0,
+  "refused": null,
+  "text": null,
+  "kind": "coord",
+  "model": "opus",
+  "effort": "max",
+  "rung": "~/.config/flowkit/ladder.md",
+  "confirm": "opus/max",
+  "name": "shop-coord",
+  "story": null,
+  "workspace": "shop",
+  "role": "coordinator",
+  "repo": "/Users/me/shop",
+  "driver": "background",
+  "session": null,
+  "reporter": null,
+  "queue": null,
+  "plan": {
+    "would": "start",
+    "gate": null,
+    "waits": null,
+    "target": null,
+    "where": "cd '/Users/me/shop' && claude --bg --remote-control --model opus --effort max --settings '{\"env\":{\"XDG_CONFIG_HOME\":\"/Users/me/.config\"},\"worktree\":{\"bgIsolation\":\"none\"}}' --name 'shop-coord'"
+  }
+}

@@ -20,6 +20,7 @@ the words of its warnings.
 | [`flowkit-session`](#flowkit-session-a-session-from-outside) | find a session, read its screen, type a line into it, press a key, turn the terminal to it, read its last text | stable; `key`, `pick`, `last` and a text of several lines not yet |
 | [The hand-off at a usage limit](#the-hand-off-at-a-usage-limit) | take a session over that a usage limit stopped | stable |
 | [`flowkit-launch`](#flowkit-launch-a-session-at-its-kinds-rung) | start a session by hand at the rung your own ladder gives its kind | stable |
+| [`flowkit-start`](#flowkit-start-a-start-by-a-program) | start a coordinator or a session from a program with no terminal, and read the workspace list, as JSON | new, not yet stable |
 | [Workspaces](#workspaces) | group stories and sessions by line of work, and say which group a launch joins | new, not yet stable |
 | [The board's JSON](#the-boards-json) | get the stories, their states and what waits for you as data, and tick a FOR ME step | stable, versioned; its newest keys and verbs not yet |
 | [A launch driver](#a-launch-driver) | run sessions in another multiplexer or terminal than tmux | experimental |
@@ -30,13 +31,14 @@ none will: what runs when a session stops, closes or is launched goes in your ow
 function, which calls the commands below, so there is one place to look when something ran. Three
 keys of that file are run as a command, each at a moment of its own: `notify`, when the tick has a
 reminder that nothing else carried, and `rung_cmd` and `account_cmd`, only when you type
-`flowkit-launch` ([below](#flowkit-launch-a-session-at-its-kinds-rung)). `/handoff:setup` lists the
-three as they are set, and `handoff.py conf` never writes the last two.
+`flowkit-launch` ([below](#flowkit-launch-a-session-at-its-kinds-rung)) or a program of yours calls
+`flowkit-start` for a coordinator or a session ([below](#flowkit-start-a-start-by-a-program)).
+`/handoff:setup` lists the three as they are set, and `handoff.py conf` never writes the last two.
 
 ## Where the commands are
 
-`flowkit-session`, `flowkit-launch`, `flowkit-away`, `flowkit-usage`, `flowkit-ask`, `flowkit-tmux` and
-`flowkit-tick` are on the `PATH` of a session's Bash tool. A hook, a timer or a shell outside a session does not have that
+`flowkit-session`, `flowkit-launch`, `flowkit-start`, `flowkit-away`, `flowkit-usage`, `flowkit-ask`,
+`flowkit-tmux` and `flowkit-tick` are on the `PATH` of a session's Bash tool. A hook, a timer or a shell outside a session does not have that
 `PATH`: `/handoff:setup-tmux` (and the timer's setup) copies them to `~/.local/bin`, and every
 session start keeps the copies at the plugin's version. A copy finds the newest installed
 `handoff` by itself, so nothing of yours names a version or a path into the plugin cache. Call
@@ -120,7 +122,8 @@ minutes from `born`. Stable to read: those keys, with those meanings. New in 0.2
 yet stable: `workspace`, the [workspace](#workspaces) a session is filed under, absent when
 nothing named one (read that as `default`), and `role`, `coordinator` for a session started as
 one or tagged so, and `""` once `flowkit-session tag --role -` took it away (read that as none,
-like a missing one). Also new and not yet stable: a third `backend`, `remote`, for a thread of
+like a missing one). A place's entry has `role` too while a launch is starting a coordinator
+there (`flowkit-start coord`); the session takes it over as it registers. Also new and not yet stable: a third `backend`, `remote`, for a thread of
 Claude Code's Remote Control bridge (`claude remote-control`, which runs a Projects thread as a
 session with no terminal of its own). Its `place` is its own session id, and its `story` is `""`:
 a thread is started by no launch, and its story is the one its first close records. No key
@@ -392,6 +395,152 @@ shows you such a line is `/handoff:setup`, which lists every key that is run as 
 (`handoff.py conf --commands`), and the first line of every launch, which prints each of the two
 commands it ran.
 
+## `flowkit-start`: a start by a program
+
+New after `handoff` 0.21.0, and not yet stable: its verbs, the answer's keys, the refusals' words
+and its own exit codes may still change until a release's notes say they stay. A program of yours
+that has no terminal (an app, a menu, a script behind a key) starts a session with it, and reads
+the list of [workspaces](#workspaces):
+
+```text
+flowkit-start workspaces
+flowkit-start coord <workspace> [<prompt file>] [--repo <folder>]
+                    [--confirm <model>/<effort>] [--dry-run]
+flowkit-start session <workspace> --kind <kind> (--story <slug> | --single) [<prompt file>]
+                    [--repo <folder>] [--name <name>] [--confirm <model>/<effort>] [--dry-run]
+```
+
+It needs no terminal and no `$TMUX`, and it answers with one JSON object on standard output and
+nothing else there; the lines `flowkit-spawn` prints, and the line that says where the rung came
+from, go to standard error. It looks for `claude` and `tmux` in `~/.local/bin`,
+`/opt/homebrew/bin` and `/usr/local/bin` after the caller's own `PATH`: a program the system
+starts has none of them.
+
+**`workspaces`** prints the list, `default` first and then as `workspaces.conf` has them, read
+only. `target` is `null` for a workspace that names none, and `driver` is the launch driver of
+`handoff.conf`: under `tmux` a start from outside tmux needs the workspace's `target`.
+
+```json
+{"file": "/Users/me/.config/flowkit/workspaces.conf", "driver": "tmux",
+ "workspaces": [{"name": "default", "target": null, "folders": []},
+                {"name": "shop", "target": "default/shop", "folders": ["/Users/me/shop", "/Users/me/shop-api"]}]}
+```
+
+**`coord`** starts the workspace's coordinator with what `flowkit-launch coord` gives one typed
+by hand: planning's rung, `coord_compact`, `coord_orders`, and the session filed under the
+workspace with the role `coordinator`. Its name is `<workspace>-coord`, a name the capacity gate
+knows a coordinator by, so what it launches is counted as a chain of its own. It is a one-off as
+the launch driver sees it: no story, no reporter, never counted
+against the capacity gate's slots, in a tab `coord` of the workspace's tmux session. A workspace
+has one coordinator: while a session filed there with that role runs, or a launch is starting
+one, a second start is refused (exit 4, `"refused": "coordinator"`) and `session` says which.
+`flowkit-session tag <session> --role -` takes the role from a session that is none.
+
+**`session`** starts a session at the rung of `<kind>` (`planning`, `investigation`,
+`implementation`, `review`, `docs`, `config`; `plan`, `invest`, `impl` for short): a story's with
+`--story <slug>`, which takes a prompt file, gets the story's reporter where `reporter=on` and may
+be queued by the capacity gate; or a one-off with `--single`. A prompt file whose header carries
+`Kind:`, `Needs:` and `Left:` is counted by the gate as a session's own launch is.
+
+The folder is `--repo`, else the first folder the workspace lists. The rung is found as
+`flowkit-launch` finds it, so `rung_cmd` and `account_cmd` of `handoff.conf` are run by this
+command too, with the same environment and the same 30 seconds, at a dry run and again at the
+start: its first line on standard error says which command it ran, and `rung` in the answer too.
+The start itself is `flowkit-spawn`'s: the workspace's `target` or the background driver, the
+refusal of a tree with uncommitted changes, the capacity gate and its queue apply as they do to a
+launch a session makes. One thing differs: [the launch hold](#the-launch-hold) is a refusal here
+(exit 15, `"refused": "held"`, the hold's reason in `text`), where a session's launch waits for
+it, so that the answer comes at once.
+
+**The gates.** A session's own launch passes whatever hooks you have on its Bash tool; a program's
+launch passes none of them, so the command carries two itself:
+
+- **Away.** While [the away flag](#the-flag-files) is in effect nothing is started: exit 12,
+  `"refused": "away"`. A flag that is set and not yet in effect stops nothing.
+- **Effort.** A rung whose effort is above `xhigh` is started only with `--confirm
+  <model>/<effort>`, the rung itself: the program passes it once the person has said yes to that
+  model and that effort. Without it, or with another rung, exit 13, `"refused": "effort"`, and
+  `confirm` holds what must be passed. From inside a Claude Code session it is exit 13 whatever
+  is passed: a session cannot say yes for the person. A session is known by `CLAUDECODE` in the
+  environment, or by a session's process among the processes above the command; and the `ladder`
+  plugin's effort gate asks before a Bash command that holds `flowkit-start` and `--confirm
+  <model>/max`, as it does for `--effort max`.
+
+Both gate the call. A launch they let through that the capacity gate then queues starts when its
+turn comes, as every queued launch does, whether the away flag is set by then or not.
+
+**`--dry-run`** starts nothing and answers what a start would: the rung, `confirm` (`null` when
+the rung needs no yes, or when `--confirm` already carries it), and in `plan` whether it would
+start, wait in the queue, or be refused for want of a tmux server. A start that would be refused is refused by the dry run too, with
+the same exit code: while the away flag is in effect, and for a rung above `xhigh` from inside a
+session. The one start it does not refuse is the one that lacks only `--confirm`: `confirm` is
+there to say so.
+
+**The answer.** Every key is there whatever the answer, `null` where it has nothing to say:
+
+| Key | Holds |
+|---|---|
+| `result` | `started`, `queued`, `refused` or `dry-run` |
+| `exit` | the exit code |
+| `refused` | why not, one word (below) |
+| `text` | the sentence that goes with a refusal or a queued launch, for a person: it names the way out where there is one |
+| `kind`, `model`, `effort`, `rung` | the kind asked for (`coord` for a coordinator), the rung's two halves (`null`: your own defaults), and where the rung came from |
+| `confirm` | the `<model>/<effort>` that `--confirm` must carry, `null` when none is needed |
+| `name`, `story`, `workspace`, `role`, `repo`, `driver` | the session's name, its story's slug (`null` for a one-off and a coordinator), the workspace it is filed under (a story's own wins over the one asked for), `coordinator` or `null`, its folder, the launch driver |
+| `session` | what was started: `name`, `id` (Claude Code's session id, `null` when it had not listed the session within 15 seconds), `backend`, `place` (as `flowkit-session locate` prints it), `rc` (the Remote Control link, `null` while there is none), `listed`, `parked` (the first line of a start-up dialog it sits at). For the refusal `coordinator`: the one the workspace has |
+| `reporter` | the same for a reporter the launch started |
+| `queue` | for a queued launch: `id`, `position`, `eta` (`HH:MM`) and `waits` (`server` or `restore` when it waits for tmux, else `null`) |
+| `plan` | for a dry run: `would` (`start`, `queue`, or `refuse` for a coordinator or a one-off that cannot start now and is never queued, with `text` saying why), `gate` (the capacity gate's own words), `waits`, `target` (where it goes, in the driver's word) and `where` (the tab or the command line, for a person) |
+
+```json
+{"result": "started", "exit": 0, "refused": null, "text": null, "kind": "coord", "model": "opus",
+ "effort": "xhigh", "rung": "~/.config/flowkit/ladder.md", "confirm": null, "name": "shop-coord",
+ "story": null, "workspace": "shop", "role": "coordinator", "repo": "/Users/me/shop", "driver": "tmux",
+ "session": {"name": "shop-coord", "id": "0a1b2c3d-0000-4000-8000-00000000000d", "backend": "tmux",
+             "place": "%14", "rc": "https://claude.ai/code/session_01AbCdEf", "listed": true, "parked": null},
+ "reporter": null, "queue": null, "plan": null}
+```
+
+**Exit codes and the words of `refused`.** The codes are `flowkit-spawn`'s, with three of its own
+(12 to 14):
+
+| Exit | `refused` | Means |
+|---|---|---|
+| 0 | | started, a dry run answered, or the list printed |
+| 1 | `server`, `restore`, `lock`, `unstarted`, `failed` | not started and not queued: a coordinator or a one-off whose tmux server does not run (`server`) or may still be restoring its sessions (`restore`), one that stood behind another launch for a minute, a typed line that never ran, anything else |
+| 2 | `usage`, `workspace`, `folder`, `conf` | called wrongly; a workspace that is not listed; no folder (the workspace lists none and `--repo` gave none, or it is no folder); a value of `handoff.conf` that cannot be used |
+| 3 | `outside`, `nowhere` | no place to launch in: the tmux driver, run outside tmux, for a workspace with no `target`; a target with nothing to launch in |
+| 4 | `running`, `coordinator` | a session of that name runs or is being started; the workspace has a coordinator |
+| 5 | `busy` | the place is another launch's |
+| 6 | `dirty` | the folder has uncommitted changes (a story's session; a one-off and a coordinator share the tree as it is) |
+| 7 | `driver` | the launch driver `handoff.conf` names is not available |
+| 8 | `untrusted` | the background driver, in a folder Claude Code was never started in |
+| 9 | `start` | `claude --bg` refused the start |
+| 10 | `exited` | the session exited at its start, twice |
+| 11 | | queued (`result` is `queued`): by the capacity gate, or until a tmux server runs or has settled |
+| 12 | `away` | the away flag is in effect |
+| 13 | `effort` | the rung needs `--confirm`, or cannot be confirmed from inside a session |
+| 14 | `rung` | `rung_cmd` is set and gave no rung |
+| 15 | `held` | a launch hold is set: start again once it is gone |
+
+A reader should take a word it does not know as a refusal with its `text`, and a key it does not
+know as nothing: later versions may add both.
+
+**`flowkit-spawn --json`** is what the command passes on: the same object without `kind`, `rung`
+and `confirm`, from the launcher a session uses (`--json` moves its `SPAWNED`, `REPORTER` and
+`QUEUED` lines to standard error). It applies neither gate, since a session's launch is seen by
+the session's hooks, it waits for a launch hold unless `--no-wait` is passed, and it is on a
+session's `PATH` only: a program outside one calls `flowkit-start`.
+
+Golden files of the answers are in `plugins/handoff/tests/fixtures/start/`, one object each, which
+flowkit's own tests hold the command to: `workspaces.json`; `coord-started.json`,
+`coord-dry-run.json` (a rung that needs a yes); `session-started.json` (with a reporter),
+`session-dry-run.json`, `session-queued.json` (held by the capacity gate),
+`session-waits-for-tmux.json`; and the refusals `refused-away.json`, `refused-effort.json`,
+`refused-coordinator.json`, `refused-workspace.json`, `refused-outside.json`,
+`refused-server.json` and `refused-held.json`. Build a reader's tests from them: `exit` in each is the exit code that
+goes with it.
+
 ## Workspaces
 
 New after `handoff` 0.20.0, and not yet stable: the file's form and the keys below may still change
@@ -427,7 +576,7 @@ folders of its own.
 **Which workspace a launch belongs to** is the first of these that names a listed one:
 
 1. the story's own: the last `> workspace` line of its story file;
-2. `--workspace <name>` on `flowkit-spawn` or `flowkit-launch`;
+2. `--workspace <name>` on `flowkit-spawn` or `flowkit-launch`, and the workspace `flowkit-start` is given;
 3. the workspace of the session that spawns it;
 4. the launch's folder, when exactly one workspace lists it or a folder above it (a folder two
    workspaces list decides nothing);
@@ -485,7 +634,8 @@ stays queued until that server runs, and the one way to drop it is to remove its
 the background gets its launch's workspace; one an outside driver starts is not filed by its
 launch. One you start yourself registers in a tmux pane and nowhere else, and gets, as it does,
 its story's (in a story's tab), else what `flowkit-launch --workspace` named, else the one
-workspace that lists its folder; `flowkit-launch coord` adds `"role": "coordinator"`.
+workspace that lists its folder; `flowkit-launch coord` adds `"role": "coordinator"`, and so does
+`flowkit-start coord`, under either built-in driver.
 `flowkit-session tag` sets both for a session that runs already, wherever it runs, and a session
 that registers again in the same process (after `/clear`, after a compaction) keeps them, a role
 taken away with `--role -` too.

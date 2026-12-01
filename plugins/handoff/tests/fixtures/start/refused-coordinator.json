@@ -1,0 +1,29 @@
+{
+  "result": "refused",
+  "exit": 4,
+  "refused": "coordinator",
+  "text": "workspace 'shop' has a coordinator: shop-coord runs; `flowkit-session tag <session> --role -` takes the role from a session that is none",
+  "kind": "coord",
+  "model": "opus",
+  "effort": "xhigh",
+  "rung": "~/.config/flowkit/ladder.md",
+  "confirm": null,
+  "name": "shop-coord",
+  "story": null,
+  "workspace": "shop",
+  "role": "coordinator",
+  "repo": "/Users/me/shop",
+  "driver": "background",
+  "session": {
+    "name": "shop-coord",
+    "id": "0a1b2c3d-0000-4000-8000-00000000000d",
+    "backend": "background",
+    "place": "0a1b2c3d-0000-4000-8000-00000000000d",
+    "rc": null,
+    "listed": true,
+    "parked": null
+  },
+  "reporter": null,
+  "queue": null,
+  "plan": null
+}

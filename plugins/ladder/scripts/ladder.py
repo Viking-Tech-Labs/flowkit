@@ -52,10 +52,11 @@ DEFAULTS = {
 }
 FULL_PLANS = {"max", "team", "enterprise"}
 
-# A launch: flowkit-spawn, or `claude` as a command word (not ~/.claude/ paths, claude-* tools,
-# or a backtick code span in prose); at effort max by flag or environment.
-LAUNCH = re.compile(r"flowkit-spawn|(^|[^\w.`-])claude(\s|$)")
-MAX = re.compile(r"(--effort[= ]+|CLAUDE_CODE_EFFORT_LEVEL=)([\"']?)max([^\w-]|$)")
+# A launch: flowkit-spawn, flowkit-start, or `claude` as a command word (not ~/.claude/ paths,
+# claude-* tools, or a backtick code span in prose); at effort max by flag or environment, or by
+# the rung flowkit-start is told the person said yes to (--confirm <model>/max).
+LAUNCH = re.compile(r"flowkit-spawn|flowkit-start|(^|[^\w.`-])claude(\s|$)")
+MAX = re.compile(r"(--effort[= ]+|CLAUDE_CODE_EFFORT_LEVEL=|--confirm[= ]+[\"']?[\w.:\[\]-]+/)([\"']?)max([^\w-]|$)")
 
 
 def fail(msg, code=2):

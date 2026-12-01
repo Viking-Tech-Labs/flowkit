@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""flowkit-start: a session started by a program of yours, with no terminal, answered as JSON.
+
+  flowkit-start workspaces
+  flowkit-start coord <workspace> [<prompt file>] [--repo <folder>] [--name <name>]
+                      [--confirm <model>/<effort>] [--dry-run]
+  flowkit-start session <workspace> --kind <kind> (--story <slug> | --single) [<prompt file>]
+                      [--repo <folder>] [--name <name>] [--confirm <model>/<effort>] [--dry-run]
+
+The workspace list with each workspace's target and folders; a workspace's coordinator; a session
+of a story or a one-off at the rung of its kind. Each start goes through flowkit-spawn, in the
+workspace's place or in the background, with the gates of a start by hand: nothing while the away
+flag is in effect, an effort above xhigh only with --confirm. The answer is one JSON object on
+stdout. `flowkit-start --help` has the rest: the object's keys, the refusals' words, the exit
+codes; docs/extending.md in the flowkit repository says what of it is stable.
+
+The command is the handoff plugin's own (`handoff.py start`). `/handoff:setup-tmux` and the
+timer's setup copy this file to ~/.local/bin, kept at the plugin's version at every session start:
+a program outside a session finds it there, and the copy finds the newest installed plugin by itself.
+"""
+import json
+import os
+import sys
+from pathlib import Path
+
+CLAUDE = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+
+
+def handoff_py():
+    """The handoff plugin's handoff.py: the one beside this file (the repo, the plugin cache), else
+    the newest handoff in installed_plugins.json, since the copy in ~/.local/bin has nothing beside
+    it. None without the plugin."""
+    def version(root):
+        try:
+            return tuple(int(n) for n in json.loads((root / ".claude-plugin" / "plugin.json").read_text())["version"].split("."))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return None
+    own = Path(__file__).resolve().parent.parent
+    if (own / ".claude-plugin" / "plugin.json").is_file():
+        return own / "scripts" / "handoff.py"
+    try:
+        entries = json.loads((CLAUDE / "plugins" / "installed_plugins.json").read_text())["plugins"]["handoff@flowkit"]
+        roots = [Path(e["installPath"]) for e in entries]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    found = [(v, root) for root in roots if (root / "scripts" / "handoff.py").is_file() and (v := version(root))]
+    return max(found)[1] / "scripts" / "handoff.py" if found else None
+
+
+def main(argv):
+    script = handoff_py()
+    if script is None:
+        print("flowkit-start: the handoff plugin is not installed (claude plugin install handoff@flowkit)", file=sys.stderr)
+        return 1
+    try:
+        os.execv(sys.executable, [sys.executable, str(script), "start", *argv])
+    except OSError as e:
+        print(f"flowkit-start: {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

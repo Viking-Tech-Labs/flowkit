@@ -1,0 +1,21 @@
+{
+  "result": "refused",
+  "exit": 15,
+  "refused": "held",
+  "text": "launch held: memory is short; nothing is started until /Users/me/.claude/load-hold is gone",
+  "kind": "coord",
+  "model": "opus",
+  "effort": "max",
+  "rung": "~/.config/flowkit/ladder.md",
+  "confirm": null,
+  "name": "shop-coord",
+  "story": null,
+  "workspace": "shop",
+  "role": "coordinator",
+  "repo": "/Users/me/shop",
+  "driver": "background",
+  "session": null,
+  "reporter": null,
+  "queue": null,
+  "plan": null
+}

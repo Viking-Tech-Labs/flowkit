@@ -1,0 +1,21 @@
+{
+  "result": "refused",
+  "exit": 1,
+  "refused": "server",
+  "text": "not started: no tmux server 'default' runs: start tmux, and the launch goes to its session 'shop'; launch it again",
+  "kind": "coord",
+  "model": "opus",
+  "effort": "xhigh",
+  "rung": "~/.config/flowkit/ladder.md",
+  "confirm": null,
+  "name": "shop-coord",
+  "story": null,
+  "workspace": "shop",
+  "role": "coordinator",
+  "repo": "/Users/me/shop",
+  "driver": "tmux",
+  "session": null,
+  "reporter": null,
+  "queue": null,
+  "plan": null
+}

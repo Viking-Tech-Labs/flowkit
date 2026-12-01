@@ -47,7 +47,7 @@ python3 <plugin dir>/scripts/ladder.py write implementation=opus/high
 ## The effort gate
 
 Silent until you turn `max` on. From then, a Bash command that launches a Claude session at
-effort max (`claude --effort max`, `flowkit-spawn --effort max`, `CLAUDE_CODE_EFFORT_LEVEL=max`)
+effort max (`claude --effort max`, `flowkit-spawn --effort max`, `CLAUDE_CODE_EFFORT_LEVEL=max`, `flowkit-start … --confirm <model>/max`)
 asks for your yes first, even in auto mode; while the `/handoff:away` flag is set it runs at
 `xhigh` instead. Set means from the moment the flag is written: handoff 0.10.0 stamps it five
 minutes ahead for the coordinators' last call, and `/handoff:close overnight spawn` launches

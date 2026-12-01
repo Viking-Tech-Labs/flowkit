@@ -1,0 +1,21 @@
+{
+  "result": "refused",
+  "exit": 3,
+  "refused": "outside",
+  "text": "no place to start in: this runs outside tmux and workspace notes has no `target = <server>/<session>` line in ~/.config/flowkit/workspaces.conf",
+  "kind": "coord",
+  "model": "opus",
+  "effort": "xhigh",
+  "rung": "~/.config/flowkit/ladder.md",
+  "confirm": null,
+  "name": "notes-coord",
+  "story": null,
+  "workspace": "notes",
+  "role": "coordinator",
+  "repo": "/Users/me/shop",
+  "driver": "tmux",
+  "session": null,
+  "reporter": null,
+  "queue": null,
+  "plan": null
+}

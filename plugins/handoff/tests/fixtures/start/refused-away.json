@@ -1,0 +1,21 @@
+{
+  "result": "refused",
+  "exit": 12,
+  "refused": "away",
+  "text": "you are marked away since 2026-12-01 09:30 (set by night), and nothing is started while that flag is in effect: `flowkit-away back` clears it",
+  "kind": "coord",
+  "model": null,
+  "effort": null,
+  "rung": null,
+  "confirm": null,
+  "name": "shop-coord",
+  "story": null,
+  "workspace": "shop",
+  "role": "coordinator",
+  "repo": "/Users/me/shop",
+  "driver": null,
+  "session": null,
+  "reporter": null,
+  "queue": null,
+  "plan": null
+}

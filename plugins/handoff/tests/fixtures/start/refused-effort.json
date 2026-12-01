@@ -1,0 +1,21 @@
+{
+  "result": "refused",
+  "exit": 13,
+  "refused": "effort",
+  "text": "a coordinator, on the rung of planning, is at opus/max: an effort above xhigh is started only with --confirm opus/max, which a program passes once the person said yes to that model and that effort",
+  "kind": "coord",
+  "model": "opus",
+  "effort": "max",
+  "rung": "~/.config/flowkit/ladder.md",
+  "confirm": "opus/max",
+  "name": "shop-coord",
+  "story": null,
+  "workspace": "shop",
+  "role": "coordinator",
+  "repo": "/Users/me/shop",
+  "driver": null,
+  "session": null,
+  "reporter": null,
+  "queue": null,
+  "plan": null
+}

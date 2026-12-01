@@ -1,0 +1,29 @@
+{
+  "result": "started",
+  "exit": 0,
+  "refused": null,
+  "text": null,
+  "kind": "coord",
+  "model": "opus",
+  "effort": "xhigh",
+  "rung": "~/.config/flowkit/ladder.md",
+  "confirm": null,
+  "name": "shop-coord",
+  "story": null,
+  "workspace": "shop",
+  "role": "coordinator",
+  "repo": "/Users/me/shop",
+  "driver": "background",
+  "session": {
+    "name": "shop-coord",
+    "id": "0a1b2c3d-0000-4000-8000-00000000000d",
+    "backend": "background",
+    "place": "0a1b2c3d-0000-4000-8000-00000000000d",
+    "rc": "https://claude.ai/code/session_01AbCdEf",
+    "listed": true,
+    "parked": null
+  },
+  "reporter": null,
+  "queue": null,
+  "plan": null
+}
