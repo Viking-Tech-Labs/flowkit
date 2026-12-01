@@ -148,7 +148,10 @@ class Workspaces(Case):
                      ["session", "shop", "--kind", "impl"], ["session", "shop", "--kind", "impl", "--single", "--story", "st"],
                      ["session", "shop", "--kind", "coord", "--single"], ["session", "shop", "--kind", "nope", "--single"],
                      ["coord", "shop", "--name", "shop-lead"], ["session", "shop", "--kind", "impl", "--single", "--name", ""],
-                     ["coord", "shop", "--force"]):
+                     ["coord", "shop", "--force"],
+                     # an option whose value is missing does not take the flag after it: no dry run becomes a start
+                     ["session", "shop", "--kind", "impl", "--single", "--name", "one", "--confirm", "--dry-run"],
+                     ["coord", "shop", "--repo", "--dry-run"], ["session", "shop", "--kind", "impl", "--story", "--dry-run"]):
             code, answer, err = self.start(*args)
             self.assertEqual((code, answer["result"], answer["refused"], answer["exit"], list(answer)),
                              (2, "refused", "usage", 2, KEYS + ["tmux"] * (args[0] == "tmux")), args)

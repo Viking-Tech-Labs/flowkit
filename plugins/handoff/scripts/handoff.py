@@ -3075,7 +3075,7 @@ def start(argv):
     opts, words, wrong = {}, [], verb not in ("coord", "session", "next", "tmux")
     while args:
         word = args.pop(0)
-        if word in takes and len(args) >= takes[word]:
+        if word in takes and (not takes[word] or args and not args[0].startswith("-")):  # a flag is no option's value
             opts[word] = args.pop(0) if takes[word] else True
         elif word.startswith("-"):
             wrong = True
