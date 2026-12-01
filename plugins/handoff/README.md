@@ -664,6 +664,11 @@ commands, `flowkit-launch`, the board's JSON, a launch driver) and says which of
 
 ## A question outside the terminal
 
+New in 0.21.0, off until you write the `ask_listener=` line: a PermissionRequest hook publishes a
+session's question to a listener you name, and `flowkit-ask` says whether one can answer and
+counts how questions ended. With it, `handoff.conf` is read and written as UTF-8 whatever the
+locale, and `handoff.py conf` refuses a value that holds a second line.
+
 Experimental, off until you turn it on by hand, and of use only with a listener: an app of yours
 that shows a session's question (the AskUserQuestion tool) as a card and answers it. No listener
 ships with flowkit. [`docs/ask.md`](../../docs/ask.md) is the contract such an app is built
