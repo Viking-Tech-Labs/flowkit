@@ -510,6 +510,21 @@ class Waiting(Case):
         self.assertEqual(self.names(), [], "started: it waits no more")
         self.assertEqual(self.start("next", "st-s2")[0], 16)
 
+    def test_next_files_a_story_nothing_named_a_workspace_for_under_none(self):
+        """The entry's `default` says nothing named a workspace: started, the story is filed as a
+        launch by its close would have filed it, with no `> workspace` line that holds it there."""
+        self.shop = self.tmp / "solo"  # a folder no workspace lists
+        subprocess.run(["git", "init", "-q", str(self.shop)], check=True)
+        subprocess.run(["git", "-C", str(self.shop), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty",
+                        "-m", "init"], check=True)
+        self.close("st-s1", "st-s2")
+        self.assertEqual(self.waiting()["waiting"][0]["workspace"], "default")
+        code, answer, err = self.start("next", "st-s2")
+        self.assertEqual((code, answer["result"], answer["workspace"]), (0, "started", "default"), err)
+        story = (self.tmp / ".claude" / "stories" / "st.md").read_text()
+        self.assertIn("\n> launched st-s2 · ", story)
+        self.assertNotIn("> workspace ", story)
+
     def test_a_rung_above_xhigh_needs_the_yes_and_a_launch_the_gate_queues_waits_no_more(self):
         self.close("st-s1", "st-s2", rung="--model opus --effort max")
         code, answer, err = self.start("next", "st-s2", "--dry-run")

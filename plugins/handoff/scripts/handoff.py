@@ -3169,7 +3169,9 @@ def start(argv):
         return refuse(13, "effort", f"{what} is at {needs}: an effort above xhigh is started only with --confirm {needs}, which "
                       "a program passes once the person said yes to that model and that effort"
                       + (f" (--confirm {opts['--confirm']} names another rung)" if "--confirm" in opts else ""))
-    line = [str(SPAWN_BIN), "--json", "--no-wait", "--workspace", wanted, "--repo", repo, *(["--name", name] if name else []),
+    named = verb != "next" or wanted != backend.DEFAULT  # an entry's `default` is nothing named: asking for it would file the story there
+    line = [str(SPAWN_BIN), "--json", "--no-wait", *(["--workspace", wanted] if named else []), "--repo", repo,
+            *(["--name", name] if name else []),
             *(["--model", model] if model else []), *(["--effort", effort] if effort else []),
             *(["--coord", *(["--compact", compact] if compact else []), *(["--orders", str(orders)] if orders else [])] if coord
               else ["--story", story] if story else ["--single"]),

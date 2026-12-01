@@ -475,7 +475,9 @@ and one whose saved prompt is gone.
 and its workspace, on the model and the effort its close picked. The ladder is not asked again:
 the session's own header and whatever the close logged name that rung. The gates below apply, and
 the start is `flowkit-spawn`'s as for `session`. A name that does not wait is exit 16, `"refused":
-"gone"`. `rung` in the answer reads `the close of <session>`.
+"gone"`. `rung` in the answer reads `the close of <session>`. An entry whose workspace is `default`
+is started with no workspace asked for: nothing named one, and the story is not held in `default`
+by this start.
 
 **`tmux`** starts the tmux server of the workspace's `target = <server>/<session>` when none
 runs, and only with a line of yours: `tmux_cmd=` in `handoff.conf`. flowkit knows no restore, and a
