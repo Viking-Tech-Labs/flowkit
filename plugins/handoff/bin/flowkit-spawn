@@ -122,8 +122,8 @@
 #             session's own id), rc (the Remote Control link, null while there is none), listed
 #             (Claude Code lists it), parked (the first line of a start-up dialog it sits at)
 #   reporter  the same for a reporter this launch started
-#   queue     for a queued launch: id, position, eta (HH:MM) and waits (server or restore when it
-#             waits for tmux, else null)
+#   queue     for a queued launch: id (the queue entry's own number), position, eta (HH:MM) and
+#             waits (server or restore when it waits for tmux, else null)
 #   plan      for a dry run: would (start, queue, or refuse for a one-off that cannot start now
 #             and is never queued), gate (the capacity gate's own words), waits, target (where it
 #             goes, in the driver's word) and where (the tab or the command line)
@@ -645,9 +645,9 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
     def queued(verdict, waits=""):
         tell(verdict)
         why = verdict[len("QUEUED "):] if verdict.startswith("QUEUED ") else verdict
-        entry = re.match(r"QUEUED #(\d+), ~(\d\d:\d\d) · id=(\S+) · (.*)", verdict, re.S)
+        entry = re.match(r"QUEUED #(\d+), ~(\d\d:\d\d) · id=(\d+) · (.*)", verdict, re.S)
         ANSWER.update(result="queued", text=entry.group(4) if entry else why, queue=entry and {
-            "id": entry.group(3), "position": int(entry.group(1)), "eta": entry.group(2), "waits": waits or None})
+            "id": int(entry.group(3)), "position": int(entry.group(1)), "eta": entry.group(2), "waits": waits or None})
         workspace_note()
         story_note(f"> queued {name} · {now()} · {why}")
         b.waited(name)  # it starts by itself now: no longer the user's to start
