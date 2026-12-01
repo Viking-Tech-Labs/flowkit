@@ -465,8 +465,9 @@ session, `~/.claude/flowkit/waiting/<name>.json`, which is what this prints:
 prompt's `Kind:`, `workspace` the one a launch by the closing session would be filed under, `why`
 the close's `Waits:` line (a sentence of its own without one), `by` the session that closed and
 `at` when, in seconds. A session waits no more, and its file goes, once `flowkit-spawn` started or
-queued a session of that name, once that session closed, once the session that left it closes
-again, and at its story's final report. Another session's close and a watch's section end nothing.
+queued a session of that name, once that session closed, and once the session that left it closes
+again. Another session's close, a watch's section and the story's final report end nothing: a
+reporter writes that report while the session still waits, with its launch line under FOR ME.
 The list also leaves out a name a live session carries (one started by hand with the launch line)
 and one whose saved prompt is gone.
 

@@ -1651,8 +1651,8 @@ refusal comes as a word (`refused`) and a sentence with the way out (`text`).
 A close that drafted the next prompt and launched nothing (`Next: pending <name>`) is kept as
 `~/.claude/flowkit/waiting/<name>.json` too: `waiting` lists those, and `next <name>` starts one
 behind the same two gates, with the model and the effort of its launch line. It waits no more once
-it is started or queued, once it closed, once the session that left it closes again, or at the
-story's final report.
+it is started or queued, once it closed, or once the session that left it closes again; the
+story's final report ends nothing, since a reporter writes it while the session still waits.
 
 `tmux <workspace>` is for a computer where no tmux server runs (after a restart): it runs
 `tmux_cmd=` of `handoff.conf`, a line only you write, and nothing else, because flowkit knows no
