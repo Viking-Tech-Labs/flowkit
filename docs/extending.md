@@ -564,7 +564,7 @@ refusal a start would get, or `up` as the start itself would.
 | `name`, `story`, `workspace`, `role`, `repo`, `driver` | the session's name, its story's slug (`null` for a one-off and a coordinator), the workspace it is filed under (a story's own wins over the one asked for), `coordinator` or `null`, its folder, the launch driver |
 | `session` | what was started: `name`, `id` (Claude Code's session id, `null` when it had not listed the session within 15 seconds), `backend`, `place` (as `flowkit-session locate` prints it), `rc` (the Remote Control link, `null` while there is none), `listed`, `parked` (the first line of a start-up dialog it sits at). For the refusal `coordinator`: the one the workspace has |
 | `reporter` | the same for a reporter the launch started |
-| `queue` | for a queued launch: `id`, `position`, `eta` (`HH:MM`) and `waits` (`server` or `restore` when it waits for tmux, else `null`) |
+| `queue` | for a queued launch: `id` (a number, the queue entry's own: the `queueId` of [the board's](#the-boards-json) `launch` item), `position`, `eta` (`HH:MM`) and `waits` (`server` or `restore` when it waits for tmux, else `null`) |
 | `plan` | for a dry run: `would` (`start`, `queue`, or `refuse` for a coordinator or a one-off that cannot start now and is never queued, with `text` saying why), `gate` (the capacity gate's own words), `waits`, `target` (where it goes, in the driver's word) and `where` (the tab or the command line, for a person) |
 | `tmux` | in the answer of `tmux` alone, every answer of it: `server`, `session`, `runs`, `since` (the server's start, in seconds), `settled`, `sessions`, `there`, `command` (`tmux_cmd` as it is set); `null` before a target is known |
 

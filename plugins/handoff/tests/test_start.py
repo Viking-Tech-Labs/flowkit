@@ -364,7 +364,7 @@ class Session(Case):
         self.assertIn("simulator is held by other-s2", answer["text"])
         code, answer, err = self.start(*args, self.prompt("Needs: simulator\n"))
         self.assertEqual((code, answer["result"], answer["queue"]["id"], answer["queue"]["position"], answer["queue"]["waits"]),
-                         (11, "queued", "1", 1, None), err)
+                         (11, "queued", 1, 1, None), err)
         self.golden("session-queued.json", answer)
         self.assertRegex(err, r"QUEUED #1, ~\d\d:\d\d · id=1 · busy: simulator is held by other-s2")
         self.assertEqual(self.started(), [])

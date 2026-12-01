@@ -2981,7 +2981,7 @@ nothing to say); what flowkit-spawn prints goes to stderr with the lines about t
             backend, place, rc (the Remote Control link, null while there is none), listed, parked;
             for the refusal `coordinator`, the one that runs
   reporter  the same for a reporter the launch started
-  queue     for a queued launch: id, position, eta (HH:MM), waits (server, restore or null)
+  queue     for a queued launch: id (a number), position, eta (HH:MM), waits (server, restore or null)
   plan      for a dry run: would (start, queue, or refuse for a coordinator or a one-off that
             cannot start now and is never queued), gate, waits, target, where
   tmux      in the answer of tmux alone: server, session (the target's two halves), runs, since
