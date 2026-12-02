@@ -3050,13 +3050,14 @@ nothing to say); what flowkit-spawn prints goes to stderr with the lines about t
             (the server's start, in seconds), settled (two minutes old, or its restore has said
             it is over), sessions (how many it has), there (the target's session among them),
             command (tmux_cmd as it is set, null without); null before the target is known
-  new       in the answer of new alone, null for a wrong call: file, created (the file was
-            made), written, lines (what is or would be appended), target, folders, shared (those
-            of its folders that another workspace's overlap: there the folder names no launch's
-            workspace), stories (those filed, or to be)
-  discard   in the answer of discard alone, null for a wrong call: names (the starts ended, or to
-            be), file (their story's file, null without one), lines (what is or would be
-            appended), entries (the files under waiting/ that go), written
+  new       in the answer of new alone, null where the call or a value is refused (usage, exists,
+            folder, story): file, created (the file was made), written, lines (what is or would
+            be appended), target, folders, shared (those of its folders that another workspace's
+            overlap: there the folder names no launch's workspace), stories (those filed, or to be)
+  discard   in the answer of discard alone, null where it is refused (with failed it is there, and
+            says what was written): names (the starts ended, or to be), file (their story's file,
+            null without one), lines (what is or would be appended), entries (the files under
+            waiting/ that go), written
 
 Exit codes are flowkit-spawn's, and six of its own (12, 13, 14, 16, 17 and 18):
 

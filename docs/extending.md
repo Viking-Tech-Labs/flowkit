@@ -20,7 +20,7 @@ the words of its warnings.
 | [`flowkit-session`](#flowkit-session-a-session-from-outside) | find a session, read its screen, type a line into it, press a key, turn the terminal to it, read its last text | stable; `key`, `pick`, `last` and a text of several lines not yet |
 | [The hand-off at a usage limit](#the-hand-off-at-a-usage-limit) | take a session over that a usage limit stopped | stable |
 | [`flowkit-launch`](#flowkit-launch-a-session-at-its-kinds-rung) | start a session by hand at the rung your own ladder gives its kind | stable |
-| [`flowkit-start`](#flowkit-start-a-start-by-a-program) | start a coordinator, a session, a session that waits for your start or tmux from a program with no terminal, and read the workspace list and what waits, as JSON | new, not yet stable |
+| [`flowkit-start`](#flowkit-start-a-start-by-a-program) | start a coordinator, a session, a session that waits for your start or tmux from a program with no terminal, read the workspace list and what waits, make a workspace and end a start that waits, as JSON | new, not yet stable |
 | [Workspaces](#workspaces) | group stories and sessions by line of work, and say which group a launch joins | new, not yet stable |
 | [The board's JSON](#the-boards-json) | get the stories, their states and what waits for you as data, and tick a FOR ME step | stable, versioned; its newest keys and verbs not yet |
 | [A launch driver](#a-launch-driver) | run sessions in another multiplexer or terminal than tmux | experimental |
@@ -95,7 +95,8 @@ per event, each starting with `> `:
 | `> workspace <session> · <time> · <name>` | a launch found no workspace named in the file and wrote the one it belongs to ([Workspaces](#workspaces)); the last such line is the story's workspace |
 
 Stable: the file's place, the section heading, the `Next:` line of a close, and for each line above
-its first word and that a name follows it. The text after that is for people and may be reworded.
+but `> discarded` its first word and that a name follows it. The text after that is for people and
+may be reworded. `> discarded` is new and not yet stable, as the command that writes it.
 New, and not yet stable: a close's `Next: pending <name>` with the `Prompt:` line under it is also
 kept as data, which `flowkit-start waiting` prints ([below](#flowkit-start-a-start-by-a-program)).
 
@@ -631,7 +632,8 @@ Its story's file gets one line per start:
 The board reads the line: a start that a `> discarded` line below the last close names is pending
 no more, and a story whose last close leaves none is `done` (`launch discarded: <names>`), with
 no `next` item in [`needsYou`](#the-boards-json). A later close that leaves the same name counts
-again. The saved prompt stays, so the launch line in the story file still starts it by hand.
+again. `board` 0.3.0 and older do not read the line: there the row stays until a later close. The
+saved prompt stays, so the launch line in the story file still starts it by hand.
 Nothing is started, so no gate applies; `--dry-run` writes nothing and answers what would go. The
 answer has one more key, `discard`, `result` is `discarded`, and `workspace` is the story's, as
 the board files its row:
@@ -702,7 +704,7 @@ refusal a start would get, or `up` as the start itself would.
 | `plan` | for a dry run: `would` (`start`, `queue`, or `refuse` for a coordinator or a one-off that cannot start now and is never queued, with `text` saying why), `gate` (the capacity gate's own words), `waits`, `target` (where it goes, in the driver's word) and `where` (the tab or the command line, for a person) |
 | `tmux` | in the answer of `tmux` alone, every answer of it: `server`, `session`, `runs`, `since` (the server's start, in seconds), `settled`, `sessions`, `there`, `command` (`tmux_cmd` as it is set); `null` before a target is known |
 | `new` | in the answer of `new` alone: `file` (the list's path), `created` (the file was made), `written`, `lines` (what is or would be appended), `target` (`null`: none written), `folders`, `shared` (those of its folders another workspace's overlap), `stories` (those filed, or to be); `null` where the call or one of its values is refused (`usage`, `exists`, `folder`, `story`) |
-| `discard` | in the answer of `discard` alone: `names` (the starts ended, or to be), `file` (their story's file, `null` without one), `lines` (what is or would be appended), `entries` (the entry files that go), `written`; `null` where the call is refused |
+| `discard` | in the answer of `discard` alone: `names` (the starts ended, or to be), `file` (their story's file, `null` without one), `lines` (what is or would be appended), `entries` (the entry files that go), `written`; `null` where the call is refused (`usage`, `story`, `running`, `gone`), and there with `failed`, saying what was written |
 
 ```json
 {"result": "started", "exit": 0, "refused": null, "text": null, "kind": "coord", "model": "opus",
