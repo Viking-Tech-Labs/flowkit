@@ -2983,8 +2983,9 @@ new         a workspace made in one act with its coordinator. Its lines are appe
             is started, so no gate applies. --story files a story under it, `> workspace - ·
             <time> · <name>` appended to the story's file. Every check comes first, the
             coordinator's own dry run among them, and what is refused writes nothing; a start that
-            fails once it began leaves the workspace written with no coordinator (`new.written`
-            is true; coord <name> starts one).
+            fails once it began, a story that cannot be filed or a session that cannot be tagged
+            leaves the workspace written with no coordinator (`new.written` is true; the text
+            names the way out).
 discard     a start that waits, ended by hand: `> discarded <name> · <time> · by <who>` is
             appended to its story's file, so the board lists it no more, and its entry goes, so
             waiting lists it no more and next starts it no more. <name> is looked for in its
@@ -3216,8 +3217,15 @@ def start(argv):
             new.update(created=made == "made", written=True)
             file_stories(new["stories"], wanted)
         except OSError as e:
-            return refuse(1, "failed", f"{'a story was not filed' if new['written'] else home_short(backend.WORKSPACES) + ' was not written'}: {e}")
+            return refuse(1, "failed", unled(f"a story was not filed ({e})") if new["written"]
+                          else f"{home_short(backend.WORKSPACES)} was not written: {e}")
         return None
+
+    def unled(why):
+        """The text once the workspace `new` made is written and has no coordinator: what failed, and the way out."""
+        way = (f"`flowkit-session tag {take} --workspace {wanted} --role coordinator` makes that session its coordinator" if take
+               else f"`flowkit-start coord {wanted}` starts one")
+        return f"{why}: workspace {wanted} is written, with no coordinator; {way}"
 
     if not argv or argv[0] in ("--help", "-h", "help"):
         print(START, end="", file=sys.stdout if argv else sys.stderr)
@@ -3304,7 +3312,7 @@ def start(argv):
                 if stop is None and not dry:
                     code, said_now = session_tag(row, wanted, "coordinator")
                     if code:
-                        return refuse(1, "failed", said_now)
+                        return refuse(1, "failed", unled(f"the session was not made its coordinator ({said_now})"))
                 return stop if stop is not None else out(0, result="dry-run" if dry else "taken")
             listed = {**listed, wanted: {"target": new["target"] or "", "folders": new["folders"]}}
         elif wanted not in listed:
@@ -3392,6 +3400,8 @@ def start(argv):
         if stop is not None:
             return stop
     code, answer = spawn(dry)
+    if verb == "new" and code != 0:  # its workspace is written by now
+        answer = unled(answer) if code is None else {**answer, "text": unled(answer.get("text") or "its coordinator did not start")}
     return refuse(1, "failed", answer) if code is None else out(code, **answer)
 
 

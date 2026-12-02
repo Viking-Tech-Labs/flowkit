@@ -578,7 +578,10 @@ a session of the coordinator's name, a coordinator the name still has, a launch 
 server, one still restoring its sessions). Then the lines are appended, the stories filed and the
 coordinator started or taken. A start that fails once it began (Claude Code did not start, or
 exited) leaves the workspace written with no coordinator: `result` is `refused` with
-`new.written` true, and `flowkit-start coord <name>` starts one. `--dry-run` writes nothing and
+`new.written` true, and `flowkit-start coord <name>` starts one. So does a story whose file
+cannot be written (no coordinator is started then) and, with `--take`, a session that cannot be
+filed as its coordinator (`flowkit-session tag <session> --workspace <name> --role coordinator`
+does it); `text` says what failed and names the way out. `--dry-run` writes nothing and
 starts nothing: `new.lines` is what would be appended, `plan` the coordinator's as `coord
 --dry-run` answers it once the workspace is listed, and with `--take` `session` is the session
 that would be taken. The answer has one more key, `new`, and `result` is `taken` for a session

@@ -567,6 +567,22 @@ class New(Case):
         code, answer, err = self.spawn("--repo", str(self.shop), "--name", "st-s2", "--story", "st", "--dry-run", str(prompt))
         self.assertEqual((code, answer["workspace"]), (0, "web"), "the story's own line names its workspace")
 
+    def test_what_fails_once_the_workspace_is_written_says_so_and_names_the_way_out(self):
+        stories = self.tmp / ".claude" / "stories"
+        stories.mkdir()
+        (stories / "st.md").write_text("# st\n")
+        (stories / "st.md").chmod(0o444)
+        code, answer, err = self.start("new", "web", "--folder", str(self.web), "--story", "st")
+        self.assertEqual((code, answer["refused"], answer["new"]["written"], self.started()), (1, "failed", True, []), err)
+        self.assertIn("a story was not filed", answer["text"])
+        self.assertIn("workspace web is written, with no coordinator; `flowkit-start coord web` starts one", answer["text"])
+        self.running()
+        (self.tmp / ".claude" / "flowkit" / "sessions.json").mkdir(parents=True)  # the tag cannot be written
+        code, answer, err = self.start("new", "web2", "--folder", str(self.web), "--take", "web-lead")
+        self.assertEqual((code, answer["refused"], answer["new"]["written"]), (1, "failed", True), err)
+        self.assertIn("workspace web2 is written, with no coordinator; `flowkit-session tag web-lead --workspace web2 --role "
+                      "coordinator` makes that session its coordinator", answer["text"])
+
     @unittest.skipUnless(shutil.which("tmux"), "needs tmux")
     def test_with_tmux_its_target_is_a_tmux_session_of_its_own_and_no_server_writes_nothing(self):
         self.conf.write_text("driver=tmux\n")
