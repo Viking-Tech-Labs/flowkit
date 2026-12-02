@@ -546,9 +546,10 @@ not held back.
 
 - `<name>`: lowercase letters, digits and `-`; not `default` and not listed already (exit 2,
   `"refused": "exists"`).
-- `--folder`: once for each folder, at least once; a whole path (`~` is read) to a folder, written
-  as given and not through links. A value with a line end or another control character in it, or
-  blanks around it, is refused (exit 2, `folder`): the file would read it otherwise. A folder
+- `--folder`: once for each folder, at least once; a whole path (`~` is read) to a folder, checked
+  and written as given and not through links: `<a link>/../x` is the `x` beside the link. A value
+  with a line end or another control character in it, or blanks around it, is refused (exit 2,
+  `folder`): the file would read it otherwise; so is one with bytes that are no UTF-8. A folder
   that another workspace lists too, or one inside or above such a folder, is allowed and named in
   `new.shared`: there the folder names no launch's workspace (step 4 of
   [Workspaces](#workspaces)).
@@ -556,7 +557,8 @@ not held back.
   `default/<name>`: a tmux session named as the workspace on the server plain `tmux` starts, which
   its first launch makes once the server has settled. Under the background driver or an outside
   driver no `target` line is written unless `--target` is given. Under the tmux driver it is
-  `<server>/<session>` with no `:` in either half (exit 2, `usage`).
+  `<server>/<session>` with no `:` in either half (exit 2, `usage`). A value `--folder` refuses
+  for what is in it is refused here too (`usage`).
 - The coordinator: started as `coord <name>` starts one, in the first folder, with a prompt file
   and `--confirm` as `coord` takes them; or, with `--take <session>` (a session id, a name as
   `claude agents` lists it, or a process id), a session that runs is filed under the workspace
@@ -760,7 +762,7 @@ flowkit's own tests hold the command to: `workspaces.json`; `coord-started.json`
 `tmux-dry-run.json`, `tmux-up.json` and `refused-tmux-conf.json`; `new-started.json`,
 `new-dry-run.json` (a folder another workspace holds, a story to file), `new-taken.json`,
 `new-refused-server.json` (the tmux driver, its default target, no server: nothing written),
-`refused-exists.json` and `refused-session.json`; `discard-name.json` (a start ended by its name: its entry
+`refused-exists.json`, `refused-folder.json` (bytes that are no UTF-8) and `refused-session.json`; `discard-name.json` (a start ended by its name: its entry
 and its line), `discard-no-entry.json` (a close from before 0.23.0: the line alone),
 `discard-story-dry-run.json` (every start a story's last close leaves) and
 `refused-discard-gone.json`. Build a reader's tests from them: `exit` in each is the exit code that

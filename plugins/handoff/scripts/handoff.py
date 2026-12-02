@@ -3114,8 +3114,9 @@ def in_session():
 def new_workspace(name, opts, listed):
     """What `flowkit-start new` appends for workspace `name`, its options checked: the answer's
     `new`, or (exit code, refusal word, sentence). A value the file would read otherwise (a line
-    end or another control character in it, blanks around it) is refused, never written."""
-    odd = lambda value: bool(re.search(r"[\x00-\x1f\x7f\x85\u2028\u2029]", value)) or value != value.strip()
+    end or another control character in it, blanks around it) or cannot hold (bytes that are no
+    UTF-8) is refused, never written."""
+    odd = lambda value: bool(re.search(r"[\x00-\x1f\x7f\x85\u2028\u2029\ud800-\udfff]", value)) or value != value.strip()
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name):
         return 2, "usage", f"a workspace's name is lowercase letters, digits and `-`: {name!r}"
     if name in listed:
@@ -3124,7 +3125,7 @@ def new_workspace(name, opts, listed):
     folders = []
     for given in opts["--folder"]:
         path = os.path.expanduser(given)
-        if odd(given) or not os.path.isabs(path) or not os.path.isdir(path):
+        if odd(given) or not os.path.isabs(path) or not os.path.isdir(os.path.abspath(path)):
             return 2, "folder", f"not a folder's whole path: {given!r}"
         folders += [] if os.path.abspath(path) in folders else [os.path.abspath(path)]
     tmux = backend.configured() == backend.TMUX.name
