@@ -4,6 +4,7 @@ import type { TestBody } from 'claude-code/testing'
 
 import pending from './fixtures/ask-pending'
 import status from './fixtures/capacity-status'
+import lastClose from './fixtures/last-close'
 import {
   buildSnapshot,
   capacityLines,
@@ -17,6 +18,7 @@ import {
   parkedOf,
   parseStory,
   parseTests,
+  pendingOf,
   pruneTicks,
   sessionLines,
   stepsOf,
@@ -624,6 +626,33 @@ test('the export carries the open watches and the capacity of status.json, each 
     const bare = exportOf(stories(), snap(), { status })
     expect(Object.keys(bare).sort()).toEqual(['at', 'isAgentsKnown', 'isStoriesKnown', 'loose', 'needsYou', 'stories', 'version', 'workspaces'])
     expect(bare.stories).toEqual(out.stories)
+  }
+})
+
+test('a start the user or a coordinator discarded is pending no more, and with none left the story is done', () => {
+  const pend = close('p-s1', 5 * HOUR, 'pending p-s2, p-s3')
+  const thrown = (name: string, by = 'you'): string => `> discarded ${name} · ${stamp(HOUR)} · by ${by}\n`
+  const of = (text: string) => {
+    const all = [parseStory('pend', text, NOW - HOUR) as Story]
+    return exportOf(all, buildSnapshot(all, [], new Map(), NOW))
+  }
+  const one = of(pend + thrown('p-s2'))
+  expect(one.stories[0]).toMatchObject({ state: 'needs-you', why: 'launch pending: p-s3' })
+  expect(one.needsYou).toEqual([
+    { kind: 'next', story: 'pend', workspace: 'default', session: null, name: 'p-s3', text: 'launch pending: p-s3', at: NOW - 5 * HOUR },
+  ])
+  const both = of(pend + thrown('p-s2') + thrown('p-s3', 'pend-coord: started by hand'))
+  expect(both.stories[0]).toMatchObject({ state: 'done', why: 'launch discarded: p-s2, p-s3' })
+  expect(both.needsYou).toEqual([])
+  // a later close that leaves a start again needs the user again
+  const again = of(pend + thrown('p-s2') + thrown('p-s3') + close('p-s1', 30 * MIN, 'pending p-s2'))
+  expect(again.needsYou.map(n => [n.kind, n.name])).toEqual([['next', 'p-s2']])
+})
+
+test('the starts a last close leaves are read as handoff reads them', () => {
+  for (const { case: what, story, left } of lastClose) {
+    const parsed = parseStory('x', story, 0)
+    expect([what, parsed === undefined ? [] : pendingOf(parsed).left]).toEqual([what, left])
   }
 })
 

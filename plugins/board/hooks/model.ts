@@ -32,7 +32,8 @@ export type Section = {
   links: string[]
 }
 // workspace: the name its last `> workspace` line carries, listed or not. launched: of a story with
-// no section, the sessions its `> launched` lines name.
+// no section, the sessions its `> launched` lines name. discarded: the names its `> discarded`
+// lines name, each with the number of closes above its line.
 export type Story = {
   name: string
   mtimeMs: number
@@ -40,6 +41,7 @@ export type Story = {
   tests?: TestLine[]
   workspace?: string
   launched?: { name: string; at: number }[]
+  discarded?: { name: string; after: number }[]
 }
 
 // The sections of a story file: "## <name> · <YYYY-MM-DD HH:MM>", as the handoff close writes them.
@@ -53,6 +55,9 @@ const NEXT = /^Next:\s*(.*)$/
 const LINK = /https?:\/\/[^\s)>\]]+\/(?:merge_requests|pull)\/\d+/g
 // "> launched <name> · <YYYY-MM-DD HH:MM>", as flowkit-spawn writes it when it starts a session.
 const LAUNCHED = /^> launched (\S+)(?: · (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}))?/
+// "> discarded <name> · <YYYY-MM-DD HH:MM> · by <who>", as `flowkit-start discard` writes it: a start
+// a close left for the user, ended by hand.
+const DISCARDED = /^> discarded (\S+)/
 // What Python's str.strip() takes off, which handoff reads these lines with: no byte-order mark.
 const SPACE = '\t-\r\x1c-\x20\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000'
 const EDGES = new RegExp(`^[${SPACE}]+|[${SPACE}]+$`, 'g')
@@ -80,6 +85,8 @@ const parseNext = (rest: string): Next => {
 export const parseStory = (name: string, text: string, mtimeMs: number, isUnclosedRead = false): Story | undefined => {
   const sections: Section[] = []
   const launched: { name: string; at: number }[] = []
+  const discarded: { name: string; after: number }[] = []
+  let closes = 0
   let workspace = ''
   let cur: Section | undefined
   let steps: string[] | undefined
@@ -94,6 +101,8 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
       const at = y === undefined ? mtimeMs : new Date(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi)).getTime()
       launched.push({ name: session, at })
     }
+    const thrown = DISCARDED.exec(line)
+    if (thrown !== null) discarded.push({ name: thrown[1] ?? '', after: closes })
     const head = HEADING.exec(line)
     if (head !== null) {
       const title = head[1] ?? ''
@@ -113,6 +122,7 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
           links: [],
         }
         sections.push(cur)
+        if (!cur.isFinal) closes += 1
         steps = cur.forMe
       }
       continue
@@ -147,7 +157,25 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
   }
   if (sections.length === 0 && !(isUnclosedRead && launched.length > 0)) return undefined
   for (const s of sections) s.forMe = s.forMe.filter(step => step !== '' && !NOTHING.test(step))
-  return { name, mtimeMs, sections, ...(workspace === '' ? {} : { workspace }), ...(sections.length === 0 ? { launched } : {}) }
+  return {
+    name,
+    mtimeMs,
+    sections,
+    ...(workspace === '' ? {} : { workspace }),
+    ...(sections.length === 0 ? { launched } : {}),
+    ...(discarded.length === 0 ? {} : { discarded }),
+  }
+}
+
+// The sessions a story's last close left for the user to start (`Next: pending`): those still left,
+// and those a `> discarded` line below that close ended. handoff's handoff.py (left_pending) reads
+// the same.
+export const pendingOf = (story: Story): { left: string[]; thrown: string[] } => {
+  const closes = story.sections.filter(s => !s.isFinal)
+  const last = closes[closes.length - 1]
+  if (last?.next.kind !== 'pending') return { left: [], thrown: [] }
+  const gone = new Set((story.discarded ?? []).filter(d => d.after === closes.length).map(d => d.name))
+  return { left: last.next.names.filter(n => !gone.has(n)), thrown: last.next.names.filter(n => gone.has(n)) }
 }
 
 // The test queue a coordinator keeps beside the story file, <story>.tests.md: one line per item,
@@ -230,6 +258,7 @@ const cardOf = (story: Story, chips: readonly Chip[], now: number, arms: readonl
   const closes = story.sections.filter(s => !s.isFinal)
   const last = story.sections[story.sections.length - 1]
   const lastClose = closes[closes.length - 1]
+  const { left, thrown } = pendingOf(story)
   const work = chips.filter(c => !c.isReporter)
   const waiting = work.filter(c => c.state === 'needs-you')
   const working = work.filter(c => c.state === 'working')
@@ -295,9 +324,9 @@ const cardOf = (story: Story, chips: readonly Chip[], now: number, arms: readonl
   } else if (lastClose?.next.kind === 'queued') {
     state = 'running'
     why = `queued: ${list(lastClose.next.names)}, launches when a slot frees`
-  } else if (lastClose?.next.kind === 'pending') {
+  } else if (lastClose?.next.kind === 'pending' && (left.length > 0 || thrown.length === 0)) {
     state = 'needs-you'
-    why = `launch pending: ${list(lastClose.next.names)}`
+    why = `launch pending: ${list(left)}`
   } else if (lastClose?.next.kind === 'other') {
     state = 'needs-you'
     why = `next: ${lastClose.next.text.slice(0, 60)}`
@@ -306,7 +335,7 @@ const cardOf = (story: Story, chips: readonly Chip[], now: number, arms: readonl
     why = 'launched, no close yet'
   } else {
     state = 'done'
-    why = 'last close says Next: none'
+    why = thrown.length > 0 ? `launch discarded: ${list(thrown)}` : 'last close says Next: none'
   }
   return {
     story: story.name,
@@ -506,14 +535,15 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
     ...snap.cards
       .filter(c => c.state === 'needs-you' && !waiting.some(n => n.story === c.story))
       .map(c => {
-        const last = stories?.find(s => s.name === c.story)?.sections.filter(s => !s.isFinal).pop()
+        const story = stories?.find(s => s.name === c.story)
+        const last = story?.sections.filter(s => !s.isFinal).pop()
         return {
           kind: 'next' as const,
           story: c.story,
           workspace: home(c.story),
           session: null,
           // The session its last close left for the user to start: what `flowkit-start next` takes.
-          name: last?.next.kind === 'pending' ? (last.next.names[0] ?? null) : null,
+          name: story === undefined ? null : (pendingOf(story).left[0] ?? null),
           text: c.why,
           at: last?.at ?? null,
         }

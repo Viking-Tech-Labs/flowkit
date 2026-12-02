@@ -85,6 +85,8 @@ PARKED = {"pane": "%21", "tab": "late", "index": "1", "story": "late", "line": "
           "since": 1786700300}
 # The answer channel's pending record: the board's copy, and handoff's own where the plugins are side by side.
 ASK_PENDING = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "ask" / "pending.json"
+# Story files and the starts their last close leaves: the board's copy, and handoff's own.
+LAST_CLOSE = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "last-close.json"
 
 
 def module(name):
@@ -221,6 +223,9 @@ class BoardCommand(unittest.TestCase):
     @unittest.skipUnless(ASK_PENDING.is_file(), "the handoff plugin is not beside this one")
     def test_the_pending_record_is_the_answer_channel_s_own_fixture(self):
         self.assertEqual(module("ask-pending.ts"), json.loads(ASK_PENDING.read_text(encoding="utf-8")))
+
+    def test_the_last_close_cases_are_handoff_s_own_fixture(self):
+        self.assertEqual(module("last-close.ts"), json.loads(LAST_CLOSE.read_text(encoding="utf-8")))
 
     def test_a_question_waits_while_its_hook_runs(self):
         asked = module("ask-pending.ts")

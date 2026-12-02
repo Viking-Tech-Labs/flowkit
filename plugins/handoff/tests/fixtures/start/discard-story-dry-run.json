@@ -1,0 +1,37 @@
+{
+  "result": "dry-run",
+  "exit": 0,
+  "refused": null,
+  "text": null,
+  "kind": null,
+  "model": null,
+  "effort": null,
+  "rung": null,
+  "confirm": null,
+  "name": null,
+  "story": "st",
+  "workspace": "default",
+  "role": null,
+  "repo": null,
+  "driver": null,
+  "session": null,
+  "reporter": null,
+  "queue": null,
+  "plan": null,
+  "discard": {
+    "names": [
+      "st-s2",
+      "st-s3"
+    ],
+    "file": "/Users/me/.claude/stories/st.md",
+    "lines": [
+      "> discarded st-s2 · 2026-12-01 09:30 · by you",
+      "> discarded st-s3 · 2026-12-01 09:30 · by you"
+    ],
+    "entries": [
+      "/Users/me/.claude/flowkit/waiting/st-s2.json",
+      "/Users/me/.claude/flowkit/waiting/st-s3.json"
+    ],
+    "written": false
+  }
+}

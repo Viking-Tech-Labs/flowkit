@@ -91,6 +91,7 @@ per event, each starting with `> `:
 | `> limit <session> · <time> · <what>` | what the usage-limit waiter does: `continues at …`, `not continued: …`, an account change, a claim |
 | `> remote <session> · <time> · <what>` | Remote Control did not come back after an account change |
 | `> watch <name> · … · <time>` | a watch opened, changed or ended |
+| `> discarded <name> · <time> · by <who>` | `flowkit-start discard` ended a start the last close left for you ([below](#flowkit-start-a-start-by-a-program)): the board lists it no more |
 | `> workspace <session> · <time> · <name>` | a launch found no workspace named in the file and wrote the one it belongs to ([Workspaces](#workspaces)); the last such line is the story's workspace |
 
 Stable: the file's place, the section heading, the `Next:` line of a close, and for each line above
@@ -417,6 +418,7 @@ flowkit-start tmux <workspace> [--dry-run]
 flowkit-start new <name> --folder <path> [--folder <path>…] [--target <server>/<session>]
                   [--story <slug>…] (--take <session> | [<prompt file>] [--confirm <model>/<effort>])
                   [--dry-run]
+flowkit-start discard (<name> [--story <slug>] | --story <slug>) [--why <text>] [--dry-run]
 ```
 
 It needs no terminal and no `$TMUX`, and it answers with one JSON object on standard output and
@@ -470,9 +472,10 @@ session, `~/.claude/flowkit/waiting/<name>.json`, which is what this prints:
 prompt's `Kind:`, `workspace` the one a launch by the closing session would be filed under, `why`
 the close's `Waits:` line (a sentence of its own without one), `by` the session that closed and
 `at` when, in seconds. A session waits no more, and its file goes, once `flowkit-spawn` started or
-queued a session of that name, once that session closed, and once the session that left it closes
-again. Another session's close, a watch's section and the story's final report end nothing: a
-reporter writes that report while the session still waits, with its launch line under FOR ME.
+queued a session of that name, once that session closed, once the session that left it closes
+again, and once `discard` ended it. Another session's close, a watch's section and the story's
+final report end nothing: a reporter writes that report while the session still waits, with its
+launch line under FOR ME.
 The list also leaves out a name a live session carries (one started by hand with the launch line)
 and one whose saved prompt is gone.
 
@@ -594,6 +597,52 @@ taken:
          "target": "default/shop", "folders": ["/Users/me/shop"], "shared": [], "stories": ["billing"]}}
 ```
 
+**`discard`** (new, not yet stable) ends a start that waits, by hand: yours (an app's Discard
+beside its Start) or a session's, a coordinator that decided it. Nothing leaves by age: a start
+waits until it is started, discarded, or ended by a later close of the session that left it.
+
+- `<name>`: the session that waits. Its entry under `~/.claude/flowkit/waiting/` goes whatever
+  stands in the story after the close that left it, so `waiting` lists it no more and `next`
+  starts it no more; a close from before 0.23.0, which left no entry, is ended by its line alone.
+  The name is looked for in its entry's story, else in the one story whose last close leaves it:
+  a name two stories leave is exit 2, `usage`, until `--story` names one. A name no entry and no
+  last close leaves is exit 16, `gone`, which a second press of the same Discard gets too (its row
+  is gone already). A name a live session carries is exit 4, `running`: it was started by hand,
+  and its own close ends what it left.
+- `--story <slug>`: the story to look in, where an entry of another story's is left as it is (a
+  story with no file is exit 2, `story`). Alone, it ends every start the story's last close
+  leaves that no live session carries: what one row of the board shows.
+- `--why <text>`: a sentence on one line, which the line keeps. From inside a Claude Code session
+  it is required (exit 2, `usage`, without it), so the story says who dropped your start and why.
+
+Its story's file gets one line per start:
+
+```
+> discarded billing-s2 · 2026-12-01 09:30 · by you
+> discarded billing-s3 · 2026-12-01 09:31 · by shop-coord: billing-s4 does both
+```
+
+`by you` from outside a session; inside one, the session's name (`a session` where it has none).
+The board reads the line: a start that a `> discarded` line below the last close names is pending
+no more, and a story whose last close leaves none is `done` (`launch discarded: <names>`), with
+no `next` item in [`needsYou`](#the-boards-json). A later close that leaves the same name counts
+again. The saved prompt stays, so the launch line in the story file still starts it by hand.
+Nothing is started, so no gate applies; `--dry-run` writes nothing and answers what would go. The
+answer has one more key, `discard`, `result` is `discarded`, and `workspace` is the story's, as
+the board files its row:
+
+```json
+{"result": "discarded", "exit": 0, "refused": null, "text": null, "kind": null, "model": null, "effort": null,
+ "rung": null, "confirm": null, "name": "billing-s2", "story": "billing", "workspace": "shop", "role": null,
+ "repo": null, "driver": null, "session": null, "reporter": null, "queue": null, "plan": null,
+ "discard": {"names": ["billing-s2"], "file": "/Users/me/.claude/stories/billing.md",
+             "lines": ["> discarded billing-s2 · 2026-12-01 09:30 · by you"],
+             "entries": ["/Users/me/.claude/flowkit/waiting/billing-s2.json"], "written": true}}
+```
+
+A launch that waits in the capacity queue for a tmux server (the board's `launch` item) is no
+start a close left, and `discard` does not end it: it starts by itself once tmux runs.
+
 The folder is `--repo`, else the first folder the workspace lists. The rung is found as
 `flowkit-launch` finds it, so `rung_cmd` and `account_cmd` of `handoff.conf` are run by this
 command too, with the same environment and the same 30 seconds, at a dry run and again at the
@@ -635,7 +684,7 @@ refusal a start would get, or `up` as the start itself would.
 
 | Key | Holds |
 |---|---|
-| `result` | `started`, `queued`, `refused` or `dry-run`; from `tmux` also `up`: a server runs and nothing was done; from `new --take` also `taken` |
+| `result` | `started`, `queued`, `refused` or `dry-run`; from `tmux` also `up`: a server runs and nothing was done; from `new --take` also `taken`; from `discard` also `discarded` |
 | `exit` | the exit code |
 | `refused` | why not, one word (below) |
 | `text` | the sentence that goes with a refusal or a queued launch, for a person: it names the way out where there is one |
@@ -648,6 +697,7 @@ refusal a start would get, or `up` as the start itself would.
 | `plan` | for a dry run: `would` (`start`, `queue`, or `refuse` for a coordinator or a one-off that cannot start now and is never queued, with `text` saying why), `gate` (the capacity gate's own words), `waits`, `target` (where it goes, in the driver's word) and `where` (the tab or the command line, for a person) |
 | `tmux` | in the answer of `tmux` alone, every answer of it: `server`, `session`, `runs`, `since` (the server's start, in seconds), `settled`, `sessions`, `there`, `command` (`tmux_cmd` as it is set); `null` before a target is known |
 | `new` | in the answer of `new` alone: `file` (the list's path), `created` (the file was made), `written`, `lines` (what is or would be appended), `target` (`null`: none written), `folders`, `shared` (those of its folders another workspace's overlap), `stories` (those filed, or to be); `null` where the call or one of its values is refused (`usage`, `exists`, `folder`, `story`) |
+| `discard` | in the answer of `discard` alone: `names` (the starts ended, or to be), `file` (their story's file, `null` without one), `lines` (what is or would be appended), `entries` (the entry files that go), `written`; `null` where the call is refused |
 
 ```json
 {"result": "started", "exit": 0, "refused": null, "text": null, "kind": "coord", "model": "opus",
@@ -663,11 +713,11 @@ refusal a start would get, or `up` as the start itself would.
 
 | Exit | `refused` | Means |
 |---|---|---|
-| 0 | | started, a dry run answered, a list printed, a tmux server that runs already (`up`), or a session taken (`taken`) |
+| 0 | | started, a dry run answered, a list printed, a tmux server that runs already (`up`), a session taken (`taken`), or a start discarded (`discarded`) |
 | 1 | `server`, `restore`, `lock`, `unstarted`, `failed` | not started and not queued: a coordinator or a one-off whose tmux server does not run (`server`) or may still be restoring its sessions (`restore`), one that stood behind another launch for a minute, a typed line that never ran, anything else. For `tmux`: `tmux_cmd` failed, took too long or left no server (`failed`), or another call is starting it (`lock`) |
-| 2 | `usage`, `workspace`, `folder`, `conf`, `exists`, `story` | called wrongly; a workspace that is not listed; no folder (the workspace lists none and `--repo` gave none, or it is no folder); a value of `handoff.conf` that cannot be used, or for `tmux` no `tmux_cmd` line; for `new` a name that is listed already, a story with no file |
+| 2 | `usage`, `workspace`, `folder`, `conf`, `exists`, `story` | called wrongly; a workspace that is not listed; no folder (the workspace lists none and `--repo` gave none, or it is no folder); a value of `handoff.conf` that cannot be used, or for `tmux` no `tmux_cmd` line; for `new` a name that is listed already; for `new` and `discard` a story with no file |
 | 3 | `outside`, `nowhere` | no place to launch in: the tmux driver, run outside tmux, for a workspace with no `target`; a target with nothing to launch in |
-| 4 | `running`, `coordinator` | a session of that name runs or is being started; the workspace has a coordinator; for `new --take`, the session is another workspace's coordinator |
+| 4 | `running`, `coordinator` | a session of that name runs or is being started; the workspace has a coordinator; for `new --take`, the session is another workspace's coordinator; for `discard`, a session of that name runs |
 | 5 | `busy` | the place is another launch's |
 | 6 | `dirty` | the folder has uncommitted changes (a story's session; a one-off and a coordinator share the tree as it is) |
 | 7 | `driver` | the launch driver `handoff.conf` names is not available |
@@ -679,7 +729,7 @@ refusal a start would get, or `up` as the start itself would.
 | 13 | `effort` | the rung needs `--confirm`, or cannot be confirmed from inside a session |
 | 14 | `rung` | `rung_cmd` is set and gave no rung |
 | 15 | `held` | a launch hold is set: start again once it is gone |
-| 16 | `gone` | `next`: no session of that name waits |
+| 16 | `gone` | `next`, `discard`: no session of that name waits |
 | 17 | `inside` | `tmux`: not from inside a Claude Code session |
 | 18 | `session` | `new --take`: no running session answers to the word, or more than one does |
 
@@ -703,7 +753,10 @@ flowkit's own tests hold the command to: `workspaces.json`; `coord-started.json`
 `tmux-dry-run.json`, `tmux-up.json` and `refused-tmux-conf.json`; `new-started.json`,
 `new-dry-run.json` (a folder another workspace holds, a story to file), `new-taken.json`,
 `new-refused-server.json` (the tmux driver, its default target, no server: nothing written),
-`refused-exists.json` and `refused-session.json`. Build a reader's tests from them: `exit` in each is the exit code that
+`refused-exists.json` and `refused-session.json`; `discard-name.json` (a start ended by its name: its entry
+and its line), `discard-no-entry.json` (a close from before 0.23.0: the line alone),
+`discard-story-dry-run.json` (every start a story's last close leaves) and
+`refused-discard-gone.json`. Build a reader's tests from them: `exit` in each is the exit code that
 goes with it.
 
 ## Workspaces
@@ -836,8 +889,8 @@ until a release's notes say they stay, and while they do `version` does not coun
   (with the pending record's `nonce`; the board reads the records itself and leaves out one whose
   hook is gone), a session at a `prompt`, a pane `parked` at a start-up prompt (with its `place`),
   a `launch` that waits for a tmux server (with its `queueId`), and a story whose last close left
-  the `next` step to you. A story's item takes its story's workspace, one of no story its
-  session's.
+  the `next` step to you (a start a `> discarded` line ended is not). A story's item takes its
+  story's workspace, one of no story its session's.
 - `ticked` on a FOR ME step: whether its tick is set.
 
 One whole export is `plugins/board/tests/fixtures/snapshot.json`, which the board's tests assert:
