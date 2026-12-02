@@ -90,4 +90,5 @@ red, or a pipeline that never starts, is reported to you there. With `--until me
 also reports the merge and the target branch's pipeline afterwards. `flowkit-watch list` shows the
 open watches, and the board shows them on the cards.
 
-The story is done when its last close says `Next: none` and no session of it is still running.
+The story is done when its last close says `Next: none`, or every start it left for you was
+discarded (`flowkit-start discard`), and no session of it is still running.
