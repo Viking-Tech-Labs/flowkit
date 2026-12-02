@@ -12,11 +12,13 @@
   flowkit-start new <name> --folder <path> [--folder <path>…] [--target <server>/<session>]
                     [--story <slug>…] (--take <session> | [<prompt file>] [--confirm <model>/<effort>])
                     [--dry-run]
+  flowkit-start discard (<name> [--story <slug>] | --story <slug>) [--why <text>] [--dry-run]
 
 The workspace list with each workspace's target and folders; a workspace's coordinator; a session
 of a story or a one-off at the rung of its kind; the sessions a close left for you to start, and
 one of them started; the workspace's tmux server, by your own tmux_cmd= line; a workspace appended
-to workspaces.conf with its coordinator, started or taken. Each session's start
+to workspaces.conf with its coordinator, started or taken; a start that waits, ended by hand. Each
+session's start
 goes through flowkit-spawn, in the
 workspace's place or in the background, with the gates of a start by hand: nothing while the away
 flag is in effect, an effort above xhigh only with --confirm. The answer is one JSON object on

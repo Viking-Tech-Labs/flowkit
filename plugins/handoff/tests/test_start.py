@@ -39,6 +39,7 @@ PLACE = ["name", "id", "backend", "place", "rc", "listed", "parked"]
 WAITING = ["name", "story", "workspace", "repo", "prompt", "kind", "model", "effort", "why", "by", "at"]  # an entry of `waiting`
 TMUX = ["server", "session", "runs", "since", "settled", "sessions", "there", "command"]  # the `tmux` of `flowkit-start tmux`
 NEW = ["file", "created", "written", "lines", "target", "folders", "shared", "stories"]  # the `new` of `flowkit-start new`
+DISCARD = ["names", "file", "lines", "entries", "written"]  # the `discard` of `flowkit-start discard`
 HANDOFF = PLUGIN / "scripts" / "handoff.py"
 
 
@@ -141,7 +142,8 @@ class Workspaces(Case):
         for word in ("flowkit-start workspaces", "flowkit-start coord <workspace>", "flowkit-start session <workspace>", "--confirm",
                      "flowkit-start waiting", "flowkit-start next <name>", "flowkit-start tmux <workspace>", "tmux_cmd=",
                      "flowkit-start new <name> --folder <path>", "--take <session>", "--story <slug>…",
-                     *KEYS, *PLACE, *TMUX, *WAITING, *NEW, "12  away", "13  the effort", "14  rung_cmd", "15  a launch hold",
+                     "flowkit-start discard (<name> [--story <slug>] | --story <slug>) [--why <text>]",
+                     *KEYS, *PLACE, *TMUX, *WAITING, *NEW, *DISCARD, "12  away", "13  the effort", "14  rung_cmd", "15  a launch hold",
                      "16  no session of that name waits", "17  tmux is not started from inside", "18  new --take"):
             self.assertIn(word, out)
         self.assertEqual(self.run_it(START)[0], 2)
@@ -159,11 +161,16 @@ class Workspaces(Case):
                      ["new", "web", "--folder", str(self.shop), "--repo", str(self.shop)],
                      ["new", "web", "--folder", str(self.shop), "--take", "s", "--confirm", "opus/max"],
                      ["new", "web", "--folder", str(self.shop), "--take", "s", "first.md"],
-                     ["new", "web", "--folder", str(self.shop), "--target", ""], ["new", "web", "--folder", str(self.shop), "a", "b"]):
+                     ["new", "web", "--folder", str(self.shop), "--target", ""], ["new", "web", "--folder", str(self.shop), "a", "b"],
+                     ["discard"], ["discard", "a", "b"], ["discard", "../x"], ["discard", "st-s2", "--confirm", "opus/max"],
+                     ["discard", "st-s2", "--repo", "x"], ["discard", "--story"], ["discard", "--story", "../x"],
+                     ["discard", "st-s2", "--why", ""], ["discard", "st-s2", "--why", "two\nlines"],
+                     ["discard", "st-s2", "--why", " blanks around "], ["discard", "--why", "a reason"]):
             code, answer, err = self.start(*args)
             self.assertEqual((code, answer["result"], answer["refused"], answer["exit"], list(answer)),
-                             (2, "refused", "usage", 2, KEYS + ["tmux"] * (args[0] == "tmux") + ["new"] * (args[0] == "new")), args)
-            self.assertIsNone(answer.get("new"), args)
+                             (2, "refused", "usage", 2, KEYS + ["tmux"] * (args[0] == "tmux") + ["new"] * (args[0] == "new")
+                              + ["discard"] * (args[0] == "discard")), args)
+            self.assertIsNone(answer.get("new") or answer.get("discard"), args)
             self.assertIn("flowkit-start: called wrongly", err)
         self.assertEqual(self.started(), [])
 
@@ -578,7 +585,8 @@ class New(Case):
 
 
 class Waiting(Case):
-    """A session a close left for the user to start: listed by `waiting`, started by `next`."""
+    """A session a close left for the user to start: listed by `waiting`, started by `next`, ended
+    by `discard`."""
 
     def handoff(self, *args, stdin=""):
         done = subprocess.run([sys.executable, str(HANDOFF), *args], input=stdin, capture_output=True, text=True, env=self.env,
@@ -727,6 +735,105 @@ class Waiting(Case):
         self.assertEqual((code, answer["result"], answer["queue"]["position"]), (11, "queued", 1), err)
         self.golden("next-queued.json", answer)
         self.assertEqual(self.names(), [], "queued: it starts by itself now")
+
+    def story(self, slug="st"):
+        return self.tmp / ".claude" / "stories" / f"{slug}.md"
+
+    def test_discard_ends_a_start_by_its_name_and_its_line_tells_the_board(self):
+        self.close("st-s1", "st-s2")
+        before = self.story().read_text()
+        code, answer, err = self.start("discard", "st-s2", "--dry-run")
+        self.assertEqual((code, answer["result"], list(answer), list(answer["discard"])), (0, "dry-run", KEYS + ["discard"], DISCARD),
+                         err)
+        self.assertEqual((self.story().read_text(), self.names()), (before, ["st-s2"]), "a dry run writes nothing")
+        code, answer, err = self.start("discard", "st-s2")
+        self.assertEqual((code, answer["result"], answer["name"], answer["story"], answer["workspace"], answer["discard"]["written"]),
+                         (0, "discarded", "st-s2", "st", "default", True), err)  # the story's workspace, as the board files it
+        self.golden("discard-name.json", answer)
+        self.assertRegex(self.story().read_text()[len(before):], r"\A> discarded st-s2 · \d{4}-\d\d-\d\d \d\d:\d\d · by you\n\Z")
+        self.assertEqual(self.names(), [], "its entry is gone")
+        code, answer, err = self.start("discard", "st-s2")
+        self.assertEqual((code, answer["result"], answer["refused"], list(answer)), (16, "refused", "gone", KEYS + ["discard"]), err)
+        self.golden("refused-discard-gone.json", answer)
+        self.assertEqual(self.start("next", "st-s2")[0], 16)
+        self.close("st-s1", "st-s2")  # its closer closes again and leaves it once more: it waits again
+        self.assertEqual(self.names(), ["st-s2"])
+        self.handoff("record", "st", stdin="## app!7 · 2026-12-01 09:40\nWatch: green 09:40 · sha 1234567\nNext: none\nDONE - green\n")
+        code, answer, err = self.start("discard", "st-s2")
+        self.assertEqual((code, answer["result"], self.names()), (0, "discarded", []),
+                         "an entry ends whatever stands after the close that left it")
+        self.assertEqual(self.started(), [])
+
+    def test_a_close_from_before_the_entries_is_ended_by_its_line_alone(self):
+        stories = self.story().parent
+        stories.mkdir(parents=True)
+        self.story("old").write_text("# old\n\n## old-s1 · 2026-11-07 10:00\nNext: pending old-s2 (saved prompt)\n")
+        code, answer, err = self.start("discard", "old-s2")
+        self.assertEqual((code, answer["result"], answer["story"], answer["workspace"], answer["discard"]["entries"]),
+                         (0, "discarded", "old", "default", []), err)
+        self.golden("discard-no-entry.json", answer)
+        self.assertTrue(self.story("old").read_text().endswith(" · by you\n"))
+        self.assertEqual(self.start("discard", "old-s2")[1]["refused"], "gone")
+        for slug in ("copy", "other"):
+            self.story(slug).write_text(f"## {slug}-s1 · 2026-11-08 10:00\nNext: pending dup-s2")  # its last line has no end
+        code, answer, err = self.start("discard", "dup-s2")
+        self.assertEqual((code, answer["refused"]), (2, "usage"), err)
+        self.assertIn("waits in the stories copy, other: name one with --story", answer["text"])
+        code, answer, err = self.start("discard", "dup-s2", "--story", "other")
+        self.assertEqual((code, answer["story"]), (0, "other"), err)
+        self.assertTrue(self.story("other").read_text().endswith("dup-s2\n" + answer["discard"]["lines"][0] + "\n"))
+        self.assertEqual(self.start("discard", "dup-s2")[1]["story"], "copy", "one story leaves it now")
+        self.assertEqual(self.start("discard", "x", "--story", "nope")[1]["refused"], "story")
+        self.close("st-s1", "st-s2")
+        code, answer, err = self.start("discard", "st-s2", "--story", "old")
+        self.assertEqual((code, answer["refused"], self.names()), (16, "gone", ["st-s2"]), "another story's entry is not its start")
+
+    def test_story_alone_ends_every_start_its_last_close_leaves_that_waits(self):
+        lines = [f"## st-s1 · 2026-12-01 09:30", f"Session: {SID} · Repo: {self.shop}", "Next: pending st-s2, st-s3"]
+        for name in ("st-s2", "st-s3"):
+            path = self.handoff("save-prompt", name, stdin=f"Repo: {self.shop}   Session: {name}   Story: st\nKind: implementation\n"
+                                f"\nToday: a slice.\n").strip()
+            lines.append(f'Prompt: {path} — launch: cd {self.shop} && claude -n {name} --model sonnet --effort high "$(cat {path})"')
+        self.handoff("record", "st", stdin="\n".join([*lines, "DONE - a slice", ""]))
+        self.assertEqual(self.names(), ["st-s2", "st-s3"])
+        code, answer, err = self.start("discard", "--story", "st", "--dry-run")
+        self.assertEqual((code, answer["result"], answer["name"], answer["discard"]["names"]), (0, "dry-run", None, ["st-s2", "st-s3"]),
+                         err)
+        self.golden("discard-story-dry-run.json", answer)
+        live = self.tmp / ".claude" / "sessions" / f"{os.getpid()}.json"  # st-s3 was started by hand, with its launch line
+        live.parent.mkdir()
+        live.write_text(json.dumps({"sessionId": SID, "name": "st-s3", "pid": os.getpid()}))
+        code, answer, err = self.start("discard", "st-s3", "--why", "a test")
+        self.assertEqual((code, answer["refused"]), (4, "running"), err)
+        code, answer, err = self.start("discard", "--story", "st", "--why", "a test")
+        self.assertEqual((code, answer["discard"]["names"]), (0, ["st-s2"]), "a start that runs waits for nobody")
+        live.unlink()
+        code, answer, err = self.start("discard", "--story", "st")
+        self.assertEqual((code, answer["discard"]["names"], self.names()), (0, ["st-s3"], []), err)
+        self.assertEqual(self.start("discard", "--story", "st")[1]["refused"], "gone")
+
+    def test_from_inside_a_session_a_discard_says_why_and_its_line_names_the_session(self):
+        self.close("st-s1", "st-s2")
+        code, answer, err = self.start("discard", "st-s2", CLAUDECODE="1")
+        self.assertEqual((code, answer["refused"], self.names()), (2, "usage", ["st-s2"]), err)
+        self.assertIn("--why <text>", answer["text"])
+        code, answer, err = self.start("discard", "st-s2", "--why", "st-s3 does it", "--dry-run", CLAUDECODE="1")
+        self.assertTrue(answer["discard"]["lines"][0].endswith(" · by a session: st-s3 does it"), err)
+        me = self.tmp / ".claude" / "sessions" / f"{os.getpid()}.json"
+        me.parent.mkdir()
+        me.write_text(json.dumps({"sessionId": SID, "name": "shop-coord", "pid": os.getpid()}))
+        code, answer, err = self.start("discard", "st-s2", "--why", "st-s3 does it", CLAUDE_PID=str(os.getpid()))
+        self.assertEqual((code, answer["result"], self.names()), (0, "discarded", []), err)
+        self.assertTrue(self.story().read_text().endswith(" · by shop-coord: st-s3 does it\n"))
+
+    def test_the_last_close_is_read_as_the_board_reads_it(self):
+        """The cases of fixtures/last-close.json, which the board's tests read too."""
+        self.story().parent.mkdir(parents=True)
+        for case in json.loads((FIXTURES.parent / "last-close.json").read_text(encoding="utf-8")):
+            self.story("x").write_text(case["story"], encoding="utf-8")
+            code, answer, err = self.start("discard", "--story", "x", "--dry-run")
+            self.assertEqual(answer["discard"]["names"] if case["left"] else (code, answer["refused"]),
+                             case["left"] or (16, "gone"), case["case"])
 
 
 @unittest.skipUnless(shutil.which("tmux"), "needs tmux")

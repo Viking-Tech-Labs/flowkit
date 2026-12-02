@@ -13,10 +13,10 @@ useful with that plugin; a file in the same format from anywhere else works too.
 
 | Card | Meant when |
 |---|---|
-| **NEEDS YOU** | a session of the story waits on you (a question, a permission), or a pane of its tab sits at a start-up prompt (`parked at a start-up prompt: <its first line>`: no session exists yet, so none is listed), or the last close left a launch pending (`Next: pending <name>`) or a free-text `Next:` |
+| **NEEDS YOU** | a session of the story waits on you (a question, a permission), or a pane of its tab sits at a start-up prompt (`parked at a start-up prompt: <its first line>`: no session exists yet, so none is listed), or the last close left a launch pending (`Next: pending <name>`, until `flowkit-start discard` ends it with a `> discarded <name>` line below that close) or a free-text `Next:` |
 | **STALLED** | no session of the story is working or waiting, and a session any close promised (`Next: started …`) never wrote its own close: it never came up, ended, or sits idle at its prompt. A new session gets 10 minutes to come up first; a stalled story nobody touches for seven days folds into the "more" line |
 | **running** | a session of the story is working, or the promised one is still starting, or the last close queued its successor (`Next: queued <name>`: it waits for a slot, not for you, until a session of that name comes up; one that then ends without a close stalls the story), or a watch of the story is open (`watching <name>`: a script polls a pipeline and no session waits, see "Watches") |
-| **done** | a `## Final report` newer than the last close, or the last close says `Next: none` with nothing working |
+| **done** | a `## Final report` newer than the last close, or the last close says `Next: none` with nothing working, or every launch it left pending was discarded (`launch discarded: <names>`) |
 
 A story's sessions are the names in its file: every close's section name and every name a `Next:`
 line gives, plus `<story>-report`. Sessions idle at their prompt do not hold a story open. A
@@ -34,7 +34,7 @@ a step of theirs is still open), fold into one line that unfolds.
 
 - `~/.claude/stories/<story>.md`: sections `## <session> · <YYYY-MM-DD HH:MM>` with a `Next:` line
   (`started`, `spawned`, `queued`, `pending`, `watching` or `none`), the FOR ME block and any
-  merge-request URL.
+  merge-request URL, and the `> discarded <name>` lines of `flowkit-start discard`.
 - `claude agents --json --all`: interactive sessions by `status`, background ones by `state`.
   Called only while the board is open.
 - `~/.claude/session-stats/<session id>.json`, for the context and cost figures. The `handoff`
@@ -246,7 +246,7 @@ launches, and the stories. Every item has:
 | `prompt` | a session that waits at a prompt (a permission, a dialog); left out when a `question` of that session is listed, which is what it waits for | what it waits for, as the session's `detail`; empty when not known | none: its `session` |
 | `parked` | a pane that sits at a start-up prompt, before a session exists | the prompt's first line | `place`: the pane, as `flowkit-session read --place` takes it, or `null` |
 | `launch` | a launch that waits because no tmux server runs: a `capacity.queue` row whose `waits` is `server` | the row's `why` | `queueId`: the row's `id` |
-| `next` | a story that needs you for none of these: its last close left a launch pending, or a free-text `Next:` | the story's `why` | none: its `name`, where it has one, is what `flowkit-start next <name>` starts, and that command's dry run says whether the session still waits |
+| `next` | a story that needs you for none of these: its last close left a launch pending that no `> discarded` line ended, or a free-text `Next:` | the story's `why` | none: its `name`, where it has one, is what `flowkit-start next <name>` starts and `flowkit-start discard <name>` ends (`--story <story>` ends each the close left), and that command's dry run says whether the session still waits |
 
 Every story whose `state` is `needs-you` has an item. A story's reporter that waits at a prompt has
 one too, though it does not turn its story's card. A kind whose source cannot be read (no pending

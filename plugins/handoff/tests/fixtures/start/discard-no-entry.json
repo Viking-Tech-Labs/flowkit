@@ -1,0 +1,32 @@
+{
+  "result": "discarded",
+  "exit": 0,
+  "refused": null,
+  "text": null,
+  "kind": null,
+  "model": null,
+  "effort": null,
+  "rung": null,
+  "confirm": null,
+  "name": "old-s2",
+  "story": "old",
+  "workspace": "default",
+  "role": null,
+  "repo": null,
+  "driver": null,
+  "session": null,
+  "reporter": null,
+  "queue": null,
+  "plan": null,
+  "discard": {
+    "names": [
+      "old-s2"
+    ],
+    "file": "/Users/me/.claude/stories/old.md",
+    "lines": [
+      "> discarded old-s2 · 2026-12-01 09:30 · by you"
+    ],
+    "entries": [],
+    "written": true
+  }
+}

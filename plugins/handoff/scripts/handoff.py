@@ -2544,6 +2544,8 @@ def record(story):
 
 PENDING = re.compile(r"^Next: pending (.+)$", re.M)  # a close's line for a session nothing launched
 LAUNCH_LINE = re.compile(r"^Prompt: (.+?) — launch: cd (.+?) && claude -n (\S+)(.*)$", re.M)  # and the line under it
+SECTION_HEAD = re.compile(r"^## (.+?) · \d{4}-\d{2}-\d{2} \d{2}:\d{2}\s*$")  # a section of a story file, as the board reads one
+DISCARDED = re.compile(r"^> discarded (\S+)")  # `flowkit-start discard`'s line: a start that waited, ended by hand
 
 
 def waits(slug, by, text):
@@ -2608,6 +2610,33 @@ def waiting():
         except (OSError, ValueError, KeyError, TypeError):
             continue
     return sorted(found, key=lambda entry: (entry["at"] if isinstance(entry["at"], (int, float)) else 0, entry["name"]))
+
+
+def left_pending(path):
+    """The sessions a story file's last close leaves for the user to start, as the board reads them
+    (its hooks/model.ts): the last `Next:` line of the last section that is no Final report, when it
+    says `pending`, less each name a `> discarded` line after that section's heading names. Any
+    other `## ` heading, a review's " — findings" among them, ends a section's lines."""
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    names, gone, inside = [], set(), False
+    for line in lines:
+        head, thrown = SECTION_HEAD.match(line), DISCARDED.match(line)
+        if thrown:
+            gone.add(thrown.group(1))
+        elif head and not head.group(1).endswith(" — findings"):
+            inside = head.group(1) != "Final report"
+            if inside:
+                names, gone = [], set()
+        elif line.startswith("## "):
+            inside = False
+        elif inside and line.startswith("Next:"):
+            said = re.match(r"(started|spawned|pending|queued|watching)\s+(.+)$", line[5:].strip(), re.I)
+            names = [name.strip() for name in re.sub(r"\s*\(.*$", "", re.sub(r"\([^)]*\)", "", said.group(2))).split(",")
+                     if name.strip() not in ("", "none")] if said and said.group(1).lower() == "pending" else []
+    return [name for name in names if name not in gone]
 
 
 def watch_poller():
@@ -2911,6 +2940,7 @@ START = """flowkit-start: a session started by a program of yours, with no termi
   flowkit-start new <name> --folder <path> [--folder <path>…] [--target <server>/<session>]
                     [--story <slug>…] (--take <session> | [<prompt file>] [--confirm <model>/<effort>])
                     [--dry-run]
+  flowkit-start discard (<name> [--story <slug>] | --story <slug>) [--why <text>] [--dry-run]
 
 workspaces  the list of workspaces.conf, `default` first: {"file": <the list's path>, "driver":
             <the launch driver>, "workspaces": [{"name", "target" (null without one), "folders"}]}.
@@ -2954,6 +2984,13 @@ new         a workspace made in one act with its coordinator. Its lines are appe
             coordinator's own dry run among them, and what is refused writes nothing; a start that
             fails once it began leaves the workspace written with no coordinator (`new.written`
             is true; coord <name> starts one).
+discard     a start that waits, ended by hand: `> discarded <name> · <time> · by <who>` is
+            appended to its story's file, so the board lists it no more, and its entry goes, so
+            waiting lists it no more and next starts it no more. <name> is looked for in its
+            entry's story, else in the one story whose last close leaves it (--story names that
+            story); --story alone ends every start its last close leaves. From inside a Claude
+            Code session --why <text> is required: the line keeps it and the session's name.
+            Nothing is started, so no gate applies. The saved prompt stays.
 
 <workspace> is `default` or a workspace of workspaces.conf. The folder is --repo, else the first
 folder the workspace lists. The rung is found as flowkit-launch finds it (rung_cmd= of
@@ -2988,11 +3025,12 @@ The answer is one JSON object on stdout, every key there whatever the answer (nu
 nothing to say); what flowkit-spawn prints goes to stderr with the lines about the rung.
 
   result    started, queued, refused or dry-run; from tmux also up (a server runs: nothing done),
-            from new --take also taken
+            from new --take also taken, from discard also discarded
   exit      the exit code
   refused   why not, one word: usage, workspace (not listed), folder, away, rung, conf, effort,
-            gone (next: no session of that name waits), inside, exists (new: the name is listed),
-            story (new: no such story), session (new --take: no running session answers),
+            gone (next, discard: no session of that name waits), inside, exists (new: the name is
+            listed), story (new, discard: no such story), session (new --take: no running session
+            answers),
             and flowkit-spawn's: driver, outside, nowhere, running, coordinator, busy, dirty,
             untrusted, start, exited, lock, unstarted, server, restore, held, failed, interrupted
   text      the sentence that goes with a refusal or a queued launch, for a person
@@ -3014,17 +3052,20 @@ nothing to say); what flowkit-spawn prints goes to stderr with the lines about t
             made), written, lines (what is or would be appended), target, folders, shared (those
             of its folders that another workspace's overlap: there the folder names no launch's
             workspace), stories (those filed, or to be)
+  discard   in the answer of discard alone, null for a wrong call: names (the starts ended, or to
+            be), file (their story's file, null without one), lines (what is or would be
+            appended), entries (the files under waiting/ that go), written
 
 Exit codes are flowkit-spawn's, and six of its own (12, 13, 14, 16, 17 and 18):
 
-  0   started, a dry run answered, a list printed, (tmux) a server that runs already, or (new)
-      a session taken
+  0   started, a dry run answered, a list printed, (tmux) a server that runs already, (new)
+      a session taken, or (discard) a start discarded
   1   not started, and not queued
   2   called wrongly, a workspace that is not listed (new: one that is), no folder, a value of
-      handoff.conf that cannot be used (tmux: no tmux_cmd= line), or (new) no such story
+      handoff.conf that cannot be used (tmux: no tmux_cmd= line), or (new, discard) no such story
   3   no place to launch in: not inside tmux and the workspace has no `target`
   4   a session of that name runs, or the workspace has a coordinator (new --take: the session is
-      another workspace's)
+      another workspace's; discard: a session of that name runs, so it waits for no start)
   5 to 10  flowkit-spawn's: a busy place, uncommitted changes, no driver, a folder not trusted,
       a start that failed, a session that exited twice
   11  queued
@@ -3032,7 +3073,7 @@ Exit codes are flowkit-spawn's, and six of its own (12, 13, 14, 16, 17 and 18):
   13  the effort needs --confirm, or cannot be confirmed here
   14  rung_cmd is set and gave no rung
   15  a launch hold is set
-  16  no session of that name waits (next)
+  16  no session of that name waits (next, discard)
   17  tmux is not started from inside a Claude Code session
   18  new --take: no running session answers to the word, or more than one does
 """
@@ -3040,6 +3081,7 @@ START_KEYS = ("result", "exit", "refused", "text", "kind", "model", "effort", "r
               "role", "repo", "driver", "session", "reporter", "queue", "plan")  # the answer's keys, in the order printed
 TMUX_KEYS = (*START_KEYS, "tmux")  # the keys of `flowkit-start tmux`'s answer: the same, and the server's state
 NEW_KEYS = (*START_KEYS, "new")  # the keys of `flowkit-start new`'s answer: the same, and what is written
+DISCARD_KEYS = (*START_KEYS, "discard")  # the keys of `flowkit-start discard`'s answer: the same, and what is ended
 PLAIN = ("low", "medium", "high", "xhigh")  # the efforts a program starts without the person's own yes
 TMUX_ASK = 120  # seconds tmux_cmd has
 SPAWN_BIN = Path(__file__).resolve().parent.parent / "bin" / "flowkit-spawn"
@@ -3154,7 +3196,7 @@ def start(argv):
     known = {}
 
     def out(code, **fields):
-        keys = TMUX_KEYS if argv[0] == "tmux" else NEW_KEYS if argv[0] == "new" else START_KEYS
+        keys = TMUX_KEYS if argv[0] == "tmux" else NEW_KEYS if argv[0] == "new" else DISCARD_KEYS if argv[0] == "discard" else START_KEYS
         print(json.dumps({key: {**known, **fields}.get(key) for key in keys} | {"exit": code}), flush=True)
         return code
 
@@ -3193,11 +3235,13 @@ def start(argv):
             {**entry, "workspace": entry["workspace"] if entry["workspace"] in listed
              else backend.workspace(entry["story"] or "", "", "", entry["repo"] or "", listed)[0]} for entry in waiting()]}))
         return 0
-    takes = {"--dry-run": 0, **({} if verb == "tmux" else {"--confirm": 1}), **({"--repo": 1} if verb in ("coord", "session") else {}),
+    takes = {"--dry-run": 0, **({} if verb in ("tmux", "discard") else {"--confirm": 1}),
+             **({"--repo": 1} if verb in ("coord", "session") else {}),
              **({"--kind": 1, "--story": 1, "--single": 0, "--name": 1} if verb == "session" else {}),
-             **({"--folder": 1, "--target": 1, "--take": 1, "--story": 1} if verb == "new" else {})}
+             **({"--folder": 1, "--target": 1, "--take": 1, "--story": 1} if verb == "new" else {}),
+             **({"--story": 1, "--why": 1} if verb == "discard" else {})}
     many = ("--folder", "--story") if verb == "new" else ()  # given once for each value
-    opts, words, wrong = {}, [], verb not in ("coord", "session", "next", "tmux", "new")
+    opts, words, wrong = {}, [], verb not in ("coord", "session", "next", "tmux", "new", "discard")
     while args:
         word = args.pop(0)
         if word in takes and (not takes[word] or args and not args[0].startswith("-")):  # a flag is no option's value
@@ -3209,17 +3253,21 @@ def start(argv):
             words.append(word)
     coord, take = verb in ("coord", "new"), opts.get("--take")
     kind = "coord" if coord else KINDS.get(opts.get("--kind") or "") if verb == "session" else None
-    if wrong or not 1 <= len(words) <= (2 if verb in ("coord", "session", "new") else 1) \
+    if wrong or not (0 if verb == "discard" else 1) <= len(words) <= (2 if verb in ("coord", "session", "new") else 1) \
             or (verb == "session" and (kind in (None, "coord") or ("--story" in opts) == ("--single" in opts))) \
-            or (verb == "next" and not SAFE.match(words[0])) \
+            or (verb in ("next", "discard") and words and not SAFE.match(words[0])) \
+            or (verb == "discard" and not words and "--story" not in opts) \
             or (verb == "new" and ("--folder" not in opts or take and (len(words) > 1 or "--confirm" in opts))) \
-            or any(not opts[key] for key in ("--repo", "--name", "--story", "--confirm", "--target", "--take") if key in opts):
+            or any(not opts[key] for key in ("--repo", "--name", "--story", "--confirm", "--target", "--take", "--why") if key in opts):
         return refuse(2, "usage", "called wrongly: flowkit-start workspaces | waiting | coord <workspace> [<prompt file>] | session "
                       "<workspace> --kind <kind> (--story <slug> | --single) [--name <name>] [<prompt file>] | next <name> | tmux "
                       "<workspace> | new <name> --folder <path>… [--target <server>/<session>] [--story <slug>…] (--take <session> "
-                      "| [<prompt file>]), with [--repo <folder>] for coord and session, [--confirm <model>/<effort>] for all that "
-                      "start a session and [--dry-run] for each that starts (flowkit-start --help)")
+                      "| [<prompt file>]) | discard (<name> [--story <slug>] | --story <slug>) [--why <text>], with [--repo "
+                      "<folder>] for coord and session, [--confirm <model>/<effort>] for all that start a session and [--dry-run] "
+                      "for each that starts or discards (flowkit-start --help)")
     dry, listed, story = "--dry-run" in opts, backend.workspaces(say), opts.get("--story") if verb == "session" else None
+    if verb == "discard":  # it starts nothing, so no gate applies
+        return start_discard((words or [""])[0], opts, dry, listed, refuse, out)
 
     def away(**more):
         flag = away_flag()
@@ -3344,6 +3392,83 @@ def start(argv):
             return stop
     code, answer = spawn(dry)
     return refuse(1, "failed", answer) if code is None else out(code, **answer)
+
+
+def start_discard(name, opts, dry, listed, refuse, out):
+    """`flowkit-start discard`: a start a close left for the user, ended by a person (an app's
+    Discard) or by a session that says why. The story's file gets `> discarded <name> · <time> ·
+    by <who>`, which the board reads, and then the name's entry under backend.WAITING goes: an
+    entry is ended whatever its story's last close says (a watch's section or another session's
+    close may stand after it), a close from before the entries by its line alone. --story names
+    the story, where an entry of another story's is left as it is; alone it ends every start the
+    story's last close leaves that no live session carries."""
+    slug, why = opts.get("--story"), opts.get("--why")
+    if slug and not SAFE.match(slug) or why and (re.search(r"[\x00-\x1f\x7f]", why) or why != why.strip()):
+        return refuse(2, "usage", "called wrongly: --story takes a story's slug, and --why a sentence on one line")
+    inside = in_session()
+    if inside and not why:
+        return refuse(2, "usage", "from inside a Claude Code session a discard says why: --why <text>, which its line keeps")
+    if slug and not (STORIES / f"{slug}.md").is_file():
+        return refuse(2, "story", f"no story {slug}: {home_short(STORIES / f'{slug}.md')} is not there", name=name or None, story=slug)
+    who = session_file(os.environ.get("CLAUDE_PID", "")).get("name") if inside else "you"
+    by = f"by {who if isinstance(who, str) and who else 'a session'}" + (f": {why}" if why else "")
+    live = {info.get("name") for info in sessions()}
+
+    def owner(word):
+        """The story of `word`'s entry under backend.WAITING: its slug, "" for one that names none or
+        does not parse, None without an entry."""
+        path = backend.WAITING / f"{word}.json"
+        if not path.is_file():
+            return None
+        try:
+            story = json.loads(path.read_text()).get("story")
+        except (OSError, ValueError, AttributeError):
+            return ""
+        return story if isinstance(story, str) else ""
+
+    if name:
+        if name in live:
+            return refuse(4, "running", f"a session named {name} runs: it waits for no start, and its own close ends what it "
+                          "left", name=name, story=slug)
+        has = owner(name)
+        has = None if slug and has not in (None, "", slug) else has  # another story's entry: not this one's start
+        story = slug or has or None
+        if not story:
+            found = [path.stem for path in sorted(STORIES.glob("*.md")) if name in left_pending(path)]
+            if len(found) > 1:
+                return refuse(2, "usage", f"{name} waits in the stories {', '.join(found)}: name one with --story", name=name)
+            story = (found or [None])[0]
+        if has is None and not (story and name in left_pending(STORIES / f"{story}.md")):
+            return refuse(16, "gone", f"no session named {name!r} waits for a start{' in story ' + slug if slug else ''}: it was "
+                          "started, it closed, or it was discarded", name=name, story=slug)
+        names, paths = [name], [backend.WAITING / f"{name}.json"] if has is not None else []
+    else:
+        story, names = slug, [word for word in left_pending(STORIES / f"{slug}.md") if word not in live]
+        if not names:
+            return refuse(16, "gone", f"no session waits for a start in story {slug}: its last close leaves none, or each was "
+                          "started or discarded", story=slug)
+        paths = [backend.WAITING / f"{word}.json" for word in names if owner(word) in ("", slug)]
+    file = STORIES / f"{story}.md" if story and (STORIES / f"{story}.md").is_file() else None
+    lines = [f"> discarded {word} · {time.strftime('%Y-%m-%d %H:%M')} · {by}" for word in names] if file else []
+    discard = {"names": names, "file": str(file) if file else None, "lines": lines, "entries": [str(path) for path in paths],
+               "written": False}
+    fields = {"name": name or None, "story": story, "workspace": backend.workspace(story or "", "", "", "", listed)[0],
+              "discard": discard}
+    if dry:
+        return out(0, result="dry-run", **fields)
+    try:
+        if lines:
+            text = file.read_bytes()
+            with open(file, "a", encoding="utf-8") as f:  # one write, as every `> ` line is appended
+                f.write(("\n" if text and not text.endswith(b"\n") else "") + "".join(f"{line}\n" for line in lines))
+            discard["written"] = True
+        for path in paths:
+            with contextlib.suppress(FileNotFoundError):
+                path.unlink()
+    except OSError as e:
+        return refuse(1, "failed", f"{'an entry was not removed' if discard['written'] or not lines else home_short(file) + ' was not written'}: "
+                      f"{e}", **fields)
+    return out(0, result="discarded", **fields)
 
 
 def start_tmux(wanted, target, dry, away, refuse, out):

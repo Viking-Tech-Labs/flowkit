@@ -1631,6 +1631,7 @@ flowkit-start waiting                             the sessions a close left for 
 flowkit-start next <name>                         one of them, on the rung its close picked
 flowkit-start tmux <workspace>                    the workspace's tmux server, by your own tmux_cmd
 flowkit-start new <name> --folder <path>…         a workspace, made with its coordinator
+flowkit-start discard <name>                      a start that waits, ended by hand
 ```
 
 `coord` and `session` take `--repo <folder>` (else the workspace's first folder), `--dry-run` and
@@ -1654,6 +1655,12 @@ A close that drafted the next prompt and launched nothing (`Next: pending <name>
 behind the same two gates, with the model and the effort of its launch line. It waits no more once
 it is started or queued, once it closed, or once the session that left it closes again; the
 story's final report ends nothing, since a reporter writes it while the session still waits.
+
+A start you will not make leaves by hand, never by age: `discard <name>` (new, not yet stable;
+`--story <slug>` alone ends every start the story's last close leaves) appends `> discarded
+<name> · <time> · by you` to the story's file, which the board reads, and removes its entry. From
+inside a session it needs `--why <text>`, which the line keeps beside the session's name. The
+saved prompt stays, and so does a launch that waits for a tmux server: that one starts by itself.
 
 `tmux <workspace>` is for a computer where no tmux server runs (after a restart): it runs
 `tmux_cmd=` of `handoff.conf`, a line only you write, and nothing else, because flowkit knows no
