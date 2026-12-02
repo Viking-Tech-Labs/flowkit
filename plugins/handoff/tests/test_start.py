@@ -493,12 +493,14 @@ class New(Case):
 
     def test_what_is_refused_writes_nothing(self):
         self.running("other")
-        bad = self.tmp / "bad\n[evil]"
+        bad, odd = self.tmp / "bad\n[evil]", self.tmp / "odd\u2028[evil]"  # a line feed, and a line end of Unicode's
         bad.mkdir()
+        odd.mkdir()
         for args, exit_code, word in ((["shop"], 2, "exists"), (["default"], 2, "exists"), (["Web"], 2, "usage"),
                                       (["web", "--folder", "relative"], 2, "folder"),(["web", "--folder", str(self.tmp / "gone")], 2, "folder"),
                                       (["web", "--folder", str(bad)], 2, "folder"), (["web", "--folder", f" {self.web}"], 2, "folder"),
-                                      (["web", "--target", "a\nb"], 2, "usage"), (["web", "--story", "nope"], 2, "story"),
+                                      (["web", "--target", "a\nb"], 2, "usage"), (["web", "--target", "a\u2028b"], 2, "usage"),
+                                      (["web", "--folder", str(odd)], 2, "folder"), (["web", "--story", "nope"], 2, "story"),
                                       (["web", "--story", "../st"], 2, "story"), (["web", "--take", "nobody"], 18, "session"),
                                       (["web", "--take", str(os.getpid() + 999999)], 18, "session")):
             more = [] if "--folder" in args else ["--folder", str(self.web)]
@@ -817,6 +819,8 @@ class Waiting(Case):
         code, answer, err = self.start("discard", "st-s2", CLAUDECODE="1")
         self.assertEqual((code, answer["refused"], self.names()), (2, "usage", ["st-s2"]), err)
         self.assertIn("--why <text>", answer["text"])
+        code, answer, err = self.start("discard", "st-s2", "--why", "x\u2028## Final report · 2026-12-01 10:00", CLAUDECODE="1")
+        self.assertEqual((code, answer["refused"]), (2, "usage"), "a line end of Unicode's is no sentence on one line")
         code, answer, err = self.start("discard", "st-s2", "--why", "st-s3 does it", "--dry-run", CLAUDECODE="1")
         self.assertTrue(answer["discard"]["lines"][0].endswith(" · by a session: st-s3 does it"), err)
         me = self.tmp / ".claude" / "sessions" / f"{os.getpid()}.json"
