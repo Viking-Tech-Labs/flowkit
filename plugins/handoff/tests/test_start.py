@@ -512,6 +512,22 @@ class New(Case):
         self.golden("refused-session.json", refused)
         self.assertEqual((self.list.read_bytes(), self.started()), (self.before, []))
 
+    def test_a_folder_is_checked_as_it_is_written_and_bytes_that_are_no_utf8_are_refused(self):
+        (self.tmp / "deep" / "inner").mkdir(parents=True)
+        (self.tmp / "deep" / "real").mkdir()
+        (self.tmp / "link").symlink_to(self.tmp / "deep" / "inner")
+        code, answer, err = self.start("new", "web", "--folder", str(self.web), "--folder", f"{self.tmp}/link/../real")  # through the link a folder; as written none
+        self.assertEqual((code, answer["refused"], answer["new"]), (2, "folder", None), err)
+        code, answer, err = self.start("new", "web", "--folder", f"{self.tmp}/link/../web", "--dry-run")  # the other way round
+        self.assertEqual((code, answer["result"], answer["new"]["folders"]), (0, "dry-run", [str(self.web)]), err)
+        for args, word in ((["--folder", f"{self.tmp}/\udcff"], "folder"), (["--folder", str(self.web), "--target", "\udcff/x"], "usage")):
+            code, answer, err = self.start("new", "web", *args)  # the byte 0xff, as a program passes it
+            self.assertEqual((code, answer["result"], answer["refused"], answer["new"]), (2, "refused", word, None), (args, err))
+            self.assertIn("\\udcff", answer["text"])
+            self.assertNotIn("Traceback", err)
+        self.golden("refused-folder.json", self.start("new", "web", "--folder", f"{self.tmp}/\udcff")[1])
+        self.assertEqual((self.list.read_bytes(), self.started()), (self.before, []))
+
     def test_the_gates_of_a_start_and_the_coordinator_s_dry_run_come_before_the_write(self):
         self.away()
         self.assertEqual(self.start("new", "web", "--folder", str(self.web))[1]["refused"], "away")

@@ -1,0 +1,22 @@
+{
+  "result": "refused",
+  "exit": 2,
+  "refused": "folder",
+  "text": "not a folder's whole path: '/Users/me/\\udcff'",
+  "kind": "coord",
+  "model": null,
+  "effort": null,
+  "rung": null,
+  "confirm": null,
+  "name": "web-coord",
+  "story": null,
+  "workspace": "web",
+  "role": "coordinator",
+  "repo": null,
+  "driver": null,
+  "session": null,
+  "reporter": null,
+  "queue": null,
+  "plan": null,
+  "new": null
+}
