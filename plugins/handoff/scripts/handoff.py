@@ -2616,9 +2616,10 @@ def left_pending(path):
     """The sessions a story file's last close leaves for the user to start, as the board reads them
     (its hooks/model.ts): the last `Next:` line of the last section that is no Final report, when it
     says `pending`, less each name a `> discarded` line after that section's heading names. Any
-    other `## ` heading, a review's " — findings" among them, ends a section's lines."""
+    other `## ` heading, a review's " — findings" among them, ends a section's lines. A line ends at a
+    line feed and nowhere else, as the board splits the file."""
     try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = path.read_bytes().decode("utf-8", errors="replace").split("\n")  # read_text would end a line at a carriage return
     except OSError:
         return []
     names, gone, inside = [], set(), False
@@ -3112,7 +3113,7 @@ def new_workspace(name, opts, listed):
     """What `flowkit-start new` appends for workspace `name`, its options checked: the answer's
     `new`, or (exit code, refusal word, sentence). A value the file would read otherwise (a line
     end or another control character in it, blanks around it) is refused, never written."""
-    odd = lambda value: bool(re.search(r"[\x00-\x1f\x7f]", value)) or value != value.strip()
+    odd = lambda value: bool(re.search(r"[\x00-\x1f\x7f\x85\u2028\u2029]", value)) or value != value.strip()
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name):
         return 2, "usage", f"a workspace's name is lowercase letters, digits and `-`: {name!r}"
     if name in listed:
@@ -3403,7 +3404,7 @@ def start_discard(name, opts, dry, listed, refuse, out):
     the story, where an entry of another story's is left as it is; alone it ends every start the
     story's last close leaves that no live session carries."""
     slug, why = opts.get("--story"), opts.get("--why")
-    if slug and not SAFE.match(slug) or why and (re.search(r"[\x00-\x1f\x7f]", why) or why != why.strip()):
+    if slug and not SAFE.match(slug) or why and (re.search(r"[\x00-\x1f\x7f\x85\u2028\u2029]", why) or why != why.strip()):
         return refuse(2, "usage", "called wrongly: --story takes a story's slug, and --why a sentence on one line")
     inside = in_session()
     if inside and not why:

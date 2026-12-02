@@ -97,6 +97,20 @@ export default [
     ]
   },
   {
+    "case": "a line ends at a line feed alone: a carriage return in it ends nothing",
+    "story": "## a-s1 · 2026-12-01 09:30\nNext: pending a-s2\nFOR ME\n- the bar went 10%\rNext: none\n",
+    "left": [
+      "a-s2"
+    ]
+  },
+  {
+    "case": "nor does a line separator of Unicode's: it makes no heading",
+    "story": "## a-s1 · 2026-12-01 09:30\nNext: pending a-s2\n> discarded a-s9 · 2026-12-01 09:40 · by you: x\u2028## a-s3 · 2026-12-01 09:41\n",
+    "left": [
+      "a-s2"
+    ]
+  },
+  {
     "case": "no close, no start",
     "story": "# a plan\n\nNext: pending a-s2\n",
     "left": []
