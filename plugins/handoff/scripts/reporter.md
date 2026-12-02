@@ -50,7 +50,8 @@ close in the same four blocks:
 - DONE: per repo, branch, commits, pushed yes/no and links, as the sections give them.
 - FOR ME: ONE numbered list merged from every section's FOR ME: duplicates folded, items a later
   section already did dropped, what unblocks others first, each naming the session it came from.
-  A `Next: pending <name>` with no later section becomes an item carrying its launch line verbatim.
+  A `Next: pending <name>` with no later section becomes an item carrying its launch line verbatim,
+  unless a `> discarded <name>` line below that close says the user or a session ended that start.
 - OPEN: what is still blocked, and on what. Name every session a `started` line promised that
   never wrote a section and no longer runs: it ended without `/handoff:close`. In a report asked
   for early, name every watch still open.
