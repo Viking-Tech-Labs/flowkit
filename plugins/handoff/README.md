@@ -1630,6 +1630,7 @@ flowkit-start session <workspace> --kind <kind> (--story <slug> | --single) [<pr
 flowkit-start waiting                             the sessions a close left for you to start
 flowkit-start next <name>                         one of them, on the rung its close picked
 flowkit-start tmux <workspace>                    the workspace's tmux server, by your own tmux_cmd
+flowkit-start new <name> --folder <path>…         a workspace, made with its coordinator
 ```
 
 `coord` and `session` take `--repo <folder>` (else the workspace's first folder), `--dry-run` and
@@ -1662,6 +1663,15 @@ workspace, the server and the session are `$1`, `$2` and `$3`). A server that ru
 touched (`"result": "up"`, exit 0), and the start is refused while away, under a launch hold and
 from inside a session.
 
+`new <name> --folder <path>…` (new, not yet stable) makes a workspace in one act with its
+coordinator. It appends the workspace to `workspaces.conf` under a comment line that says so, and
+changes no line that is there: the file is yours, and a workspace made by mistake is taken out by
+hand. Under the tmux driver its `target` is `default/<name>`, a tmux session of its own that its
+first launch makes (`--target` names another). Then it starts the coordinator as `coord` does, or
+with `--take <session>` makes a session that runs already the coordinator, starting nothing.
+`--story <slug>` moves a story into it as well. Every check, the gates and the coordinator's own
+dry run come first, so a refused call writes nothing.
+
 `flowkit-spawn --json` prints the same object for a session's own launch, with its `SPAWNED`,
 `REPORTER` and `QUEUED` lines on stderr; `--coord`, `--compact <percent>`, `--orders <file>` and
 `--no-wait` are what `flowkit-start` passes it.
@@ -1674,7 +1684,8 @@ workspace is the group each story and session belongs to, so that what shows the
 line of work at a time. Everyone has the workspace `default`; until you list another, everything
 is in it and nothing here asks anything of you.
 
-List yours in `~/.config/flowkit/workspaces.conf`:
+List yours in `~/.config/flowkit/workspaces.conf`, by hand or with `flowkit-start new`, which
+appends one with its coordinator and changes nothing that is there ("Starting from a program"):
 
 ```
 [billing]

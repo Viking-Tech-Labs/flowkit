@@ -1,0 +1,22 @@
+{
+  "result": "refused",
+  "exit": 2,
+  "refused": "exists",
+  "text": "workspace shop is listed already in ~/.config/flowkit/workspaces.conf",
+  "kind": "coord",
+  "model": null,
+  "effort": null,
+  "rung": null,
+  "confirm": null,
+  "name": "shop-coord",
+  "story": null,
+  "workspace": "shop",
+  "role": "coordinator",
+  "repo": null,
+  "driver": null,
+  "session": null,
+  "reporter": null,
+  "queue": null,
+  "plan": null,
+  "new": null
+}

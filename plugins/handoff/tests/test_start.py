@@ -38,6 +38,7 @@ SPAWN_KEYS = [key for key in KEYS if key not in ("kind", "rung", "confirm")]
 PLACE = ["name", "id", "backend", "place", "rc", "listed", "parked"]
 WAITING = ["name", "story", "workspace", "repo", "prompt", "kind", "model", "effort", "why", "by", "at"]  # an entry of `waiting`
 TMUX = ["server", "session", "runs", "since", "settled", "sessions", "there", "command"]  # the `tmux` of `flowkit-start tmux`
+NEW = ["file", "created", "written", "lines", "target", "folders", "shared", "stories"]  # the `new` of `flowkit-start new`
 HANDOFF = PLUGIN / "scripts" / "handoff.py"
 
 
@@ -111,6 +112,7 @@ elif args[:1] == ["--bg"]:
         """The answer is the golden file's, once what differs from run to run reads as the file has it."""
         text = json.dumps(answer).replace(str(self.tmp), "/Users/me").replace(SERVER, "default")
         text = re.sub(r"-\d{8}-\d{6}\b", "-20261201-093000", re.sub(r"\b\d\d:\d\d\b", "09:30", text))
+        text = re.sub(r"\b\d{4}-\d\d-\d\d\b", "2026-12-01", text)  # a day, as `new`'s comment line has it
         text = re.sub(r'"(at|since)": \d+', r'"\1": 1796110200', text)  # a fixed time, in seconds
         self.assertEqual(json.loads(text), json.loads((FIXTURES / name).read_text()), name)
 
@@ -138,8 +140,9 @@ class Workspaces(Case):
         self.assertEqual((code, err), (0, ""))
         for word in ("flowkit-start workspaces", "flowkit-start coord <workspace>", "flowkit-start session <workspace>", "--confirm",
                      "flowkit-start waiting", "flowkit-start next <name>", "flowkit-start tmux <workspace>", "tmux_cmd=",
-                     *KEYS, *PLACE, *TMUX, *WAITING, "12  away", "13  the effort", "14  rung_cmd", "15  a launch hold",
-                     "16  no session of that name waits", "17  tmux is not started from inside"):
+                     "flowkit-start new <name> --folder <path>", "--take <session>", "--story <slug>…",
+                     *KEYS, *PLACE, *TMUX, *WAITING, *NEW, "12  away", "13  the effort", "14  rung_cmd", "15  a launch hold",
+                     "16  no session of that name waits", "17  tmux is not started from inside", "18  new --take"):
             self.assertIn(word, out)
         self.assertEqual(self.run_it(START)[0], 2)
         for args in (["nope"], ["coord"], ["coord", "shop", "a", "b"], ["coord", "shop", "--kind", "impl"], ["session", "shop"],
@@ -151,10 +154,16 @@ class Workspaces(Case):
                      ["coord", "shop", "--force"],
                      # an option whose value is missing does not take the flag after it: no dry run becomes a start
                      ["session", "shop", "--kind", "impl", "--single", "--name", "one", "--confirm", "--dry-run"],
-                     ["coord", "shop", "--repo", "--dry-run"], ["session", "shop", "--kind", "impl", "--story", "--dry-run"]):
+                     ["coord", "shop", "--repo", "--dry-run"], ["session", "shop", "--kind", "impl", "--story", "--dry-run"],
+                     ["new"], ["new", "web"], ["new", "web", "--folder"], ["new", "web", "--folder", "--dry-run"],
+                     ["new", "web", "--folder", str(self.shop), "--repo", str(self.shop)],
+                     ["new", "web", "--folder", str(self.shop), "--take", "s", "--confirm", "opus/max"],
+                     ["new", "web", "--folder", str(self.shop), "--take", "s", "first.md"],
+                     ["new", "web", "--folder", str(self.shop), "--target", ""], ["new", "web", "--folder", str(self.shop), "a", "b"]):
             code, answer, err = self.start(*args)
             self.assertEqual((code, answer["result"], answer["refused"], answer["exit"], list(answer)),
-                             (2, "refused", "usage", 2, KEYS + ["tmux"] * (args[0] == "tmux")), args)
+                             (2, "refused", "usage", 2, KEYS + ["tmux"] * (args[0] == "tmux") + ["new"] * (args[0] == "new")), args)
+            self.assertIsNone(answer.get("new"), args)
             self.assertIn("flowkit-start: called wrongly", err)
         self.assertEqual(self.started(), [])
 
@@ -391,6 +400,179 @@ class Session(Case):
         code, answer, err = self.start("coord", "shop", "--dry-run")
         self.assertEqual((code, answer["plan"]["would"], answer["plan"]["waits"], answer["plan"]["target"]),
                          (0, "refuse", "server", f"{SERVER}/shop"), "a coordinator is never queued")
+        listed = subprocess.run(["tmux", "-L", SERVER, "list-sessions"], capture_output=True, text=True, env=self.env)
+        self.assertNotEqual(listed.returncode, 0, "no server was started")
+
+
+class New(Case):
+    """flowkit-start new: a workspace appended to the list in one act with its coordinator, started
+    or taken; what is refused writes nothing."""
+
+    def setUp(self):
+        super().setUp()
+        (self.config / "ladder.md").write_text(TABLE.replace("| opus | max |", "| opus | xhigh |"))
+        self.list, self.web = self.config / "workspaces.conf", self.tmp / "web"
+        self.web.mkdir()
+        self.before = self.list.read_bytes()
+
+    def added(self):
+        """What was appended to the list."""
+        text = self.list.read_bytes()
+        self.assertTrue(text.startswith(self.before), "nothing that was there is changed")
+        return text[len(self.before):].decode()
+
+    def entry(self):
+        return json.loads((self.tmp / ".claude" / "flowkit" / "sessions.json").read_text())["sessions"][SID]
+
+    def running(self, name="web-lead"):
+        """A background session that runs (this test's own process), as Claude Code lists it."""
+        self.agents([{"id": "abc123", "name": name, "sessionId": SID, "pid": os.getpid(), "kind": "background"}])
+        mine = self.tmp / ".claude" / "sessions" / f"{os.getpid()}.json"
+        mine.parent.mkdir(exist_ok=True)
+        mine.write_text(json.dumps({"sessionId": SID, "name": name, "kind": "background", "cwd": str(self.web)}))
+
+    def test_a_workspace_is_appended_and_its_coordinator_started(self):
+        code, answer, err = self.start("new", "web", "--folder", str(self.web), "--folder", "~/web/")
+        self.assertEqual((code, list(answer), answer["result"], answer["name"], answer["workspace"], answer["role"], answer["repo"]),
+                         (0, [*KEYS, "new"], "started", "web-coord", "web", "coordinator", str(self.web)), err)
+        self.assertEqual((list(answer["new"]), answer["new"]["written"], answer["new"]["created"]), (NEW, True, False))
+        self.golden("new-started.json", answer)
+        self.assertRegex(self.added(), rf"^\n# made by flowkit-start new · \d{{4}}-\d\d-\d\d \d\d:\d\d\n\[web\]\n"
+                                       rf"folder = {re.escape(str(self.web))}\n$", "one folder, a blank line before the block")
+        self.assertEqual((self.entry()["workspace"], self.entry()["role"]), ("web", "coordinator"))
+        (line,) = self.started()
+        self.assertEqual(line[line.index("--name") + 1], "web-coord")
+        listed = self.start("workspaces")[1]["workspaces"]
+        self.assertEqual(listed[1:], [{"name": "shop", "target": f"{SERVER}/shop", "folders": [str(self.shop), str(self.tmp / "shop-api")]},
+                                      {"name": "notes", "target": None, "folders": []},
+                                      {"name": "web", "target": None, "folders": [str(self.web)]}], "the list as it was, and the new one")
+        code, answer, err = self.start("new", "web", "--folder", str(self.web))
+        self.assertEqual((code, answer["refused"], answer["new"]), (2, "exists", None))
+        self.assertEqual(self.start("coord", "web")[1]["refused"], "coordinator", "it has its coordinator")
+
+    def test_the_dry_run_writes_nothing_and_says_what_would_be(self):
+        stories = self.tmp / ".claude" / "stories"
+        stories.mkdir()
+        (stories / "st.md").write_text("# st\n")
+        (self.shop / "app").mkdir()
+        code, answer, err = self.start("new", "web", "--folder", str(self.web), "--folder", str(self.shop / "app"), "--story", "st",
+                                       "--dry-run")
+        self.assertEqual((code, answer["result"], answer["plan"]["would"], answer["confirm"], answer["new"]["written"],
+                          answer["new"]["shared"]), (0, "dry-run", "start", None, False, [str(self.shop / "app")]), err)
+        self.golden("new-dry-run.json", answer)
+        self.assertEqual((self.list.read_bytes(), (stories / "st.md").read_text(), self.started()), (self.before, "# st\n", []))
+        (self.config / "ladder.md").write_text(TABLE)
+        code, answer, err = self.start("new", "web", "--folder", str(self.web), "--dry-run")
+        self.assertEqual((code, answer["result"], answer["confirm"]), (0, "dry-run", "opus/max"), "the yes it needs")
+
+    def test_a_running_session_is_taken_as_its_coordinator(self):
+        self.running()
+        code, answer, err = self.start("new", "web", "--folder", str(self.web), "--take", "web-lead", "--dry-run")
+        self.assertEqual((code, answer["result"], answer["session"]["id"], answer["new"]["written"]), (0, "dry-run", SID, False), err)
+        self.assertEqual(self.list.read_bytes(), self.before)
+        self.away()  # nothing is started, so no gate applies
+        code, answer, err = self.start("new", "web", "--folder", str(self.web), "--take", "web-lead")
+        self.assertEqual((code, answer["result"], answer["name"], answer["role"], answer["kind"], answer["model"]),
+                         (0, "taken", "web-lead", "coordinator", "coord", None), err)
+        self.golden("new-taken.json", answer)
+        self.assertEqual((self.entry()["workspace"], self.entry()["role"], self.entry()["pid"]), ("web", "coordinator", os.getpid()))
+        self.assertEqual(self.started(), [], "nothing is started")
+        (self.tmp / ".claude" / "away").unlink()
+        code, answer, err = self.start("coord", "web")
+        self.assertEqual((code, answer["refused"], answer["session"]["id"]), (4, "coordinator", SID), "the workspace has it")
+        code, answer, err = self.start("new", "web2", "--folder", str(self.web), "--take", "web-lead")
+        self.assertEqual((code, answer["refused"]), (4, "coordinator"), "another workspace's coordinator is not taken")
+        self.assertIn("`flowkit-session tag web-lead --role -`", answer["text"])
+
+    def test_what_is_refused_writes_nothing(self):
+        self.running("other")
+        bad = self.tmp / "bad\n[evil]"
+        bad.mkdir()
+        for args, exit_code, word in ((["shop"], 2, "exists"), (["default"], 2, "exists"), (["Web"], 2, "usage"),
+                                      (["web", "--folder", "relative"], 2, "folder"),(["web", "--folder", str(self.tmp / "gone")], 2, "folder"),
+                                      (["web", "--folder", str(bad)], 2, "folder"), (["web", "--folder", f" {self.web}"], 2, "folder"),
+                                      (["web", "--target", "a\nb"], 2, "usage"), (["web", "--story", "nope"], 2, "story"),
+                                      (["web", "--story", "../st"], 2, "story"), (["web", "--take", "nobody"], 18, "session"),
+                                      (["web", "--take", str(os.getpid() + 999999)], 18, "session")):
+            more = [] if "--folder" in args else ["--folder", str(self.web)]
+            code, answer, err = self.start("new", *args, *more)
+            self.assertEqual((code, answer["result"], answer["refused"]), (exit_code, "refused", word), args)
+        self.golden("refused-exists.json", self.start("new", "shop", "--folder", str(self.web))[1])
+        refused = self.start("new", "web", "--folder", str(self.web), "--take", "nobody")[1]
+        self.assertIsNone(refused["name"], "a session to take has no name until it is found")
+        self.golden("refused-session.json", refused)
+        self.assertEqual((self.list.read_bytes(), self.started()), (self.before, []))
+
+    def test_the_gates_of_a_start_and_the_coordinator_s_dry_run_come_before_the_write(self):
+        self.away()
+        self.assertEqual(self.start("new", "web", "--folder", str(self.web))[1]["refused"], "away")
+        (self.tmp / ".claude" / "away").unlink()
+        (self.config / "ladder.md").write_text(TABLE)
+        code, answer, err = self.start("new", "web", "--folder", str(self.web))
+        self.assertEqual((code, answer["refused"], answer["confirm"]), (13, "effort", "opus/max"))
+        hold = self.tmp / ".claude" / "load-hold"
+        hold.write_text(time.strftime("%Y-%m-%dT%H:%M:%S") + "\nmemory is short\n")
+        self.assertEqual(self.start("new", "web", "--folder", str(self.web), "--confirm", "opus/max")[1]["refused"], "held")
+        hold.unlink()
+        (self.config / "ladder.md").write_text(TABLE.replace("| opus | max |", "| opus | xhigh |"))
+        self.running("web-coord")  # a session of the coordinator's name runs: flowkit-spawn's dry run refuses it
+        code, answer, err = self.start("new", "web", "--folder", str(self.web))
+        self.assertEqual((code, answer["refused"], answer["new"]["written"]), (4, "running", False), err)
+        self.agents([])
+        sessions = self.tmp / ".claude" / "flowkit" / "sessions.json"
+        sessions.parent.mkdir(exist_ok=True)
+        sessions.write_text(json.dumps({"sessions": {SID: {"backend": "background", "place": SID, "pid": os.getpid(),
+                                                           "workspace": "web", "role": "coordinator"}}, "places": {}}))
+        code, answer, err = self.start("new", "web", "--folder", str(self.web))
+        self.assertEqual((code, answer["refused"]), (4, "coordinator"), "a live session still filed under that name, as its coordinator")
+        self.assertEqual((self.list.read_bytes(), self.started()), (self.before, []))
+        sessions.unlink()
+        code, answer, err = self.start("new", "web", "--folder", str(self.web))
+        self.assertEqual((code, answer["result"]), (0, "started"), err)
+
+    def test_a_missing_file_is_made_and_a_last_line_without_its_end_keeps_it(self):
+        self.list.unlink()
+        code, answer, err = self.start("new", "web", "--folder", str(self.web))
+        self.assertEqual((code, answer["new"]["created"]), (0, True), err)
+        self.assertRegex(self.list.read_text(), rf"^# made by flowkit-start new · [\d :-]+\n\[web\]\nfolder = {re.escape(str(self.web))}\n$")
+        self.agents([])
+        self.list.write_text(f"[notes]\nfolder = {self.shop}")
+        self.before = self.list.read_bytes()
+        code, answer, err = self.start("new", "web2", "--folder", str(self.web))
+        self.assertEqual((code, answer["new"]["created"]), (0, False), err)
+        self.assertRegex(self.added(), r"^\n\n# made by flowkit-start new · [\d :-]+\n\[web2\]\n")
+        self.assertEqual([(w["name"], w["folders"]) for w in self.start("workspaces")[1]["workspaces"]],
+                         [("default", []), ("notes", [str(self.shop)]), ("web2", [str(self.web)])])
+
+    def test_stories_are_filed_under_it_and_a_launch_into_one_goes_there(self):
+        stories = self.tmp / ".claude" / "stories"
+        stories.mkdir()
+        (stories / "st.md").write_text("# st\n## st-s1 · 2026-12-01 09:30\nNext: none\n")
+        (stories / "loose.md").write_text("# loose\n> launched loose-s1 · 2026-12-01 09:30")
+        code, answer, err = self.start("new", "web", "--folder", str(self.web), "--story", "st", "--story", "loose", "--story", "st")
+        self.assertEqual((code, answer["new"]["stories"]), (0, ["st", "loose"]), err)
+        self.assertRegex((stories / "st.md").read_text(), r"\nNext: none\n> workspace - · [\d :-]+ · web\n$")
+        self.assertRegex((stories / "loose.md").read_text(), r"\n> launched loose-s1 · 2026-12-01 09:30\n> workspace - · [\d :-]+ · web\n$")
+        prompt = self.tmp / "p.md"
+        prompt.write_text("hi\n")
+        code, answer, err = self.spawn("--repo", str(self.shop), "--name", "st-s2", "--story", "st", "--dry-run", str(prompt))
+        self.assertEqual((code, answer["workspace"]), (0, "web"), "the story's own line names its workspace")
+
+    @unittest.skipUnless(shutil.which("tmux"), "needs tmux")
+    def test_with_tmux_its_target_is_a_tmux_session_of_its_own_and_no_server_writes_nothing(self):
+        self.conf.write_text("driver=tmux\n")
+        alone = {"TMUX_TMPDIR": str(self.tmp)}  # `-L default` reaches no server of the machine's
+        code, answer, err = self.start("new", "web", "--folder", str(self.web), "--dry-run", **alone)
+        self.assertEqual((code, answer["new"]["target"], answer["plan"]["would"], answer["plan"]["waits"]),
+                         (0, "default/web", "refuse", "server"), err)
+        self.assertIn("target = default/web", answer["new"]["lines"])
+        code, answer, err = self.start("new", "web", "--folder", str(self.web), "--target", f"{SERVER}/web", **alone)
+        self.assertEqual((code, answer["refused"], answer["new"]["written"]), (1, "server", False), err)
+        self.assertIn("nothing was written", answer["text"])
+        self.golden("new-refused-server.json", answer)
+        for target in ("web", f"{SERVER}/a:b", "/web", f"{SERVER}/"):
+            self.assertEqual(self.start("new", "web", "--folder", str(self.web), "--target", target, **alone)[1]["refused"], "usage", target)
+        self.assertEqual(self.list.read_bytes(), self.before)
         listed = subprocess.run(["tmux", "-L", SERVER, "list-sessions"], capture_output=True, text=True, env=self.env)
         self.assertNotEqual(listed.returncode, 0, "no server was started")
 
