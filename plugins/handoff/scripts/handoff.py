@@ -3444,10 +3444,12 @@ def start_discard(name, opts, dry, listed, refuse, out):
                           "started, it closed, or it was discarded", name=name, story=slug)
         names, paths = [name], [backend.WAITING / f"{name}.json"] if has is not None else []
     else:
-        story, names = slug, [word for word in left_pending(STORIES / f"{slug}.md") if word not in live]
+        left = left_pending(STORIES / f"{slug}.md")
+        story, names = slug, [word for word in left if word not in live and SAFE.match(word)]  # free text after `pending` is no start
         if not names:
             return refuse(16, "gone", f"no session waits for a start in story {slug}: its last close leaves none, or each was "
-                          "started or discarded", story=slug)
+                          "started or discarded" + "".join(f"; `{word}` names no session" for word in left if not SAFE.match(word)),
+                          story=slug)
         paths = [backend.WAITING / f"{word}.json" for word in names if owner(word) in ("", slug)]
     file = STORIES / f"{story}.md" if story and (STORIES / f"{story}.md").is_file() else None
     lines = [f"> discarded {word} · {time.strftime('%Y-%m-%d %H:%M')} · {by}" for word in names] if file else []

@@ -611,7 +611,9 @@ waits until it is started, discarded, or ended by a later close of the session t
   and its own close ends what it left.
 - `--story <slug>`: the story to look in, where an entry of another story's is left as it is (a
   story with no file is exit 2, `story`). Alone, it ends every start the story's last close
-  leaves that no live session carries: what one row of the board shows.
+  leaves that no live session carries: what one row of the board shows. Words after `Next:
+  pending` that are no session's name (free text) are no start, and it passes over them: with
+  nothing else left, exit 16, `gone`, and its text names them.
 - `--why <text>`: a sentence on one line, which the line keeps. From inside a Claude Code session
   it is required (exit 2, `usage`, without it), so the story says who dropped your start and why.
 

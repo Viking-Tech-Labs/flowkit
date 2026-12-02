@@ -814,6 +814,17 @@ class Waiting(Case):
         self.assertEqual((code, answer["discard"]["names"], self.names()), (0, ["st-s3"], []), err)
         self.assertEqual(self.start("discard", "--story", "st")[1]["refused"], "gone")
 
+    def test_story_alone_passes_over_a_pending_word_that_is_no_session_s_name(self):
+        """A `> discarded` line carries one word, so free text after `pending` would read back as its first word."""
+        self.story().parent.mkdir(parents=True)
+        self.story().write_text("## st-s1 · 2026-12-01 09:30\nNext: pending his word on it, st-s3\n")
+        code, answer, err = self.start("discard", "--story", "st")
+        self.assertEqual((code, answer["discard"]["names"]), (0, ["st-s3"]), err)
+        before = self.story().read_text()
+        code, answer, err = self.start("discard", "--story", "st")
+        self.assertEqual((code, answer["refused"], self.story().read_text()), (16, "gone", before), "nothing is written for free text")
+        self.assertIn("`his word on it` names no session", answer["text"])
+
     def test_from_inside_a_session_a_discard_says_why_and_its_line_names_the_session(self):
         self.close("st-s1", "st-s2")
         code, answer, err = self.start("discard", "st-s2", CLAUDECODE="1")
