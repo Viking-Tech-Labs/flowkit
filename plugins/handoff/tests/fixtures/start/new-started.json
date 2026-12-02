@@ -1,0 +1,45 @@
+{
+  "result": "started",
+  "exit": 0,
+  "refused": null,
+  "text": null,
+  "kind": "coord",
+  "model": "opus",
+  "effort": "xhigh",
+  "rung": "~/.config/flowkit/ladder.md",
+  "confirm": null,
+  "name": "web-coord",
+  "story": null,
+  "workspace": "web",
+  "role": "coordinator",
+  "repo": "/Users/me/web",
+  "driver": "background",
+  "session": {
+    "name": "web-coord",
+    "id": "0a1b2c3d-0000-4000-8000-00000000000d",
+    "backend": "background",
+    "place": "0a1b2c3d-0000-4000-8000-00000000000d",
+    "rc": "https://claude.ai/code/session_01AbCdEf",
+    "listed": true,
+    "parked": null
+  },
+  "reporter": null,
+  "queue": null,
+  "plan": null,
+  "new": {
+    "file": "/Users/me/.config/flowkit/workspaces.conf",
+    "created": false,
+    "written": true,
+    "lines": [
+      "# made by flowkit-start new · 2026-12-01 09:30",
+      "[web]",
+      "folder = /Users/me/web"
+    ],
+    "target": null,
+    "folders": [
+      "/Users/me/web"
+    ],
+    "shared": [],
+    "stories": []
+  }
+}

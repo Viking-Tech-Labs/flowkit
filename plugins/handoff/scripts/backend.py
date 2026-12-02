@@ -87,7 +87,8 @@ sees what the first made.
 
 A workspace groups the stories and sessions of one line of work. workspaces() reads the list
 (workspaces.conf beside handoff.conf: a name, where its launches go, the folders it works in),
-with `default` in it for everyone; workspace() says which one a launch belongs to, and what named
+with `default` in it for everyone, and add_workspace() appends one to it, changing nothing that is
+there; workspace() says which one a launch belongs to, and what named
 it: the story's own (story_workspace(), from the story's file), the one asked for, the spawning
 session's (spawner()), the one workspace that lists the launch's folder (folder_workspace()),
 else `default`. A session's entry in STATE holds its `workspace` where one was named, and a
@@ -149,6 +150,7 @@ CONF = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "flo
 NAMED = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*$")  # a driver's name: what its executable's name ends on
 WORKSPACES = CONF.parent / "workspaces.conf"
 DEFAULT = "default"  # the workspace everyone has, listed or not
+PLANNED = "FLOWKIT_PLANNED_WORKSPACE"  # lines read after workspaces.conf's: a workspace `flowkit-start new --dry-run` hands flowkit-spawn's dry run
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]*$")  # a workspace's name
 SETTLING = 120  # seconds from a tmux server's start in which whatever restores its sessions may still be at work
 RESTORED = "@flowkit_restored"  # the tmux server option a restore sets, to anything, once it is over
@@ -672,12 +674,14 @@ def workspaces(say=None):
     `folder = <path>` for each folder it works in, a whole path once `~` is read. A line that
     starts with `#` is a comment. One that does not parse is skipped, and `say` gets a line about
     it: a typo never stops a launch. Any line that starts with `[` ends the workspace above, so
-    what stands under a header that is refused goes to no workspace."""
+    what stands under a header that is refused goes to no workspace. The lines of PLANNED, where
+    it is set, are read after the file's, as the lines `flowkit-start new` would append."""
     found, at = {DEFAULT: {"target": "", "folders": []}}, None
     try:
         lines = WORKSPACES.read_text(encoding="utf-8", errors="replace").split("\n")
     except OSError:
-        return found
+        lines = []
+    lines += os.environ[PLANNED].split("\n") if os.environ.get(PLANNED) else []
     for n, raw in enumerate(lines, 1):
         line = raw.strip()
         if not line or line.startswith("#"):
@@ -705,6 +709,27 @@ def workspaces(say=None):
         if why and say:
             say(f"{WORKSPACES.name}:{n}: {why}: {line}")
     return found
+
+
+def add_workspace(name, block):
+    """Appends a workspace's lines to workspaces.conf, the file made where it is missing, and
+    changes nothing that is in it: a line end first where its last line has none, a blank line,
+    then the block, in one write. One writer at a time, and the list is read again under the lock:
+    "listed" when the name is listed by then (nothing written), "made" when the file was made,
+    "added" when it was there."""
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    with open(STATE.parent / "workspaces.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if name in workspaces():
+            return "listed"
+        try:
+            before = WORKSPACES.read_bytes()
+        except FileNotFoundError:
+            before = None
+        WORKSPACES.parent.mkdir(parents=True, exist_ok=True)
+        with open(WORKSPACES, "a", encoding="utf-8") as f:
+            f.write(("\n" if before and not before.endswith(b"\n") else "") + ("\n" if before else "") + "\n".join(block) + "\n")
+        return "made" if before is None else "added"
 
 
 def story_workspace(story, known=None):

@@ -1,0 +1,37 @@
+{
+  "result": "refused",
+  "exit": 18,
+  "refused": "session",
+  "text": "no running session answers to 'nobody'",
+  "kind": "coord",
+  "model": null,
+  "effort": null,
+  "rung": null,
+  "confirm": null,
+  "name": null,
+  "story": null,
+  "workspace": "web",
+  "role": "coordinator",
+  "repo": null,
+  "driver": null,
+  "session": null,
+  "reporter": null,
+  "queue": null,
+  "plan": null,
+  "new": {
+    "file": "/Users/me/.config/flowkit/workspaces.conf",
+    "created": false,
+    "written": false,
+    "lines": [
+      "# made by flowkit-start new · 2026-12-01 09:30",
+      "[web]",
+      "folder = /Users/me/web"
+    ],
+    "target": null,
+    "folders": [
+      "/Users/me/web"
+    ],
+    "shared": [],
+    "stories": []
+  }
+}

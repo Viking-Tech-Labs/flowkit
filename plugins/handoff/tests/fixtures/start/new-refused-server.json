@@ -1,0 +1,38 @@
+{
+  "result": "refused",
+  "exit": 1,
+  "refused": "server",
+  "text": "no tmux server 'default' runs: start tmux, and the launch goes to its session 'web': nothing was written, since its coordinator cannot start now",
+  "kind": "coord",
+  "model": "opus",
+  "effort": "xhigh",
+  "rung": "~/.config/flowkit/ladder.md",
+  "confirm": null,
+  "name": "web-coord",
+  "story": null,
+  "workspace": "web",
+  "role": "coordinator",
+  "repo": "/Users/me/web",
+  "driver": "tmux",
+  "session": null,
+  "reporter": null,
+  "queue": null,
+  "plan": null,
+  "new": {
+    "file": "/Users/me/.config/flowkit/workspaces.conf",
+    "created": false,
+    "written": false,
+    "lines": [
+      "# made by flowkit-start new · 2026-12-01 09:30",
+      "[web]",
+      "target = default/web",
+      "folder = /Users/me/web"
+    ],
+    "target": "default/web",
+    "folders": [
+      "/Users/me/web"
+    ],
+    "shared": [],
+    "stories": []
+  }
+}

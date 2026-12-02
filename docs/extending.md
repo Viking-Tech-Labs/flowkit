@@ -402,8 +402,8 @@ commands it ran.
 
 New in `handoff` 0.23.0, and not yet stable: its verbs, the answer's keys, the refusals' words
 and its own exit codes may still change until a release's notes say they stay. A program of yours
-that has no terminal (an app, a menu, a script behind a key) starts a session with it, and reads
-the list of [workspaces](#workspaces):
+that has no terminal (an app, a menu, a script behind a key) starts a session with it, reads
+the list of [workspaces](#workspaces) and adds to it:
 
 ```text
 flowkit-start workspaces
@@ -414,6 +414,9 @@ flowkit-start session <workspace> --kind <kind> (--story <slug> | --single) [<pr
 flowkit-start waiting
 flowkit-start next <name> [--confirm <model>/<effort>] [--dry-run]
 flowkit-start tmux <workspace> [--dry-run]
+flowkit-start new <name> --folder <path> [--folder <path>…] [--target <server>/<session>]
+                  [--story <slug>…] (--take <session> | [<prompt file>] [--confirm <model>/<effort>])
+                  [--dry-run]
 ```
 
 It needs no terminal and no `$TMUX`, and it answers with one JSON object on standard output and
@@ -521,6 +524,76 @@ more key, `tmux`:
 `@flowkit_restored`. `there` says whether the target's own session is among the server's
 `sessions`.
 
+**`new`** (new, not yet stable) makes a workspace in one act with its coordinator. It appends to
+`workspaces.conf` a blank line (after a line end where the file's last line has none) and:
+
+```
+# made by flowkit-start new · 2026-12-01 09:30
+[shop]
+target = default/shop
+folder = /Users/me/shop
+```
+
+Nothing that is in the file is changed, moved or removed: a workspace made by mistake is yours
+to take out by hand. The file and its folder are made where they are missing, and a file that is
+a link is appended to through it. One call at a time writes, and reads the list again first, so
+a name listed meanwhile is refused; an editor of yours that writes the file at that moment is
+not held back.
+
+- `<name>`: lowercase letters, digits and `-`; not `default` and not listed already (exit 2,
+  `"refused": "exists"`).
+- `--folder`: once for each folder, at least once; a whole path (`~` is read) to a folder, written
+  as given and not through links. A value with a line end or another control character in it, or
+  blanks around it, is refused (exit 2, `folder`): the file would read it otherwise. A folder
+  that another workspace lists too, or one inside or above such a folder, is allowed and named in
+  `new.shared`: there the folder names no launch's workspace (step 4 of
+  [Workspaces](#workspaces)).
+- `--target`: where its launches go, as `target =` takes it. Without it, under the tmux driver,
+  `default/<name>`: a tmux session named as the workspace on the server plain `tmux` starts, which
+  its first launch makes once the server has settled. Under the background driver or an outside
+  driver no `target` line is written unless `--target` is given. Under the tmux driver it is
+  `<server>/<session>` with no `:` in either half (exit 2, `usage`).
+- The coordinator: started as `coord <name>` starts one, in the first folder, with a prompt file
+  and `--confirm` as `coord` takes them; or, with `--take <session>` (a session id, a name as
+  `claude agents` lists it, or a process id), a session that runs is filed under the workspace
+  with the role `coordinator`, as `flowkit-session tag <session> --workspace <name> --role
+  coordinator` does. Nothing is started then, so no gate applies, and the call takes no prompt
+  file and no `--confirm` (`usage`). A word no running session answers to, or that two do, is exit
+  18, `session`: a session whose process has ended is none. The coordinator of another listed
+  workspace is exit 4, `coordinator` (`flowkit-session tag <session> --role -` takes the role from
+  it first), as is a live session still filed under a workspace of that name as its coordinator.
+- `--story <slug>`, as often as needed: the story's file gets `> workspace - · <YYYY-MM-DD HH:MM> ·
+  <name>` appended, the line a launch writes, so the story is in the new workspace from then on,
+  wherever it was (the last such line counts). A story with no file is exit 2, `story`. The line
+  changes the file's time: whatever orders stories by it, as the board's `touchedMs` does, sees
+  the story touched now.
+
+Every check comes first, and a call that is refused writes nothing: the call's form, the name,
+the folders, the target, the stories, the session to take, and for a start the gates below and
+the coordinator's own dry run on the workspace as it would be (what `flowkit-spawn` refuses there:
+a session of the coordinator's name, a coordinator the name still has, a launch hold, no tmux
+server, one still restoring its sessions). Then the lines are appended, the stories filed and the
+coordinator started or taken. A start that fails once it began (Claude Code did not start, or
+exited) leaves the workspace written with no coordinator: `result` is `refused` with
+`new.written` true, and `flowkit-start coord <name>` starts one. `--dry-run` writes nothing and
+starts nothing: `new.lines` is what would be appended, `plan` the coordinator's as `coord
+--dry-run` answers it once the workspace is listed, and with `--take` `session` is the session
+that would be taken. The answer has one more key, `new`, and `result` is `taken` for a session
+taken:
+
+```json
+{"result": "taken", "exit": 0, "refused": null, "text": null, "kind": "coord", "model": null, "effort": null,
+ "rung": null, "confirm": null, "name": "shop-lead", "story": null, "workspace": "shop", "role": "coordinator",
+ "repo": "/Users/me/shop", "driver": "tmux",
+ "session": {"name": "shop-lead", "id": "0a1b2c3d-0000-4000-8000-00000000000d", "backend": "tmux", "place": "%14",
+             "rc": null, "listed": true, "parked": null},
+ "reporter": null, "queue": null, "plan": null,
+ "new": {"file": "/Users/me/.config/flowkit/workspaces.conf", "created": false, "written": true,
+         "lines": ["# made by flowkit-start new · 2026-12-01 09:30", "[shop]", "target = default/shop",
+                   "folder = /Users/me/shop"],
+         "target": "default/shop", "folders": ["/Users/me/shop"], "shared": [], "stories": ["billing"]}}
+```
+
 The folder is `--repo`, else the first folder the workspace lists. The rung is found as
 `flowkit-launch` finds it, so `rung_cmd` and `account_cmd` of `handoff.conf` are run by this
 command too, with the same environment and the same 30 seconds, at a dry run and again at the
@@ -562,18 +635,19 @@ refusal a start would get, or `up` as the start itself would.
 
 | Key | Holds |
 |---|---|
-| `result` | `started`, `queued`, `refused` or `dry-run`; from `tmux` also `up`: a server runs and nothing was done |
+| `result` | `started`, `queued`, `refused` or `dry-run`; from `tmux` also `up`: a server runs and nothing was done; from `new --take` also `taken` |
 | `exit` | the exit code |
 | `refused` | why not, one word (below) |
 | `text` | the sentence that goes with a refusal or a queued launch, for a person: it names the way out where there is one |
 | `kind`, `model`, `effort`, `rung` | the kind asked for (`coord` for a coordinator; for `next` the saved prompt's own), the rung's two halves (`null`: your own defaults), and where the rung came from |
 | `confirm` | the `<model>/<effort>` that `--confirm` must carry, `null` when none is needed |
 | `name`, `story`, `workspace`, `role`, `repo`, `driver` | the session's name, its story's slug (`null` for a one-off and a coordinator), the workspace it is filed under (a story's own wins over the one asked for), `coordinator` or `null`, its folder, the launch driver |
-| `session` | what was started: `name`, `id` (Claude Code's session id, `null` when it had not listed the session within 15 seconds), `backend`, `place` (as `flowkit-session locate` prints it), `rc` (the Remote Control link, `null` while there is none), `listed`, `parked` (the first line of a start-up dialog it sits at). For the refusal `coordinator`: the one the workspace has |
+| `session` | what was started: `name`, `id` (Claude Code's session id, `null` when it had not listed the session within 15 seconds), `backend`, `place` (as `flowkit-session locate` prints it), `rc` (the Remote Control link, `null` while there is none), `listed`, `parked` (the first line of a start-up dialog it sits at). For the refusal `coordinator`: the one the workspace has. For `new --take`: the session taken |
 | `reporter` | the same for a reporter the launch started |
 | `queue` | for a queued launch: `id` (a number, the queue entry's own: the `queueId` of [the board's](#the-boards-json) `launch` item), `position`, `eta` (`HH:MM`) and `waits` (`server` or `restore` when it waits for tmux, else `null`) |
 | `plan` | for a dry run: `would` (`start`, `queue`, or `refuse` for a coordinator or a one-off that cannot start now and is never queued, with `text` saying why), `gate` (the capacity gate's own words), `waits`, `target` (where it goes, in the driver's word) and `where` (the tab or the command line, for a person) |
 | `tmux` | in the answer of `tmux` alone, every answer of it: `server`, `session`, `runs`, `since` (the server's start, in seconds), `settled`, `sessions`, `there`, `command` (`tmux_cmd` as it is set); `null` before a target is known |
+| `new` | in the answer of `new` alone: `file` (the list's path), `created` (the file was made), `written`, `lines` (what is or would be appended), `target` (`null`: none written), `folders`, `shared` (those of its folders another workspace's overlap), `stories` (those filed, or to be); `null` where the call or one of its values is refused (`usage`, `exists`, `folder`, `story`) |
 
 ```json
 {"result": "started", "exit": 0, "refused": null, "text": null, "kind": "coord", "model": "opus",
@@ -584,16 +658,16 @@ refusal a start would get, or `up` as the start itself would.
  "reporter": null, "queue": null, "plan": null}
 ```
 
-**Exit codes and the words of `refused`.** The codes are `flowkit-spawn`'s, with five of its own
-(12 to 14, 16 and 17):
+**Exit codes and the words of `refused`.** The codes are `flowkit-spawn`'s, with six of its own
+(12 to 14 and 16 to 18):
 
 | Exit | `refused` | Means |
 |---|---|---|
-| 0 | | started, a dry run answered, a list printed, or a tmux server that runs already (`up`) |
+| 0 | | started, a dry run answered, a list printed, a tmux server that runs already (`up`), or a session taken (`taken`) |
 | 1 | `server`, `restore`, `lock`, `unstarted`, `failed` | not started and not queued: a coordinator or a one-off whose tmux server does not run (`server`) or may still be restoring its sessions (`restore`), one that stood behind another launch for a minute, a typed line that never ran, anything else. For `tmux`: `tmux_cmd` failed, took too long or left no server (`failed`), or another call is starting it (`lock`) |
-| 2 | `usage`, `workspace`, `folder`, `conf` | called wrongly; a workspace that is not listed; no folder (the workspace lists none and `--repo` gave none, or it is no folder); a value of `handoff.conf` that cannot be used, or for `tmux` no `tmux_cmd` line |
+| 2 | `usage`, `workspace`, `folder`, `conf`, `exists`, `story` | called wrongly; a workspace that is not listed; no folder (the workspace lists none and `--repo` gave none, or it is no folder); a value of `handoff.conf` that cannot be used, or for `tmux` no `tmux_cmd` line; for `new` a name that is listed already, a story with no file |
 | 3 | `outside`, `nowhere` | no place to launch in: the tmux driver, run outside tmux, for a workspace with no `target`; a target with nothing to launch in |
-| 4 | `running`, `coordinator` | a session of that name runs or is being started; the workspace has a coordinator |
+| 4 | `running`, `coordinator` | a session of that name runs or is being started; the workspace has a coordinator; for `new --take`, the session is another workspace's coordinator |
 | 5 | `busy` | the place is another launch's |
 | 6 | `dirty` | the folder has uncommitted changes (a story's session; a one-off and a coordinator share the tree as it is) |
 | 7 | `driver` | the launch driver `handoff.conf` names is not available |
@@ -607,6 +681,7 @@ refusal a start would get, or `up` as the start itself would.
 | 15 | `held` | a launch hold is set: start again once it is gone |
 | 16 | `gone` | `next`: no session of that name waits |
 | 17 | `inside` | `tmux`: not from inside a Claude Code session |
+| 18 | `session` | `new --take`: no running session answers to the word, or more than one does |
 
 A reader should take a word it does not know as a refusal with its `text`, and a key it does not
 know as nothing: later versions may add both.
@@ -625,7 +700,10 @@ flowkit's own tests hold the command to: `workspaces.json`; `coord-started.json`
 `refused-coordinator.json`, `refused-workspace.json`, `refused-outside.json`,
 `refused-server.json` and `refused-held.json`; `waiting.json` (the list), `next-started.json`,
 `next-dry-run.json`, `next-queued.json` and `refused-gone.json`; `tmux-started.json`,
-`tmux-dry-run.json`, `tmux-up.json` and `refused-tmux-conf.json`. Build a reader's tests from them: `exit` in each is the exit code that
+`tmux-dry-run.json`, `tmux-up.json` and `refused-tmux-conf.json`; `new-started.json`,
+`new-dry-run.json` (a folder another workspace holds, a story to file), `new-taken.json`,
+`new-refused-server.json` (the tmux driver, its default target, no server: nothing written),
+`refused-exists.json` and `refused-session.json`. Build a reader's tests from them: `exit` in each is the exit code that
 goes with it.
 
 ## Workspaces
@@ -637,7 +715,8 @@ time. Everyone has the workspace `default`, and with no list everything is in it
 asks you to make one.
 
 The list is `~/.config/flowkit/workspaces.conf` (under `$XDG_CONFIG_HOME` when that is set), yours
-to write:
+to write; [`flowkit-start new`](#flowkit-start-a-start-by-a-program) appends a workspace to it and
+changes nothing else:
 
 ```
 [billing]
@@ -674,7 +753,8 @@ a launch started apart from a session (a queued one, a watch's fix slice) has no
 whose story file has no such line appends `> workspace <session> · <time> · <name>` before its own
 line, unless step 5 was the one: `default` by lack of anything else is never written down, so the
 next launch that knows better files the story. To move a story, append a line of that form with
-the new name; the last one counts. A name that is listed no more names nothing.
+the new name; the last one counts. A name that is listed no more names nothing, until a workspace
+of that name is listed again: then the stories whose last line names it are in it once more.
 
 **Where a launch goes** is the first of these that names a place:
 
