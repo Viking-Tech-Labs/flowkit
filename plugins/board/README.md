@@ -193,6 +193,7 @@ A story:
 | `tests` | the test queue's lines: `item`, `mr`, `device`, `state`, `eta`, `notes`, `gate` |
 | `members` | every session name the file gives: its reporter (`<story>-report`), each close and each name a `Next:` line carries |
 | `workspace` | new, not yet stable: the workspace the story is in, the one its file's last `> workspace` line names; `default` without such a line, and when that name is listed no more |
+| `creator` | new, not yet stable: who launched the story's first session, as its file's first `> launched` line says: `kind` (`session`, `you` from outside any session, or `watch`), `name` (the session's, null where it is not one word; the watch's; null for `you`) and `session` (the session's id, else null). `null` where that line names nobody (a line from before), where a section stands above it (a story started by hand), and with no such line. `board` 0.4.0 and older give none |
 
 A session: `id`, `name`, `state` (`working`, `needs-you`, `idle` or `ended`), `isReporter`, and,
 left out when not known, `detail` (what it waits for, or how it ended), `ctx` (context used,

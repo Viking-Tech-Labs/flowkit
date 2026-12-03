@@ -82,7 +82,7 @@ per event, each starting with `> `:
 
 | Line | Written when |
 |---|---|
-| `> launched <name> · <time> · by <who>` | `flowkit-spawn` started a session for the story. `<who>` (new, not yet stable) launched it: `<name> (<session id>)` of the nearest session `claude agents` lists among the launch's parent processes, `a session (<session id>)` where its name is not one word, `you` from outside any session (an app, a terminal, a script of yours); a queued launch keeps who queued it. A watch's launch ends `· launched-by: watch <arm>` instead, and a line from before has neither |
+| `> launched <name> · <time> · by <who>` | `flowkit-spawn` started a session for the story. `<who>` (new, not yet stable) launched it: `<name> (<session id>)` of the nearest session `claude agents` lists among the launch's parent processes, `a session (<session id>)` where its name is not one word, `you` from outside any session (an app, a terminal, a script of yours); a queued launch keeps who queued it. A watch's launch ends `· launched-by: watch <arm>` instead, and a line from before has neither. The story's first such line is who made it: the board's export gives it as the story's `creator` ([The board's JSON](#the-boards-json)) |
 | `> queued <name> · …`, `> launch failed <name> · …` | the capacity gate held a launch, a launch could not start (its story's turn did not come, its typed line never ran, the tmux session it goes to may not be made yet), or a queued one failed |
 | `> launch lost <name> · <time> · <why>` | a queued launch failed and its entry was gone from the queue: nothing starts it again |
 | `> held <name> · <time> · <reason>` | a launch waited in the launch hold |
@@ -915,6 +915,16 @@ until a release's notes say they stay, and while they do `version` does not coun
   the `next` step to you (a start a `> discarded` line ended is not). A story's item takes its
   story's workspace, one of no story its session's.
 - `ticked` on a FOR ME step: whether its tick is set.
+- `creator` on every story (new, not yet stable): who launched its first session, from the first
+  `> launched` line of its file ([The story file's lines](#the-story-files-lines)):
+  `{"kind": "session", "name": "<name>", "session": "<session id>"}` for a session (`name` is null
+  where its name is not one word), `{"kind": "you", "name": null, "session": null}` from outside
+  any session, `{"kind": "watch", "name": "<the watch's name>", "session": null}` for a watch's
+  launch. It is null where that line names nobody (a line from before), where a section stands
+  above it (the story was started by hand), and with no such line. `board` 0.4.0 and older give
+  none. Every form and every null case is a case of
+  `plugins/handoff/tests/fixtures/launched-by.json`, which the board's tests read too: hold a
+  reader of the line of your own to it.
 
 One whole export is `plugins/board/tests/fixtures/snapshot.json`, which the board's tests assert:
 build your reader's tests from it.

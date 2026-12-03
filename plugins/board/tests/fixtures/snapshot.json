@@ -44,7 +44,12 @@
         "side-s1",
         "lib!9",
         "side-fix-1"
-      ]
+      ],
+      "creator": {
+        "kind": "you",
+        "name": null,
+        "session": null
+      }
     },
     {
       "story": "late",
@@ -63,7 +68,8 @@
         "late-report",
         "late-s1",
         "late-s2"
-      ]
+      ],
+      "creator": null
     },
     {
       "story": "held",
@@ -82,7 +88,8 @@
         "held-report",
         "held-s1",
         "held-s2"
-      ]
+      ],
+      "creator": null
     },
     {
       "story": "fresh",
@@ -111,7 +118,12 @@
       "members": [
         "fresh-report",
         "fresh-s1"
-      ]
+      ],
+      "creator": {
+        "kind": "session",
+        "name": null,
+        "session": "12121212-5555-5555-5555-555555555555"
+      }
     },
     {
       "story": "demo",
@@ -189,7 +201,12 @@
         "demo-s1",
         "demo-s2",
         "demo-review"
-      ]
+      ],
+      "creator": {
+        "kind": "session",
+        "name": "billing-coord",
+        "session": "66666666-5555-5555-5555-555555555555"
+      }
     },
     {
       "story": "next",
@@ -208,7 +225,12 @@
         "next-report",
         "next-s0",
         "next-s1"
-      ]
+      ],
+      "creator": {
+        "kind": "watch",
+        "name": "lib!7",
+        "session": null
+      }
     },
     {
       "story": "plan",
@@ -226,7 +248,8 @@
       "members": [
         "plan-report",
         "billing-coord"
-      ]
+      ],
+      "creator": null
     }
   ],
   "loose": [

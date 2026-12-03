@@ -5,6 +5,7 @@ import type { TestBody } from 'claude-code/testing'
 import pending from './fixtures/ask-pending'
 import status from './fixtures/capacity-status'
 import lastClose from './fixtures/last-close'
+import launchedBy from './fixtures/launched-by'
 import {
   buildSnapshot,
   capacityLines,
@@ -470,7 +471,7 @@ test('the export for scripts names each card\'s sessions, the section of its new
   expect(out.stories.map(s => s.story)).toEqual(snap().cards.map(c => c.story))
   const needy = out.stories.find(s => s.story === 'needy')
   expect(Object.keys(needy ?? {}).sort()).toEqual(
-    ['closes', 'forMeFrom', 'links', 'members', 'next', 'sessions', 'state', 'steps', 'story', 'tests', 'touchedMs', 'why', 'workspace'].sort(),
+    ['closes', 'creator', 'forMeFrom', 'links', 'members', 'next', 'sessions', 'state', 'steps', 'story', 'tests', 'touchedMs', 'why', 'workspace'].sort(),
   )
   expect(needy).toMatchObject({ state: 'needs-you', why: 'n-s2 waits (permission prompt)', closes: 1, forMeFrom: null })
   expect(needy?.members).toEqual(['needy-report', 'n-s1', 'n-s2'])
@@ -683,6 +684,18 @@ test('the starts a last close leaves are read as handoff reads them', () => {
     const parsed = parseStory('x', story, 0)
     expect([what, parsed === undefined ? [] : pendingOf(parsed).left]).toEqual([what, left])
   }
+})
+
+test('who made a story is who its first `> launched` line says launched it, as handoff reads it', () => {
+  for (const { case: what, story, creator } of launchedBy) {
+    expect([what, parseStory('x', story, 0, true)?.creator ?? null]).toEqual([what, creator])
+  }
+  // the export carries it on every story, null where nobody is named
+  const made = parseStory('made', launchedBy[0]?.story ?? '', NOW, true)
+  const all = [made, ...stories()].filter((s): s is Story => s !== undefined)
+  const out = exportOf(all, buildSnapshot(all, [], new Map(), NOW)).stories
+  expect(out.find(s => s.story === 'made')?.creator).toEqual(launchedBy[0]?.creator)
+  expect(out.filter(s => s.story !== 'made').every(s => s.creator === null)).toBe(true)
 })
 
 test('the needs-you items are what waits for the user, each with its story and its workspace', () => {
