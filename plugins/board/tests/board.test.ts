@@ -20,6 +20,7 @@ import {
   parseTests,
   pendingOf,
   pruneTicks,
+  rolesOf,
   sessionLines,
   stepsOf,
   storyLines,
@@ -588,6 +589,34 @@ test('a session of no story is in the workspace its own entry names, default wit
   expect(exportOf(stories(), snap(), { workspaces: ['default'], filed }).loose.map(c => c.workspace)).toEqual(['default', 'default'])
   expect(exportOf(stories(), snap()).loose.map(c => c.workspace)).toEqual(['default', 'default'])
   for (const file of [undefined, null, 'x', { sessions: null }, { sessions: 'x' }]) expect(filedOf(file).size).toBe(0)
+})
+
+test('a session with a role is one of no story in the export: in its entry\'s workspace, and it turns no card', () => {
+  const entries = { sessions: { s1: { workspace: 'studio', role: 'coordinator' }, s3: { workspace: 'studio', role: '' }, s4: { role: 3 } } }
+  const roles = rolesOf(entries)
+  expect([...roles]).toEqual(['s1'])
+  const agents = AGENTS.map(a => (a.sessionId === 's1' ? { ...a, status: 'waiting', waitingFor: 'permission prompt' } : a))
+  const all = stories()
+  const of = (held: Set<string>) =>
+    exportOf(all, buildSnapshot(all, agents, new Map(), NOW, [], [], held), { workspaces: ['default', 'studio'], filed: filedOf(entries) })
+  // the Pane hands in no roles: c-s1, whose close is chain's, waits there and turns its card
+  const before = of(new Set())
+  expect([before.stories.find(s => s.story === 'chain')?.state, before.needsYou.find(n => n.name === 'c-s1')?.story]).toEqual([
+    'needs-you',
+    'chain',
+  ])
+  const out = of(roles)
+  const chain = out.stories.find(s => s.story === 'chain')
+  // a role taken away (the empty one) leaves c-s3 its story's
+  expect([chain?.state, chain?.sessions.map(s => [s.name, s.workspace])]).toEqual(['running', [['c-s3', 'default']]])
+  expect(chain?.members).toContain('c-s1')
+  expect(out.loose.map(c => [c.name, c.workspace])).toEqual([
+    ['c-s1', 'studio'],
+    ['brain-55', 'default'],
+    ['loose-idle', 'default'],
+  ])
+  expect(out.needsYou.find(n => n.name === 'c-s1')).toMatchObject({ kind: 'prompt', story: null, workspace: 'studio', session: 's1' })
+  for (const file of [undefined, null, 'x', { sessions: null }, { sessions: 'x' }]) expect(rolesOf(file).size).toBe(0)
 })
 
 test('the export carries the open watches and the capacity of status.json, each time in milliseconds', () => {

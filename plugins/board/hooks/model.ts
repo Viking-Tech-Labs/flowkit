@@ -353,6 +353,8 @@ const cardOf = (story: Story, chips: readonly Chip[], now: number, arms: readonl
 
 const RANK: Record<CardState, number> = { 'needs-you': 0, stalled: 1, running: 2, done: 3 }
 
+// `roles`: the ids of the sessions whose entry gives them a role (a coordinator): sessions of no story,
+// whatever story names them. The export hands them in; the Pane does not.
 export const buildSnapshot = (
   stories: readonly Story[] | undefined,
   agents: readonly Agent[] | undefined,
@@ -360,6 +362,7 @@ export const buildSnapshot = (
   now: number,
   watches: readonly Watch[] = [],
   parked: readonly Parked[] = [],
+  roles: ReadonlySet<string> = new Set(),
 ): Snapshot => {
   // A session named in several stories belongs to the one whose newest section names it.
   const owner = new Map<string, { story: string; at: number }>()
@@ -375,7 +378,7 @@ export const buildSnapshot = (
   const byStory = new Map<string, Chip[]>()
   const loose: Chip[] = []
   for (const a of agents ?? []) {
-    const story = owner.get(a.name ?? '')?.story
+    const story = roles.has(a.sessionId ?? '') ? undefined : owner.get(a.name ?? '')?.story
     const chip = chipOf(a, stats, `${story ?? ''}-report`)
     if (story === undefined) {
       if (chip.state !== 'ended') loose.push(chip)
@@ -420,6 +423,21 @@ export const filedOf = (file: unknown): Map<string, string> => {
     if (typeof name === 'string') filed.set(id, name)
   }
   return filed
+}
+
+// The ids of the sessions whose entry of flowkit/sessions.json gives them a role: a word, not the
+// empty one a role taken away leaves.
+export const rolesOf = (file: unknown): Set<string> => {
+  const sessions = (file as { sessions?: unknown } | null)?.sessions
+  if (sessions === null || typeof sessions !== 'object') return new Set()
+  return new Set(
+    Object.entries(sessions)
+      .filter(([, entry]) => {
+        const role = (entry as { role?: unknown } | null)?.role
+        return typeof role === 'string' && role !== ''
+      })
+      .map(([id]) => id),
+  )
 }
 
 // The questions that wait in handoff's answer channel (docs/ask.md, "pending/<nonce>.json"), oldest
@@ -467,7 +485,8 @@ type Need = {
 // What `flowkit-board snapshot` prints, for scripts: every card with its sessions, the section its
 // newest FOR ME list is in, and each session name the story file gives. A field named here is a
 // promise: renaming or dropping one raises EXPORT_VERSION. A story's session is in its story's
-// workspace, whatever its own entry says; a session of no story is in its entry's.
+// workspace, whatever its own entry says; a session of no story is in its entry's, and so is a
+// session with a role, which `snap` holds as one of no story (buildSnapshot's `roles`).
 export const EXPORT_VERSION = 1
 export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, beside: Beside = {}) => {
   const listed = beside.workspaces ?? [DEFAULT_WORKSPACE]

@@ -28,7 +28,7 @@ MR = "https://gitlab.com/g/p/-/merge_requests"
 WORKSPACES = "[billing]\ntarget = default/billing\nfolder = /Users/me/app\n\n[notes]\nfolder = /Users/me/notes\n"
 # name: (its file, its change time). demo is filed and running, side has a red watch and needs you,
 # next names a workspace that is listed no more, fresh has no close yet, late sits at a start-up
-# prompt and held left its next launch to the user.
+# prompt, held left its next launch to the user, and plan's newest close is billing's coordinator's.
 WORLD = {
     "demo": ("> workspace demo-s1 · 2026-08-13 09:00 · billing\n> launched demo-s1 · 2026-08-13 09:00\n"
              "## demo-s1 · 2026-08-13 10:00\nNext: started demo-s2, demo-review\n\n"
@@ -43,11 +43,14 @@ WORLD = {
     "late": ("> workspace late-s1 · 2026-08-10 09:00 · notes\n"
              "## late-s1 · 2026-08-10 10:00\nNext: started late-s2\n\n", 1786695000),
     "held": ("## held-s1 · 2026-08-09 10:00\nNext: pending held-s2 (saved prompt)\n\n", 1786694000),
+    "plan": ("> workspace billing-coord · 2026-08-13 06:00 · notes\n## billing-coord · 2026-08-13 06:30\nNext: none\n\n",
+             1786693500),
 }
 TEST_QUEUE = "# demo test queue\nthe export screen · !12 · simulator · waiting · 14:30 · Gate: pipeline green\n"
 S2, REVIEW = "aaaaaaaa-5555-5555-5555-555555555555", "bbbbbbbb-5555-5555-5555-555555555555"  # as capacity-status.ts names them
 SCRATCH, ADHOC = "cccccccc-5555-5555-5555-555555555555", "dddddddd-5555-5555-5555-555555555555"
 ASKER = "77777777-5555-5555-5555-555555555555"
+COORD = "66666666-5555-5555-5555-555555555555"
 
 
 def session(name, ident, status, cwd, started, **more):
@@ -65,8 +68,10 @@ WORLD_AGENTS = [
     session("scratch", SCRATCH, "idle", "/Users/me/notes", 1786695000000),
     session("adhoc-1", ADHOC, "busy", "/Users/me/elsewhere", 1786699500000),
     session("asker", ASKER, "waiting", "/Users/me/app", 1786699600000, waitingFor="input needed"),
+    session("billing-coord", COORD, "waiting", "/Users/me/app", 1786690500000, waitingFor="permission prompt"),
 ]
 # demo-s2's own entry says notes: a story's session is where its story is. adhoc-1 names none.
+# billing-coord has a role: a session of no story, in its own entry's billing, though plan (in notes) names it.
 ENTRIES = {"sessions": {
     S2: {"backend": "tmux", "place": "%12", "story": "demo", "adhoc": False, "pid": 4242, "at": 1786698001,
          "born": 1786698000, "workspace": "notes"},
@@ -74,7 +79,9 @@ ENTRIES = {"sessions": {
               "born": 1786695000, "workspace": "notes"},
     ADHOC: {"backend": "tmux", "place": "%15", "story": "", "adhoc": True, "pid": 4302, "at": 1786699501, "born": 1786699500},
     ASKER: {"backend": "tmux", "place": "%16", "story": "", "adhoc": True, "pid": 4303, "at": 1786699601,
-            "born": 1786699600, "workspace": "billing"}},
+            "born": 1786699600, "workspace": "billing"},
+    COORD: {"backend": "tmux", "place": "%17", "story": "", "adhoc": True, "pid": 4304, "at": 1786690501,
+            "born": 1786690500, "workspace": "billing", "role": "coordinator"}},
     "places": {}}
 # A launch that waits for a tmux server, beside the queue row of capacity-status.ts.
 WAITING = {"id": 8, "name": "fresh-s2", "story": "fresh", "tree": "/Users/me/notes", "needs": [], "left": 1,
