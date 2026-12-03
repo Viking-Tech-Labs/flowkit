@@ -450,9 +450,10 @@ def chains(rows, t=None, ending=(), cfg=None):
     carries the `kind` and `weight` it counts with (weigh): the heaviest of its sessions' kinds (a session's latest start in the log, a
     marker's own; unmarked in neither) and of what the resources it holds imply. The user's test
     hold on a resource that implies a kind is one more entry, `hold`, with no tree: it counts
-    that weight once, until the hold runs out. A hold that records a story (placed from a session
-    of it) is one test with that story's heaviest counted chain: the hold carries the heavier
-    weight, in the chain's repo, `with` the story, and the chain counts 0, `with` `yours`."""
+    that weight once, until the hold runs out. A hold that records a story on such a resource
+    (placed from a session of it) is one test with that story's heaviest counted chain: the hold
+    carries the heavier weight, in the chain's repo, `with` the story, and the chain counts 0,
+    `with` `yours`."""
     if rows is None:
         return None
     t = now() if t is None else t
@@ -499,8 +500,8 @@ def chains(rows, t=None, ending=(), cfg=None):
         kind = max(implied(cfg, mine), key=cfg["weights"].get)
         hold = {"tree": "", "repo": "", "story": "", "sessions": [], "pid": None, "state": "hold",
                 "kind": kind, "weight": cfg["weights"][kind], "until": max(mine.values())}
-        story = max(((lease["until"], lease["story"]) for lease in held.values() if lease["session"] == ME
-                     and (lease.get("until") or 0) > t and lease.get("story")), default=(0, ""))[1]
+        story = max(((until, held[n]["story"]) for n, until in mine.items() if held[n].get("story")),
+                    default=(0, ""))[1]
         joined = max((c for c in found if story and c["story"] == story and c["state"] != "stalled"),
                      key=lambda c: c["weight"], default=None)
         if joined:
@@ -706,16 +707,14 @@ def hold(rows, names, minutes, t=None, story=""):
         others = {n: lease for n, lease in held.items() if n in names and lease["session"] != ME}
         if others:
             return 1, f"busy: {busy_line(others)}"
-        kept = {name: story or held.get(name, {}).get("story") or "" for name in names}
         for name in sorted(names):
+            recorded = story or held.get(name, {}).get("story") or ""
             write_json(state_dir() / "resources" / f"{name}.json",
-                       {"session": ME, "name": ME, "story": kept[name], "tree": "",
+                       {"session": ME, "name": ME, "story": recorded, "tree": "",
                         "taken": held.get(name, {}).get("taken", t), "why": "test hold", "until": t + minutes * 60})
-            log("hold", t, resource=name, minutes=minutes)
+            log("hold", t, resource=name, minutes=minutes, **({"story": recorded} if recorded else {}))
         write_status(rows, t)
-    linked = sorted(set(kept.values()) - {""})
-    return 0, (f"held {', '.join(sorted(names))} for you until {time.strftime('%H:%M', time.localtime(t + minutes * 60))}"
-               + (f" · with {', '.join(linked)}" if linked else ""))
+    return 0, f"held {', '.join(sorted(names))} for you until {time.strftime('%H:%M', time.localtime(t + minutes * 60))}"
 
 
 def watches():
@@ -2100,12 +2099,9 @@ def self_session(rows):
     return {"sessionId": None, "name": "", "cwd": ""}
 
 
-def slice_story(me):
-    """The story a session (self_session) is a slice of: "" for none, a reporter or a coordinator."""
-    name = me.get("name") or ""
-    if not name or name.endswith("-report") or COORD_NAME.search(name) or name in coordinators():
-        return ""
-    return stories()[0].get(name, "")
+def chain_story(rows, sid):
+    """The story of the chain session sid counts in: "" for none (a shell, a reporter, a coordinator)."""
+    return next((c["story"] for c in chains(rows) or [] if any(s["session"] == sid for s in c["sessions"])), "")
 
 
 def names_arg(values):
@@ -2279,7 +2275,7 @@ def main(argv=None):
         print(f"not declared in {config_path()}: {', '.join(sorted(undeclared))}", file=sys.stderr)
         return 2
     if args.cmd == "hold":
-        code, msg = hold(rows, names, args.minutes, story=slice_story(self_session(rows)))
+        code, msg = hold(rows, names, args.minutes, story=chain_story(rows, self_session(rows)["sessionId"]))
     else:
         sid = ME if getattr(args, "for_", None) else args.session or resolve_session(rows)
         if not sid:

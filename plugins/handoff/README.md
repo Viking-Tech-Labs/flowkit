@@ -1304,6 +1304,7 @@ is one try of a `stop` command, with the `resource`, `since` (what its free minu
 `code` (the exit code, or `timeout`), `seconds`, `tries` and, when it failed, its last line of
 `output`; launch, queue and dequeue carry
 the repo, `Left:`, `Kind:` as `work` and, for a gate call, the launcher and its load-hold seconds; dequeue its `gap`;
+a hold the story it records, when it records one (new);
 queue and over-cap carry `chains`, the chains counted then: each one's `name` (its sessions; its
 story while it launches; `yours` for your test hold), `state` (`busy` when one of its sessions is,
 `idle`, `launching` or `hold`), `holds` (its resources), `kind` and `weight` (new: and `with`

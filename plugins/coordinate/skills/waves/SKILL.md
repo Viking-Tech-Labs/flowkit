@@ -22,7 +22,8 @@ the recommended option at every fork and mark it "(auto)".
 ## 1. Plan the batch
 
 For each item: the repo or worktree it runs in, how many slices it takes, and which resources any
-of its slices needs (the names `<cap> status` lists under `resource`), and its kind of work, one
+of its slices needs (the names `<cap> status` lists under `resource`; the plan keeps them for the
+whole item, while each brief's `Needs:` names only its own slice's, §2), and its kind of work, one
 word (`review`, `implementation`: with a ladder, the ladder's kind for the worker; where
 `capacity.conf` has `weight` lines, one of their words). An item that needs none is
 **shed**: it gets a chain of its own (its own story slug, its own reporter and board card, no
