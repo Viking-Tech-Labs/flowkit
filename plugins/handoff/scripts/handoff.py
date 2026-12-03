@@ -1918,8 +1918,9 @@ def session_tag(row, workspace, role):
     """`flowkit-session tag`: the workspace and the role go into the session's entry of the sessions
     file, which a session not registered there gets by this, with its process so that the entry
     lives as long as the session does. `role` `-` takes the role away: the entry keeps an empty
-    one, so the session's next registration does not put back the role it was started with.
-    (exit code, what to print)."""
+    one, so the session's next registration does not put back the role it was started with, unless
+    it is resumed as one (backend.register). A coordinator tagged so is its workspace's only one
+    (backend.sole). (exit code, what to print)."""
     if workspace is not None and workspace not in backend.workspaces():
         return 5, f"no workspace named {workspace} in {home_short(backend.WORKSPACES)}"
     sid = row["sessionId"]
@@ -1930,6 +1931,7 @@ def session_tag(row, workspace, role):
                      at=int(time.time()))
         if role == "-":
             entry["role"] = ""
+        backend.sole(doc["sessions"], sid)
     try:
         entry = backend.keep(change)["sessions"][sid]
     except OSError as e:
@@ -3942,7 +3944,7 @@ def register(hook):
             folder = told.get("cwd") if isinstance(told.get("cwd"), str) else ""
             filed, named = backend.workspace("" if adhoc else story, asked, folder=folder)
             backend.register(sid, where.name, place.id, story, adhoc, int(pid) if pid.isdigit() else None, inside,
-                             workspace=filed if named else "", role=role if SAFE.match(role) else "")
+                             workspace=filed if named else "", role=role if SAFE.match(role) else "", asked=named == "asked")
     except (OSError, subprocess.SubprocessError, ValueError):
         pass
 

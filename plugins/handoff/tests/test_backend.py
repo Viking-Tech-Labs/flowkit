@@ -551,6 +551,52 @@ class State(Case):
         self.b.register("next", "tmux", "%4")
         self.assertEqual(sorted(self.sessions()), ["ended-today", "is-here", "next", "still-running"])
 
+    def transcript(self, sid):
+        """What Claude Code keeps of a session, which `claude --resume <id>` takes it up from."""
+        path = self.b.STATE.parent.parent / "projects" / "-Users-me-repo" / f"{sid}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}\n")
+        return path
+
+    def test_a_session_with_a_role_finds_its_entry_after_a_restart(self):
+        now, gone = int(time.time()), self.gone()
+        for sid in ("coord", "taken", "plain", "coord-here"):
+            self.transcript(sid)
+        long_ago = {"backend": "tmux", "pid": gone, "at": now - 2 * self.b.GONE}
+        self.b.keep(lambda doc: doc["sessions"].update({
+            "coord": {**long_ago, "place": "%1", "story": "", "workspace": "studio", "role": "coordinator"},
+            "taken": {**long_ago, "place": "%2", "workspace": "studio", "role": ""},
+            "plain": {**long_ago, "place": "%3", "workspace": "studio"},
+            "no-transcript": {**long_ago, "place": "%4", "role": "coordinator"},
+            "coord-here": {**long_ago, "place": "%7", "at": now - 60, "workspace": "notes", "role": "coordinator"}}))
+        self.b.register("first", "tmux", "%7", pid=os.getpid())  # every process went: a restart, and pane ids begin again
+        kept = self.sessions()
+        self.assertEqual(sorted(kept), ["coord", "coord-here", "first", "taken"])
+        self.assertEqual((kept["coord"], kept["coord-here"]),
+                         ({"at": now - 2 * self.b.GONE, "story": "", "workspace": "studio", "role": "coordinator"},
+                          {"at": now - 60, "workspace": "notes", "role": "coordinator"}),
+                         "it runs nowhere until its session comes back: its pane and its pid may be another's by now")
+        self.assertEqual(self.b.registered("tmux", "%7")["pid"], os.getpid())
+        back = self.b.register("coord", "tmux", "%5", pid=os.getppid(), workspace="mobile")  # claude --resume, from a folder mobile lists
+        self.assertEqual({k: back.get(k) for k in ("backend", "place", "pid", "workspace", "role")},
+                         {"backend": "tmux", "place": "%5", "pid": os.getppid(), "workspace": "studio", "role": "coordinator"})
+        self.transcript("taken").unlink()
+        self.b.register("next", "tmux", "%6")
+        self.assertEqual(sorted(self.sessions()), ["coord", "coord-here", "first", "next"], "it cannot come back: it goes")
+
+    def test_a_workspace_has_one_coordinator_and_one_that_ended_comes_back_as_none(self):
+        gone, now = self.gone(), int(time.time())
+        self.transcript("old")
+        self.b.keep(lambda doc: doc["sessions"].update({
+            "old": {"backend": "tmux", "place": "%1", "pid": gone, "at": now, "workspace": "studio", "role": "coordinator"},
+            "mobile-old": {"backend": "tmux", "place": "%2", "pid": gone, "at": now, "workspace": "mobile", "role": "coordinator"},
+            "live": {"backend": "tmux", "place": "%3", "pid": os.getppid(), "at": now, "workspace": "studio", "role": "coordinator"}}))
+        self.b.register("new", "tmux", "%4", pid=os.getpid(), workspace="studio", role="coordinator")
+        self.assertEqual({sid: entry.get("role") for sid, entry in self.sessions().items()},
+                         {"old": "", "mobile-old": "coordinator", "live": "coordinator", "new": "coordinator"},
+                         "the one that ended, in that workspace alone; a live one is the launches' to refuse")
+        self.assertEqual(self.b.register("old", "tmux", "%5", pid=1)["role"], "", "resumed: a session like any other")
+
     def test_a_thread_registers_under_remote_at_its_own_id_and_takes_no_one_s_place(self):
         self.b.register("in-the-pane", "tmux", "%7", "st", pid=os.getpid())
         entry = self.b.register("thread-1", "remote", "thread-1", pid=os.getpid(), workspace="notes")
@@ -1166,16 +1212,21 @@ class Workspaces(Case):
         self.b.note("s-cleared", workspace="notes")
         again = self.b.register("s-cleared", "tmux", "%7", pid=me, workspace="mobile")
         self.assertEqual(again["workspace"], "notes", "a tag set while it runs stays when it registers once more")
-        resumed = self.b.register("s-cleared", "tmux", "%9", pid=os.getppid(), workspace="mobile")
+        resumed = self.b.register("s-cleared", "tmux", "%9", pid=1, workspace="mobile")
+        self.assertEqual((resumed["workspace"], resumed["role"]), ("notes", "coordinator"),
+                         "taken up again in another process: what its story or its folder says moves nothing")
+        resumed = self.b.register("s-cleared", "tmux", "%9", pid=os.getppid(), workspace="mobile", asked=True)
         self.assertEqual((resumed["workspace"], resumed["role"]), ("mobile", "coordinator"),
-                         "taken up again in another process: what that start names counts, what it does not name stays")
+                         "taken up again with flowkit-launch --workspace: its own word counts as a tag does")
         self.b.note("s-cleared", role="")  # what `flowkit-session tag --role -` leaves
         compacted = self.b.register("s-cleared", "tmux", "%9", pid=os.getppid(), role="coordinator")
         cleared = self.b.register("s-new", "tmux", "%9", pid=os.getppid(), role="coordinator")
         self.assertEqual((compacted["role"], cleared["role"]), ("", ""),
                          "a role taken away stays away: for the same session id (a compaction) and a new one (a /clear)")
-        self.assertEqual(self.b.register("s-new", "tmux", "%9", pid=me, role="coordinator")["role"], "coordinator",
-                         "another process, started as one")
+        self.assertEqual(self.b.register("s-new", "tmux", "%9", pid=me)["role"], "",
+                         "taken up again in another process, as a terminal's restore does: still taken away")
+        self.assertEqual(self.b.register("s-new", "tmux", "%9", pid=os.getppid(), role="coordinator")["role"], "coordinator",
+                         "another process, started as one: flowkit-launch coord's own word")
 
     def test_a_launch_s_workspace_goes_to_the_session_that_starts_in_its_place(self):
         self.assertTrue(self.b.launched("tmux", "%7", "st", name="st-s2", workspace="studio"))

@@ -2766,6 +2766,14 @@ esac
                          (0, "workspace: studio\nrole: coordinator"))
         entry = json.loads(state.read_text())["sessions"][self.SID]
         self.assertEqual((entry["workspace"], entry["role"], entry["pid"]), ("studio", "coordinator", self.pid))
+        ended = subprocess.Popen(["true"])
+        ended.wait()
+        doc = json.loads(state.read_text())
+        doc["sessions"]["ended"] = {"pid": ended.pid, "at": 1, "workspace": "studio", "role": "coordinator"}
+        state.write_text(json.dumps(doc))
+        self.assertEqual(self.said("tag", "s4", "--workspace", "studio", "--role", "coordinator")[0], 0)
+        self.assertEqual(json.loads(state.read_text())["sessions"]["ended"]["role"], "",
+                         "a workspace has one coordinator: one that ended is one no more, and comes back as none")
         where = json.loads(self.reach("locate", "s4", "--json").stdout)
         self.assertEqual((where["workspace"], where["role"]), ("studio", "coordinator"))
         self.assertIn("workspace: studio\nrole: coordinator", self.reach("locate", "s4").stdout)
