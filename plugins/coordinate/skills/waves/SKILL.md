@@ -48,8 +48,9 @@ item's `<name>` as its launch name (`--name`).
 ## 2. Hand it to the gate
 
 Launch every item through `<spawn>`, in plan order, shed items under their own `--story`. Every
-brief's header (the lines before its first blank line) carries the item's resources, the slices
-left after this one and its kind of work, which the gate reads:
+brief's header (the lines before its first blank line) carries the resources its own slice uses
+(a build slice before a device slice has `Needs: none`: the slice that takes the device names it
+in its brief), the slices left after this one and its kind of work, which the gate reads:
 
 ```
 Repo: <path>   Session: <name>   Story: <slug>
