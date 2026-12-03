@@ -1177,8 +1177,10 @@ after the refusals and before anything is typed:
   holds a resource the fix waits for (the one checkout) is queued behind it.
 - The launch's holds go to the new session once `flowkit-spawn` prints `SPAWNED`, and back on any
   other exit (a refusal, a failed start, a kill: an EXIT trap, and the `launching/` marker goes
-  with the pid). Every story launch writes `> launched <name> · <time>` into the story file,
-  which is what makes the new session count before its first close.
+  with the pid). Every story launch writes `> launched <name> · <time> · by <who>` into the
+  story file, which is what makes the new session count before its first close; `<who>` (new, not
+  yet stable) is the session the launch ran in, `<name> (<session id>)`, or `you` from outside one,
+  and a queued launch keeps it in its queue entry for the drain.
 
 **The queue drains itself.** `capacity.py drain` launches, under the lock and oldest first,
 every queued launch whose slot and needs are free, unless a load hold is set, as a detached

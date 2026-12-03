@@ -382,6 +382,26 @@ class Handoff(unittest.TestCase):
                                 env={**self.env, "FLOWKIT_HOLD_POLL": "0.1", **env})
         return proc, flag, self.tmp / "claude" / "stories" / "st.md"
 
+    def test_spawn_writes_who_launched_on_its_line(self):
+        """The nearest session `claude agents` lists among the launch's parent processes, by name and
+        id, `you` with none; never the session CLAUDE_PID names, which a tmux server's panes inherit."""
+        repo, prompt, story = self.spawn_repo(), self.tmp / "p.md", self.tmp / "claude" / "stories" / "st.md"
+        prompt.write_text("hi\n")
+        sleeper = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(sleeper.wait)
+        self.addCleanup(sleeper.kill)
+        lead, rows = "1eadbeef-0000-4000-8000-000000000001", self.tmp / "rows.json"
+        stub = self.tmp / "bin" / "claude"
+        stub.write_text(f"#!/bin/sh\nif [ \"$1\" = agents ]; then cat {rows}; else echo 'backgrounded · abc123'; fi\n")
+        elsewhere = {"pid": sleeper.pid, "name": "elsewhere", "sessionId": "e15e0000-0000-4000-8000-000000000002"}
+        for n, (name, by) in enumerate((("lead", f"lead ({lead})"), ("a lead", f"a session ({lead})"), (None, "you")), 2):
+            listed = [{"id": "abc123", "sessionId": "abc12300-0000-0000-0000-000000000000"}, elsewhere]
+            rows.write_text(json.dumps(listed + ([{"pid": os.getpid(), "name": name, "sessionId": lead}] if name else [])))
+            out = subprocess.run([str(SPAWN_BIN), "--no-rc", "--repo", str(repo), "--name", f"s{n}", "--story", "st", str(prompt)],
+                                 capture_output=True, text=True, env={**self.env, "CLAUDE_PID": str(sleeper.pid)})
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertRegex(story.read_text(), rf"\n> launched s{n} · [\d :-]+ · by {re.escape(by)}\n$")
+
     def test_spawn_waits_while_the_load_hold_is_set(self):
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
         proc, flag, story = self.held_spawn([now, "free memory 9%"])
@@ -447,14 +467,14 @@ class Handoff(unittest.TestCase):
         out, err = proc.communicate(timeout=10)
         self.assertEqual(proc.returncode, 0, err)
         self.assertEqual(err, "launch hold ignored, FLOWKIT_IGNORE_HOLD is set: free memory 9%\n")
-        self.assertRegex(story.read_text(), r"^# st\n> launched s2 · [\d :-]+\n$", "nothing to say but the launch")
+        self.assertRegex(story.read_text(), r"^# st\n> launched s2 · [\d :-]+ · by you\n$", "nothing to say but the launch")
         self.assertIn("SPAWNED driver=background", out)
 
     def test_spawn_without_a_load_hold_says_nothing(self):
         proc, _, story = self.held_spawn(None)
         out, err = proc.communicate(timeout=10)
         self.assertEqual((proc.returncode, err), (0, ""))
-        self.assertRegex(story.read_text(), r"^# st\n> launched s2 · \d{4}-\d\d-\d\d \d\d:\d\d\n$")
+        self.assertRegex(story.read_text(), r"^# st\n> launched s2 · \d{4}-\d\d-\d\d \d\d:\d\d · by you\n$")
         self.assertIn("SPAWNED driver=background", out)
 
     def test_spawn_dry_run_reports_the_load_hold_without_waiting(self):
@@ -574,7 +594,7 @@ class Handoff(unittest.TestCase):
         self.assertNotIn("--pane", entry["argv"], "tried again in the story's own tab")
         self.assertEqual(self.capacity_state(), ({}, [], ["launch", "queue"]), "what the gate gave it is back")
         self.assertRegex((self.tmp / "claude" / "stories" / "s2.md").read_text(),
-                         rf"\n> launched s2 · [\d :-]+\n> queued s2 · [\d :-]+ · #1, ~\d\d:\d\d · id=1 · {why}\n$")
+                         rf"\n> launched s2 · [\d :-]+ · by you\n> queued s2 · [\d :-]+ · #1, ~\d\d:\d\d · id=1 · {why}\n$")
         kept = json.loads((self.tmp / "claude" / "flowkit" / "sessions.json").read_text())
         self.assertEqual((kept["places"], list((self.tmp / "claude" / "flowkit" / "typed").iterdir())), ({}, []),
                          "the claim and the token are gone")
@@ -870,6 +890,7 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.capacity_state()[:2], ({}, []), "a queued launch holds nothing")
         entry = json.loads((self.tmp / "claude" / "capacity" / "queue" / "1.json").read_text())
         self.assertEqual(entry["argv"][entry["argv"].index("--target") + 1], f"{sock}/main")
+        self.assertEqual((entry["creator"], "--creator" in entry["argv"]), ("you", False), "an older drainer's spawn knows no such option")
         self.assertNotIn("--tmux-socket", entry["argv"])
         self.assertEqual(list((fake).glob("live-*")), [], "nothing launched")
         close = f"## other-s1 · 2026-11-13 15:00\nSession: {sid}\n\nDONE\n- landed\n"
@@ -890,7 +911,8 @@ class Handoff(unittest.TestCase):
         self.assertEqual((held, launching), ({"simulator": new["sessionId"]}, []), "handed to the new session")
         self.assertEqual(events, ["queue", "take", "dequeue", "repoint"])
         story = (stories / "demo.md").read_text()
-        self.assertRegex(story, r"> queued demo-s1 · [\d :-]+ · #1, ~\d\d:\d\d · id=1 · slots 1/1\n> launched demo-s1 · ")
+        self.assertRegex(story, r"> queued demo-s1 · [\d :-]+ · #1, ~\d\d:\d\d · id=1 · slots 1/1\n> launched demo-s1 · [\d :-]+ · by you\n",
+                         "who launched it is the queued launch's, kept in its entry")
         self.assertEqual(list((self.tmp / "claude" / "capacity" / "queue").glob("*.json")), [], "in flight until its session was up")
 
     def workspace_world(self, conf):

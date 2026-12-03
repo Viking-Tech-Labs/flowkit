@@ -82,7 +82,7 @@ per event, each starting with `> `:
 
 | Line | Written when |
 |---|---|
-| `> launched <name> · <time>` | `flowkit-spawn` started a session for the story |
+| `> launched <name> · <time> · by <who>` | `flowkit-spawn` started a session for the story. `<who>` (new, not yet stable) launched it: `<name> (<session id>)` of the nearest session `claude agents` lists among the launch's parent processes, `a session (<session id>)` where its name is not one word, `you` from outside any session (an app, a terminal, a script of yours); a queued launch keeps who queued it. A watch's launch ends `· launched-by: watch <arm>` instead, and a line from before has neither |
 | `> queued <name> · …`, `> launch failed <name> · …` | the capacity gate held a launch, a launch could not start (its story's turn did not come, its typed line never ran, the tmux session it goes to may not be made yet), or a queued one failed |
 | `> launch lost <name> · <time> · <why>` | a queued launch failed and its entry was gone from the queue: nothing starts it again |
 | `> held <name> · <time> · <reason>` | a launch waited in the launch hold |
@@ -96,7 +96,8 @@ per event, each starting with `> `:
 
 Stable: the file's place, the section heading, the `Next:` line of a close, and for each line above
 but `> discarded` its first word and that a name follows it. The text after that is for people and
-may be reworded. `> discarded` is new and not yet stable, as the command that writes it.
+may be reworded, but for the `· by <who>` that ends a `> launched` line, which is data, new and not
+yet stable. `> discarded` is new and not yet stable, as the command that writes it.
 New, and not yet stable: a close's `Next: pending <name>` with the `Prompt:` line under it is also
 kept as data, which `flowkit-start waiting` prints ([below](#flowkit-start-a-start-by-a-program)).
 

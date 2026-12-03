@@ -152,6 +152,7 @@ EXITS = {"outside": 3, "nowhere": 3, "busy": 5, "untrusted": 8, "start": 9, "exi
 SOURCES = {"story": "the story's own", "asked": "--workspace", "spawner": "the calling session's",
            "folder": "it lists the repo's folder"}  # what named a launch's workspace, as a dry run says it
 COORD_NAME = re.compile(r"(?:^|-)coord(?:inator)?(?:-\d+)?$")  # capacity.py's: the names it takes for a coordinator's
+LAUNCHED_BY = "FLOWKIT_LAUNCHED_BY"  # capacity.py's: who launched a queued launch, which the drain hands this
 WORDS = {2: "usage", 4: "running", 6: "dirty", 7: "driver", 129: "interrupted", 130: "interrupted", 143: "interrupted"}  # a refusal's word by its exit code, where the refusal names none
 KEYS = ("result", "exit", "refused", "text", "model", "effort", "name", "story", "workspace", "role", "repo", "driver",
         "session", "reporter", "queue", "plan")  # the answer's keys, in the order they are printed
@@ -230,6 +231,28 @@ def slugify(text):
 
 def now():
     return datetime.now().strftime("%Y-%m-%d %H:%M")
+
+
+def creator(b, rows):
+    """Who launches, as the story file's `> launched` line says it: `<name> (<session id>)` of the
+    nearest session among this process's parents that `claude agents` lists (`a session (<id>)`
+    where its name is not one word of letters, digits, `.`, `_` and `-`), `you` with none above,
+    "" when the processes or the sessions cannot be listed. Never what CLAUDE_PID says: the panes
+    of a tmux server that a session's launch started inherit that session's."""
+    try:
+        above = b.parents()
+        live = {row.get("pid"): row for row in rows or b.agents() if isinstance(row, dict) and row.get("pid")}
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+        return ""
+    at = os.getpid()
+    for _ in range(32):
+        at = above.get(at)
+        if at is None:
+            break
+        sid, name = (live.get(at) or {}).get("sessionId") or "", (live.get(at) or {}).get("name") or ""
+        if re.fullmatch(r"[0-9A-Za-z-]+", sid):
+            return f"{name if re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', name) else 'a session'} ({sid})"
+    return "you"
 
 
 def no_chrome(b):
@@ -561,6 +584,9 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         except (OSError, ValueError, subprocess.SubprocessError):
             return []
     listed = [sessions()]
+    # Who launches, for the story file's line: a queued launch's was found when it was queued, and
+    # a watch's launch says so its own way.
+    by = os.environ.get(LAUNCHED_BY, "") if from_queue else "" if single or from_watch else creator(b, listed[0])
 
     def no_namesake(who):
         """Exit 4 when a session of that name runs or another launch is starting it; run again
@@ -671,6 +697,7 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         gate = ["gate", "--pid", str(os.getpid()), "--tree", repo, "--story", slug, "--name", name, "--prompt", prompt_copy]
         gate += ["--over-cap"] if over_cap else []
         gate += ["--from-watch", from_watch] if from_watch else []
+        gate += ["--creator", by] if by else []
         gate += ["--held", str(int(time.time()) - held_at)] if held else []
         gate += ["--dry-run"] if dry else []
         asked_gate = capacity(*gate, "--", *again, stdout=subprocess.PIPE, text=True)
@@ -796,7 +823,7 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
     except b.Refused as e:
         fail(EXITS.get(e.why, 1), str(e), e.why)
     workspace_note()
-    story_note(f"> launched {name} · {now()}" + (f" · launched-by: watch {from_watch}" if from_watch else ""))
+    story_note(f"> launched {name} · {now()}" + (f" · launched-by: watch {from_watch}" if from_watch else f" · by {by}" if by else ""))
 
     # The reporter collects the story's closes from its story file and answers "what is going on".
     if plan.reporter:
