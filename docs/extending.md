@@ -954,6 +954,9 @@ says, for as long as its entry is kept ([the sessions file](#the-sessions-file))
 start count as a tag does: `flowkit-launch --workspace <name>`, and `flowkit-launch coord`, which
 gives back a role taken away. A workspace has one coordinator: a session that becomes one takes
 the role from every session that held it there and ended, so none of them comes back as a second.
+One that was its coordinator already and registers again (a resume, a `/clear`) takes nothing,
+and nothing is taken in `default`: the coordinators you start yourself with `flowkit-launch
+coord`, which refuses no second one, run there side by side, and each comes back as one.
 
 ## The board's JSON
 
