@@ -52,6 +52,7 @@ SESSION_LINE = re.compile(r"^Session: ([0-9a-f-]{36})\b", re.M)  # a recorded cl
 HEADING = re.compile(r"^## (.+?) · \d{4}-\d\d-\d\d", re.M)  # a close section, or the reporter's final report
 PROMISED = re.compile(r"^Next: (?:spawned|started|watching) (.*)$", re.M)  # the sessions a close launched, the watches it registered
 LAUNCHED = re.compile(r"^> launched (\S+)", re.M)  # flowkit-spawn's line for every story launch
+LAUNCHED_BY = "FLOWKIT_LAUNCHED_BY"  # who launched a queued launch, for that line: what the drain hands its flowkit-spawn
 COORDINATOR = re.compile(r"^Coordinator: (\S+)", re.M)  # a coordination board names its coordinator
 COORD_NAME = re.compile(r"(?:^|-)coord(?:inator)?(?:-\d+)?$")  # coord-1, story-coord, story-coordinator
 SECTION = re.compile(r"^\[(.+)\]$")
@@ -1076,7 +1077,7 @@ def continues(me, story, tree):
 
 
 def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=False, t=None, held=0, watch="", forced="",
-         waits=""):
+         waits="", creator=""):
     """flowkit-spawn's gate, before it types anything: (exit code, message). A launch that opens a
     new chain on a machine with no room for its weight (or while liveness is unknown) is queued,
     as is one whose needs are not all free, or one that would pass an earlier waiter; a chain's own
@@ -1096,7 +1097,8 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
     stayed busy, its typed line never ran): it is queued whatever the room, as an entry that was
     tried once, for RETRY on. waits: what a forced launch waits for that was never tried (where it
     goes is not there and may not be made yet): queued the same, the word in its entry, no try
-    counted."""
+    counted. creator: who launched it, as flowkit-spawn writes it on the story's `> launched` line,
+    kept in a queue entry for the launch the drain starts (spawn())."""
     t = now() if t is None else t
     cfg = load_config()
     tree = toplevel(tree)
@@ -1168,7 +1170,7 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
                        {"name": name, "story": story, "tree": tree, "prompt": prompt, "argv": argv,
                         "needs": sorted(needs), "left": left, "continuation": cont, "queued": t, "by": by,
                         "over_cap": over_cap, "launcher": me.get("name") or "", "why": why, "eta": start,
-                        "work": work, **({"watch": watch} if watch else {}),
+                        "work": work, **({"watch": watch} if watch else {}), **({"creator": creator} if creator else {}),
                         **({"retry": t + RETRY, **({"waits": waits} if waits else {"tries": 1})} if forced else {})})
             log("queue", t, id=seq, name=name, story=story, tree=tree, needs=sorted(needs), why=why, by=by,
                 repo=repo_of(tree), left=left, launcher=me.get("name") or "", held=held, eta=start, work=work,
@@ -1294,15 +1296,19 @@ def story_note(story, line):
 
 def spawn(entry):
     """Launches a queued entry as a detached flowkit-spawn with its argv; its output goes to
-    capacity/launched/<id>.log. Returns the pid."""
+    capacity/launched/<id>.log. Who launched it (the entry's `creator`) goes in LAUNCHED_BY, which
+    a flowkit-spawn of a release before reads past, as it would not an option. Returns the pid."""
     out = state_dir() / "launched" / f"{entry['id']}.log"
     out.parent.mkdir(parents=True, exist_ok=True)
     tool = Path(__file__).resolve().parent.parent / "bin" / "flowkit-spawn"
+    env = {k: v for k, v in os.environ.items() if k != LAUNCHED_BY}
+    if entry.get("creator"):
+        env[LAUNCHED_BY] = entry["creator"]
     with open(out, "a") as f:
         proc = subprocess.Popen([str(tool), "--from-queue", str(entry["id"]), *entry["argv"]],
                                 stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT,
                                 cwd=entry["tree"] if os.path.isdir(entry.get("tree") or "") else None,
-                                start_new_session=True)
+                                start_new_session=True, env=env)
     return proc.pid
 
 
@@ -2111,6 +2117,7 @@ def main(argv=None):
     p.add_argument("--held", type=float, default=0, help="seconds the launch sat in a load hold first")
     p.add_argument("--queue", default="", metavar="WHY", help="queue it whatever the room: flowkit-spawn could not start it")
     p.add_argument("--waits", default="", metavar="WHAT", help="with --queue: what the launch waits for, never tried: no try counted")
+    p.add_argument("--creator", default="", help="who launched it, kept for its `> launched` line once the queue starts it")
     p.add_argument("argv", nargs="*", help="after --: flowkit-spawn's arguments for a queued launch")
     p = sub.add_parser("launched", help="after flowkit-spawn: hand its holds to the new session, or give them back")
     p.add_argument("--pid", required=True)
@@ -2222,7 +2229,7 @@ def main(argv=None):
     if args.cmd == "gate":
         code, msg = gate(rows, args.pid, args.tree, args.story, args.name, args.prompt, args.argv,
                          {} if args.from_watch else self_session(rows), args.over_cap, args.dry_run, held=args.held,
-                         watch=args.from_watch, forced=args.queue, waits=args.waits)
+                         watch=args.from_watch, forced=args.queue, waits=args.waits, creator=args.creator)
         print(msg)
         return code
     if args.cmd == "launched":
