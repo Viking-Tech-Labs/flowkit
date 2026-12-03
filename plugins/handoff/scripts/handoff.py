@@ -2938,6 +2938,7 @@ START = """flowkit-start: a session started by a program of yours, with no termi
   flowkit-start session <workspace> --kind <kind> (--story <slug> | --single) [<prompt file>]
                       [--repo <folder>] [--name <name>] [--confirm <model>/<effort>] [--dry-run]
   flowkit-start waiting
+  flowkit-start found
   flowkit-start next <name> [--confirm <model>/<effort>] [--dry-run]
   flowkit-start tmux <workspace> [--dry-run]
   flowkit-start new <name> --folder <path> [--folder <path>…] [--target <server>/<session>]
@@ -2961,6 +2962,15 @@ waiting     the sessions that wait for your start: a close drafted the prompt an
             "kind", "model", "effort" (null: your own defaults), "why" (why nothing launched it),
             "by" (the session whose close left it), "at" (when, in seconds)}]}, the oldest first.
             Exit 0.
+found       the coordinators that run outside a listed workspace (by their role, else by a name
+            the capacity gate takes for a coordinator's or a coordination board's) and the live
+            tasks and one-offs each launched, read only: {"coordinators": [{"session", "name",
+            "folder", "by" (role, name or board), "workspace" (its own, unlisted), "started" (in
+            seconds), "suggest" (a name for its workspace, null: none to offer), "tasks": [{"story",
+            "source" (line, watch, hop, transcript or story), "also" (other coordinators that
+            launched it)}], "sessions": [{"session", "name", "folder", "started"}]}], "unfound":
+            [{"story", "creator"}] (live tasks nobody is found for), "loose": [one-offs nobody is
+            found for]}. Exit 0.
 next        one of them, started: the story's session <name>, with its saved prompt, in its folder,
             on the model and the effort its close picked (the launch line in the story file, not
             the ladder asked again). Once it is started or queued it waits no more, as after a
@@ -3189,6 +3199,287 @@ def file_stories(stories, name):
             f.write(("\n" if text and not text.endswith(b"\n") else "") + line)
 
 
+# A story file as the board's hooks/model.ts reads it (parseStory, creatorOf, cardOf), held to the
+# same cases (tests/fixtures/launched-by.json): JavaScript's `\s`, `.` (no line terminator) and `\d`
+# (ASCII), spelled out, since Python's own differ.
+JS_S = "[\t\n\v\f\r    -     　﻿]"
+JS_DOT = "[^\n\r  ]"
+STORY_HEAD = re.compile(rf"## ({JS_DOT}+?) · ([0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}} [0-9]{{2}}:[0-9]{{2}}){JS_S}*\Z")
+STORY_LAUNCH = re.compile(rf"> launched ([^{JS_S[1:-1]}]+)(?: · ([0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}} [0-9]{{2}}:[0-9]{{2}}))?")
+STORY_BY = re.compile(r"> launched [A-Za-z0-9][A-Za-z0-9._-]* · [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} · "
+                      r"(?:by (?:(you)|a session \(([0-9A-Za-z-]+)\)|([A-Za-z0-9][A-Za-z0-9._-]*) \(([0-9A-Za-z-]+)\))"
+                      r"|launched-by: watch ([A-Za-z0-9][A-Za-z0-9._!#@+-]*))")
+STORY_NEXT = re.compile(rf"Next:{JS_S}*({JS_DOT}*)\Z")
+FOUND_QUIET = 7 * 86400  # the board's QUIET_DAYS: a story not over and this long unchanged is shown no more
+FOUND_TOOLS = (b"flowkit-spawn", b"flowkit-start", b"flowkit-watch")  # a transcript's lines that can hold a launch call
+
+
+def js_trim(text):
+    return re.sub(rf"^{JS_S}+|{JS_S}+$", "", text)
+
+
+def story_read(data):
+    """A story file's bytes as the board reads them, None for a file with no section and no
+    `> launched` line: {"creator" (its first `> launched` line's, with no section's heading above
+    it, as the board's `creatorOf` gives it), "launched" ([(name, "YYYY-MM-DD HH:MM" or None)]),
+    "sections" ([{"name", "final", "next": (kind, names)}]), "discarded" ([(name, closes before
+    it)])}. A line ends at a line feed alone."""
+    found = {"creator": None, "launched": [], "sections": [], "discarded": []}
+    past = launch = False
+    cur, closes = None, 0
+    for line in data.decode("utf-8", errors="replace").split("\n"):
+        begun = STORY_LAUNCH.match(line)
+        if begun:
+            found["launched"].append((begun.group(1), begun.group(2)))
+            if not launch and not past:
+                by = STORY_BY.fullmatch(line.strip())
+                you, some, name, sid, arm = by.groups() if by else (None,) * 5
+                found["creator"] = (None if not by else {"kind": "you", "name": None, "session": None} if you is not None
+                                    else {"kind": "watch", "name": arm, "session": None} if arm is not None
+                                    else {"kind": "session", "name": name, "session": some or sid})
+            launch = True
+        thrown = DISCARDED.match(line)
+        if thrown:
+            found["discarded"].append((thrown.group(1), closes))
+        head = STORY_HEAD.match(line)
+        if head:
+            past, cur = True, None
+            if not head.group(1).endswith(" — findings"):
+                cur = {"name": re.sub(rf"{JS_S}*\({JS_DOT}*\){JS_S}*\Z", "", head.group(1)), "final": head.group(1) == "Final report",
+                       "next": ("none", [])}
+                found["sections"].append(cur)
+                closes += not cur["final"]
+            continue
+        if line.startswith("## "):
+            cur = None
+            continue
+        said = STORY_NEXT.match(line) if cur else None
+        if said:
+            text = js_trim(said.group(1))
+            named = re.match(rf"(started|spawned|pending|queued|watching){JS_S}+({JS_DOT}+)\Z", text, re.I | re.A)
+            if named:
+                kind = named.group(1).lower()
+                cur["next"] = (kind if kind in ("pending", "queued", "watching") else "started",
+                               [n for n in (js_trim(n) for n in re.split(rf"{JS_S}*,{JS_S}*", re.sub(
+                                   rf"{JS_S}*\({JS_DOT}*\Z", "", re.sub(r"\([^)]*\)", "", named.group(2))))) if n not in ("", "none")])
+            else:
+                cur["next"] = ("none" if re.match(r"none\b", text, re.I | re.A) else "other", [])
+    return found if found["sections"] or found["launched"] else None
+
+
+def story_over(slug, story, running, arms):
+    """Whether the board's card of the story is done by what its file says, the names of the
+    sessions that run (`running`) and of its open watches (`arms`) given: its last section is a
+    Final report, else no session it started is missing a close, no watch is open, and its last
+    close's Next: is none, or names only starts that were discarded."""
+    sections = story["sections"]
+    if not sections:
+        return False  # launched, no close yet
+    if sections[-1]["final"]:
+        return True
+    closes = [s for s in sections if not s["final"]]
+    have = {s["name"] for s in closes}
+    missing = {n for s in closes for n in s["next"][1] if s["next"][0] == "started" or s["next"][0] == "queued" and n in running}
+    last = closes[-1]["next"]
+    if missing - have or (set(arms) | (set(last[1]) if last[0] == "watching" else set())) - have:
+        return False
+    gone = {name for name, after in story["discarded"] if after == len(closes)}
+    return last[0] in ("none", "started", "watching") or last[0] == "pending" and bool(last[1]) and not set(last[1]) - gone
+
+
+def launch_calls(command):
+    """The launches a Bash command makes, as a transcript holds it: [("story", slug)] for
+    flowkit-spawn or `flowkit-start session` with --story (slugified as flowkit-spawn does, else its
+    --name's), or `flowkit-watch add --story <slug> --on-green …`; [("single", name)] for a one-off
+    (--single --name), where a command starts (first, or after `&&`, `;`, `|`, an assignment). Never a
+    dry run, a help text, a coordinator's start, or a heredoc's lines."""
+    command = re.sub(r"<<-?[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1([^\n]*)\n.*?^[ \t]*\2[ \t]*$", r"\3", command, flags=re.S | re.M).replace("\\\n", " ")
+
+    def words(text):  # a line end ends a command, as `;` does
+        lexer = shlex.shlex(text, posix=True, punctuation_chars="();<>|&\n")
+        lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, ""  # `#` in a word (app!7#2) is no comment
+        return list(lexer)
+
+    try:
+        tokens = words(command)
+    except ValueError:  # a heredoc's text, a quote left open: line by line
+        tokens = []
+        for line in command.split("\n"):
+            with contextlib.suppress(ValueError):
+                tokens += [*words(line), ";"]
+    calls, at, head = [], 0, True
+    while at < len(tokens):
+        word = tokens[at]
+        tool, at = os.path.basename(word) if head else "", at + 1
+        head = set(word) <= set("&|;()\n") or head and bool(re.match(r"[A-Za-z_][A-Za-z0-9_]*=", word))
+        if tool not in ("flowkit-spawn", "flowkit-start", "flowkit-watch"):
+            continue
+        end = next((i for i in range(at, len(tokens)) if set(tokens[i]) <= set("&|;()<>\n")), len(tokens))
+        part, at, head = tokens[at:end], end, True
+        value = lambda flag: part[part.index(flag) + 1] if flag in part[:-1] else ""
+        if {"--dry-run", "--help", "-h", "--coord"} & set(part) or tool != "flowkit-spawn" and part[:1] != [
+                "session" if tool == "flowkit-start" else "add"]:
+            continue
+        if tool == "flowkit-watch":
+            if "--on-green" in part and SAFE.match(value("--story")):
+                calls.append(("story", value("--story")))
+        elif value("--story"):
+            calls.append(("story", slugify(value("--story"))))
+        elif "--single" in part:
+            calls += [("single", value("--name"))] if value("--name") else []
+        elif value("--name"):
+            calls.append(("story", slugify(value("--name"))))
+    return calls
+
+
+def transcript_launches(sid):
+    """What a session's own transcript launched: {("story", slug) or ("single", name): the time of
+    its first such call}. Only the lines that name a launcher are parsed."""
+    found = {}
+    for path in CLAUDE.glob(f"projects/*/{sid}.jsonl") if SAFE.match(sid) else ():
+        try:
+            with open(path, "rb") as f:
+                for raw in f:
+                    if b'"tool_use"' not in raw or not any(tool in raw for tool in FOUND_TOOLS):
+                        continue
+                    with contextlib.suppress(ValueError, AttributeError, TypeError):
+                        row = json.loads(raw)
+                        if row.get("type") != "assistant":
+                            continue
+                        for part in row["message"]["content"]:
+                            if isinstance(part, dict) and part.get("type") == "tool_use" and part.get("name") == "Bash":
+                                for call in launch_calls(str(part["input"]["command"])):
+                                    found.setdefault(call, str(row.get("timestamp") or ""))
+        except OSError:
+            continue
+    return found
+
+
+def found_answer(say=None):
+    """`flowkit-start found`: the coordinators that run outside a listed workspace, each with the
+    live tasks and the one-offs it launched, and those nobody is found for. Reads, writes nothing."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import capacity  # its COORD_NAME, the one the capacity gate knows a coordinator by, and the boards' names
+    listed, entries, boards, now = backend.workspaces(say), backend.kept()["sessions"], capacity.coordinators(), time.time()
+    outside = lambda workspace: not workspace or workspace == backend.DEFAULT or workspace not in listed
+    rows = sorted(sessions(), key=lambda row: (row.get("startedAt") or 0, row["sessionId"]))
+    coords, oneoffs = [], []
+    for row in rows:
+        entry, name = entries.get(row["sessionId"]) or {}, str(row.get("name") or "")
+        by = ("role" if entry["role"] == "coordinator" else None) if "role" in entry else \
+            "name" if capacity.COORD_NAME.search(name) else "board" if name in boards else None
+        workspace = entry.get("workspace") or None
+        if not outside(workspace):
+            continue
+        place = {"session": row["sessionId"], "name": name or None, "folder": row.get("cwd") or None,
+                 "started": int((row.get("startedAt") or 0) / 1000)}
+        if by:
+            coords.append({**place, "by": by, "workspace": None if workspace == backend.DEFAULT else workspace, "suggest": None,
+                           "tasks": [], "sessions": [], "launches": transcript_launches(row["sessionId"])})
+        elif entry.get("adhoc"):
+            oneoffs.append(place)
+    given = set()
+    for c in coords:  # the oldest first: of two that would share a name, the older is offered it
+        stem = c["workspace"] or re.sub(r"[^a-z0-9]+", "-", capacity.COORD_NAME.sub("", (c["name"] or "").lower())).strip("-")
+        if backend.SLUG.match(stem) and stem != backend.DEFAULT and stem not in listed and stem not in given \
+                and not any(o["workspace"] == stem for o in coords if o is not c):
+            c["suggest"] = stem
+            given.add(stem)
+    by_id = {c["session"]: c for c in coords}
+    named = lambda word: [c for c in coords if word and c["name"] == word]
+    one = lambda word: named(word)[0] if len(named(word)) == 1 else None  # a name two coordinators carry names neither
+
+    def first(call):
+        """The coordinator whose transcript made the call first, and the others that made it."""
+        made = sorted((c["launches"][call], c["started"], c["session"]) for c in coords if call in c["launches"])
+        return (by_id[made[0][2]], [m[2] for m in made[1:]]) if made else (None, [])
+
+    arms = {}  # open watches: their record by name
+    for path in (CLAUDE / "flowkit" / "watches").glob("*.json"):
+        with contextlib.suppress(OSError, ValueError, AttributeError):
+            arm = json.loads(path.read_text())
+            arms[arm["name"]] = arm
+    running = {row.get("name") for row in rows}
+    stories, live = {}, []
+    for path in STORIES.glob("*.md"):
+        slug = path.stem
+        if "." in slug or not SAFE.match(slug) or capacity.COORD_NAME.search(slug) or named(slug):
+            continue  # x.tests, x.rig-steps, x.plan; a coordinator's own notes
+        try:
+            changed = path.stat().st_mtime
+            story = story_read(path.read_bytes())
+        except OSError:
+            continue
+        if story is None:
+            continue
+        story.update(slug=slug, changed=changed, text=None, path=path)
+        stories[slug] = story
+        mine = [a for a in arms.values() if a.get("story") == slug]
+        runs = any((entries.get(row["sessionId"]) or {}).get("story") == slug and row.get("name") != f"{slug}-report" for row in rows)
+        if (runs or mine or not story_over(slug, story, running, [a["name"] for a in mine]) and now - changed < FOUND_QUIET) \
+                and outside(backend.story_workspace(slug, listed)):
+            live.append(story)
+
+    def owner(story, hops):
+        """(the coordinator, the source) of a story, (None, None) without one: its first launch
+        line's creator, a watch's, one hop through another story's, its coordinators' transcripts,
+        a story file that names one of them."""
+        who = story["creator"] or {}
+        if who.get("kind") == "session":
+            c = by_id.get(who["session"]) or one(who["name"])  # after a /clear its id is another: its name is the same
+            if c:
+                return c, "line"
+            other = (entries.get(who["session"]) or {}).get("story") or ""
+            at = story["launched"][0][1]
+            if not other and who["name"] and at:  # the story that launched a session of that name last, by then
+                other = max(((when, s["slug"]) for s in stories.values() for name, when in s["launched"]
+                             if name == who["name"] and when and when <= at and s["slug"] != story["slug"]), default=(None, ""))[1]
+            if hops and other in stories and other != story["slug"]:
+                c, _ = owner(stories[other], 0)
+                if c:
+                    return c, "hop"
+        if who.get("kind") == "watch":
+            arm = arms.get(who["name"]) or {}
+            c = by_id.get((arm.get("by") or {}).get("session")) or one((arm.get("by") or {}).get("name"))
+            if c:
+                return c, "watch"
+            if "events" not in cache:
+                cache["events"] = {ev.get("name"): ev.get("story") for ev in reversed(capacity.events()) if ev.get("event") == "watch"}
+            other = arm.get("story") or cache["events"].get(who["name"]) or ""
+            if hops and other in stories and other != story["slug"]:
+                c, _ = owner(stories[other], 0)
+                if c:
+                    return c, "watch"
+        c, _ = first(("story", story["slug"]))
+        if c:
+            return c, "transcript"
+        if story["text"] is None:
+            try:
+                story["text"] = story["path"].read_bytes().decode("utf-8", errors="replace")
+            except OSError:
+                story["text"] = ""
+        names = [c for c in coords if c["name"] and re.search(  # a sentence may end on it, a file's name may not
+            rf"(?<![A-Za-z0-9._-]){re.escape(c['name'])}(?![A-Za-z0-9_-]|\.[A-Za-z0-9_-])", story["text"])]
+        return (names[0], "story") if len(names) == 1 else (None, None)
+
+    unfound, cache = [], {}
+    for story in sorted(live, key=lambda s: (-s["changed"], s["slug"])):
+        c, source = owner(story, 1)
+        if c is None:
+            unfound.append({"story": story["slug"], "creator": story["creator"]})
+            continue
+        maker, others = first(("story", story["slug"]))
+        c["tasks"].append({"story": story["slug"], "source": source,
+                           "also": [sid for sid in [*([maker["session"]] if maker else []), *others] if sid != c["session"]]})
+    loose = []
+    for place in oneoffs:
+        c, _ = first(("single", place["name"]))
+        (c["sessions"] if c else loose).append(place)
+    for c in coords:
+        del c["launches"]
+    return {"coordinators": coords, "unfound": unfound, "loose": loose}
+
+
 def start(argv):
     """`handoff.py start …`, which bin/flowkit-start runs: the answer as one JSON object on stdout
     and the exit code (START has both). The gates of its own come before anything is asked of
@@ -3242,6 +3533,9 @@ def start(argv):
             {"name": name, "target": w["target"] or None, "folders": w["folders"]}
             for name, w in backend.workspaces(say).items()]}))
         return 0
+    if verb == "found" and not args:
+        print(json.dumps(found_answer(say)))
+        return 0
     if verb == "waiting" and not args:
         listed = backend.workspaces(say)
         print(json.dumps({"folder": str(backend.WAITING), "waiting": [
@@ -3272,7 +3566,7 @@ def start(argv):
             or (verb == "discard" and not words and "--story" not in opts) \
             or (verb == "new" and ("--folder" not in opts or take and (len(words) > 1 or "--confirm" in opts))) \
             or any(not opts[key] for key in ("--repo", "--name", "--story", "--confirm", "--target", "--take", "--why") if key in opts):
-        return refuse(2, "usage", "called wrongly: flowkit-start workspaces | waiting | coord <workspace> [<prompt file>] | session "
+        return refuse(2, "usage", "called wrongly: flowkit-start workspaces | waiting | found | coord <workspace> [<prompt file>] | session "
                       "<workspace> --kind <kind> (--story <slug> | --single) [--name <name>] [<prompt file>] | next <name> | tmux "
                       "<workspace> | new <name> --folder <path>… [--target <server>/<session>] [--story <slug>…] (--take <session> "
                       "| [<prompt file>]) | discard (<name> [--story <slug>] | --story <slug>) [--why <text>], with [--repo "

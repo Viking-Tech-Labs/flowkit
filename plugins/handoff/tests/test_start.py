@@ -4,6 +4,7 @@ Each answer a program builds on has a golden file under fixtures/start/, which t
 the commands to: the folder this test works in reads there as /Users/me, a time of day as 09:30,
 a stamp as 20261201-093000 and the test's tmux server as `default`.
 """
+import importlib.util
 import json
 import os
 import re
@@ -14,6 +15,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 PLUGIN = Path(__file__).resolve().parent.parent
 START = PLUGIN / "bin" / "flowkit-start"
@@ -1038,6 +1040,161 @@ class SpawnJson(Case):
         self.assertEqual(self.spawn("--coord", "--repo", str(self.shop), "--name", "lead")[1]["text"],
                          "a coordinator's name has `coord` at its start or after a `-` (shop-coord, coord-2): 'lead'")
         self.assertEqual(self.started(), [])
+
+
+class Found(Case):
+    """flowkit-start found: the coordinators that run outside a listed workspace and the live tasks
+    and one-offs each launched, read only."""
+
+    def setUp(self):
+        super().setUp()
+        self.claude = self.tmp / ".claude"
+        for folder in ("sessions", "stories", "flowkit/watches", "capacity", "coordination", "projects/p"):
+            (self.claude / folder).mkdir(parents=True, exist_ok=True)
+        self.entries, self.now = {}, time.time()
+
+    def runs(self, sid, name, started, entry=None, folder="shop"):
+        """A session that runs: a process of its own and Claude Code's file for it; its entry in
+        flowkit's sessions file, where it has one."""
+        proc = subprocess.Popen(["sleep", "600"])
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        (self.claude / "sessions" / f"{proc.pid}.json").write_text(json.dumps(
+            {"pid": proc.pid, "sessionId": sid, "name": name, "cwd": str(self.tmp / folder), "startedAt": started * 1000,
+             "kind": "interactive"}))
+        if entry is not None:
+            self.entries[sid] = entry
+        self.keep()
+
+    def keep(self):
+        (self.claude / "flowkit" / "sessions.json").write_text(json.dumps({"sessions": self.entries, "places": {}}))
+
+    def story(self, slug, text, minutes=0):
+        path = self.claude / "stories" / f"{slug}.md"
+        path.write_text(text)
+        os.utime(path, (self.now - minutes * 60, self.now - minutes * 60))
+
+    def transcript(self, sid, *commands):
+        lines = [json.dumps({"type": "assistant", "timestamp": f"2026-12-01T09:{n:02d}:00.000Z", "message": {"content": [
+            {"type": "tool_use", "name": "Bash", "input": {"command": command, "description": "a launch"}}]}}) for n, command in commands]
+        (self.claude / "projects" / "p" / f"{sid}.jsonl").write_text("\n".join(
+            [json.dumps({"type": "user", "message": {"content": "flowkit-spawn --story quoted, not run"}}), *lines]) + "\n")
+
+    def found(self):
+        code, answer, err = self.start("found")
+        self.assertEqual(code, 0, err)
+        return answer
+
+    def world(self):
+        """Four coordinators outside a listed workspace, one by each of its marks, and a task from
+        each source."""
+        sid = lambda n: f"0a1b2c3d-0000-4000-8000-0000000000{n:02d}"
+        self.runs(sid(1), "mobile-coordinator", 1796110000)  # no entry: its name
+        self.runs(sid(2), "mobile-coordinator-2", 1796110100, {"backend": "tmux", "place": "%2", "story": "", "pid": 1, "at": 1})
+        self.runs(sid(3), "lead", 1796110200, {"story": "", "adhoc": False, "at": 1, "role": "coordinator"})  # kept past its day
+        self.runs(sid(4), "studio-boss", 1796110300, {"story": "", "at": 1, "workspace": "studio"}, folder="shop-api")
+        (self.claude / "coordination" / "studio.md").write_text("# studio\nCoordinator: studio-boss · since 09:00\n")
+        self.runs(sid(5), "shop-coord", 1796110400, {"story": "", "at": 1, "workspace": "shop", "role": "coordinator"})  # listed
+        self.runs(sid(6), "old-coord", 1796110500, {"story": "", "at": 1, "role": ""})  # its role taken away
+        self.runs(sid(7), "coordinators-found-s1", 1796110600, {"story": "coordinators-found", "at": 1})  # no coordinator's name
+        self.entries[sid(8)] = {"story": "", "at": 1, "role": "coordinator"}  # kept, and its session does not run
+        self.runs(sid(9), "look-1", 1796110700, {"story": "", "adhoc": True, "at": 1})
+        self.runs(sid(10), "stray-1", 1796110800, {"story": "", "adhoc": True, "at": 1})
+        self.runs(sid(11), "shop-look", 1796110900, {"story": "", "adhoc": True, "at": 1, "workspace": "shop"})
+        self.runs(sid(12), "aged-s3", 1796111000, {"story": "aged", "at": 1})
+        self.entries[sid(13)] = {"story": "billing", "at": 1}  # billing-s1, kept a day after its process
+        self.keep()
+        old = "> launched {0}-s1 · 2026-11-29 02:35\n"
+        by = "> launched {0}-s1 · 2026-12-01 09:00 · by {1}\n"
+        self.story("billing", by.format("billing", f"mobile-coordinator ({sid(1)})"), 1)
+        self.story("cleared", by.format("cleared", "mobile-coordinator-2 (0a1b2c3d-ffff-4000-8000-000000000000)"), 2)  # a /clear since
+        self.story("fixit", "> launched fixit-fix-1 · 2026-12-01 09:00 · launched-by: watch app!7\n", 3)
+        (self.claude / "flowkit" / "watches" / "app!7.json").write_text(json.dumps(
+            {"name": "app!7", "story": "billing", "by": {"session": sid(3), "name": "lead", "left": ""}}))
+        self.story("after", "> launched after-s1 · 2026-12-01 09:00 · launched-by: watch lib!3\n", 4)  # its watch has ended
+        (self.claude / "capacity" / "log.jsonl").write_text(json.dumps({"t": 1, "event": "watch", "op": "arm", "name": "lib!3",
+                                                                         "story": "legacy"}) + "\n")
+        self.story("handed", by.format("handed", f"billing-s1 ({sid(13)})"), 5)
+        self.story("legacy", old.format("legacy"), 6)
+        self.story("watched", old.format("watched"), 7)
+        self.story("mentions", old.format("mentions") + "Asked studio-boss; mobile-coordinator-2b and x.mobile-coordinator are no one.\n", 8)
+        self.story("nobody", by.format("nobody", "you"), 9)
+        self.story("ghost", old.format("ghost"), 10)
+        self.story("aged", "## aged-s2 · 2026-11-01 09:00\nNext: none\nAsked mobile-coordinator.\n", 40 * 24 * 60)  # over and old, but a session of it runs
+        self.story("final", "## final-s1 · 2026-12-01 09:00\nNext: started final-s2\n## Final report · 2026-12-01 09:20\nDONE\n", 1)
+        self.story("none", "## none-s1 · 2026-12-01 09:00\nNext: none\n", 1)
+        self.story("dropped", "## dropped-s1 · 2026-12-01 09:00\nNext: pending dropped-s2\n> discarded dropped-s2 · 2026-12-01 09:10 · by you\n", 1)
+        self.story("quiet", "## quiet-s1 · 2026-11-20 09:00\nNext: pending quiet-s2\n", 8 * 24 * 60)
+        self.story("shopped", by.format("shopped", f"mobile-coordinator ({sid(1)})") + "> workspace - · 2026-12-01 09:10 · shop\n", 1)
+        self.story("billing.tests", "## a · 2026-12-01 09:00\nNext: pending b\n", 1)
+        self.story("mobile-coordinator", "## notes · 2026-12-01 09:00\nNext: pending b\n", 1)
+        self.story("draft", "a prompt draft\n", 1)
+        self.transcript(sid(1), (1, "flowkit-spawn --dry-run --story ghost --name ghost-s1 b.md"), (2, "flowkit-spawn --help"),
+                        (3, f"{self.tmp}/bin/flowkit-spawn --coord --name x-coord && flowkit-watch add --story watched --mr u "
+                            "--on-green next.md"), (4, "cat <<'EOF' > b.md\nflowkit-spawn --story ghost\nEOF\nflowkit-spawn --story "
+                                                      "'Legacy' --name legacy-s2 b.md"))
+        self.transcript(sid(2), (5, "flowkit-start session default --kind impl --single --name look-1"))
+        self.transcript(sid(3), (0, "flowkit-start session default --kind impl --story legacy --name legacy-s1 b.md"))
+
+    def test_each_coordinator_outside_a_listed_workspace_with_the_tasks_and_one_offs_it_launched(self):
+        self.world()
+        answer = self.found()
+        self.golden("found.json", answer)
+        self.assertEqual(list(answer), ["coordinators", "unfound", "loose"])
+        self.assertEqual([(c["name"], c["by"], c["workspace"], c["suggest"]) for c in answer["coordinators"]],
+                         [("mobile-coordinator", "name", None, "mobile"), ("mobile-coordinator-2", "name", None, None),
+                          ("lead", "role", None, "lead"), ("studio-boss", "board", "studio", "studio")],
+                         "oldest first; of two of one stem the older is offered it; its own unlisted workspace first")
+        tasks = {t["story"]: (c["name"], t["source"], t["also"]) for c in answer["coordinators"] for t in c["tasks"]}
+        self.assertEqual(tasks, {
+            "billing": ("mobile-coordinator", "line", []), "cleared": ("mobile-coordinator-2", "line", []),
+            "fixit": ("lead", "watch", []), "after": ("lead", "watch", []), "handed": ("mobile-coordinator", "hop", []),
+            "legacy": ("lead", "transcript", ["0a1b2c3d-0000-4000-8000-000000000001"]),
+            "watched": ("mobile-coordinator", "transcript", []), "mentions": ("studio-boss", "story", []),
+            "aged": ("mobile-coordinator", "story", [])})
+        self.assertEqual([t["story"] for t in answer["coordinators"][0]["tasks"]], ["billing", "handed", "watched", "aged"],
+                         "newest-changed first")
+        self.assertEqual(answer["unfound"], [{"story": "nobody", "creator": {"kind": "you", "name": None, "session": None}},
+                                             {"story": "ghost", "creator": None}])
+        self.assertEqual([[s["name"] for s in c["sessions"]] for c in answer["coordinators"]], [[], ["look-1"], [], []])
+        self.assertEqual([s["name"] for s in answer["loose"]], ["stray-1"])
+        self.assertEqual(json.loads((self.claude / "flowkit" / "sessions.json").read_text())["sessions"], self.entries, "nothing written")
+
+    def test_nothing_that_runs_and_no_task_is_an_empty_answer_and_a_word_more_is_a_wrong_call(self):
+        answer = self.found()
+        self.golden("found-none.json", answer)
+        self.assertEqual(answer, {"coordinators": [], "unfound": [], "loose": []})
+        code, answer, err = self.start("found", "x")
+        self.assertEqual((code, answer["refused"]), (2, "usage"))
+
+    def module(self):
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            spec = importlib.util.spec_from_file_location("flowkit_handoff_found", HANDOFF)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+        return module
+
+    def test_the_launch_line_is_read_as_the_board_reads_it(self):
+        handoff = self.module()
+        for case in json.loads((FIXTURES.parent / "launched-by.json").read_text(encoding="utf-8")):
+            read = handoff.story_read(case["story"].encode("utf-8"))
+            self.assertEqual(read and read["creator"], case["creator"], case["case"])
+
+    def test_the_launches_a_command_makes(self):
+        calls = self.module().launch_calls
+        for command, made in (("flowkit-spawn --story 'Two Words' --name a-s1 b.md", [("story", "two-words")]),
+                              ("cd x && ~/.local/bin/flowkit-spawn --name Solo-S1 b.md; echo done", [("story", "solo-s1")]),
+                              ("flowkit-spawn --single --name look-2 b.md | tail -1", [("single", "look-2")]),
+                              ("flowkit-start session shop --kind impl --story st b.md", [("story", "st")]),
+                              ("flowkit-start next st-s2", []), ("flowkit-start new web --folder x --story st", []),
+                              ("flowkit-watch add --story st --mr u --on-green b.md", [("story", "st")]),
+                              ("flowkit-watch add --story st --mr u", []), ("flowkit-spawn --dry-run --story st", []),
+                              ("grep flowkit-spawn log | flowkit-spawn --story 'open", []),
+                              ("echo 'flowkit-spawn --story st'", []), ("flowkit-spawn --coord --name x-coord", []),
+                              ("echo flowkit-spawn --story st", []), ("X=1 flowkit-spawn \\\n  --story st b.md", [("story", "st")]),
+                              ("cat <<EOF > b.md\nflowkit-spawn --story no\nEOF\nflowkit-spawn --story yes", [("story", "yes")]),
+                              ("true\nflowkit-watch add --story st --mr u#7 --on-green b.md # done", [("story", "st")])):
+            self.assertEqual(calls(command), made, command)
 
 
 if __name__ == "__main__":
