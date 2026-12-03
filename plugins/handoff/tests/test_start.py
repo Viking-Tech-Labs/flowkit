@@ -1077,8 +1077,11 @@ class Found(Case):
     def transcript(self, sid, *commands):
         lines = [json.dumps({"type": "assistant", "timestamp": f"2026-12-01T09:{n:02d}:00.000Z", "message": {"content": [
             {"type": "tool_use", "name": "Bash", "input": {"command": command, "description": "a launch"}}]}}) for n, command in commands]
+        cut = {"type": "assistant", "message": {"content": [{"type": "text", "text": "flowkit-spawn is next"},
+                                                             {"type": "tool_use", "name": "Bash", "input": {}}]}}  # a call cut short
         (self.claude / "projects" / "p" / f"{sid}.jsonl").write_text("\n".join(
-            [json.dumps({"type": "user", "message": {"content": "flowkit-spawn --story quoted, not run"}}), *lines]) + "\n")
+            [json.dumps({"type": "user", "message": {"content": "flowkit-spawn --story quoted, not run"}}), json.dumps(cut),
+             *lines]) + "\n")
 
     def found(self):
         code, answer, err = self.start("found")
@@ -1111,6 +1114,8 @@ class Found(Case):
         self.story("fixit", "> launched fixit-fix-1 · 2026-12-01 09:00 · launched-by: watch app!7\n", 3)
         (self.claude / "flowkit" / "watches" / "app!7.json").write_text(json.dumps(
             {"name": "app!7", "story": "billing", "by": {"session": sid(3), "name": "lead", "left": ""}}))
+        for n, record in enumerate(("[]", '{"story": "billing"}', "{")):  # no watch's record: read past
+            (self.claude / "flowkit" / "watches" / f"none-{n}.json").write_text(record)
         self.story("after", "> launched after-s1 · 2026-12-01 09:00 · launched-by: watch lib!3\n", 4)  # its watch has ended
         (self.claude / "capacity" / "log.jsonl").write_text(json.dumps({"t": 1, "event": "watch", "op": "arm", "name": "lib!3",
                                                                          "story": "legacy"}) + "\n")

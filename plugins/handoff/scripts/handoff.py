@@ -3343,7 +3343,7 @@ def transcript_launches(sid):
                 for raw in f:
                     if b'"tool_use"' not in raw or not any(tool in raw for tool in FOUND_TOOLS):
                         continue
-                    with contextlib.suppress(ValueError, AttributeError, TypeError):
+                    with contextlib.suppress(ValueError, AttributeError, TypeError, KeyError):  # a row cut short has no command
                         row = json.loads(raw)
                         if row.get("type") != "assistant":
                             continue
@@ -3397,7 +3397,7 @@ def found_answer(say=None):
 
     arms = {}  # open watches: their record by name
     for path in (CLAUDE / "flowkit" / "watches").glob("*.json"):
-        with contextlib.suppress(OSError, ValueError, AttributeError):
+        with contextlib.suppress(OSError, ValueError, AttributeError, TypeError, KeyError):
             arm = json.loads(path.read_text())
             arms[arm["name"]] = arm
     running = {row.get("name") for row in rows}
