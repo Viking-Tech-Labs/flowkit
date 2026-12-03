@@ -128,7 +128,13 @@ yet stable: `workspace`, the [workspace](#workspaces) a session is filed under, 
 nothing named one (read that as `default`), and `role`, `coordinator` for a session started as
 one or tagged so, and `""` once `flowkit-session tag --role -` took it away (read that as none,
 like a missing one). A place's entry has `role` too while a launch is starting a coordinator
-there (`flowkit-start coord`); the session takes it over as it registers. Also new and not yet stable: a third `backend`, `remote`, for a thread of
+there (`flowkit-start coord`); the session takes it over as it registers. New, and not yet
+stable: an entry that holds a `role`, a word or the empty one, outlives its day for as long as
+Claude Code keeps the session's transcript (`projects/*/<session id>.jsonl` in the same config
+folder), so that a session resumed after a restart is filed as it was. Such an entry runs
+nowhere until its session registers again: it has no `backend`, `place` or `pid` once its day is
+over or another session registers in its place, since after a restart a pane's id and a pid are
+soon another's. Also new and not yet stable: a third `backend`, `remote`, for a thread of
 Claude Code's Remote Control bridge (`claude remote-control`, which runs a Projects thread as a
 session with no terminal of its own). Its `place` is its own session id, and its `story` is `""`:
 a thread is started by no launch, and its story is the one its first close records. No key
@@ -868,7 +874,12 @@ workspace that lists its folder; `flowkit-launch coord` adds `"role": "coordinat
 `flowkit-start coord`, under either built-in driver.
 `flowkit-session tag` sets both for a session that runs already, wherever it runs, and a session
 that registers again in the same process (after `/clear`, after a compaction) keeps them, a role
-taken away with `--role -` too.
+taken away with `--role -` too. New, and not yet stable: so does the same session taken up again
+in another process (`claude --resume <id>`, a terminal's restore), whatever its story or its folder
+says, for as long as its entry is kept ([the sessions file](#the-sessions-file)); only the words of a
+start count as a tag does: `flowkit-launch --workspace <name>`, and `flowkit-launch coord`, which
+gives back a role taken away. A workspace has one coordinator: a session that becomes one takes
+the role from every session that held it there and ended, so none of them comes back as a second.
 
 ## The board's JSON
 

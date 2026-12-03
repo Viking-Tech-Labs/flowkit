@@ -1753,3 +1753,10 @@ session started by hand registers; anywhere else, `flowkit-session tag` does it.
 What a tagged session spawns goes to its workspace (step 3), so a coordinator's stories land in
 its workspace without an option on any launch. `--role -` takes a role away; `--workspace default`
 puts a session back.
+
+New, and not yet stable: a coordinator stays one after a restart. Its entry waits for it while
+Claude Code keeps its transcript, and a resume (`claude --resume <id>`, a terminal's restore) files
+it as it was, whatever its story or its folder says; `flowkit-launch --workspace <name>` and
+`flowkit-launch coord` count as a tag does. A session that becomes a workspace's coordinator takes
+the role from every session that held it there and ended, so an old one resumed later is none
+([extending.md](../../docs/extending.md#workspaces)).

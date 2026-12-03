@@ -488,17 +488,21 @@ def alive(pid):
     return True
 
 
-def register(sid, backend, place, story="", adhoc=False, pid=None, inside=(), workspace="", role=""):
+def register(sid, backend, place, story="", adhoc=False, pid=None, inside=(), workspace="", role="", asked=False):
     """A session's own entry, written at its start (a resume is one), or None: the place is the
     session's whose process is one of `inside`, the processes this one was started from (a
     `claude -p` a session runs), and it registers nothing. What was noted for the session stays.
     Another session's entry at the same place goes, since that session has left it, and so does
-    any entry whose process went more than a day ago. What a launch wrote for the place is the
+    any entry whose process went more than a day ago, but for one that waits for its session
+    (awaits()). What a launch wrote for the place is the
     session's from here on: its story, its launch stamp, its workspace and the role the launch
     gave it, in place of the ones given. Without a launch the `workspace` and the `role` given are the session's, unless the
-    same process registers once more (a /clear gives it a new session id): then what it was
-    filed under since its start stays, a tag set from outside too, and a role taken away, which
-    the entry keeps as an empty one."""
+    session was filed before: the same process registering once more (a /clear gives it a new
+    session id) keeps what it was filed under since its start, a tag set from outside too, and a
+    role taken away, which the entry keeps as an empty one; the same session taken up again in
+    another process (a resume) keeps it too, but for a role given and a workspace `asked` for
+    (flowkit-launch's own words), which count as a tag does. A coordinator is its workspace's
+    only one (sole())."""
     now = time.time()
 
     def change(doc):
@@ -511,8 +515,10 @@ def register(sid, backend, place, story="", adhoc=False, pid=None, inside=(), wo
                     return
                 if pid and entry.get("pid") == pid:
                     was = {key: entry[key] for key in ("workspace", "role") if key in entry}
+                elif awaits(other, entry):
+                    continue
                 del entries[other]
-            elif now - (entry.get("at") or 0) > GONE and not alive(entry.get("pid")):
+            elif now - (entry.get("at") or 0) > GONE and not alive(entry.get("pid")) and not awaits(other, entry):
                 del entries[other]
         before = entries.get(sid, {})
         entry = entries[sid] = {**was, **before, "backend": backend, "place": place, "story": story, "adhoc": adhoc,
@@ -523,10 +529,45 @@ def register(sid, backend, place, story="", adhoc=False, pid=None, inside=(), wo
             entry.update(story=record["story"] or "", adhoc=bool(record.get("adhoc")), born=record.get("born"))
             tags = {"workspace": record.get("workspace"), "role": record.get("role")}
         stays = bool(was) or bool(pid) and before.get("pid") == pid
+        told = {"workspace": asked or "story" in record, "role": True}
         for key, value in tags.items():
-            if value and not (stays and key in entry):
+            if value and (key not in entry or not stays and told[key]):
                 entry[key] = value
+        sole(entries, sid)
     return keep(change)["sessions"].get(sid)
+
+
+def awaits(sid, entry):
+    """Whether the entry of a session whose process went is kept for it: it holds a role (a word, or
+    the empty one a role taken away leaves), and Claude Code still has the session's transcript in
+    the config folder STATE is in, which is what a resume needs. Such an entry is made to run
+    nowhere: no backend, place or pid, since a pane's id and a pid come round again after a
+    restart, until the session registers again."""
+    if "role" not in entry or alive(entry.get("pid")) or "/" in sid:
+        return False
+    try:
+        found = any((folder / f"{sid}.jsonl").is_file() for folder in (STATE.parent.parent / "projects").iterdir())
+    except FileNotFoundError:
+        found = False
+    except OSError:
+        found = True  # a folder that cannot be read says nothing: the entry stays
+    if found:
+        for key in ("backend", "place", "pid"):
+            entry.pop(key, None)
+    return found
+
+
+def sole(entries, sid):
+    """A workspace has one coordinator: once the session `sid` is one, every other session that held
+    the role in its workspace and whose process went loses it, as `flowkit-session tag --role -`
+    takes it, so that none comes back as a second one when it is resumed."""
+    entry = entries.get(sid) or {}
+    if entry.get("role") != "coordinator":
+        return
+    for other, held in entries.items():
+        if (other != sid and held.get("role") == "coordinator" and not alive(held.get("pid"))
+                and (held.get("workspace") or DEFAULT) == (entry.get("workspace") or DEFAULT)):
+            held["role"] = ""
 
 
 def note(sid, **fields):
