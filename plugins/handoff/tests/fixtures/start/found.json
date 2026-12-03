@@ -1,0 +1,128 @@
+{
+  "coordinators": [
+    {
+      "session": "0a1b2c3d-0000-4000-8000-000000000001",
+      "name": "mobile-coordinator",
+      "folder": "/Users/me/shop",
+      "started": 1796110000,
+      "by": "name",
+      "workspace": null,
+      "suggest": "mobile",
+      "tasks": [
+        {
+          "story": "billing",
+          "source": "line",
+          "also": []
+        },
+        {
+          "story": "handed",
+          "source": "hop",
+          "also": []
+        },
+        {
+          "story": "watched",
+          "source": "transcript",
+          "also": []
+        },
+        {
+          "story": "aged",
+          "source": "story",
+          "also": []
+        }
+      ],
+      "sessions": []
+    },
+    {
+      "session": "0a1b2c3d-0000-4000-8000-000000000002",
+      "name": "mobile-coordinator-2",
+      "folder": "/Users/me/shop",
+      "started": 1796110100,
+      "by": "name",
+      "workspace": null,
+      "suggest": null,
+      "tasks": [
+        {
+          "story": "cleared",
+          "source": "line",
+          "also": []
+        }
+      ],
+      "sessions": [
+        {
+          "session": "0a1b2c3d-0000-4000-8000-000000000009",
+          "name": "look-1",
+          "folder": "/Users/me/shop",
+          "started": 1796110700
+        }
+      ]
+    },
+    {
+      "session": "0a1b2c3d-0000-4000-8000-000000000003",
+      "name": "lead",
+      "folder": "/Users/me/shop",
+      "started": 1796110200,
+      "by": "role",
+      "workspace": null,
+      "suggest": "lead",
+      "tasks": [
+        {
+          "story": "fixit",
+          "source": "watch",
+          "also": []
+        },
+        {
+          "story": "after",
+          "source": "watch",
+          "also": []
+        },
+        {
+          "story": "legacy",
+          "source": "transcript",
+          "also": [
+            "0a1b2c3d-0000-4000-8000-000000000001"
+          ]
+        }
+      ],
+      "sessions": []
+    },
+    {
+      "session": "0a1b2c3d-0000-4000-8000-000000000004",
+      "name": "studio-boss",
+      "folder": "/Users/me/shop-api",
+      "started": 1796110300,
+      "by": "board",
+      "workspace": "studio",
+      "suggest": "studio",
+      "tasks": [
+        {
+          "story": "mentions",
+          "source": "story",
+          "also": []
+        }
+      ],
+      "sessions": []
+    }
+  ],
+  "unfound": [
+    {
+      "story": "nobody",
+      "creator": {
+        "kind": "you",
+        "name": null,
+        "session": null
+      }
+    },
+    {
+      "story": "ghost",
+      "creator": null
+    }
+  ],
+  "loose": [
+    {
+      "session": "0a1b2c3d-0000-4000-8000-000000000010",
+      "name": "stray-1",
+      "folder": "/Users/me/shop",
+      "started": 1796110800
+    }
+  ]
+}
