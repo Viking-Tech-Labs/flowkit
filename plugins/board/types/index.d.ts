@@ -13,7 +13,8 @@ export type Chip = {
   isReporter: boolean
 }
 
-export type Step = { key: string; text: string; from: string }
+// at: the time in the heading of the section that lists it (`from`), epoch milliseconds.
+export type Step = { key: string; text: string; from: string; at: number }
 
 // A line of the story's test queue, <story>.tests.md: item · MR · device · state · ETA, then its
 // notes as written; gate is the text of the notes' first "Gate:" field, empty without one.

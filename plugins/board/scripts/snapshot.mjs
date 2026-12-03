@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 
-import { buildSnapshot, exportOf, filedOf, parkedOf, parseStory, parseTests, rolesOf, ticksOf, watchesOf, workspacesOf } from '../hooks/model.ts'
+import { buildSnapshot, exportOf, filedOf, parkedOf, parseStory, parseTests, rolesOf, tickTimesOf, ticksOf, watchesOf, workspacesOf } from '../hooks/model.ts'
 
 const USAGE = `flowkit-board snapshot [--agents -]
 flowkit-board tick <key>... | untick <key>...
@@ -99,12 +99,14 @@ const asked = (soft(() => readdirSync(pending)) ?? [])
   .map(n => json(text(`${pending}/${n}`)))
   .filter(r => Number.isInteger(r?.hook_pid) && r.hook_pid > 0 && isAlive(r.hook_pid))
 const entries = json(text(`${root}/flowkit/sessions.json`))
+const ticks = text(`${root}/flowkit/board-ticks.json`)
 const beside = {
   workspaces: workspacesOf(text(`${env.XDG_CONFIG_HOME || `${homedir()}/.config`}/flowkit/workspaces.conf`) ?? ''),
   filed: filedOf(entries),
   status,
   asked,
   parked,
-  ticks: ticksOf(text(`${root}/flowkit/board-ticks.json`)),
+  ticks: ticksOf(ticks),
+  tickedAt: tickTimesOf(ticks),
 }
 console.log(JSON.stringify(exportOf(stories, buildSnapshot(stories, agents, stats, now, watches, parked, rolesOf(entries)), beside)))

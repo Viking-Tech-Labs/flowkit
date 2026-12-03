@@ -914,7 +914,12 @@ until a release's notes say they stay, and while they do `version` does not coun
   a `launch` that waits for a tmux server (with its `queueId`), and a story whose last close left
   the `next` step to you (a start a `> discarded` line ended is not). A story's item takes its
   story's workspace, one of no story its session's.
-- `ticked` on a FOR ME step: whether its tick is set.
+- `ticked` on a FOR ME step: whether its tick is set, and beside it `tickedAt` (new, not yet
+  stable): when, from the ticks' file's `at`, null for a step that is not ticked and for a tick
+  that `board` 0.4.0 or older set, which keep no time.
+- `at` on a FOR ME step (new, not yet stable): the time in the heading of the section that lists
+  it, its `from`; a step listed again stands once, under its newest section, with that one's
+  time. `board` 0.4.0 and older give none.
 - `creator` on every story (new, not yet stable): who launched its first session, from the first
   `> launched` line of its file ([The story file's lines](#the-story-files-lines)):
   `{"kind": "session", "name": "<name>", "session": "<session id>"}` for a session (`name` is null
@@ -934,9 +939,12 @@ Three more verbs, new and not yet stable too (the `board` README has each in ful
 - `flowkit-board tick <key>...` and `untick <key>...` set a FOR ME step's tick and take it off,
   by the step's `key` in the snapshot. They are the one writer of the ticks' file,
   `~/.claude/flowkit/board-ticks.json` (`{"version": 1, "ticks": {"<key>": true}}`), under a lock: read
-  the file as you like, and write it through them. For one release the plugin also keeps its
-  earlier copy of the ticks and brings the two together at a session's start and at the Pane's
-  refresh, for the sessions that still run the release before.
+  the file as you like, and write it through them. New, and not yet stable: beside `ticks`, `at`
+  holds when each tick was set (`{"<key>": <epoch ms>}`). `board` 0.4.0 and older write no time
+  and keep the time of a key they untick: take a time only for a key `ticks` holds, as the
+  export does. For one release the plugin also keeps its earlier copy of the ticks and brings the
+  two together at a session's start and at the Pane's refresh, for the sessions that still run the
+  release before.
 - `flowkit-board version [--json]` prints the plugin's version, the snapshot's and the ticks'
   file's, and the runtime it found (`bun`, `node` or none). It answers without a runtime: that is
   how a caller learns one is missing.

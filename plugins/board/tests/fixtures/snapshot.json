@@ -78,12 +78,21 @@
       "closes": 1,
       "touchedMs": 1786694000000,
       "next": "pending held-s2 (saved prompt)",
-      "steps": [],
+      "steps": [
+        {
+          "key": "held|held-s1|start held-s2 when you choose.",
+          "text": "Start held-s2 when you choose.",
+          "from": "held-s1",
+          "at": 1786269600000,
+          "ticked": true,
+          "tickedAt": null
+        }
+      ],
       "links": [],
       "tests": [],
       "workspace": "default",
       "sessions": [],
-      "forMeFrom": null,
+      "forMeFrom": "held-s1",
       "members": [
         "held-report",
         "held-s1",
@@ -137,13 +146,17 @@
           "key": "demo|demo-s1|merge https://gitlab.com/g/p/-/merge_requests/12 once it is green.",
           "text": "Merge https://gitlab.com/g/p/-/merge_requests/12 once it is green.",
           "from": "demo-s1",
-          "ticked": false
+          "at": 1786615200000,
+          "ticked": false,
+          "tickedAt": null
         },
         {
           "key": "demo|demo-s1|say which of the two names stays.",
           "text": "Say which of the two names stays.",
           "from": "demo-s1",
-          "ticked": true
+          "at": 1786615200000,
+          "ticked": true,
+          "tickedAt": 1786699500000
         }
       ],
       "links": [

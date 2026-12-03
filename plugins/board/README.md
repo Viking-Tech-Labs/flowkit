@@ -187,7 +187,7 @@ A story:
 | `touchedMs` | the file's change time, epoch milliseconds |
 | `next` | the last close's `Next:` text, at most 60 characters |
 | `sessions` | the story's sessions that `claude agents` lists |
-| `steps` | the FOR ME steps, newest first, ticked or not: `text`, `from` (the section that lists it), `key` (what a tick is stored under) and, new and not yet stable, `ticked`: whether the ticks' file holds its key, left out when that file is not one this version reads |
+| `steps` | the FOR ME steps, newest first, ticked or not: `text`, `from` (the section that lists it), `key` (what a tick is stored under) and, new and not yet stable, `at`: the time in that section's heading (a step listed again stands once, under its newest section, with that one's time); `ticked`: whether the ticks' file holds its key, and `tickedAt`: when its tick was set, `null` when it is not ticked and for a tick of `board` 0.4.0 or older, which keep no time; both left out when that file is not one this version reads. `board` 0.4.0 and older give neither `at` nor `tickedAt` |
 | `forMeFrom` | the newest section that lists FOR ME steps, or `null` |
 | `links` | up to six merge-request URLs, newest first |
 | `tests` | the test queue's lines: `item`, `mr`, `device`, `state`, `eta`, `notes`, `gate` |
@@ -268,11 +268,17 @@ New, and not yet stable. The FOR ME ticks are a file, `~/.claude/flowkit/board-t
 `$CLAUDE_CONFIG_DIR` where that is set):
 
 ```json
-{"version": 1, "ticks": {"my-story|my-story-s2|merge the branch.": true}}
+{"version": 1, "ticks": {"my-story|my-story-s2|merge the branch.": true}, "at": {"my-story|my-story-s2|merge the branch.": 1786699500000}}
 ```
 
 A key is a step's `key` in the snapshot; a step that is not ticked has none. `version` is raised
 when this form changes, and a key added beside `ticks` raises nothing. Read the file as you like.
+New, and not yet stable: `at` holds when each tick was set, epoch milliseconds. A tick keeps its
+first time while it stays set, an untick drops it, and every write drops a time whose key is not
+ticked. A tick the Pane held while the command could not run (below) has the time it reached the
+file. `board` 0.4.0 and older write no time, and when they write they keep the times there,
+that of a key they untick too: take a time only for a key `ticks` holds, as the snapshot's
+`tickedAt` does. A step that one of them unticks and ticks again carries its first tick's time.
 Write it only through the command, which takes a lock so that two writers lose nothing:
 
 ```sh
