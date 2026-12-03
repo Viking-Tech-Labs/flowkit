@@ -16,6 +16,7 @@ from pathlib import Path
 BOARD = Path(__file__).resolve().parent.parent / "bin" / "flowkit-board"
 STORY = "## a-s1 · 2026-10-16 10:00\nNext: started a-s2\n\nFOR ME\n1. Push main.\n"
 KEY = "a|a-s1|push main."  # that step's key
+STEP_AT = 1792144800000  # and its close's time, read in UTC
 AGENTS = [{"kind": "interactive", "status": "busy", "name": "a-s2", "sessionId": "x1", "cwd": "/w/app"}]
 
 # One whole export, every key of it: what the command prints for the small world below, with `at`
@@ -46,12 +47,18 @@ WORLD = {
               "> launched fresh-s1 · 2026-08-13 08:00 · by a session (12121212-5555-5555-5555-555555555555)\n", 1786696000),
     "late": ("> workspace late-s1 · 2026-08-10 09:00 · notes\n"
              "## late-s1 · 2026-08-10 10:00\nNext: started late-s2\n\n", 1786695000),
-    "held": ("> launched held-s1 · 2026-08-09 09:00\n## held-s1 · 2026-08-09 10:00\nNext: pending held-s2 (saved prompt)\n\n",
-             1786694000),
+    "held": ("> launched held-s1 · 2026-08-09 09:00\n## held-s1 · 2026-08-09 10:00\nNext: pending held-s2 (saved prompt)\n\n"
+             "FOR ME\n1. Start held-s2 when you choose.\n", 1786694000),
     "plan": ("> workspace billing-coord · 2026-08-13 06:00 · notes\n## billing-coord · 2026-08-13 06:30\nNext: none\n\n"
              "> launched plan-s2 · 2026-08-13 06:31 · by billing-coord (66666666-5555-5555-5555-555555555555)\n", 1786693500),
 }
 TEST_QUEUE = "# demo test queue\nthe export screen · !12 · simulator · waiting · 14:30 · Gate: pipeline green\n"
+# The ticks: demo's second step ticked at a time; its first unticked by board 0.4.0, which kept the
+# time it had; held's ticked by board 0.4.0, which wrote none.
+TICKS = {"version": 1,
+         "ticks": {"demo|demo-s1|say which of the two names stays.": True, "held|held-s1|start held-s2 when you choose.": True},
+         "at": {"demo|demo-s1|say which of the two names stays.": 1786699500000,
+                f"demo|demo-s1|merge {MR}/12 once it is green.": 1786699400000}}
 S2, REVIEW = "aaaaaaaa-5555-5555-5555-555555555555", "bbbbbbbb-5555-5555-5555-555555555555"  # as capacity-status.ts names them
 SCRATCH, ADHOC = "cccccccc-5555-5555-5555-555555555555", "dddddddd-5555-5555-5555-555555555555"
 ASKER = "77777777-5555-5555-5555-555555555555"
@@ -167,7 +174,8 @@ class BoardCommand(unittest.TestCase):
         self.assertEqual(story["sessions"], [{"id": "x1", "name": "a-s2", "state": "working", "ctx": 34,
                                               "cost": 2.5, "repo": "app", "cwd": "/w/app", "isReporter": False,
                                               "workspace": "default"}])
-        self.assertEqual(story["steps"], [{"key": KEY, "text": "Push main.", "from": "a-s1", "ticked": False}])
+        self.assertEqual(story["steps"], [{"key": KEY, "text": "Push main.", "from": "a-s1", "at": STEP_AT, "ticked": False,
+                                           "tickedAt": None}])
         (self.claude / "flowkit").mkdir()
         (self.claude / "flowkit" / "parked.json").write_text(json.dumps(
             {"at": time.time(), "panes": [{"story": "a", "line": "Trust this folder?"}]}))
@@ -218,8 +226,7 @@ class BoardCommand(unittest.TestCase):
         status["queue"].append(WAITING)
         (self.claude / "capacity" / "status.json").write_text(json.dumps(status))
         (self.claude / "flowkit" / "parked.json").write_text(json.dumps({"at": int(time.time()), "panes": [PARKED]}))
-        (self.claude / "flowkit" / "board-ticks.json").write_text(json.dumps(
-            {"version": 1, "ticks": {"demo|demo-s1|say which of the two names stays.": True}}))
+        (self.claude / "flowkit" / "board-ticks.json").write_text(json.dumps(TICKS))
         asked = module("ask-pending.ts")
         (self.claude / "flowkit" / "ask" / "pending").mkdir(parents=True)
         (self.claude / "flowkit" / "ask" / "pending" / f"{asked['nonce']}.json").write_text(
@@ -278,12 +285,14 @@ class BoardCommand(unittest.TestCase):
             return json.loads(out.stdout)
 
         self.assertEqual((ticked(), ticks.exists()), (False, False), "no file is no tick")
-        self.assertEqual(told("tick", KEY, "b|b-s1|a step: with | in it"),
-                         {"version": 1, "ticks": {KEY: True, "b|b-s1|a step: with | in it": True}})
+        out = told("tick", KEY, "b|b-s1|a step: with | in it")
+        self.assertEqual((out["version"], out["ticks"], sorted(out["at"])),
+                         (1, {KEY: True, "b|b-s1|a step: with | in it": True}, sorted([KEY, "b|b-s1|a step: with | in it"])))
         self.assertIs(ticked(), True)
         self.assertEqual(told("tick", KEY)["ticks"], {KEY: True, "b|b-s1|a step: with | in it": True})
-        self.assertEqual(told("untick", "-", stdin=json.dumps([KEY, "c|c-s1|never ticked"])),
-                         {"version": 1, "ticks": {"b|b-s1|a step: with | in it": True}})
+        out = told("untick", "-", stdin=json.dumps([KEY, "c|c-s1|never ticked"]))
+        self.assertEqual((out["version"], out["ticks"], list(out["at"])),
+                         (1, {"b|b-s1|a step: with | in it": True}, ["b|b-s1|a step: with | in it"]))
         self.assertIs(ticked(), False)
         self.assertEqual(told("tick", "-", stdin=json.dumps([KEY]))["ticks"], {"b|b-s1|a step: with | in it": True, KEY: True})
         self.assertEqual([f.name for f in ticks.parent.iterdir()], ["board-ticks.json"], "no lock and no half-written file stay")
@@ -291,6 +300,51 @@ class BoardCommand(unittest.TestCase):
         ticks.unlink()
         out = self.board("untick", KEY)
         self.assertEqual((out.returncode, json.loads(out.stdout), ticks.exists()), (0, {"version": 1, "ticks": {}}, False))
+
+    def test_a_tick_keeps_the_time_it_was_set_and_an_untick_drops_it(self):
+        (self.claude / "stories").mkdir(parents=True)
+        (self.claude / "stories" / "a.md").write_text(STORY)
+        ticks = self.claude / "flowkit" / "board-ticks.json"
+        other = "b|b-s1|another step"
+
+        def step():
+            (found,) = self.snapshot("--agents", "-", agents=[])["stories"][0]["steps"]
+            return found["ticked"], found["tickedAt"]
+
+        def times():
+            return json.loads(ticks.read_text()).get("at")
+
+        started = time.time() * 1000
+        self.assertEqual(self.board("tick", KEY).returncode, 0)
+        (when,) = times().values()
+        self.assertTrue(started <= when <= time.time() * 1000, (started, when))
+        self.assertEqual(step(), (True, when))
+        # a tick that is set keeps its first time; one set later has its own
+        time.sleep(0.01)
+        self.board("tick", KEY, other)
+        self.assertEqual(times()[KEY], when)
+        self.assertGreater(times()[other], when)
+        # an untick drops its time
+        self.board("untick", KEY)
+        self.assertEqual((step(), list(times())), ((False, None), [other]))
+        # a file board 0.4.0 wrote: its own tick has no time, and the time it kept of a key it unticked is none
+        ticks.write_text(json.dumps({"version": 1, "ticks": {KEY: True}}))
+        self.assertEqual(step(), (True, None))
+        self.board("untick", other)
+        self.assertEqual(json.loads(ticks.read_text()), {"version": 1, "ticks": {KEY: True}}, "nothing changed: not written")
+        ticks.write_text(json.dumps({"version": 1, "ticks": {}, "at": {KEY: 1786690000000, other: 1786690000000}}))
+        self.assertEqual(step(), (False, None))
+        ticks.write_text(json.dumps({"version": 1, "ticks": {KEY: True}, "at": {other: 1786690000000}, "later": [1]}))
+        self.assertEqual(step(), (True, None))
+        out = self.board("tick", KEY)
+        self.assertEqual(json.loads(out.stdout), json.loads(ticks.read_text()))
+        self.assertEqual(json.loads(ticks.read_text()), {"version": 1, "ticks": {KEY: True}, "at": {}, "later": [1]},
+                         "the time of a key no longer ticked goes whenever it writes")
+        for kept in (None, [5], "x", {KEY: "5"}):
+            ticks.write_text(json.dumps({"version": 1, "ticks": {KEY: True}, "at": kept}))
+            self.assertEqual(step(), (True, None), kept)
+            self.board("tick", KEY)
+            self.assertEqual(json.loads(ticks.read_text())["at"], {}, f"{kept!r} is no time")
 
     def test_a_ticks_file_of_another_version_is_left_as_it_is(self):
         (self.claude / "stories").mkdir(parents=True)
@@ -305,12 +359,13 @@ class BoardCommand(unittest.TestCase):
                 self.assertIn("is no ticks file of version 1: it is left as it is", out.stderr)
             self.assertEqual(ticks.read_text(), later)
             (step,) = self.snapshot("--agents", "-", agents=[])["stories"][0]["steps"]
-            self.assertEqual(step, {"key": KEY, "text": "Push main.", "from": "a-s1"}, "whether it is ticked is not known")
+            self.assertEqual(step, {"key": KEY, "text": "Push main.", "from": "a-s1", "at": STEP_AT}, "whether it is ticked is not known")
         self.assertEqual([f.name for f in ticks.parent.iterdir()], ["board-ticks.json"])
         # what a later release keeps beside the ticks stays
         ticks.write_text('{"version": 1, "ticks": {}, "later": [1]}')
         self.board("tick", KEY)
-        self.assertEqual(json.loads(ticks.read_text()), {"version": 1, "ticks": {KEY: True}, "later": [1]})
+        file = json.loads(ticks.read_text())
+        self.assertEqual((file["version"], file["ticks"], file["later"], list(file["at"])), (1, {KEY: True}, [1], [KEY]))
 
     def test_tick_and_untick_take_keys_and_nothing_else(self):
         for args, stdin in ((["tick"], None), (["untick"], None), (["tick", "no bars"], None), (["tick", KEY, "one|bar"], None),
@@ -329,6 +384,7 @@ class BoardCommand(unittest.TestCase):
                                     text=True) for key in keys]
         self.assertEqual([(w.communicate()[1], w.returncode) for w in writers], [("", 0)] * len(keys))
         self.assertEqual(sorted(json.loads(ticks.read_text())["ticks"]), sorted(keys))
+        self.assertEqual(sorted(json.loads(ticks.read_text())["at"]), sorted(keys), "nor a tick's time")
         # a writer that was killed left its lock: after ten seconds it holds nobody up
         lock.write_text("")
         os.utime(lock, (time.time() - 60, time.time() - 60))

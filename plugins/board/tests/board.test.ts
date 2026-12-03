@@ -26,6 +26,7 @@ import {
   stepsOf,
   storyLines,
   testLines,
+  tickTimesOf,
   ticksOf,
   usageLines,
   watchLines,
@@ -126,7 +127,9 @@ test('the steps of a story merge the closes and fold a repeat, and the final rep
     ['c-s2', 'Run the migration.'],
     ['c-s1', 'Tap through the new '],
   ])
-  expect(stepsOf(stories().find(s => s.name === 'reported') as Story).map(s => s.text)).toEqual(['Push main.'])
+  // each carries the time of the section it stands under, a repeat its newest
+  expect(steps.map(s => s.at)).toEqual([NOW - HOUR, NOW - HOUR, NOW - 3 * HOUR])
+  expect(stepsOf(stories().find(s => s.name === 'reported') as Story).map(s => [s.text, s.at])).toEqual([['Push main.', NOW - 8 * HOUR]])
 })
 
 test('each card names the state a person acts on: needs you, stalled, running, done', () => {
@@ -788,16 +791,31 @@ test('the ticks file is read by its version, and a step of the export says wheth
   for (const text of ['', '{', 'null', '[]', file({ 'a|s|x': true }, 2), file({}, '1'), file(null), file(['a|s|x']), file('x'), '{"ticks": {}}']) {
     expect(ticksOf(text)).toBeUndefined()
   }
-  const steps = (ticks?: Record<string, true>) =>
-    exportOf(stories(), snap(), { ticks }).stories.find(s => s.story === 'chain')?.steps ?? []
+  const steps = (ticks?: Record<string, true>, tickedAt?: Record<string, number>) =>
+    exportOf(stories(), snap(), { ticks, tickedAt }).stories.find(s => s.story === 'chain')?.steps ?? []
   const [first, second] = steps()
-  expect(Object.keys(first ?? {})).toEqual(['key', 'text', 'from'])
+  expect(Object.keys(first ?? {})).toEqual(['key', 'text', 'from', 'at'])
   expect(steps({ [second?.key ?? '']: true, 'gone|s|x': true }).map(s => [s.key === second?.key, 'ticked' in s && s.ticked])).toEqual([
     [false, false],
     [true, true],
     [false, false],
   ])
-  expect(steps({}).every(s => 'ticked' in s && s.ticked === false)).toBe(true)
+  expect(steps({}).every(s => 'ticked' in s && s.ticked === false && s.tickedAt === null)).toBe(true)
+  // the time of a tick: of a key that is ticked alone, null for one board 0.4.0 set
+  const both = { [second?.key ?? '']: 5, [first?.key ?? '']: 6 }
+  expect(steps({ [second?.key ?? '']: true }, both).map(s => 'tickedAt' in s && s.tickedAt)).toEqual([null, 5, null])
+  expect(steps({ [second?.key ?? '']: true }).map(s => 'tickedAt' in s && s.tickedAt)).toEqual([null, null, null])
+})
+
+test('the times of the ticks are those of the keys the file holds ticked, and none of another file', () => {
+  const file = (at: unknown, ticks: unknown = { 'a|s|x': true, 'a|s|y': true }, version = 1): string => JSON.stringify({ version, ticks, at })
+  expect(tickTimesOf(undefined)).toEqual({})
+  expect(tickTimesOf(JSON.stringify({ version: 1, ticks: { 'a|s|x': true } }))).toEqual({})
+  // board 0.4.0 kept the time of a key it unticked; a value that is no time is none
+  expect(tickTimesOf(file({ 'a|s|x': 5, 'a|s|z': 7, 'a|s|y': '6' }))).toEqual({ 'a|s|x': 5 })
+  for (const at of [null, [5], 'x', 5]) expect(tickTimesOf(file(at))).toEqual({})
+  expect(tickTimesOf(file({ 'a|s|x': 5 }, { 'a|s|x': true }, 2))).toEqual({})
+  expect(tickTimesOf('{')).toEqual({})
 })
 
 test('the store and the file are brought together by what the store gained and lost since the last time', () => {

@@ -1,6 +1,6 @@
 // flowkit-board tick and untick: the one writer of flowkit/board-ticks.json, the FOR ME ticks (README
 // "The ticks' file"). A call takes the lock, reads the file, changes it, writes it whole and prints
-// it as it is after.
+// it as it is after. Beside the ticks it keeps when each was set.
 import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 
@@ -9,8 +9,9 @@ import { TICKS_VERSION, ticksOf } from '../hooks/model.ts'
 const USAGE = `flowkit-board tick <key>... | untick <key>...
 
 Sets, or takes off, the tick of each FOR ME step named: a step's \`key\` in \`flowkit-board
-snapshot\`. With \`-\` as the only key they are read from stdin, as a JSON list. Prints the ticks'
-file as it is after: {"version": ${TICKS_VERSION}, "ticks": {"<key>": true}}.`
+snapshot\`. With \`-\` as the only key they are read from stdin, as a JSON list. A tick keeps the
+time it was set, in epoch milliseconds; an untick drops it. Prints the ticks' file as it is after:
+{"version": ${TICKS_VERSION}, "ticks": {"<key>": true}, "at": {"<key>": <ms>}}.`
 
 // A writer holds the lock for milliseconds, so one this old was left by a writer that was killed.
 // Two waiters that take such a lock away in the same instant can both go on: one's change is then
@@ -79,9 +80,21 @@ try {
       if (verb === 'tick') next[key] = true
       else delete next[key]
     }
+    // When each tick still set was set: now for one set here, as before for the rest, none for a
+    // tick of board 0.4.0 or older. A time of a key no longer ticked goes, and so does one that
+    // is no time: those releases copied the map along and kept the time of a key they unticked.
+    const before = text === undefined ? {} : JSON.parse(text)
+    const was = before.at !== null && typeof before.at === 'object' && !Array.isArray(before.at) ? before.at : {}
+    const now = Date.now()
+    const at = {}
+    for (const key of Object.keys(next)) {
+      if (ticks[key] !== true) at[key] = now
+      else if (Number.isFinite(was[key])) at[key] = was[key]
+    }
+    const isTimed = Object.hasOwn(before, 'at') || Object.keys(at).length > 0
     // What a later release keeps beside the ticks stays.
-    const out = JSON.stringify({ ...(text === undefined ? {} : JSON.parse(text)), version: TICKS_VERSION, ticks: next })
-    if (Object.keys(next).length !== Object.keys(ticks).length) {
+    const out = JSON.stringify({ ...before, version: TICKS_VERSION, ticks: next, ...(isTimed ? { at } : {}) })
+    if (Object.keys(next).length !== Object.keys(ticks).length || (isTimed && JSON.stringify(at) !== JSON.stringify(before.at))) {
       const fresh = `${file}.${process.pid}.tmp`
       writeFileSync(fresh, `${out}\n`)
       renameSync(fresh, file)

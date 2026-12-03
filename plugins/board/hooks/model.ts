@@ -231,7 +231,8 @@ const normal = (text: string): string => text.toLowerCase().replace(/\s+/g, ' ')
 
 // The steps of a story, newest first: the final report's own list when it is the newest section
 // (the reporter merged and pruned it), else every close's steps, a repeat folded into its newest
-// section. A step is one tick key: story, the section it was listed in, its text.
+// section, whose name and time it carries. A step is one tick key: story, the section it was listed
+// in, its text.
 export const stepsOf = (story: Story): Step[] => {
   const last = story.sections[story.sections.length - 1]
   const from = last?.isFinal === true ? [last] : story.sections.filter(s => !s.isFinal)
@@ -239,7 +240,7 @@ export const stepsOf = (story: Story): Step[] => {
   for (const s of [...from].reverse()) {
     for (const text of s.forMe) {
       const id = normal(text)
-      if (!seen.has(id)) seen.set(id, { key: `${story.name}|${s.name}|${id}`, text, from: s.name })
+      if (!seen.has(id)) seen.set(id, { key: `${story.name}|${s.name}|${id}`, text, from: s.name, at: s.at })
     }
   }
   return [...seen.values()]
@@ -484,7 +485,7 @@ export const askedOf = (records: readonly unknown[] | undefined): Asked[] => {
 
 // What the export reads beside the board's own: the listed workspaces, the sessions' entries,
 // status.json as it was parsed, whatever it holds, the pending records of the answer channel, the
-// parked panes, and the ticks of a ticks file that could be read.
+// parked panes, and the ticks of a ticks file that could be read, with their times.
 export type Beside = {
   workspaces?: readonly string[]
   filed?: ReadonlyMap<string, string>
@@ -492,6 +493,7 @@ export type Beside = {
   asked?: readonly unknown[]
   parked?: readonly Parked[]
   ticks?: Ticks
+  tickedAt?: TickTimes
 }
 
 // One thing that waits for the user. `story`, `session` and `name` are null where there is none
@@ -607,7 +609,11 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
       const workspace = home(card.story)
       return {
         ...card,
-        steps: card.steps.map(s => (beside.ticks === undefined ? s : { ...s, ticked: beside.ticks[s.key] === true })),
+        steps: card.steps.map(s => {
+          if (beside.ticks === undefined) return s
+          const ticked = beside.ticks[s.key] === true
+          return { ...s, ticked, tickedAt: ticked ? (beside.tickedAt?.[s.key] ?? null) : null }
+        }),
         workspace,
         sessions: chips.map(c => ({ ...c, workspace })),
         forMeFrom: [...sections].reverse().find(s => s.forMe.length > 0)?.name ?? null,
@@ -653,6 +659,18 @@ export const ticksOf = (text: string | undefined): Ticks | undefined => {
   } catch {
     return undefined
   }
+}
+
+// When each tick was set: the file's `at` beside `ticks`, epoch milliseconds, which `flowkit-board
+// tick` writes (board 0.4.0 and older write none). A time only for a key `ticks` holds: those
+// releases copy the map along when they write, and keep the time of a key they untick.
+export type TickTimes = Readonly<Record<string, number>>
+export const tickTimesOf = (text: string | undefined): TickTimes => {
+  const ticks = ticksOf(text)
+  if (text === undefined || ticks === undefined) return {}
+  const at = (JSON.parse(text) as { at?: unknown }).at
+  if (at === null || typeof at !== 'object' || Array.isArray(at)) return {}
+  return Object.fromEntries(Object.entries(at).filter(([key, ms]) => ticks[key] === true && Number.isFinite(ms))) as TickTimes
 }
 
 // For one release the mod's store keeps a copy of the ticks (its key `ticks`), which the release
