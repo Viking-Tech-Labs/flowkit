@@ -1630,6 +1630,7 @@ flowkit-start coord <workspace>                   the workspace's coordinator
 flowkit-start session <workspace> --kind <kind> (--story <slug> | --single) [<prompt file>]
                                                   a story's session, or a one-off, at its kind's rung
 flowkit-start waiting                             the sessions a close left for you to start
+flowkit-start found                               the coordinators outside a workspace, and what each launched
 flowkit-start next <name>                         one of them, on the rung its close picked
 flowkit-start tmux <workspace>                    the workspace's tmux server, by your own tmux_cmd
 flowkit-start new <name> --folder <path>…         a workspace, made with its coordinator
@@ -1663,6 +1664,15 @@ A start you will not make leaves by hand, never by age: `discard <name>` (new in
 <name> · <time> · by you` to the story's file, which the board reads, and removes its entry. From
 inside a session it needs `--why <text>`, which the line keeps beside the session's name. The
 saved prompt stays, and so does a launch that waits for a tmux server: that one starts by itself.
+
+`found` (new, and not yet stable) is for a program that offers to make a workspace for each
+coordinator you run outside one: read only, it lists those coordinators (a session with the role
+`coordinator`, else one named as a coordinator is or on a coordination board), each with a name
+to suggest for its workspace, the live stories it launched and the one-offs; and the live stories
+and one-offs nobody is found for. A story is a coordinator's by its first `> launched` line, the
+watch or the story that launched it, the coordinator's own transcript, or its file naming that one
+coordinator; `source` says which. `new <name> --take <session> --story <slug>…` then makes the
+workspace, and `flowkit-session tag <session> --workspace <name>` files a one-off there.
 
 `tmux <workspace>` is for a computer where no tmux server runs (after a restart): it runs
 `tmux_cmd=` of `handoff.conf`, a line only you write, and nothing else, because flowkit knows no

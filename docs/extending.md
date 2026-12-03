@@ -421,6 +421,7 @@ flowkit-start coord <workspace> [<prompt file>] [--repo <folder>]
 flowkit-start session <workspace> --kind <kind> (--story <slug> | --single) [<prompt file>]
                     [--repo <folder>] [--name <name>] [--confirm <model>/<effort>] [--dry-run]
 flowkit-start waiting
+flowkit-start found
 flowkit-start next <name> [--confirm <model>/<effort>] [--dry-run]
 flowkit-start tmux <workspace> [--dry-run]
 flowkit-start new <name> --folder <path> [--folder <path>…] [--target <server>/<session>]
@@ -486,6 +487,77 @@ final report end nothing: a reporter writes that report while the session still 
 launch line under FOR ME.
 The list also leaves out a name a live session carries (one started by hand with the launch line)
 and one whose saved prompt is gone.
+
+**`found`** (new, and not yet stable) lists, read only, the coordinators that run outside a listed
+workspace and what each of them launched, for a program that offers to make their workspaces
+(`new <name> --folder <path> --take <session> --story <slug>…`, then `flowkit-session tag <session>
+--workspace <name>` for each one-off):
+
+```json
+{"coordinators": [{"session": "0a1b2c3d-0000-4000-8000-000000000001", "name": "shop-coordinator",
+                   "folder": "/Users/me/shop", "started": 1796110000, "by": "name", "workspace": null,
+                   "suggest": "shop", "tasks": [{"story": "billing", "source": "line", "also": []}],
+                   "sessions": [{"session": "0a1b2c3d-0000-4000-8000-000000000009", "name": "look-1",
+                                 "folder": "/Users/me/shop", "started": 1796110700}]}],
+ "unfound": [{"story": "notes-sweep", "creator": {"kind": "you", "name": null, "session": null}}],
+ "loose": []}
+```
+
+- **A coordinator** is a session that runs (Claude Code's own list of live sessions) whose entry in
+  [the sessions file](#the-sessions-file) has the role `coordinator` (`by`: `role`); else, with no
+  `role` in its entry, one whose name the capacity gate takes for a coordinator's (`coord` or
+  `coordinator` at its start or after a `-`, then a `-<n>` or nothing: `shop-coord`,
+  `shop-coordinator-2`; `name`) or that a coordination board's `Coordinator:` line names (`board`).
+  Another role, and the empty one a role taken away leaves, is none, whatever the name. It is
+  outside a listed workspace when its entry names none, `default`, or one `workspaces.conf` does not
+  list: `workspace` holds that one, else `null`. An entry kept past its day whose session does not
+  run is not listed; the same session running again is. `folder` is where it runs, `started` its
+  start in seconds; the oldest first, then by session id.
+- **`suggest`** is a name for its workspace, one `new` takes: its own unlisted workspace, else its
+  name without what made it a coordinator's (`shop-coordinator-2` gives `shop`), in lowercase with
+  any other character as `-`. It is `null`, and the program asks for a name, where nothing is
+  left, where the name is `default` or listed, or where an older coordinator is offered it or
+  another one's own workspace has it.
+- **A task** is a story the board reads as one and would show as live: a session of it runs (its
+  reporter aside) or a watch of it is open; else it is not over by its file and the file changed
+  within the board's 7 days. Not over: its last section is no Final report, and it has no close
+  yet, a session a close started has not closed, or its last close's `Next:` is `queued`,
+  `watching` a watch whose section is not in, `pending` with a start that was not discarded, or
+  words of none of the forms. A story filed under
+  a listed workspace (its last `> workspace` line) is none, nor is a slug with a `.`
+  (`billing.tests`) or a file named as a coordinator is. The newest-changed first, then by slug.
+- **Whose task** is the first of these that answers, which `source` names:
+  1. `line`: the story's first `> launched` line, with no section's heading above it, names a
+     coordinator in this list: by its session id, else by its name where one coordinator has it (a
+     `/clear` gives a session another id). It is read as the board reads it
+     ([the story file's lines](#the-story-files-lines)).
+  2. `watch`: that line is a watch's launch: the watch's record names a coordinator in this list as
+     who registered it (while the watch is open); else the watch's story (its record's, or once it
+     ended capacity's `log.jsonl`'s) is another story, whose coordinator these rules find with no
+     further hop.
+  3. `hop`: that line names a session that is no coordinator: the story it was started for (its
+     entry's while that is kept, else the story whose `> launched` line named it last by then) is
+     another story, whose coordinator these rules find with no further hop.
+  4. `transcript`: a coordinator's own transcript (`projects/*/<session id>.jsonl` in Claude Code's
+     config folder) holds a Bash call that runs `flowkit-spawn` or `flowkit-start session` with
+     `--story <slug>` (without it, `--name`'s), or `flowkit-watch add --story <slug> … --on-green
+     …`, where a command starts; a dry run, a help text, a coordinator's start and a heredoc's
+     lines are none. The earliest call wins.
+  5. `story`: the story's file names one coordinator in this list and no other, with no letter,
+     digit, `_` or `-` on either side, no `.` before it and no `.` with a letter after it.
+
+  `also` holds the session ids of the other coordinators whose transcript launched it too. A task
+  none of them answers for is in `unfound`, with the `creator` [the board's export](#the-boards-json)
+  gives it (`null` without one): the person picks its coordinator.
+- **A one-off** is a session flowkit started with `--single` that runs, outside a listed workspace:
+  under `sessions` of the coordinator whose transcript launched it (`--single --name <name>`, the
+  earliest call), else in `loose`. A session you start yourself is none.
+
+Only a session's current transcript is read, so what a coordinator launched before a `/clear` is
+found by its launch line alone. The answer is a moment's: a session id can be another's a moment
+later (a `/clear`, a restart), so a program that acts on it and is refused with 18 (`session`) or
+4 (`coordinator`) asks `found` again, never with the same id twice. Nothing is started or written,
+so no gate applies: exit 0.
 
 **`next`** starts one of them: the story's session `<name>` with its saved prompt, in its folder
 and its workspace, on the model and the effort its close picked. The ladder is not asked again:
@@ -772,7 +844,8 @@ flowkit's own tests hold the command to: `workspaces.json`; `coord-started.json`
 `refused-exists.json`, `refused-folder.json` (bytes that are no UTF-8) and `refused-session.json`; `discard-name.json` (a start ended by its name: its entry
 and its line), `discard-no-entry.json` (a close from before 0.23.0: the line alone),
 `discard-story-dry-run.json` (every start a story's last close leaves) and
-`refused-discard-gone.json`. Build a reader's tests from them: `exit` in each is the exit code that
+`refused-discard-gone.json`; `found.json` (a coordinator of each mark, a task from each source, two coordinators
+of one name and a one-off of each kind) and `found-none.json`. Build a reader's tests from them: `exit` in each is the exit code that
 goes with it.
 
 ## Workspaces
