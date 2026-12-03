@@ -528,7 +528,7 @@ more key, `tmux`:
 `@flowkit_restored`. `there` says whether the target's own session is among the server's
 `sessions`.
 
-**`new`** (new, not yet stable) makes a workspace in one act with its coordinator. It appends to
+**`new`** (new in 0.24.0, not yet stable) makes a workspace in one act with its coordinator. It appends to
 `workspaces.conf` a blank line (after a line end where the file's last line has none) and:
 
 ```
@@ -603,7 +603,7 @@ taken:
          "target": "default/shop", "folders": ["/Users/me/shop"], "shared": [], "stories": ["billing"]}}
 ```
 
-**`discard`** (new, not yet stable) ends a start that waits, by hand: yours (an app's Discard
+**`discard`** (new in 0.24.0, not yet stable) ends a start that waits, by hand: yours (an app's Discard
 beside its Start) or a session's, a coordinator that decided it. Nothing leaves by age: a start
 waits until it is started, discarded, or ended by a later close of the session that left it.
 

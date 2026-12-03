@@ -1656,7 +1656,7 @@ behind the same two gates, with the model and the effort of its launch line. It 
 it is started or queued, once it closed, or once the session that left it closes again; the
 story's final report ends nothing, since a reporter writes it while the session still waits.
 
-A start you will not make leaves by hand, never by age: `discard <name>` (new, not yet stable;
+A start you will not make leaves by hand, never by age: `discard <name>` (new in 0.24.0, not yet stable;
 `--story <slug>` alone ends every start the story's last close leaves) appends `> discarded
 <name> · <time> · by you` to the story's file, which the board reads, and removes its entry. From
 inside a session it needs `--why <text>`, which the line keeps beside the session's name. The
@@ -1670,7 +1670,7 @@ workspace, the server and the session are `$1`, `$2` and `$3`). A server that ru
 touched (`"result": "up"`, exit 0), and the start is refused while away, under a launch hold and
 from inside a session.
 
-`new <name> --folder <path>…` (new, not yet stable) makes a workspace in one act with its
+`new <name> --folder <path>…` (new in 0.24.0, not yet stable) makes a workspace in one act with its
 coordinator. It appends the workspace to `workspaces.conf` under a comment line that says so, and
 changes no line that is there: the file is yours, and a workspace made by mistake is taken out by
 hand. Under the tmux driver its `target` is `default/<name>`, a tmux session of its own that its
