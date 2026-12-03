@@ -142,7 +142,7 @@ class Workspaces(Case):
         code, out, err = self.run_it(START, "--help")
         self.assertEqual((code, err), (0, ""))
         for word in ("flowkit-start workspaces", "flowkit-start coord <workspace>", "flowkit-start session <workspace>", "--confirm",
-                     "flowkit-start waiting", "flowkit-start next <name>", "flowkit-start tmux <workspace>", "tmux_cmd=",
+                     "flowkit-start waiting", "flowkit-start found", "flowkit-start next <name>", "flowkit-start tmux <workspace>", "tmux_cmd=",
                      "flowkit-start new <name> --folder <path>", "--take <session>", "--story <slug>…",
                      "flowkit-start discard (<name> [--story <slug>] | --story <slug>) [--why <text>]",
                      *KEYS, *PLACE, *TMUX, *WAITING, *NEW, *DISCARD, "12  away", "13  the effort", "14  rung_cmd", "15  a launch hold",
