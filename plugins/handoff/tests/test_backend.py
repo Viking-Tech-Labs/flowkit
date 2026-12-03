@@ -572,6 +572,12 @@ class State(Case):
         self.b.register("first", "tmux", "%7", pid=os.getpid())  # every process went: a restart, and pane ids begin again
         kept = self.sessions()
         self.assertEqual(sorted(kept), ["coord", "coord-here", "first", "taken"])
+        self.transcript("pid-reused")
+        self.b.keep(lambda doc: doc["sessions"].update({"pid-reused": {**long_ago, "pid": os.getppid(), "place": "%8", "role": "coordinator"}}))
+        self.b.register("second", "tmux", "%8", pid=os.getpid())
+        self.assertEqual(self.sessions().pop("pid-reused"), {"at": now - 2 * self.b.GONE, "role": "coordinator"},
+                         "its pid is a live process's, which after a restart is another's: its place is taken, so it left")
+        self.b.keep(lambda doc: [doc["sessions"].pop(sid) for sid in ("pid-reused", "second")])
         self.assertEqual((kept["coord"], kept["coord-here"]),
                          ({"at": now - 2 * self.b.GONE, "story": "", "workspace": "studio", "role": "coordinator"},
                           {"at": now - 60, "workspace": "notes", "role": "coordinator"}),
