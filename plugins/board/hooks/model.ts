@@ -31,9 +31,13 @@ export type Section = {
   forMe: string[]
   links: string[]
 }
+// Who launched a story's first session: a session (its name null where it is not one word), you
+// (from outside any session), or a watch (its arm's name).
+export type Creator = { kind: 'session' | 'you' | 'watch'; name: string | null; session: string | null }
 // workspace: the name its last `> workspace` line carries, listed or not. launched: of a story with
 // no section, the sessions its `> launched` lines name. discarded: the names its `> discarded`
-// lines name, each with the number of closes above its line.
+// lines name, each with the number of closes above its line. creator: who its first `> launched`
+// line says launched it, where no section stands above that line.
 export type Story = {
   name: string
   mtimeMs: number
@@ -42,6 +46,7 @@ export type Story = {
   workspace?: string
   launched?: { name: string; at: number }[]
   discarded?: { name: string; after: number }[]
+  creator?: Creator
 }
 
 // The sections of a story file: "## <name> · <YYYY-MM-DD HH:MM>", as the handoff close writes them.
@@ -55,6 +60,12 @@ const NEXT = /^Next:\s*(.*)$/
 const LINK = /https?:\/\/[^\s)>\]]+\/(?:merge_requests|pull)\/\d+/g
 // "> launched <name> · <YYYY-MM-DD HH:MM>", as flowkit-spawn writes it when it starts a session.
 const LAUNCHED = /^> launched (\S+)(?: · (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}))?/
+// The whole line, with who launched as its last field, as flowkit-spawn's creator() writes it: `by
+// <name> (<session id>)`, `by a session (<session id>)`, `by you`, or a watch's `launched-by: watch
+// <arm>`. A reader of these lines in handoff is held to the same cases: handoff's
+// tests/fixtures/launched-by.json, the board's copy beside its tests.
+const BY =
+  /^> launched [A-Za-z0-9][A-Za-z0-9._-]* · \d{4}-\d{2}-\d{2} \d{2}:\d{2} · (?:by (?:(you)|a session \(([0-9A-Za-z-]+)\)|([A-Za-z0-9][A-Za-z0-9._-]*) \(([0-9A-Za-z-]+)\))|launched-by: watch ([A-Za-z0-9][A-Za-z0-9._!#@+-]*))$/
 // "> discarded <name> · <YYYY-MM-DD HH:MM> · by <who>", as `flowkit-start discard` writes it: a start
 // a close left for the user, ended by hand.
 const DISCARDED = /^> discarded (\S+)/
@@ -62,6 +73,15 @@ const DISCARDED = /^> discarded (\S+)/
 const SPACE = '\t-\r\x1c-\x20\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000'
 const EDGES = new RegExp(`^[${SPACE}]+|[${SPACE}]+$`, 'g')
 const strip = (text: string): string => text.replace(EDGES, '')
+
+const creatorOf = (line: string): Creator | undefined => {
+  const by = BY.exec(strip(line))
+  if (by === null) return undefined
+  const [, you, some, name, session, arm] = by
+  if (you !== undefined) return { kind: 'you', name: null, session: null }
+  if (arm !== undefined) return { kind: 'watch', name: arm, session: null }
+  return { kind: 'session', name: name ?? null, session: some ?? session ?? null }
+}
 
 const clean = (text: string): string => text.replace(/\*\*/g, '').trim()
 
@@ -88,6 +108,10 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
   const discarded: { name: string; after: number }[] = []
   let closes = 0
   let workspace = ''
+  let creator: Creator | undefined
+  // A heading with a time above the first `> launched` line: the story began before that launch.
+  let isPastSection = false
+  let isPastLaunch = false
   let cur: Section | undefined
   let steps: string[] | undefined
   let isInBlock = false
@@ -100,11 +124,14 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
       // A line without its time counts from the file's last change.
       const at = y === undefined ? mtimeMs : new Date(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi)).getTime()
       launched.push({ name: session, at })
+      if (!isPastLaunch && !isPastSection) creator = creatorOf(line)
+      isPastLaunch = true
     }
     const thrown = DISCARDED.exec(line)
     if (thrown !== null) discarded.push({ name: thrown[1] ?? '', after: closes })
     const head = HEADING.exec(line)
     if (head !== null) {
+      isPastSection = true
       const title = head[1] ?? ''
       cur = undefined
       steps = undefined
@@ -164,6 +191,7 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
     ...(workspace === '' ? {} : { workspace }),
     ...(sections.length === 0 ? { launched } : {}),
     ...(discarded.length === 0 ? {} : { discarded }),
+    ...(creator === undefined ? {} : { creator }),
   }
 }
 
@@ -590,6 +618,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
             ...(story?.launched ?? []).map(l => l.name),
           ]),
         ],
+        creator: story?.creator ?? null,
       }
     }),
     loose: snap.loose.map(c => ({ ...c, workspace: named(beside.filed?.get(c.id)) })),

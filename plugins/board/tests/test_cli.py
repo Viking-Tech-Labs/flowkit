@@ -29,22 +29,27 @@ WORKSPACES = "[billing]\ntarget = default/billing\nfolder = /Users/me/app\n\n[no
 # name: (its file, its change time). demo is filed and running, side has a red watch and needs you,
 # next names a workspace that is listed no more, fresh has no close yet, late sits at a start-up
 # prompt, held left its next launch to the user, and plan's newest close is billing's coordinator's.
+# Who made each, by its first launch: billing's coordinator demo, you side, a watch next, a session
+# whose name is not one word fresh; held's line is from before, plan's comes after a close, late has none.
 WORLD = {
-    "demo": ("> workspace demo-s1 · 2026-08-13 09:00 · billing\n> launched demo-s1 · 2026-08-13 09:00\n"
+    "demo": ("> workspace demo-s1 · 2026-08-13 09:00 · billing\n> launched demo-s1 · 2026-08-13 09:00 · by billing-coord "
+             "(66666666-5555-5555-5555-555555555555)\n"
              "## demo-s1 · 2026-08-13 10:00\nNext: started demo-s2, demo-review\n\n"
              f"FOR ME\n1. Merge {MR}/12 once it is green.\n2. Say which of the two names stays.\n\n"
              "> launched demo-s2 · 2026-08-13 10:01\n", 1786699000),
-    "side": (f"## side-s1 · 2026-08-12 15:00\nNext: watching lib!9 ({MR}/9)\n\n"
+    "side": (f"> launched side-s1 · 2026-08-12 14:59 · by you\n## side-s1 · 2026-08-12 15:00\nNext: watching lib!9 ({MR}/9)\n\n"
              "## lib!9 · 2026-08-12 16:00\nWatch: pipeline red\nNext: started side-fix-1\n\n", 1786698000),
-    "next": ("> workspace next-s0 · 2026-08-11 11:00 · archive\n"
+    "next": ("> workspace next-s0 · 2026-08-11 11:00 · archive\n> launched next-s0 · 2026-08-11 11:00 · launched-by: watch lib!7\n"
              "## next-s0 · 2026-08-11 12:00\nNext: queued next-s1\n\n", 1786697000),
-    "fresh": ("> workspace fresh-s1 · 2026-08-13 08:00 · notes\n> launched fresh-report · 2026-08-13 08:00\n"
-              "> launched fresh-s1 · 2026-08-13 08:00\n", 1786696000),
+    "fresh": ("> workspace fresh-s1 · 2026-08-13 08:00 · notes\n"
+              "> launched fresh-report · 2026-08-13 08:00 · by a session (12121212-5555-5555-5555-555555555555)\n"
+              "> launched fresh-s1 · 2026-08-13 08:00 · by a session (12121212-5555-5555-5555-555555555555)\n", 1786696000),
     "late": ("> workspace late-s1 · 2026-08-10 09:00 · notes\n"
              "## late-s1 · 2026-08-10 10:00\nNext: started late-s2\n\n", 1786695000),
-    "held": ("## held-s1 · 2026-08-09 10:00\nNext: pending held-s2 (saved prompt)\n\n", 1786694000),
-    "plan": ("> workspace billing-coord · 2026-08-13 06:00 · notes\n## billing-coord · 2026-08-13 06:30\nNext: none\n\n",
-             1786693500),
+    "held": ("> launched held-s1 · 2026-08-09 09:00\n## held-s1 · 2026-08-09 10:00\nNext: pending held-s2 (saved prompt)\n\n",
+             1786694000),
+    "plan": ("> workspace billing-coord · 2026-08-13 06:00 · notes\n## billing-coord · 2026-08-13 06:30\nNext: none\n\n"
+             "> launched plan-s2 · 2026-08-13 06:31 · by billing-coord (66666666-5555-5555-5555-555555555555)\n", 1786693500),
 }
 TEST_QUEUE = "# demo test queue\nthe export screen · !12 · simulator · waiting · 14:30 · Gate: pipeline green\n"
 S2, REVIEW = "aaaaaaaa-5555-5555-5555-555555555555", "bbbbbbbb-5555-5555-5555-555555555555"  # as capacity-status.ts names them
@@ -94,6 +99,8 @@ PARKED = {"pane": "%21", "tab": "late", "index": "1", "story": "late", "line": "
 ASK_PENDING = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "ask" / "pending.json"
 # Story files and the starts their last close leaves: the board's copy, and handoff's own.
 LAST_CLOSE = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "last-close.json"
+# Story files and who launched each: the board's copy, and handoff's own.
+LAUNCHED_BY = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "launched-by.json"
 
 
 def module(name):
@@ -233,6 +240,9 @@ class BoardCommand(unittest.TestCase):
 
     def test_the_last_close_cases_are_handoff_s_own_fixture(self):
         self.assertEqual(module("last-close.ts"), json.loads(LAST_CLOSE.read_text(encoding="utf-8")))
+
+    def test_the_launched_by_cases_are_handoff_s_own_fixture(self):
+        self.assertEqual(module("launched-by.ts"), json.loads(LAUNCHED_BY.read_text(encoding="utf-8")))
 
     def test_a_question_waits_while_its_hook_runs(self):
         asked = module("ask-pending.ts")
