@@ -515,7 +515,7 @@ def register(sid, backend, place, story="", adhoc=False, pid=None, inside=(), wo
                     return
                 if pid and entry.get("pid") == pid:
                     was = {key: entry[key] for key in ("workspace", "role") if key in entry}
-                elif awaits(other, entry):
+                elif awaits(other, entry, left=True):
                     continue
                 del entries[other]
             elif now - (entry.get("at") or 0) > GONE and not alive(entry.get("pid")) and not awaits(other, entry):
@@ -537,13 +537,14 @@ def register(sid, backend, place, story="", adhoc=False, pid=None, inside=(), wo
     return keep(change)["sessions"].get(sid)
 
 
-def awaits(sid, entry):
+def awaits(sid, entry, left=False):
     """Whether the entry of a session whose process went is kept for it: it holds a role (a word, or
     the empty one a role taken away leaves), and Claude Code still has the session's transcript in
     the config folder STATE is in, which is what a resume needs. Such an entry is made to run
     nowhere: no backend, place or pid, since a pane's id and a pid come round again after a
-    restart, until the session registers again."""
-    if "role" not in entry or alive(entry.get("pid")) or "/" in sid:
+    restart, until the session registers again. `left`: another session registers at its place,
+    so it has left it whatever its pid says, which after a restart may be another process's."""
+    if "role" not in entry or not left and alive(entry.get("pid")) or "/" in sid:
         return False
     try:
         found = any((folder / f"{sid}.jsonl").is_file() for folder in (STATE.parent.parent / "projects").iterdir())
