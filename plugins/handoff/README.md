@@ -1769,6 +1769,7 @@ puts a session back.
 New, and not yet stable: a coordinator stays one after a restart. Its entry waits for it while
 Claude Code keeps its transcript, and a resume (`claude --resume <id>`, a terminal's restore) files
 it as it was, whatever its story or its folder says; `flowkit-launch --workspace <name>` and
-`flowkit-launch coord` count as a tag does. A session that becomes a workspace's coordinator takes
-the role from every session that held it there and ended, so an old one resumed later is none
+`flowkit-launch coord` count as a tag does. A session that becomes a listed workspace's
+coordinator takes the role from every session that held it there and ended, so an old one resumed
+later is none; in `default`, where the ones you start yourself run side by side, none is taken
 ([extending.md](../../docs/extending.md#workspaces)).

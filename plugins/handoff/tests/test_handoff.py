@@ -2794,6 +2794,10 @@ esac
         doc["sessions"]["ended"] = {"pid": ended.pid, "at": 1, "workspace": "studio", "role": "coordinator"}
         state.write_text(json.dumps(doc))
         self.assertEqual(self.said("tag", "s4", "--workspace", "studio", "--role", "coordinator")[0], 0)
+        self.assertEqual(json.loads(state.read_text())["sessions"]["ended"]["role"], "coordinator",
+                         "tagged as what it is already, it takes nothing")
+        self.said("tag", "s4", "--role", "-")
+        self.assertEqual(self.said("tag", "s4", "--role", "coordinator")[0], 0)
         self.assertEqual(json.loads(state.read_text())["sessions"]["ended"]["role"], "",
                          "a workspace has one coordinator: one that ended is one no more, and comes back as none")
         where = json.loads(self.reach("locate", "s4", "--json").stdout)

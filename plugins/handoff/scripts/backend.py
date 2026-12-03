@@ -501,8 +501,8 @@ def register(sid, backend, place, story="", adhoc=False, pid=None, inside=(), wo
     session id) keeps what it was filed under since its start, a tag set from outside too, and a
     role taken away, which the entry keeps as an empty one; the same session taken up again in
     another process (a resume) keeps it too, but for a role given and a workspace `asked` for
-    (flowkit-launch's own words), which count as a tag does. A coordinator is its workspace's
-    only one (sole())."""
+    (flowkit-launch's own words), which count as a tag does. A session that becomes a listed
+    workspace's coordinator is its only one (sole())."""
     now = time.time()
 
     def change(doc):
@@ -533,7 +533,7 @@ def register(sid, backend, place, story="", adhoc=False, pid=None, inside=(), wo
         for key, value in tags.items():
             if value and (key not in entry or not stays and told[key]):
                 entry[key] = value
-        sole(entries, sid)
+        sole(entries, sid, {**was, **before})
     return keep(change)["sessions"].get(sid)
 
 
@@ -557,12 +557,17 @@ def awaits(sid, entry):
     return found
 
 
-def sole(entries, sid):
-    """A workspace has one coordinator: once the session `sid` is one, every other session that held
-    the role in its workspace and whose process went loses it, as `flowkit-session tag --role -`
-    takes it, so that none comes back as a second one when it is resumed."""
+def sole(entries, sid, before):
+    """A workspace has one coordinator: once the session `sid` becomes one, every other session that
+    held the role in its workspace and whose process went loses it, as `flowkit-session tag --role -`
+    takes it, so that none comes back as a second one when it is resumed. `before` is the session's
+    entry as it was: one that was this workspace's coordinator already (a resume, a /clear) takes
+    nothing, since after a restart every process went and the first coordinator resumed would leave
+    none of those that ran beside it (flowkit-launch coord refuses no second one). Nor is anything
+    taken in DEFAULT, where the coordinators started by hand run side by side."""
     entry = entries.get(sid) or {}
-    if entry.get("role") != "coordinator":
+    filed = lambda e: (e.get("role"), e.get("workspace") or DEFAULT)
+    if entry.get("role") != "coordinator" or filed(entry) in (filed(before), ("coordinator", DEFAULT)):
         return
     for other, held in entries.items():
         if (other != sid and held.get("role") == "coordinator" and not alive(held.get("pid"))

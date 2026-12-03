@@ -597,6 +597,27 @@ class State(Case):
                          "the one that ended, in that workspace alone; a live one is the launches' to refuse")
         self.assertEqual(self.b.register("old", "tmux", "%5", pid=1)["role"], "", "resumed: a session like any other")
 
+    def test_coordinators_that_ran_side_by_side_all_come_back_after_a_restart(self):
+        """flowkit-launch coord refuses no second coordinator, so a workspace can hold several. After a
+        restart every process went: the first one resumed only registers again, and takes nothing.
+        In `default` nothing is taken at all: the coordinators started by hand run there side by side."""
+        ended = {"backend": "tmux", "pid": self.gone(), "at": int(time.time()) - 2 * self.b.GONE, "role": "coordinator"}
+        for sid in "abcd":
+            self.transcript(sid)
+        self.b.keep(lambda doc: doc["sessions"].update({
+            "a": {**ended, "place": "%1", "workspace": "studio"}, "b": {**ended, "place": "%2", "workspace": "studio"},
+            "c": {**ended, "place": "%3"}, "d": {**ended, "place": "%4"}}))
+        roles = lambda: "".join(sid for sid, entry in sorted(self.sessions().items()) if entry["role"] == "coordinator")
+        self.b.register("a", "tmux", "%1", pid=os.getpid())  # a terminal's restore: claude --resume, no words of a start
+        self.assertEqual(roles(), "abcd", "it was studio's coordinator before: it becomes nothing")
+        self.b.register("e", "tmux", "%1", pid=os.getpid())  # the same process after /clear, under another id
+        self.assertEqual(roles(), "bcde")
+        self.b.register("c", "tmux", "%3", pid=os.getppid())
+        self.b.register("f", "tmux", "%5", pid=os.getppid(), role="coordinator")  # started in default while d is stopped
+        self.assertEqual(roles(), "bcdef", "default holds several")
+        self.b.register("g", "tmux", "%6", pid=os.getppid(), workspace="studio", role="coordinator")
+        self.assertEqual(roles(), "cdefg", "one that becomes studio's coordinator takes it from b, which ended")
+
     def test_a_thread_registers_under_remote_at_its_own_id_and_takes_no_one_s_place(self):
         self.b.register("in-the-pane", "tmux", "%7", "st", pid=os.getpid())
         entry = self.b.register("thread-1", "remote", "thread-1", pid=os.getpid(), workspace="notes")
