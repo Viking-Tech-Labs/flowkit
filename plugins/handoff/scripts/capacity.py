@@ -421,7 +421,8 @@ def held_by(chain, held):
 def holders(found, held):
     """The chains a gate call counted, for its log line (None while liveness is unknown): each
     one's sessions by name (its story while it launches, `yours` for the user's test hold), `busy`
-    when one of them is and `idle` when none, what it holds, and the kind and weight it counts with."""
+    when one of them is and `idle` when none, what it holds, and the kind and weight it counts with;
+    the hold counted with a chain, and that chain, say so (`with`)."""
     if found is None:
         return None
     out = []
@@ -434,7 +435,7 @@ def holders(found, held):
                     "busy" if any(s["status"] == "busy" for s in c["sessions"]) else "idle",
                     "holds": sorted(n for n, lease in held.items() if lease["session"] == ME) if mine
                     else sorted(held_by(c, held)),
-                    "kind": c["kind"], "weight": c["weight"]})
+                    "kind": c["kind"], "weight": c["weight"], **({"with": c["with"]} if c.get("with") else {})})
     return out
 
 
@@ -449,7 +450,10 @@ def chains(rows, t=None, ending=(), cfg=None):
     carries the `kind` and `weight` it counts with (weigh): the heaviest of its sessions' kinds (a session's latest start in the log, a
     marker's own; unmarked in neither) and of what the resources it holds imply. The user's test
     hold on a resource that implies a kind is one more entry, `hold`, with no tree: it counts
-    that weight once, until the hold runs out."""
+    that weight once, until the hold runs out. A hold that records a story on such a resource
+    (placed from a session of it) is one test with that story's heaviest counted chain: the hold
+    carries the heavier weight, in the chain's repo, `with` the story, and the chain counts 0,
+    `with` `yours`."""
     if rows is None:
         return None
     t = now() if t is None else t
@@ -494,8 +498,18 @@ def chains(rows, t=None, ending=(), cfg=None):
             if lease["session"] == ME and (lease.get("until") or 0) > t and implied(cfg, [n])}
     if mine:
         kind = max(implied(cfg, mine), key=cfg["weights"].get)
-        found.append({"tree": "", "repo": "", "story": "", "sessions": [], "pid": None, "state": "hold",
-                      "kind": kind, "weight": cfg["weights"][kind], "until": max(mine.values())})
+        hold = {"tree": "", "repo": "", "story": "", "sessions": [], "pid": None, "state": "hold",
+                "kind": kind, "weight": cfg["weights"][kind], "until": max(mine.values())}
+        story = max(((until, held[n]["story"]) for n, until in mine.items() if held[n].get("story")),
+                    default=(0, ""))[1]
+        joined = max((c for c in found if story and c["story"] == story and c["state"] != "stalled"),
+                     key=lambda c: c["weight"], default=None)
+        if joined:
+            if joined["weight"] > hold["weight"]:
+                hold["kind"], hold["weight"] = joined["kind"], joined["weight"]
+            hold.update({"repo": joined["repo"], "with": story})
+            joined.update({"weight": 0, "with": "yours"})
+        found.append(hold)
     return found
 
 
@@ -682,9 +696,10 @@ def release(rows, sid, names=None, t=None):
     return 0, f"released {', '.join(gone)}" if gone else "held nothing"
 
 
-def hold(rows, names, minutes, t=None):
+def hold(rows, names, minutes, t=None, story=""):
     """The user's test hold: names for `me` for minutes from now, all or none; a hold already the
-    user's is renewed."""
+    user's is renewed. Each lease records story, the story of the session placing it; with none
+    (a shell, a coordinator) a renewed lease keeps the story it has."""
     t = now() if t is None else t
     with lock():
         refresh(rows, t)
@@ -693,10 +708,11 @@ def hold(rows, names, minutes, t=None):
         if others:
             return 1, f"busy: {busy_line(others)}"
         for name in sorted(names):
+            recorded = story or held.get(name, {}).get("story") or ""
             write_json(state_dir() / "resources" / f"{name}.json",
-                       {"session": ME, "name": ME, "story": "", "tree": "",
+                       {"session": ME, "name": ME, "story": recorded, "tree": "",
                         "taken": held.get(name, {}).get("taken", t), "why": "test hold", "until": t + minutes * 60})
-            log("hold", t, resource=name, minutes=minutes)
+            log("hold", t, resource=name, minutes=minutes, **({"story": recorded} if recorded else {}))
         write_status(rows, t)
     return 0, f"held {', '.join(sorted(names))} for you until {time.strftime('%H:%M', time.localtime(t + minutes * 60))}"
 
@@ -790,8 +806,11 @@ def status_lines(data):
     for c in data["chains"]:
         counts = f" · {c['kind']} {c['weight']}" if c["kind"] else ""
         if c["state"] == "hold":
-            lines.append(f"chain yours · test hold until {clock(c['until'])}{counts}")
+            lines.append(f"chain yours · test hold until {clock(c['until'])}{counts}"
+                         + (f" · with {c['with']}" if c.get("with") else ""))
             continue
+        if c.get("with"):
+            counts = " · counted with your test hold"
         who = ", ".join(f"{s['name']} ({'stalled' if s['stalled'] else s['status']})" for s in c["sessions"])
         lines.append(f"chain {c['story'] or '-'} · {c['state']} · {c['tree']}" +
                      (f" · {who}" if who else f" · flowkit-spawn pid {c['pid']}") + counts)
@@ -989,7 +1008,8 @@ def forecast(cfg, found, waiting, items, t, log_events=None):
     repo, a tree already running needs none, nor does a continuation; every need free at once;
     nobody passes an earlier one that waits for a slot or wants the same resource) over the running
     chains' remaining slices (`Left:` of their latest start) at per-repo medians, each at the
-    weight it counts now. Items are {name, tree, slices, needs} and, optionally, kind. Returns
+    weight it counts now; the user's hold counted with a chain counts until the later of the two
+    ends. Items are {name, tree, slices, needs} and, optionally, kind. Returns
     {("queue", id) or ("item", n): {start, ready, wave}}; wave 1 starts at t, and
     a start of None could not be placed."""
     log_events = events() if log_events is None else log_events
@@ -999,13 +1019,15 @@ def forecast(cfg, found, waiting, items, t, log_events=None):
         return med.get(repo, cfg["slice_minutes"] * 60)
     latest = {(os.path.realpath(s["tree"]), s["story"]): s for s in starts(log_events) if s["tree"]}
     held = leases()
-    running, claimed = [], set()
-    for c in found or []:
+    running, claimed, joined = [], set(), []
+    for c in sorted(found or [], key=lambda c: c["state"] == "hold"):  # the hold last, after the chain it is counted with
         if c["state"] == "stalled":
             continue
         s, m = latest.get((c["tree"], c.get("story", ""))), per(c["repo"])
-        end = c["until"] if c["state"] == "hold" else \
+        end = max([c["until"], *joined]) if c["state"] == "hold" else \
             max((s["t"] if s else t) + m, t + min(OVERDUE, m)) + ((s or {}).get("left") or 0) * m
+        if c.get("with") and c["state"] != "hold":
+            joined.append(end)
         needs = held_by(c, held)
         claimed |= needs
         running.append({"end": end, "tree": c["tree"], "story": c.get("story", ""), "repo": c["repo"], "needs": needs,
@@ -2077,6 +2099,11 @@ def self_session(rows):
     return {"sessionId": None, "name": "", "cwd": ""}
 
 
+def chain_story(rows, sid):
+    """The story of the chain session sid counts in: "" for none (a shell, a reporter, a coordinator)."""
+    return next((c["story"] for c in chains(rows) or [] if any(s["session"] == sid for s in c["sessions"])), "")
+
+
 def names_arg(values):
     return {n for v in values for n in re.split(r"[,\s]+", v) if n}
 
@@ -2248,7 +2275,7 @@ def main(argv=None):
         print(f"not declared in {config_path()}: {', '.join(sorted(undeclared))}", file=sys.stderr)
         return 2
     if args.cmd == "hold":
-        code, msg = hold(rows, names, args.minutes)
+        code, msg = hold(rows, names, args.minutes, story=chain_story(rows, self_session(rows)["sessionId"]))
     else:
         sid = ME if getattr(args, "for_", None) else args.session or resolve_session(rows)
         if not sid:

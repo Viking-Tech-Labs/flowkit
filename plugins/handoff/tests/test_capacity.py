@@ -1570,6 +1570,110 @@ class Capacity(unittest.TestCase):
             {"name": "b-s1", "state": "idle", "holds": ["simulator"], "kind": "test", "weight": 4},
             {"name": "yours", "state": "hold", "holds": ["emulator"], "kind": "test", "weight": 4}]])
 
+    def test_a_hold_placed_from_a_storys_session_is_one_test_with_its_chain(self):
+        """A rig hands its device test over: it gives the devices back and holds them for you. Its
+        chain and your hold counted 4 each for one test."""
+        self.weighted()
+        self.conf.write_text(self.conf.read_text() + "resource backend = the local stack\nresource port = a dev server\n")
+        t = time.time()
+        hm = lambda s: time.strftime("%H:%M", time.localtime(s))  # noqa: E731
+        rows = []
+        self.assertEqual(self.launch(rows, "s", "Kind: test"), (0, "new chain"))
+        self.assertEqual(capacity.take(rows, rows[0]["sessionId"], {"backend"})[0], 0)
+        capacity.hold(rows, {"simulator", "emulator"}, 60, t=t)  # from a shell: no story
+        self.assertEqual(self.used(rows), 8, "as before: the rig's 4 and your hold's 4")
+        capacity.hold(rows, {"port"}, 60, t=t, story="s")
+        self.assertEqual(self.used(rows), 8, "a story on a resource that implies no kind links nothing")
+        capacity.release(rows, capacity.ME, t=t)
+        self.assertEqual(capacity.hold(rows, {"simulator", "emulator"}, 60, t=t, story="s"),
+                         (0, f"held emulator, simulator for you until {hm(t + 3600)}"))
+        self.assertEqual(self.used(rows), 4)
+        self.assertEqual(capacity.status_lines(capacity.status(rows, t))[:3], [
+            "slots 4/8", f"chain s · running · {self.tmp / 's'} · s-s1 (busy) · counted with your test hold",
+            f"chain yours · test hold until {hm(t + 3600)} · test 4 · with s"])
+        capacity.hold(rows, {"simulator", "emulator"}, 60, t=t + 600)  # renewed from a shell: it keeps its story
+        self.assertEqual(self.used(rows), 4)
+        self.assertEqual([(e["resource"], e.get("story")) for e in self.log_events() if e["event"] == "hold"], [
+            ("emulator", None), ("simulator", None), ("port", "s"), ("emulator", "s"), ("simulator", "s"),
+            ("emulator", "s"), ("simulator", "s")])
+        self.assertEqual([self.launch(rows, story, "Kind: implementation")[0] for story in ("a", "b", "c")],
+                         [0, 0, capacity.QUEUED], "the room the second 4 took")
+        self.assertEqual(self.logged("queue"), [[
+            {"name": "a-s1", "state": "busy", "holds": [], "kind": "implementation", "weight": 2},
+            {"name": "b-s1", "state": "busy", "holds": [], "kind": "implementation", "weight": 2},
+            {"name": "s-s1", "state": "busy", "holds": ["backend"], "kind": "test", "weight": 0, "with": "yours"},
+            {"name": "yours", "state": "hold", "holds": ["emulator", "simulator"], "kind": "test", "weight": 4,
+             "with": "s"}]])
+        # the hold run out, the rig counts on its own; the rig gone, the hold does
+        self.assertEqual([(c["story"], c["weight"], c.get("with")) for c in capacity.chains(rows, t + 4201)],
+                         [("a", 2, None), ("b", 2, None), ("s", 4, None)])
+        self.assertEqual([(c["story"], c["weight"], c.get("with")) for c in capacity.chains(rows[1:], t)],
+                         [("a", 2, None), ("b", 2, None), ("", 4, None)])
+
+    def test_a_hold_of_another_story_counts_on_its_own(self):
+        """A second test, of another story, is a test of its own: only the story that placed the hold
+        shares it."""
+        self.weighted()
+        rows = []
+        self.launch(rows, "a", "Kind: implementation")
+        self.launch(rows, "b", "Kind: light\nNeeds: simulator")
+        capacity.hold(rows, {"emulator"}, 30, story="x")  # x's rig has closed
+        code, msg = self.launch(rows, "c", "Kind: implementation")
+        self.assertEqual(code, capacity.QUEUED)
+        self.assertRegex(msg, r"slots 10/8, implementation needs 2$")
+        self.assertNotIn("with", json.dumps(self.logged("queue")))
+
+    def test_the_forecast_counts_a_hold_with_its_chain_until_the_later_end(self):
+        self.weighted(slots=4)
+        rows = []
+        self.launch(rows, "s", "Kind: test")  # its slice is planned to end 50 minutes after its start
+        (start,) = [e["t"] for e in self.log_events() if e["event"] == "launch"]
+        t, cfg = start + 60, capacity.load_config()
+        item = [{"name": "x", "tree": str(self.repo("x")), "slices": 1, "needs": set(), "kind": "light"}]
+        for minutes, ready in ((60, t + 3600), (30, start + 3000)):  # the hold runs out after the slice ends; before
+            capacity.release(rows, capacity.ME, t=t)
+            capacity.hold(rows, {"simulator"}, minutes, t=t, story="s")
+            found = capacity.chains(rows, t)
+            self.assertEqual([c["weight"] for c in found], [0, 4])
+            self.assertEqual(capacity.forecast(cfg, found, [], item, t)[("item", 0)]["start"], ready, minutes)
+
+    def test_a_hold_records_the_story_of_the_chain_its_session_counts_in(self):
+        app = self.weighted()
+        rig, coord = ("a" * 8 + "-7777-7777-7777-" + "7" * 12, "b" * 8 + "-7777-7777-7777-" + "7" * 12)
+        self.story("s", "> launched s-rig\n> launched s-coord\n")
+        self.agents([self.row("s-rig", rig, app), self.row("s-coord", coord, app, pid=4243)])
+        (self.claude / "sessions").mkdir()
+        for pid, sid, name in (("777", rig, "s-rig"), ("778", coord, "s-coord")):
+            (self.claude / "sessions" / f"{pid}.json").write_text(json.dumps({"sessionId": sid, "name": name, "cwd": str(app)}))
+        t = time.time()
+        hm = lambda s: time.strftime("%H:%M", time.localtime(s))  # noqa: E731
+
+        def hold(pid, *names, at):
+            with mock.patch.dict(os.environ, {"CLAUDE_PID": pid}):
+                r = self.cli("hold", *names, "--for", "me", at=at)
+            self.assertEqual(r.returncode, 0, r.stderr)
+        hold("777", "simulator", at=t)
+        hold("778", "simulator", "emulator", at=t + 60)  # a coordinator: a renewal keeps the story, a new lease has none
+        hold("779", "emulator", at=t + 120)  # your shell: no session
+        self.assertEqual([(e["resource"], e.get("story")) for e in self.log_events() if e["event"] == "hold"],
+                         [("simulator", "s"), ("emulator", None), ("simulator", "s"), ("emulator", None)])
+        self.assertEqual(self.cli("status", at=t + 180).stdout.splitlines()[:3], [
+            "slots 4/8", f"chain s · running · {app} · s-rig (busy) · counted with your test hold",
+            f"chain yours · test hold until {hm(t + 3720)} · test 4 · with s"])
+
+    def test_a_hold_and_its_chain_count_the_heavier_weight_and_a_stalled_chain_joins_nothing(self):
+        self.weighted()
+        self.conf.write_text(self.conf.read_text() + "resource pad = a tablet\nkind pad = light\n")
+        t = time.time()
+        rows = []
+        self.launch(rows, "s", "Kind: test")
+        capacity.hold(rows, {"pad"}, 300, t=t, story="s")  # a light hold beside a test chain
+        self.assertEqual([(c["state"], c["kind"], c["weight"], c.get("with")) for c in capacity.chains(rows, t)],
+                         [("running", "test", 0, "yours"), ("hold", "test", 4, "s")])
+        rows[0]["status"] = "idle"  # three hours with no close: stalled, it counts nothing and joins nothing
+        self.assertEqual([(c["state"], c["kind"], c["weight"], c.get("with")) for c in capacity.chains(rows, t + 3 * 3600)],
+                         [("stalled", "test", 4, None), ("hold", "light", 1, None)])
+
     def test_a_launch_heavier_than_the_budget_starts_on_an_empty_machine(self):
         self.weighted(slots=3)
         rows = []

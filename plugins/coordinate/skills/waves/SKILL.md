@@ -22,7 +22,8 @@ the recommended option at every fork and mark it "(auto)".
 ## 1. Plan the batch
 
 For each item: the repo or worktree it runs in, how many slices it takes, and which resources any
-of its slices needs (the names `<cap> status` lists under `resource`), and its kind of work, one
+of its slices needs (the names `<cap> status` lists under `resource`; the plan keeps them for the
+whole item, while each brief's `Needs:` names only its own slice's, §2), and its kind of work, one
 word (`review`, `implementation`: with a ladder, the ladder's kind for the worker; where
 `capacity.conf` has `weight` lines, one of their words). An item that needs none is
 **shed**: it gets a chain of its own (its own story slug, its own reporter and board card, no
@@ -48,8 +49,9 @@ item's `<name>` as its launch name (`--name`).
 ## 2. Hand it to the gate
 
 Launch every item through `<spawn>`, in plan order, shed items under their own `--story`. Every
-brief's header (the lines before its first blank line) carries the item's resources, the slices
-left after this one and its kind of work, which the gate reads:
+brief's header (the lines before its first blank line) carries the resources its own slice uses
+(a build slice before a device slice has `Needs: none`: the slice that takes the device names it
+in its brief), the slices left after this one and its kind of work, which the gate reads:
 
 ```
 Repo: <path>   Session: <name>   Story: <slug>

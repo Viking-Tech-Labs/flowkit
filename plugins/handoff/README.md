@@ -1064,7 +1064,13 @@ counts; the prompt is the one the launch starts with, your file when it lies in
   and, since 0.19.0, a prompt with no `Kind:` line while weights are set (one stderr line at the
   gate for either). Unmarked counts as the `unmarked` line's kind, or 1 without that line.
 - Your own test hold on a resource that implies a kind counts that kind's weight once, however
-  many such resources it holds, until it runs out.
+  many such resources it holds, until it runs out. New: a hold placed from a session of a story
+  (a slice handing its device test over to you) records that story, and while the hold lasts it
+  and that story's heaviest counted chain are one test: the hold counts the heavier of the two
+  weights, in the chain's repo, and the chain counts nothing. A hold placed from your shell or a
+  coordinator records no story and counts on its own, as does the chain of any other story;
+  renewed from there, a hold keeps the story it has. A forecast counts the two together until the
+  later of their ends.
 - `used` is the sum, for the machine and for a repo with its own `slots` (a `limit` moves that
   number as before). A new chain counts as its `Kind:` or as what its `Needs:` imply, whichever
   is more, and starts when the sum plus that is within `slots`, or when nothing else is counted:
@@ -1073,7 +1079,9 @@ counts; the prompt is the one the launch starts with, your file when it lies in
 - A chain's own next slice and a watch's launch never wait, as before, so the sum may run over
   `slots`; new chains then wait until it is back under.
 - `status` ends each chain's line with its kind and weight (`· implementation 2`) and lists a
-  counted test hold as `chain yours · test hold until 12:30 · test 4`.
+  counted test hold as `chain yours · test hold until 12:30 · test 4`. A hold counted with a
+  story's chain adds `· with <story>`, and that chain's line ends `· counted with your test hold`
+  in place of its weight.
 
 With no `weight` line every chain counts 1, whatever its `Kind:` says and whatever it holds.
 
@@ -1101,7 +1109,7 @@ read high until the chains started that way reach their next slice.
 | `flowkit-capacity status [--json]` | One line for the slots, then one per repo limit, chain, resource, queued launch and open watch. |
 | `flowkit-capacity take simulator,backend` | Leases the set to this session, or nothing if any of it is held; refused while the session holds something outside the set (release first: nobody waits for more while holding some). |
 | `flowkit-capacity release [names]` | Gives back what this session holds, all of it without names. |
-| `flowkit-capacity hold simulator --for me --minutes 60` | Your test hold: no slice takes it until the minutes run out or `release --for me`; run it again to renew. |
+| `flowkit-capacity hold simulator --for me --minutes 60` | Your test hold: no slice takes it until the minutes run out or `release --for me`; run it again to renew. Run from a story's session, it records the story ("Slots by weight"). |
 | `flowkit-capacity drain` | Launches what the queue holds that can start now (it also runs on its own, see below). |
 | `flowkit-capacity idle` | The minute pass: stops a resource with a `stop` line that sat free for its minutes (the tick runs it, see "A free resource is stopped"). |
 | `flowkit-capacity waves a=/Users/me/app:2:simulator b=/Users/me/lib [--story s --write]` | Plans a batch (`NAME=TREE[:SLICES[:NEEDS[:KIND]]]`, needs joined by `+`, in launch order; `b=/Users/me/lib:1::review` names a kind and no need): each item's wave, start and ready times, and one plan line. See "Waves" below. |
@@ -1296,9 +1304,11 @@ is one try of a `stop` command, with the `resource`, `since` (what its free minu
 `code` (the exit code, or `timeout`), `seconds`, `tries` and, when it failed, its last line of
 `output`; launch, queue and dequeue carry
 the repo, `Left:`, `Kind:` as `work` and, for a gate call, the launcher and its load-hold seconds; dequeue its `gap`;
+a hold the story it records, when it records one (new);
 queue and over-cap carry `chains`, the chains counted then: each one's `name` (its sessions; its
 story while it launches; `yours` for your test hold), `state` (`busy` when one of its sessions is,
-`idle`, `launching` or `hold`), `holds` (its resources), `kind` and `weight`, or `null` when
+`idle`, `launching` or `hold`), `holds` (its resources), `kind` and `weight` (new: and `with`
+on your test hold counted with a chain, naming its story, and on that chain, `yours`), or `null` when
 `claude agents` did not answer; `gone` is a queued launch that left the queue with no drain, its
 file removed by hand, logged once by the next gate call, drain, take, release, hold or status;
 the gate's lines for a watch's launch carry `watch`),
@@ -1307,7 +1317,8 @@ to queued launches), `idle/<name>.json` (the minute pass's stamp for a resource 
 `held`, `free` with `since` and `tries`, `stopped` or `failed` with `at`; beside it `<name>.used`,
 the time of the last command a session ran on it without the lease) and
 `status.json`, rewritten on every change with a `version` field (3 since it lists the open
-watches as `watches`; a chain's `kind` and `weight` came later without a new version;
+watches as `watches`; a chain's `kind` and `weight` came later without a new version, and so
+did `with`, as on the log lines;
 `../board/tests/fixtures/capacity-status.ts` shows its shape). Every change runs under one lock that is
 tried for 10 seconds and then gone on without, with one stderr line, so a stuck holder never
 stalls the machine. New in 0.20.1: a command reads what is slow to get and needs no lock (every
