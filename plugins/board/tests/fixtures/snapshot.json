@@ -209,6 +209,24 @@
         "next-s0",
         "next-s1"
       ]
+    },
+    {
+      "story": "plan",
+      "state": "done",
+      "why": "last close says Next: none",
+      "closes": 1,
+      "touchedMs": 1786693500000,
+      "next": "none",
+      "steps": [],
+      "links": [],
+      "tests": [],
+      "workspace": "notes",
+      "sessions": [],
+      "forMeFrom": null,
+      "members": [
+        "plan-report",
+        "billing-coord"
+      ]
     }
   ],
   "loose": [
@@ -242,6 +260,17 @@
       "cwd": "/Users/me/app",
       "isReporter": false,
       "workspace": "billing"
+    },
+    {
+      "id": "66666666-5555-5555-5555-555555555555",
+      "name": "billing-coord",
+      "state": "needs-you",
+      "detail": "permission prompt",
+      "startedAt": 1786690500000,
+      "repo": "app",
+      "cwd": "/Users/me/app",
+      "isReporter": false,
+      "workspace": "billing"
     }
   ],
   "workspaces": [
@@ -266,6 +295,15 @@
       "workspace": "default",
       "session": "99999999-5555-5555-5555-555555555555",
       "name": "side-fix-1",
+      "text": "permission prompt",
+      "at": null
+    },
+    {
+      "kind": "prompt",
+      "story": null,
+      "workspace": "billing",
+      "session": "66666666-5555-5555-5555-555555555555",
+      "name": "billing-coord",
       "text": "permission prompt",
       "at": null
     },

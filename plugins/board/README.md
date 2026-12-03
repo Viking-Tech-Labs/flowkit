@@ -167,7 +167,7 @@ sessions' entries, `~/.claude/flowkit/sessions.json`, and the pending records of
 | `at` | when it was taken, epoch milliseconds, as every time below is |
 | `isAgentsKnown`, `isStoriesKnown` | `false` when the sessions, or the stories folder, could not be read; the rest still prints |
 | `stories` | one object per story file, in the board's order: needs you, stalled, running, done, the newest first within each |
-| `loose` | the live sessions of no story, each as a session below |
+| `loose` | the live sessions of no story, each as a session below, and (new, not yet stable) every live session with a role, a coordinator |
 | `workspaces` | new, not yet stable: the names of the listed workspaces, `default` first, then in the file's order: also those with no story and no session |
 | `needsYou` | new, not yet stable: everything that waits for you, one object each, as below |
 | `watches` | new, not yet stable: the open watches, each as a watch below |
@@ -200,7 +200,12 @@ percent), `cost` (dollars), `startedAt` (epoch milliseconds) and `repo` (its fol
 and not yet stable: `cwd`, its folder's whole path, left out when not known, and `workspace`. A
 story's session is in its story's workspace, whatever its own entry in the sessions file says (an
 entry is not rewritten when its story moves); a session of no story is in the one its entry names,
-`default` without an entry, without a name in it, and when that name is listed no more.
+`default` without an entry, without a name in it, and when that name is listed no more. New, and
+not yet stable: a session whose entry gives it a role (`coordinator`, or a word of yours; not the
+empty one a role taken away leaves) is a session of no story here, whatever story names it: it is
+in `loose`, in its own entry's workspace, it turns no story's card, and what it waits on is a
+`needsYou` item with no story. A story's `members` still name it. The Pane, which reads no
+entries, still shows it under that story.
 
 New, and not yet stable: a story that a launch started and no session has closed yet has an
 object too (before, a story file without a close gave none). Its file holds `> launched` lines and

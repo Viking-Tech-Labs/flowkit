@@ -896,6 +896,8 @@ until a release's notes say they stay, and while they do `version` does not coun
   [workspace](#workspaces) it is in. The board reads the list and
   [the sessions file](#the-sessions-file) itself for it. A story's is its file's last
   `> workspace` line's; its sessions take the story's, and a session of no story its own entry's.
+  A session whose entry gives it a role (a coordinator) is one of no story there, in `loose` and
+  in its own entry's workspace, whatever story names it, and it turns no story's card.
   `default` stands for no name and for one that is listed no more.
 - `cwd` on a session: its folder's whole path, beside `repo`, the folder's name.
 - An object for a story that a launch started and no session has closed yet (`closes` is `0`).
