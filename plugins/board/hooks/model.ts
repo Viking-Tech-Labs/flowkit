@@ -250,6 +250,21 @@ const stepsIn = (story: Story, from: readonly Section[]): Step[] => {
 // The steps of a story: those of its cut, so a final report's list stands for every close before it.
 export const stepsOf = (story: Story): Step[] => stepsIn(story, cutOf(story))
 
+// The carry, once per ticks file (`flowkit-board carry`): the keys the cut newly shows on each story
+// that showed no open step by the rule before it (the final report's list only while it was the
+// newest section, else every close's steps), to be ticked, so that a story the user had cleared
+// stays clear. A story with an open step keeps what the cut newly shows open.
+export const carryOf = (stories: readonly Story[], ticks: Ticks): string[] =>
+  stories.flatMap(story => {
+    const last = story.sections[story.sections.length - 1]
+    const before = stepsIn(story, last?.isFinal === true ? [last] : story.sections.filter(s => !s.isFinal))
+    if (before.some(s => ticks[s.key] !== true)) return []
+    const shown = new Set(before.map(s => s.key))
+    return stepsOf(story)
+      .filter(s => !shown.has(s.key) && ticks[s.key] !== true)
+      .map(s => s.key)
+  })
+
 const linksOf = (story: Story): string[] => {
   const links: string[] = []
   for (const s of [...story.sections].reverse()) {
@@ -664,6 +679,11 @@ export const ticksOf = (text: string | undefined): Ticks | undefined => {
     return undefined
   }
 }
+
+// Whether a ticks file is still to be carried (carryOf): one this version reads, with no `carry` key
+// beside its ticks. No file is none: a file that a tick of this release creates is born carried.
+export const isCarryDue = (text: string | undefined): boolean =>
+  text !== undefined && ticksOf(text) !== undefined && !Object.hasOwn(JSON.parse(text) as object, 'carry')
 
 // When each tick was set: the file's `at` beside `ticks`, epoch milliseconds, which `flowkit-board
 // tick` writes (board 0.4.0 and older write none). A time only for a key `ticks` holds: those

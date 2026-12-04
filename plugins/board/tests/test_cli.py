@@ -359,8 +359,8 @@ class BoardCommand(unittest.TestCase):
         ticks.parent.mkdir()
         for later in ('{"version": 2, "ticks": [{"key": "a|a-s1|push main."}]}', '{"version": 1, "ticks": ["a|a-s1|push main."]}', "{"):
             ticks.write_text(later)
-            for verb in ("tick", "untick"):
-                out = self.board(verb, KEY)
+            for verb in (["tick", KEY], ["untick", KEY], ["carry"]):
+                out = self.board(*verb)
                 self.assertEqual((out.returncode, out.stdout), (1, ""))
                 self.assertIn("is no ticks file of version 1: it is left as it is", out.stderr)
             self.assertEqual(ticks.read_text(), later)
@@ -373,10 +373,60 @@ class BoardCommand(unittest.TestCase):
         file = json.loads(ticks.read_text())
         self.assertEqual((file["version"], file["ticks"], file["later"], list(file["at"])), (1, {KEY: True}, [1], [KEY]))
 
+    def test_the_cut_s_new_steps_on_a_cleared_story_are_carried_once_by_the_writer_and_shown_so_before(self):
+        stories = self.claude / "stories"
+        stories.mkdir(parents=True)
+        report = ("## Final report · 2026-10-16 11:00\nDONE\n- all of it\n\n**FOR ME**\n- Tell the team.\n\n**OPEN**\n- nothing\n\n"
+                  "## lib!9 · 2026-10-16 12:00\nWatch: pipeline green\nNext: none\n")
+        (stories / "cleared.md").write_text("## cl-s1 · 2026-10-16 10:00\nNext: none\n\nFOR ME\n1. Merge it.\n\n" + report)
+        (stories / "busy.md").write_text("## bu-s1 · 2026-10-16 10:00\nNext: none\n\nFOR ME\n1. Merge it.\n2. Say yes.\n\n" + report)
+        ticks = self.claude / "flowkit" / "board-ticks.json"
+        ticks.parent.mkdir()
+        old = {"version": 1, "ticks": {"cleared|cl-s1|merge it.": True, "busy|bu-s1|merge it.": True},
+               "at": {"busy|bu-s1|merge it.": 1786690000000}}
+        ticks.write_text(json.dumps(old))
+        carried, kept = "cleared|Final report|tell the team.", "busy|Final report|tell the team."
+
+        def steps():
+            return {s["story"]: [(x["key"], x["ticked"], x["tickedAt"]) for x in s["steps"]]
+                    for s in self.snapshot("--agents", "-", agents=[])["stories"]}
+
+        self.assertEqual(steps(), {"cleared": [(carried, True, None)], "busy": [(kept, False, None)]},
+                         "the export shows the carry before it ran")
+        self.assertEqual(json.loads(ticks.read_text()), old, "and writes nothing")
+        started = time.time() * 1000
+        out = self.board("carry")
+        self.assertEqual((out.returncode, out.stderr), (0, ""))
+        file = json.loads(ticks.read_text())
+        self.assertEqual(json.loads(out.stdout), file)
+        self.assertEqual((file["ticks"], file["at"], file["carry"]["keys"]), ({**old["ticks"], carried: True}, old["at"], [carried]),
+                         "a carried tick has no time")
+        self.assertTrue(started <= file["carry"]["at"] <= time.time() * 1000)
+        self.assertEqual(steps(), {"cleared": [(carried, True, None)], "busy": [(kept, False, None)]})
+        # never again: a carried step taken off stays off
+        self.board("untick", carried)
+        after = ticks.read_text()
+        self.assertEqual((self.board("carry").returncode, ticks.read_text()), (0, after))
+        self.assertEqual(steps()["cleared"], [(carried, False, None)])
+        # a file a tick creates is born carried; a carry with no file writes none
+        ticks.unlink()
+        self.assertEqual((json.loads(self.board("carry").stdout), ticks.exists()), ({"version": 1, "ticks": {}}, False))
+        self.assertEqual(steps()["cleared"], [(carried, False, None)], "no file: nothing to carry")
+        self.board("tick", KEY)
+        self.assertEqual(json.loads(ticks.read_text())["carry"]["keys"], [])
+        # a stories folder that cannot be read carries nothing and marks nothing
+        ticks.write_text(json.dumps(old))
+        stories.chmod(0)
+        self.addCleanup(stories.chmod, 0o755)
+        out = self.board("carry")
+        self.assertEqual((out.returncode, out.stdout, json.loads(ticks.read_text())), (1, "", old))
+        self.assertIn("stories cannot be read: nothing is carried", out.stderr)
+
     def test_tick_and_untick_take_keys_and_nothing_else(self):
         for args, stdin in ((["tick"], None), (["untick"], None), (["tick", "no bars"], None), (["tick", KEY, "one|bar"], None),
                             (["tick", KEY, ""], None), (["tick", "-"], "{}"), (["tick", "-"], "[]"),
-                            (["untick", "-"], json.dumps([KEY, 3])), (["tick", "-"], "not json"), (["tick", "-"], "")):
+                            (["untick", "-"], json.dumps([KEY, 3])), (["tick", "-"], "not json"), (["tick", "-"], ""),
+                            (["carry", KEY], None), (["carry", "-"], "[]")):
             out = self.board(*args, stdin=stdin)
             self.assertEqual((out.returncode, out.stdout), (2, ""), (args, stdin))
             self.assertIn("flowkit-board tick <key>... | untick <key>...", out.stderr)
