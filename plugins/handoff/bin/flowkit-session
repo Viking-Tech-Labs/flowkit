@@ -13,6 +13,8 @@
   flowkit-session key <session> --hex <bytes>     one key by the bytes a terminal sends for it
   flowkit-session pick <session>                  the terminal turns to its place
   flowkit-session last <session> [--json]         the last text it wrote
+  flowkit-session turns <session> --after <ms> [--json]
+                                                  its turns since a time: prompts, steps, text, replies
   flowkit-session tag <session> [--workspace <name>] [--role <word>]
                                                   its workspace and its role
   flowkit-session claim <session> --by <name> [--for <minutes>] [--wait <seconds>]
