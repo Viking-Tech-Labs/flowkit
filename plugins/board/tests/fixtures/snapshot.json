@@ -222,6 +222,30 @@
       }
     },
     {
+      "story": "rerun",
+      "state": "running",
+      "why": "watching rerun-cut",
+      "closes": 1,
+      "touchedMs": 1786698000000,
+      "next": "watching rerun-cut",
+      "steps": [],
+      "links": [],
+      "tests": [],
+      "workspace": "billing",
+      "sessions": [],
+      "forMeFrom": null,
+      "members": [
+        "rerun-report",
+        "rerun-s1",
+        "rerun-cut"
+      ],
+      "creator": {
+        "kind": "session",
+        "name": "billing-coord",
+        "session": "66666666-5555-5555-5555-555555555555"
+      }
+    },
+    {
       "story": "next",
       "state": "running",
       "why": "watching lib!10",
@@ -242,6 +266,30 @@
       "creator": {
         "kind": "watch",
         "name": "lib!7",
+        "session": null
+      }
+    },
+    {
+      "story": "smoke",
+      "state": "running",
+      "why": "watching smoke-up",
+      "closes": 1,
+      "touchedMs": 1786525200000,
+      "next": "watching smoke-up",
+      "steps": [],
+      "links": [],
+      "tests": [],
+      "workspace": "default",
+      "sessions": [],
+      "forMeFrom": null,
+      "members": [
+        "smoke-report",
+        "smoke-s1",
+        "smoke-up"
+      ],
+      "creator": {
+        "kind": "you",
+        "name": null,
         "session": null
       }
     },
@@ -384,7 +432,10 @@
       "polledAt": 1786699940000,
       "answer": "pipeline running",
       "fix": null,
-      "waits": null
+      "waits": null,
+      "starts": null,
+      "at": null,
+      "says": null
     },
     {
       "name": "lib!9",
@@ -399,7 +450,10 @@
         "name": "side-fix-1",
         "state": "started"
       },
-      "waits": null
+      "waits": null,
+      "starts": null,
+      "at": null,
+      "says": null
     },
     {
       "name": "lib!10",
@@ -411,7 +465,40 @@
       "polledAt": 1786698260000,
       "answer": "pipeline failed",
       "fix": null,
-      "waits": "lib!9"
+      "waits": "lib!9",
+      "starts": null,
+      "at": null,
+      "says": null
+    },
+    {
+      "name": "rerun-cut",
+      "story": "rerun",
+      "state": "waiting-at",
+      "phase": "pipeline",
+      "url": "",
+      "armedAt": 1786698000000,
+      "polledAt": null,
+      "answer": "",
+      "fix": null,
+      "waits": null,
+      "starts": "rerun-s2",
+      "at": 1786867200000,
+      "says": "the release/2.4 branch is cut"
+    },
+    {
+      "name": "smoke-up",
+      "story": "smoke",
+      "state": "pending",
+      "phase": "pipeline",
+      "url": "",
+      "armedAt": 1786525200000,
+      "polledAt": 1786699980000,
+      "answer": "staging still runs 2.3",
+      "fix": null,
+      "waits": null,
+      "starts": "smoke-s2",
+      "at": 1786694400000,
+      "says": "the staging deploy of 2.4"
     }
   ],
   "capacity": {

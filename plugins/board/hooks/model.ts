@@ -816,6 +816,10 @@ const clockOf = (seconds: number): string => {
   const d = new Date(seconds * 1000)
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
+const dayOf = (seconds: number): string => {
+  const d = new Date(seconds * 1000)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
 export const capacityParts = (status: CapacityStatus, now: number): string[] => {
   if (status.version !== STATUS_VERSION) return [`status.json version ${status.version}, this board reads ${STATUS_VERSION}`]
   const first = status.queue[0]
@@ -871,6 +875,9 @@ const gateRows = (status: CapacityStatus) => ({
     answer: w.answer,
     fix: w.fix === null ? null : { name: w.fix.name, state: w.fix.state },
     waits: w.waits,
+    starts: w.starts ?? null,
+    at: msOf(w.at ?? null),
+    says: w.says ?? null,
   })),
   capacity: {
     at: msOf(status.at),
@@ -942,7 +949,9 @@ export const watchLines = (watches: readonly Watch[], width: number): string[] =
         ? ` (${w.fix.name} ${w.fix.state})`
         : w.state === 'waiting-base' && w.waits !== null
           ? ` (${w.waits})`
-          : w.phase === '' || w.phase === 'pipeline'
+          : w.state === 'waiting-at' && typeof w.at === 'number'
+            ? ` (from ${dayOf(w.at)} ${clockOf(w.at)})`
+            : w.phase === '' || w.phase === 'pipeline'
             ? ''
             : ` (${w.phase})`
     return cut(`${i === 0 ? head : ' '.repeat(head.length)}${w.name} · ${w.story} · ${w.state}${more} · armed ${clockOf(w.armed)}`, width)

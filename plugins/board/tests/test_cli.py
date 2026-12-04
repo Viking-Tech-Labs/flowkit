@@ -30,8 +30,11 @@ WORKSPACES = "[billing]\ntarget = default/billing\nfolder = /Users/me/app\n\n[no
 # name: (its file, its change time). demo is filed and running, side has a red watch and needs you,
 # next names a workspace that is listed no more, fresh has no close yet, late sits at a start-up
 # prompt, held left its next launch to the user, and plan's newest close is billing's coordinator's.
-# Who made each, by its first launch: billing's coordinator demo, you side, a watch next, a session
-# whose name is not one word fresh; held's line is from before, plan's comes after a close, late has none.
+# rerun's next session waits for a time (its watch sleeps until then), smoke's for an event its
+# watch asks about since that time came.
+# Who made each, by its first launch: billing's coordinator demo and rerun, you side and smoke, a watch
+# next, a session whose name is not one word fresh; held's line is from before, plan's comes after a
+# close, late has none.
 WORLD = {
     "demo": ("> workspace demo-s1 · 2026-08-13 09:00 · billing\n> launched demo-s1 · 2026-08-13 09:00 · by billing-coord "
              "(66666666-5555-5555-5555-555555555555)\n"
@@ -51,6 +54,9 @@ WORLD = {
              "FOR ME\n1. Start held-s2 when you choose.\n", 1786694000),
     "plan": ("> workspace billing-coord · 2026-08-13 06:00 · notes\n## billing-coord · 2026-08-13 06:30\nNext: none\n\n"
              "> launched plan-s2 · 2026-08-13 06:31 · by billing-coord (66666666-5555-5555-5555-555555555555)\n", 1786693500),
+    "rerun": ("> workspace rerun-s1 · 2026-08-14 08:20 · billing\n> launched rerun-s1 · 2026-08-14 08:20 · by billing-coord "
+              "(66666666-5555-5555-5555-555555555555)\n## rerun-s1 · 2026-08-14 09:00\nNext: watching rerun-cut\n", 1786698000),
+    "smoke": ("> launched smoke-s1 · 2026-08-12 08:30 · by you\n## smoke-s1 · 2026-08-12 09:00\nNext: watching smoke-up\n", 1786525200),
 }
 TEST_QUEUE = "# demo test queue\nthe export screen · !12 · simulator · waiting · 14:30 · Gate: pipeline green\n"
 # The ticks: demo's second step ticked at a time; its first unticked by board 0.4.0, which kept the
