@@ -1402,10 +1402,12 @@ class Timed(Launches):
         self.assertIn("\nFOR ME - 1. no result in 6 h (last answer: error: no network): cut\n", self.story(),
                       "failed asks do not stretch its six hours")
         self.assertEqual(self.ops(), ["add", "wake", "error", "deadline", "done"])
-        name = self.add("--check", "gti ls-remote; exit $?", "--name", "cut", "--at", self.stamp(self.AT + 86400))
+        check = "gti ls-remote; exit $?"
+        name = self.add("--check", check, "--name", "cut", "--at", self.stamp(self.AT + 86400))
         for n in range(15):
             self.poll(self.AT + 86400 + n * 60)
-        self.assertIn(f"\nFOR ME - 1. watch broken: sh: gti: command not found: {name}\n", self.story().split("\n## ")[-1],
+        said = subprocess.run(["sh", "-c", check], capture_output=True, text=True).stderr.strip().splitlines()[-1]
+        self.assertIn(f"\nFOR ME - 1. watch broken: {said}: {name}\n", self.story().split("\n## ")[-1],
                       "a check the shell cannot run (exit 127) never answers: no wait mends it")
 
     def rerun(self, header="Model: opus   Effort: max\nKind: implementation"):
