@@ -8,11 +8,13 @@ import lastClose from './fixtures/last-close'
 import launchedBy from './fixtures/launched-by'
 import {
   buildSnapshot,
+  carryOf,
   capacityLines,
   capacityParts,
   exportOf,
   filedOf,
   formeLines,
+  isCarryDue,
   isShown,
   mergeTicks,
   openSteps,
@@ -156,6 +158,31 @@ test('the newest final report cuts the steps: its list and every section after i
   expect([stepsOf(bare), exported(bare)?.forMeFrom]).toEqual([[], null])
   // with no final report, every close as before
   expect(stepsOf(parseStory('plain', close('p-s1', 2 * HOUR, 'started p-s2', 'FOR ME\n1. One.\n') + close('p-s2', HOUR, 'none', 'FOR ME\n1. Two.\n'), NOW) as Story).map(s => s.text)).toEqual(['Two.', 'One.'])
+})
+
+// A story whose final report a watch's section follows: the old rule listed its closes' steps, the cut
+// lists the report's.
+const REPORTED = (name: string, steps: string) =>
+  `${close(`${name}-s1`, 5 * HOUR, 'none', `FOR ME\n${steps}`)}## Final report · ${stamp(4 * HOUR)}\nDONE\n- all of it\n\n**FOR ME**\n- Tell the team.\n\n**OPEN**\n- nothing\n\n## lib!5 · ${stamp(HOUR)}\nWatch: pipeline green\nNext: none\n`
+
+test('the carry ticks what the cut newly shows on a story that showed nothing open, once per file', () => {
+  const of = (name: string, steps: string) => parseStory(name, REPORTED(name, steps), NOW) as Story
+  const all = [of('cleared', '1. Merge it.\n'), of('busy', '1. Merge it.\n2. Say yes.\n'), of('bare', 'None.\n'), ...stories()]
+  const ticks = { 'cleared|cleared-s1|merge it.': true, 'busy|busy-s1|merge it.': true } as const
+  // cleared had its one step ticked; busy has one open; bare showed none; chain and reported have no newly shown step
+  expect(carryOf(all, ticks)).toEqual(['cleared|Final report|tell the team.', 'bare|Final report|tell the team.'])
+  expect(carryOf(all, { ...ticks, 'cleared|Final report|tell the team.': true })).toEqual(['bare|Final report|tell the team.'])
+  // due: a file this version reads that has no `carry`
+  for (const [text, isDue] of [
+    [undefined, false],
+    ['{"version": 1, "ticks": {}}', true],
+    ['{"version": 1, "ticks": {}, "carry": {"at": 1, "keys": []}}', false],
+    ['{"version": 1, "ticks": {}, "carry": null}', false],
+    ['{"version": 2, "ticks": {}}', false],
+    ['{', false],
+  ] as const) {
+    expect([text, isCarryDue(text)]).toEqual([text, isDue])
+  }
 })
 
 test('each card names the state a person acts on: needs you, stalled, running, done', () => {
@@ -896,17 +923,33 @@ const TICKS_FILE = '/home/n/.claude/flowkit/board-ticks.json'
 const stubWorld = (on: On, agentsOut: string = JSON.stringify(AGENTS), capacity: CapacityStatus = STATUS, parked?: string) => {
   const commands: CommandSpec[] = []
   const store: Record<string, unknown> = {}
-  // `flowkit-board tick` and `untick` as scripts/ticks.mjs does them, once a test says the command runs
-  const verb = { isThere: false, runs: 0 }
+  // `flowkit-board tick`, `untick` and `carry` as scripts/ticks.mjs does them, once a test says the
+  // command runs: a file a tick creates is born carried, and a carry runs once per file
+  const verb = { isThere: false, runs: 0, carries: 0 }
   const tell = (name: string, keys: readonly string[]) => {
-    const held = ticksOf(files[TICKS_FILE])
+    const text = files[TICKS_FILE]
+    const held = ticksOf(text)
     if (held === undefined) return { exitCode: 1, stdout: '', stderr: 'no ticks file of version 1' }
     const next: Record<string, true> = { ...held }
     for (const key of keys) {
       if (name === 'tick') next[key] = true
       else delete next[key]
     }
-    files[TICKS_FILE] = JSON.stringify({ version: 1, ticks: next })
+    files[TICKS_FILE] = JSON.stringify({ ...(text === undefined ? { carry: { at: NOW, keys: [] } } : JSON.parse(text)), version: 1, ticks: next })
+    return { exitCode: 0, stdout: files[TICKS_FILE], stderr: '' }
+  }
+  const carry = () => {
+    const text = files[TICKS_FILE]
+    const held = ticksOf(text)
+    if (held === undefined) return { exitCode: 1, stdout: '', stderr: 'no ticks file of version 1' }
+    if (!isCarryDue(text)) return { exitCode: 0, stdout: text ?? '', stderr: '' }
+    const found = Object.entries(files).flatMap(([path, body]) => {
+      const name = /\/stories\/([^/]+)\.md$/.exec(path)?.[1]
+      const story = name === undefined || name.endsWith('.tests') ? undefined : parseStory(name, body, 0)
+      return story === undefined ? [] : [story]
+    })
+    const keys = carryOf(found, held)
+    files[TICKS_FILE] = JSON.stringify({ ...JSON.parse(text ?? '{}'), ticks: { ...held, ...Object.fromEntries(keys.map(k => [k, true])) }, carry: { at: NOW, keys } })
     return { exitCode: 0, stdout: files[TICKS_FILE], stderr: '' }
   }
   const files: Record<string, string> = {
@@ -952,6 +995,11 @@ const stubWorld = (on: On, agentsOut: string = JSON.stringify(AGENTS), capacity:
     if (e.argv.join(' ').includes('claude agents --json --all')) {
       return { value: { exitCode: 0, stdout: agentsOut, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
+    if (e.argv.at(-1) === 'carry' && e.argv.at(-2)?.endsWith('/plugins/board/bin/flowkit-board') === true) {
+      verb.carries += 1
+      if (!verb.isThere) return { value: { exitCode: 127, stdout: '', stderr: 'needs bun', isStdoutTruncated: false, isStderrTruncated: false } }
+      return { value: { ...carry(), isStdoutTruncated: false, isStderrTruncated: false } }
+    }
     const [board, name, from] = e.argv.slice(-3)
     if (board?.endsWith('/plugins/board/bin/flowkit-board') !== true || from !== '-') return { deny: `unexpected ${e.argv.join(' ')}` }
     verb.runs += 1
@@ -972,7 +1020,7 @@ const stubWorld = (on: On, agentsOut: string = JSON.stringify(AGENTS), capacity:
     const text = files[e.path]
     return text === undefined ? { deny: `ENOENT ${e.path}` } : { value: text }
   })
-  return { commands, store, files, verb, tell }
+  return { commands, store, files, mtimes, verb, tell }
 }
 
 const run = { args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } } as const
@@ -1191,6 +1239,31 @@ test('the release before ran first: its ticks reach the file, and what is untick
   expect([await pane.shown(), filed(files, pane.keys), old.shown(pane.keys), verb.runs - ran]).toEqual([[0, 3], [0, 3], [0, 3], 0])
   // the release after reads the file alone: it holds everything
   expect(ticksOf(files[TICKS_FILE])).toEqual({ [k0]: true, [k3]: true })
+})
+
+test('the Pane carries a file once it holds the store\'s ticks, and never again', async ($, on) => {
+  const { store, files, mtimes, verb } = stubWorld(on)
+  verb.isThere = true
+  files['/home/n/.claude/stories/shipped.md'] = REPORTED('shipped', '1. Merge it.\n')
+  mtimes['shipped.md'] = NOW - HOUR
+  // a file of board 0.5.0, and a tick that has reached only the store (the release before, or a script)
+  files[TICKS_FILE] = JSON.stringify({ version: 1, ticks: {}, at: {} })
+  store.ticks = { 'shipped|shipped-s1|merge it.': true }
+  await $.session.start({ cwd: '/w/app', surface: 'terminal', isInteractive: true })
+  const carried = JSON.parse(files[TICKS_FILE] ?? '{}')
+  expect([carried.ticks, carried.carry.keys, verb.carries]).toEqual([
+    { 'shipped|shipped-s1|merge it.': true, 'shipped|Final report|tell the team.': true },
+    ['shipped|Final report|tell the team.'],
+    1,
+  ])
+  expect(store.ticks).toEqual(carried.ticks)
+  expect((await $.command.run({ ...run, command: 'forme', args: 'shipped' })).text).toContain('all ticked')
+  // the carried step taken off stays off: the file says the carry ran
+  await $.command.run({ ...run, command: 'board' })
+  const pane = await paneOf($)
+  await pane.press('shipped|Final report|tell the team.')
+  await $.session.start({ cwd: '/w/app', surface: 'terminal', isInteractive: true })
+  expect([ticksOf(files[TICKS_FILE]), verb.carries]).toEqual([{ 'shipped|shipped-s1|merge it.': true }, 1])
 })
 
 test('a session start tells the file what the store holds, with no board open', async ($, on) => {

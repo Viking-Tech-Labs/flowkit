@@ -52,8 +52,9 @@ a step of theirs is still open), fold into one line that unfolds.
 - `~/.claude/flowkit/board-ticks.json`, when it exists: the FOR ME ticks (below, "`flowkit-board tick`
   and `untick`: the ticks' file").
 
-The Pane writes one thing, a tick, and that through `flowkit-board tick` and `untick`. For this
-release it keeps a copy of the ticks in the plugin's own store too (the same section says why).
+The Pane writes one thing, a tick, and that through `flowkit-board tick` and `untick`, and once the
+carry of 0.6.0 through `flowkit-board carry` (the same section). For this release it keeps a copy
+of the ticks in the plugin's own store too (the same section says why).
 
 ## The test queue
 
@@ -297,6 +298,21 @@ echo '["<key>", "<key>"]' | flowkit-board tick -    # the keys as a JSON list on
 Each prints the file as it is after and exits 0. It exits 2 for anything that is not a list of
 keys, and 1, with a line on stderr and the file as it was, when the file is not one this version
 reads (another `version`, another shape) or its lock stays held for five seconds.
+
+**The carry** (new in 0.6.0, not yet stable). The cut of 0.6.0 ("What a card says") shows the list
+of a story's newest final report where the board showed every close's steps before, when a section
+came after that report: items nobody could tick before. Once per file, `flowkit-board carry` ticks
+each step the cut newly shows on a story that showed no open step by the rule before, so a story
+you had cleared stays clear; a story with an open step keeps them open. It writes beside the ticks
+`"carry": {"at": <ms>, "keys": [<the keys it ticked>]}` and never runs again on a file that has it,
+whatever the key holds: `flowkit-board untick` takes off a carried tick like any other, and the
+list says which they were. A carried tick has no time (`tickedAt` is `null`). The Pane runs it at
+a session's start and at its refresh, once what the plugin's store holds has reached the file; a
+file that a tick or an untick creates had nothing to carry and is born with `"keys": []`, and with
+no file it writes nothing. It exits 1, marking nothing, when the stories folder cannot be read.
+`flowkit-board snapshot` writes nothing: on a file not carried yet it shows each step as the carry
+will leave it. One case is not carried: ticks that sit only in the store of `board` 0.4.0 or older,
+with no ticks' file yet, reach a file born carried.
 
 The Pane ticks through the same command. **For this one release** it also keeps the copy of the
 ticks it had before, in the plugin's own store: a session that still runs the release before reads

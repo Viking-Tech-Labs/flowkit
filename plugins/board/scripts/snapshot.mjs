@@ -6,10 +6,10 @@ import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 
-import { buildSnapshot, exportOf, filedOf, parkedOf, parseStory, parseTests, rolesOf, tickTimesOf, ticksOf, watchesOf, workspacesOf } from '../hooks/model.ts'
+import { buildSnapshot, carryOf, exportOf, filedOf, isCarryDue, parkedOf, parseStory, parseTests, rolesOf, tickTimesOf, ticksOf, watchesOf, workspacesOf } from '../hooks/model.ts'
 
 const USAGE = `flowkit-board snapshot [--agents -]
-flowkit-board tick <key>... | untick <key>...
+flowkit-board tick <key>... | untick <key>... | carry
 flowkit-board version [--json]
 
 snapshot prints one JSON object: the stories of ~/.claude/stories as the board's cards, and the
@@ -100,13 +100,17 @@ const asked = (soft(() => readdirSync(pending)) ?? [])
   .filter(r => Number.isInteger(r?.hook_pid) && r.hook_pid > 0 && isAlive(r.hook_pid))
 const entries = json(text(`${root}/flowkit/sessions.json`))
 const ticks = text(`${root}/flowkit/board-ticks.json`)
+// A file not carried yet is shown as the carry will leave it (`flowkit-board carry`, which the Pane
+// runs): this command writes nothing.
+const marks = ticksOf(ticks)
+const carried = marks !== undefined && stories !== undefined && isCarryDue(ticks) ? carryOf(stories, marks) : []
 const beside = {
   workspaces: workspacesOf(text(`${env.XDG_CONFIG_HOME || `${homedir()}/.config`}/flowkit/workspaces.conf`) ?? ''),
   filed: filedOf(entries),
   status,
   asked,
   parked,
-  ticks: ticksOf(ticks),
+  ticks: marks === undefined ? undefined : { ...marks, ...Object.fromEntries(carried.map(key => [key, true])) },
   tickedAt: tickTimesOf(ticks),
 }
 console.log(JSON.stringify(exportOf(stories, buildSnapshot(stories, agents, stats, now, watches, parked, rolesOf(entries)), beside)))

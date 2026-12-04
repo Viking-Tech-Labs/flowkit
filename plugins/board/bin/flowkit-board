@@ -1,6 +1,6 @@
 #!/bin/sh
 # flowkit-board snapshot [--agents -]: the board's stories as JSON, for scripts (README "Commands").
-# flowkit-board tick <key>... | untick <key>...: the FOR ME ticks, in their file.
+# flowkit-board tick <key>... | untick <key>... | carry: the FOR ME ticks, in their file.
 # flowkit-board version [--json]: the plugin's version, and the runtime found for the rest.
 # The board's model is TypeScript, so all but `version` need bun, or a Node that runs it as it is
 # (22.18 or newer).
@@ -28,7 +28,7 @@ if [ "$1" = version ] && { [ $# -eq 1 ] || { [ $# -eq 2 ] && [ "$2" = --json ]; 
   exit 0
 fi
 case "$1" in
-  tick | untick) script=ticks.mjs ;;
+  tick | untick | carry) script=ticks.mjs ;;
   *) script=snapshot.mjs ;;
 esac
 case "$runtime" in
