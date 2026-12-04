@@ -3248,6 +3248,7 @@ esac
             ("other", "done", "billing-s3 is idle: nothing more to send."),
             ("schedule", "done", "The nightly export ran at 02:00."), ("you", "running", None)],
             "the turn before --after, the /command Claude Code ran itself, the reminder, the sidechain line and the compaction are no turn")
+        self.assertEqual([i["kind"] for i in turns[3]["items"]], ["text", "step"], "a turn that Escape cut in a step ended on no reply")
         self.assertEqual((turns[5]["text"], [(i["kind"], i.get("error")) for i in turns[5]["items"]]),
                          ("/import-check December", [("step", False), ("error", None), ("text", None)]),
                          "a /command the model answered is a prompt; a turn that went on after an error ends as it ended")
