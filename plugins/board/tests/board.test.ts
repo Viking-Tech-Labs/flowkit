@@ -132,6 +132,32 @@ test('the steps of a story merge the closes and fold a repeat, and the final rep
   expect(stepsOf(stories().find(s => s.name === 'reported') as Story).map(s => [s.text, s.at])).toEqual([['Push main.', NOW - 8 * HOUR]])
 })
 
+test('the newest final report cuts the steps: its list and every section after it, no older close', () => {
+  const report = (msAgo: number, steps: string) => `## Final report · ${stamp(msAgo)}\nDONE\n- all of it\n\n**FOR ME**\n${steps}\n**OPEN**\n- nothing\n\n`
+  const watch = (name: string, msAgo: number) => `## ${name} · ${stamp(msAgo)}\nWatch: pipeline green\nNext: none\n\n`
+  const text = [
+    close('r-s1', 12 * HOUR, 'started r-s2', 'FOR ME\n1. The oldest step.\n'),
+    report(10 * HOUR, '- An old report step.\n'),
+    close('r-s2', 9 * HOUR, 'none', 'FOR ME\n1. An old step.\n2. Push main.\n'),
+    report(8 * HOUR, '- Push main.\n- Tell the team.\n'),
+    close('r-fix-1', 2 * HOUR, 'watching lib!9', 'FOR ME\n1. Merge the fix.\n2. Tell the team.\n'),
+    watch('lib!9', HOUR),
+  ].join('')
+  const story = parseStory('cut', text, NOW) as Story
+  expect(stepsOf(story).map(s => [s.from, s.text, s.at])).toEqual([
+    ['r-fix-1', 'Merge the fix.', NOW - 2 * HOUR],
+    ['r-fix-1', 'Tell the team.', NOW - 2 * HOUR],
+    ['Final report', 'Push main.', NOW - 8 * HOUR],
+  ])
+  const exported = (s: Story) => exportOf([s], buildSnapshot([s], [], new Map(), NOW)).stories[0]
+  expect(exported(story)?.forMeFrom).toBe('r-fix-1')
+  // a report with no list and a watch after it: no step, and no older close named as the list's
+  const bare = parseStory('bare', `${close('b-s1', 9 * HOUR, 'none', 'FOR ME\n1. An old step.\n')}${report(8 * HOUR, '- None.\n')}${watch('lib!3', HOUR)}`, NOW) as Story
+  expect([stepsOf(bare), exported(bare)?.forMeFrom]).toEqual([[], null])
+  // with no final report, every close as before
+  expect(stepsOf(parseStory('plain', close('p-s1', 2 * HOUR, 'started p-s2', 'FOR ME\n1. One.\n') + close('p-s2', HOUR, 'none', 'FOR ME\n1. Two.\n'), NOW) as Story).map(s => s.text)).toEqual(['Two.', 'One.'])
+})
+
 test('each card names the state a person acts on: needs you, stalled, running, done', () => {
   const states = Object.fromEntries(snap().cards.map(c => [c.story, c.state]))
   expect(states).toEqual({
