@@ -82,7 +82,7 @@ per event, each starting with `> `:
 
 | Line | Written when |
 |---|---|
-| `> launched <name> · <time> · by <who>` | `flowkit-spawn` started a session for the story. `<who>` (new, not yet stable) launched it: `<name> (<session id>)` of the nearest session `claude agents` lists among the launch's parent processes, `a session (<session id>)` where its name is not one word, `you` from outside any session (an app, a terminal, a script of yours); a queued launch keeps who queued it. A watch's launch ends `· launched-by: watch <arm>` instead, and a line from before has neither. The story's first such line, with no section above it, is who made it: the board's export gives it as the story's `creator` ([The board's JSON](#the-boards-json)) |
+| `> launched <name> · <time> · by <who>` | `flowkit-spawn` started a session for the story. `<who>` (new in 0.25.0, not yet stable) launched it: `<name> (<session id>)` of the nearest session `claude agents` lists among the launch's parent processes, `a session (<session id>)` where its name is not one word, `you` from outside any session (an app, a terminal, a script of yours); a queued launch keeps who queued it. A watch's launch ends `· launched-by: watch <arm>` instead, and a line from before has neither. The story's first such line, with no section above it, is who made it: the board's export gives it as the story's `creator` ([The board's JSON](#the-boards-json)) |
 | `> queued <name> · …`, `> launch failed <name> · …` | the capacity gate held a launch, a launch could not start (its story's turn did not come, its typed line never ran, the tmux session it goes to may not be made yet), or a queued one failed |
 | `> launch lost <name> · <time> · <why>` | a queued launch failed and its entry was gone from the queue: nothing starts it again |
 | `> held <name> · <time> · <reason>` | a launch waited in the launch hold |
@@ -129,7 +129,7 @@ yet stable: `workspace`, the [workspace](#workspaces) a session is filed under, 
 nothing named one (read that as `default`), and `role`, `coordinator` for a session started as
 one or tagged so, and `""` once `flowkit-session tag --role -` took it away (read that as none,
 like a missing one). A place's entry has `role` too while a launch is starting a coordinator
-there (`flowkit-start coord`); the session takes it over as it registers. New, and not yet
+there (`flowkit-start coord`); the session takes it over as it registers. New in 0.25.0, and not yet
 stable: an entry that holds a `role`, a word or the empty one, outlives its day for as long as
 Claude Code keeps the session's transcript (`projects/*/<session id>.jsonl` in the same config
 folder), so that a session resumed after a restart is filed as it was. Such an entry runs
@@ -488,7 +488,7 @@ launch line under FOR ME.
 The list also leaves out a name a live session carries (one started by hand with the launch line)
 and one whose saved prompt is gone.
 
-**`found`** (new, and not yet stable) lists, read only, the coordinators that run outside a listed
+**`found`** (new in 0.25.0, and not yet stable) lists, read only, the coordinators that run outside a listed
 workspace and what each of them launched, for a program that offers to make their workspaces
 (`new <name> --folder <path> --take <session> --story <slug>…`, then `flowkit-session tag <session>
 --workspace <name>` for each one-off):
@@ -948,7 +948,7 @@ workspace that lists its folder; `flowkit-launch coord` adds `"role": "coordinat
 `flowkit-start coord`, under either built-in driver.
 `flowkit-session tag` sets both for a session that runs already, wherever it runs, and a session
 that registers again in the same process (after `/clear`, after a compaction) keeps them, a role
-taken away with `--role -` too. New, and not yet stable: so does the same session taken up again
+taken away with `--role -` too. New in 0.25.0, and not yet stable: so does the same session taken up again
 in another process (`claude --resume <id>`, a terminal's restore), whatever its story or its folder
 says, for as long as its entry is kept ([the sessions file](#the-sessions-file)); only the words of a
 start count as a tag does: `flowkit-launch --workspace <name>`, and `flowkit-launch coord`, which
@@ -990,13 +990,13 @@ until a release's notes say they stay, and while they do `version` does not coun
   a `launch` that waits for a tmux server (with its `queueId`), and a story whose last close left
   the `next` step to you (a start a `> discarded` line ended is not). A story's item takes its
   story's workspace, one of no story its session's.
-- `ticked` on a FOR ME step: whether its tick is set, and beside it `tickedAt` (new, not yet
+- `ticked` on a FOR ME step: whether its tick is set, and beside it `tickedAt` (new in board 0.5.0, not yet
   stable): when, from the ticks' file's `at`, null for a step that is not ticked and for a tick
   that `board` 0.4.0 or older set, which keep no time.
-- `at` on a FOR ME step (new, not yet stable): the time in the heading of the section that lists
+- `at` on a FOR ME step (new in board 0.5.0, not yet stable): the time in the heading of the section that lists
   it, its `from`; a step listed again stands once, under its newest section, with that one's
   time. `board` 0.4.0 and older give none.
-- `creator` on every story (new, not yet stable): who launched its first session, from the first
+- `creator` on every story (new in board 0.5.0, not yet stable): who launched its first session, from the first
   `> launched` line of its file ([The story file's lines](#the-story-files-lines)):
   `{"kind": "session", "name": "<name>", "session": "<session id>"}` for a session (`name` is null
   where its name is not one word), `{"kind": "you", "name": null, "session": null}` from outside
@@ -1016,7 +1016,7 @@ Three more verbs, new and not yet stable too (the `board` README has each in ful
 - `flowkit-board tick <key>...` and `untick <key>...` set a FOR ME step's tick and take it off,
   by the step's `key` in the snapshot. They are the one writer of the ticks' file,
   `~/.claude/flowkit/board-ticks.json` (`{"version": 1, "ticks": {"<key>": true}}`), under a lock: read
-  the file as you like, and write it through them. New, and not yet stable: beside `ticks`, `at`
+  the file as you like, and write it through them. New in board 0.5.0, and not yet stable: beside `ticks`, `at`
   holds when each tick was set (`{"<key>": <epoch ms>}`). `board` 0.4.0 and older write no time
   and keep the time of a key they untick: take a time only for a key `ticks` holds, as the
   export does. For one release the plugin also keeps its earlier copy of the ticks and brings the

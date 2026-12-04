@@ -167,7 +167,7 @@ sessions' entries, `~/.claude/flowkit/sessions.json`, and the pending records of
 | `at` | when it was taken, epoch milliseconds, as every time below is |
 | `isAgentsKnown`, `isStoriesKnown` | `false` when the sessions, or the stories folder, could not be read; the rest still prints |
 | `stories` | one object per story file, in the board's order: needs you, stalled, running, done, the newest first within each |
-| `loose` | the live sessions of no story, each as a session below, and (new, not yet stable) every live session with a role, a coordinator |
+| `loose` | the live sessions of no story, each as a session below, and (new in 0.5.0, not yet stable) every live session with a role, a coordinator |
 | `workspaces` | new, not yet stable: the names of the listed workspaces, `default` first, then in the file's order: also those with no story and no session |
 | `needsYou` | new, not yet stable: everything that waits for you, one object each, as below |
 | `watches` | new, not yet stable: the open watches, each as a watch below |
@@ -193,7 +193,7 @@ A story:
 | `tests` | the test queue's lines: `item`, `mr`, `device`, `state`, `eta`, `notes`, `gate` |
 | `members` | every session name the file gives: its reporter (`<story>-report`), each close and each name a `Next:` line carries |
 | `workspace` | new, not yet stable: the workspace the story is in, the one its file's last `> workspace` line names; `default` without such a line, and when that name is listed no more |
-| `creator` | new, not yet stable: who launched the story's first session, as its file's first `> launched` line says: `kind` (`session`, `you` from outside any session, or `watch`), `name` (the session's, null where it is not one word; the watch's; null for `you`) and `session` (the session's id, else null). `null` where that line names nobody (a line from before), where a heading `## <title> · <YYYY-MM-DD HH:MM>` stands above it (a close, a watch's section, a final report, a review's findings: the story began before that launch), and with no such line. `board` 0.4.0 and older give none |
+| `creator` | new in 0.5.0, not yet stable: who launched the story's first session, as its file's first `> launched` line says: `kind` (`session`, `you` from outside any session, or `watch`), `name` (the session's, null where it is not one word; the watch's; null for `you`) and `session` (the session's id, else null). `null` where that line names nobody (a line from before), where a heading `## <title> · <YYYY-MM-DD HH:MM>` stands above it (a close, a watch's section, a final report, a review's findings: the story began before that launch), and with no such line. `board` 0.4.0 and older give none |
 
 A session: `id`, `name`, `state` (`working`, `needs-you`, `idle` or `ended`), `isReporter`, and,
 left out when not known, `detail` (what it waits for, or how it ended), `ctx` (context used,
@@ -273,7 +273,7 @@ New, and not yet stable. The FOR ME ticks are a file, `~/.claude/flowkit/board-t
 
 A key is a step's `key` in the snapshot; a step that is not ticked has none. `version` is raised
 when this form changes, and a key added beside `ticks` raises nothing. Read the file as you like.
-New, and not yet stable: `at` holds when each tick was set, epoch milliseconds. A tick keeps its
+New in 0.5.0, and not yet stable: `at` holds when each tick was set, epoch milliseconds. A tick keeps its
 first time while it stays set, an untick drops it, and every write drops a time whose key is not
 ticked. A tick the Pane held while the command could not run (below) has the time it reached the
 file. `board` 0.4.0 and older write no time, and when they write they keep the times there,
