@@ -1686,14 +1686,29 @@ def tell(text):
                         "-e", "end run", text], capture_output=True, timeout=30)
 
 
+def stop_said(marks):
+    """Whether status.json still gives the `stop` of a resource a session has run a command on since:
+    the audit stamps that command and writes no status, so the minute pass writes it again."""
+    used = set()
+    for name, mark in marks.items():
+        with contextlib.suppress(OSError, ValueError, TypeError):
+            if mark.get("state") in ("stopped", "failed") and float((state_dir() / "idle" / f"{name}.used").read_text()) > mark.get("at", 0):
+                used.add(name)
+    try:
+        return bool(used) and any(r.get("stop") and r.get("name") in used
+                                  for r in json.loads((state_dir() / "status.json").read_text())["resources"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
 def idle_pending(cfg):
     """Whether the minute pass has anything to look at: a resource with a `stop` line that is
-    leased, was when the pass last looked, or has its clock running; or a stamp for a name that
-    has no such line any more."""
+    leased, was when the pass last looked, or has its clock running; a stamp for a name that has
+    no such line any more; or a `stop` in status.json that stands no more (stop_said)."""
     marks = stamps()
     return bool(set(marks) - set(cfg["stops"])) or any(
         (state_dir() / "resources" / f"{n}.json").exists() or marks.get(n, {}).get("state") in ("held", "free")
-        for n in cfg["stops"])
+        for n in cfg["stops"]) or stop_said(marks)
 
 
 def idle(rows, t=None):
