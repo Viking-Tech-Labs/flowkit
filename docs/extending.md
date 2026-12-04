@@ -306,7 +306,9 @@ A turn:
   error on, not from when they were sent.
 - `state`: `running`, `done`, `interrupted` (Escape), `error` (an API error or a usage limit),
   or `stopped` (a prompt came with no end before it, or the session's process is gone). `end` is
-  the time it ended, `null` while it runs.
+  the time it ended, `null` while it runs. A turn that went on after an error (Claude Code goes
+  on by itself when a connection is lost mid-response) is `running` again, the error among its
+  `items`.
 - `reply`: the last run of text of a turn that is no longer running, `null` while it runs or
   when it wrote none (an error, an Escape during a step).
 - `items`, in the transcript's order: `{"kind": "text", "at", "id", "text"}`, a run of text with
