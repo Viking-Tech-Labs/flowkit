@@ -1356,7 +1356,7 @@ class Capacity(unittest.TestCase):
     def test_the_test_line_cases_read_as_the_board_reads_them(self):
         """The cases of fixtures/test-lines.json, which the board's tests read too."""
         for case in json.loads((PLUGIN / "tests" / "fixtures" / "test-lines.json").read_text(encoding="utf-8")):
-            capacity.tests_path("case").write_text(case["text"], newline="")
+            capacity.tests_path("case").write_bytes(case["text"].encode("utf-8"))
             lines = [{"item": x[0], "mr": x[1], "device": x[2], "state": x[3], "eta": x[4], "notes": " · ".join(x[5:]),
                       "gate": capacity.gate_of(x), "yours": capacity.is_yours(x)} for x in capacity.read_tests("case")[1]]
             self.assertEqual(lines, case["lines"], case["case"])
