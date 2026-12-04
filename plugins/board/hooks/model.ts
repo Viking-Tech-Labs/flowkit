@@ -207,18 +207,19 @@ export const pendingOf = (story: Story): { left: string[]; thrown: string[] } =>
 }
 
 // The test queue a coordinator keeps beside the story file, <story>.tests.md: one line per item,
-// "item · MR · device · state · ETA". Blank lines, # headings and a leading list marker are skipped;
-// a missing field is empty, a sixth and on are notes. The gate is the first whole field after the
-// item that starts "Gate:"; one written in the place of a field up to the ETA becomes the first note.
-// handoff's capacity.py (read_tests) reads the same line the same way.
+// "item · MR · device · state · ETA". Blank lines and # headings are skipped, then a leading list
+// marker; a missing field is empty, a sixth and on are notes. The gate is the first whole field
+// after the item that starts "Gate:"; one written in the place of a field up to the ETA becomes the
+// first note. handoff's capacity.py (read_tests) reads the same line the same way: both are held to
+// handoff's tests/fixtures/test-lines.json, the board's copy beside its tests.
 const GATE = /^gate:\s*/i
 export const parseTests = (text: string): TestLine[] =>
   text
     .split('\n')
-    .map(line => line.trim().replace(/^[-*]\s+/, ''))
+    .map(line => line.trim())
     .filter(line => line !== '' && !line.startsWith('#'))
     .map(line => {
-      const fields = line.split(/\s*·\s*/)
+      const fields = line.replace(/^[-*]\s+/, '').split(/\s*·\s*/)
       const at = fields.findIndex((f, i) => i > 0 && GATE.test(f))
       const lifted = at > 0 && at < 5 ? fields.splice(at, 1) : []
       const [item = '', mr = '', device = '', state = '', eta = '', ...rest] = fields
@@ -226,6 +227,12 @@ export const parseTests = (text: string): TestLine[] =>
       const gate = (notes.find(f => GATE.test(f)) ?? '').replace(GATE, '')
       return { item, mr, device, state, eta, notes: notes.join(' · '), gate }
     })
+
+// Whether a test-queue line waits on the user: its state says "to test" and its gate does not start
+// "merges on green" (the gate's words alone say nothing: an old line keeps "Gate: your device test").
+// handoff's capacity.py (is_yours) is the same rule, which its reminders apply, held to the same
+// cases (test-lines.json).
+export const isYours = (line: TestLine): boolean => /\bto test\b/i.test(line.state) && !/^merges on green/i.test(line.gate)
 
 const normal = (text: string): string => text.toLowerCase().replace(/\s+/g, ' ')
 
@@ -504,7 +511,8 @@ export const askedOf = (records: readonly unknown[] | undefined): Asked[] => {
 
 // What the export reads beside the board's own: the listed workspaces, the sessions' entries,
 // status.json as it was parsed, whatever it holds, the pending records of the answer channel, the
-// parked panes, and the ticks of a ticks file that could be read, with their times.
+// parked panes, the ticks of a ticks file that could be read, with their times, and every test
+// queue, <name>.tests.md, by its name.
 export type Beside = {
   workspaces?: readonly string[]
   filed?: ReadonlyMap<string, string>
@@ -513,6 +521,7 @@ export type Beside = {
   parked?: readonly Parked[]
   ticks?: Ticks
   tickedAt?: TickTimes
+  queues?: readonly { name: string; tests: readonly TestLine[] }[]
 }
 
 // One thing that waits for the user. `story`, `session` and `name` are null where there is none
@@ -542,6 +551,22 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
   const named = (name: string | undefined): string => (name !== undefined && listed.includes(name) ? name : DEFAULT_WORKSPACE)
   const home = (story: string): string => named(stories?.find(s => s.name === story)?.workspace)
   const gate = gateOf(beside.status)
+  // A test's task: the story whose name its item's first word is, or starts with before a `-`
+  // (guest-notice-4242-s1 is guest-notice-4242's), the longest such; null for none.
+  const taskOf = (item: string): string | null => {
+    const head = item.split(/\s/)[0] ?? ''
+    return (stories ?? []).map(s => s.name).filter(n => head === n || head.startsWith(`${n}-`)).sort((a, b) => b.length - a.length)[0] ?? null
+  }
+  const linesOf = (tests: readonly TestLine[]) => tests.map(t => ({ ...t, yours: isYours(t), story: taskOf(t.item) }))
+  // A queue's workspace: its story's; with none of its name, the one its name is, else the one most
+  // of its tests' tasks are in (the first of those at a tie), else the default.
+  const filedIn = (name: string, lines: readonly { story: string | null }[]): string => {
+    if (stories?.some(s => s.name === name) === true) return home(name)
+    if (listed.includes(name)) return name
+    const counts = new Map<string, number>()
+    for (const l of lines) if (l.story !== null) counts.set(home(l.story), (counts.get(home(l.story)) ?? 0) + 1)
+    return [...counts].reduce<[string, number] | undefined>((best, c) => (best === undefined || c[1] > best[1] ? c : best), undefined)?.[0] ?? DEFAULT_WORKSPACE
+  }
   // The needs-you items, by kind: a question of the answer channel, a session at a prompt (left out
   // when its question is listed), a pane parked at a start-up prompt, a launch that waits for a
   // tmux server, and a story that needs the user for none of these (its last close's Next line).
@@ -628,6 +653,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
       const workspace = home(card.story)
       return {
         ...card,
+        tests: linesOf(card.tests),
         steps: card.steps.map(s => {
           if (beside.ticks === undefined) return s
           const ticked = beside.ticks[s.key] === true
@@ -647,6 +673,11 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
       }
     }),
     loose: snap.loose.map(c => ({ ...c, workspace: named(beside.filed?.get(c.id)) })),
+    testQueues: (beside.queues ?? []).map(q => {
+      const tests = linesOf(q.tests)
+      const story = stories?.some(s => s.name === q.name) === true ? q.name : null
+      return { name: q.name, story, workspace: filedIn(q.name, tests), tests }
+    }),
     workspaces: [...listed],
     needsYou,
     ...gate,

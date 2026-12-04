@@ -1442,6 +1442,13 @@ def gate_of(line):
     return "" if at is None else GATE.sub("", line[at])
 
 
+def is_yours(line):
+    """Whether a line read_tests gave waits on the user's testing: its state says `to test` and its
+    gate does not start `merges on green`. The reminders and the plan line apply it, and the board's
+    export (isYours) is held to the same cases: tests/fixtures/test-lines.json."""
+    return bool(TO_TEST.search(line[3])) and not ON_GREEN.match(gate_of(line))
+
+
 def testq_set(story, item, t, **fields):
     """Under the lock: the item's line in <story>.tests.md set (added at the end when new) with the
     fields given (mr, device, state, eta as epoch seconds or "" to clear, gate as free text or ""
@@ -1613,8 +1620,7 @@ def waves(rows, specs, story="", write=False, t=None):
         parts.append(f"{len(lost)} not placed ({', '.join(lost)})")
     parts.append(f"slots {'?' if found is None else sum(used.values())}/{cfg['slots']}")
     if story:
-        parts.append(f"{sum(bool(TO_TEST.search(x[3])) and not ON_GREEN.match(gate_of(x)) for x in read_tests(story)[1])}"
-                     " wait on your testing")
+        parts.append(f"{sum(is_yours(x) for x in read_tests(story)[1])} wait on your testing")
     if found is None:
         parts.append("claude agents did not answer: no new chain starts until it does")
     return lines + [" · ".join(parts)]

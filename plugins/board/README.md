@@ -23,7 +23,7 @@ line gives, plus `<story>-report`. Sessions idle at their prompt do not hold a s
 session that belongs to no story shows only when it needs you.
 
 The FOR ME list is every close's steps, newest first, a step repeated in a later close folded into
-that one. A final report cuts it (new in 0.6.0): the newest `## Final report`'s own list stands for
+that one. A final report cuts it (new): the newest `## Final report`'s own list stands for
 every section before it, and the steps of each section after it (a watch's, a fix's close) join
 it. Click a `[ ]`
 or its text, press its number key while the Pane has the keyboard (`ctrl+x` then `tab`, or a
@@ -42,7 +42,8 @@ a step of theirs is still open), fold into one line that unfolds.
 - `~/.claude/session-stats/<session id>.json`, for the context and cost figures. The `handoff`
   status-line offer writes them; a session without the file shows without the numbers.
 
-- `~/.claude/stories/<story>.tests.md`, when it exists: the story's test queue (below).
+- `~/.claude/stories/<story>.tests.md`, when it exists: the story's test queue (below). The export
+  reads every `*.tests.md`, one with no story file beside it too.
 - `~/.claude/capacity/status.json`, when it exists: the [`handoff`](../handoff/README.md) capacity
   gate's snapshot, for the CAPACITY block and the open watches (below).
 - `~/.claude/flowkit/parked.json`, when it exists: the panes the `handoff` tmux kit found parked
@@ -53,7 +54,7 @@ a step of theirs is still open), fold into one line that unfolds.
   and `untick`: the ticks' file").
 
 The Pane writes one thing, a tick, and that through `flowkit-board tick` and `untick`, and once the
-carry of 0.6.0 through `flowkit-board carry` (the same section). For this release it keeps a copy
+carry through `flowkit-board carry` (the same section). For this release it keeps a copy
 of the ticks in the plugin's own store too (the same section says why).
 
 ## The test queue
@@ -172,6 +173,7 @@ sessions' entries, `~/.claude/flowkit/sessions.json`, and the pending records of
 | `isAgentsKnown`, `isStoriesKnown` | `false` when the sessions, or the stories folder, could not be read; the rest still prints |
 | `stories` | one object per story file, in the board's order: needs you, stalled, running, done, the newest first within each |
 | `loose` | the live sessions of no story, each as a session below, and (new in 0.5.0, not yet stable) every live session with a role, a coordinator |
+| `testQueues` | new, not yet stable: every test queue, `~/.claude/stories/<name>.tests.md` ("The test queue"), beside a story file or not, by file name, as below |
 | `workspaces` | new, not yet stable: the names of the listed workspaces, `default` first, then in the file's order: also those with no story and no session |
 | `needsYou` | new, not yet stable: everything that waits for you, one object each, as below |
 | `watches` | new, not yet stable: the open watches, each as a watch below |
@@ -192,9 +194,9 @@ A story:
 | `next` | the last close's `Next:` text, at most 60 characters |
 | `sessions` | the story's sessions that `claude agents` lists |
 | `steps` | the FOR ME steps, newest first, ticked or not: `text`, `from` (the section that lists it), `key` (what a tick is stored under) and, new and not yet stable, `at`: the time in that section's heading (a step listed again stands once, under its newest section, with that one's time); `ticked`: whether the ticks' file holds its key, and `tickedAt`: when its tick was set, `null` when it is not ticked and for a tick of `board` 0.4.0 or older, which keep no time; both left out when that file is not one this version reads. `board` 0.4.0 and older give neither `at` nor `tickedAt` |
-| `forMeFrom` | the newest section that lists FOR ME steps, or `null`; from 0.6.0 one of the sections `steps` come from (the newest final report and those after it, else all), `null` where none of them lists any |
+| `forMeFrom` | the newest section that lists FOR ME steps, or `null`; new: one of the sections `steps` come from (the newest final report and those after it, else all), `null` where none of them lists any |
 | `links` | up to six merge-request URLs, newest first |
-| `tests` | the test queue's lines: `item`, `mr`, `device`, `state`, `eta`, `notes`, `gate` |
+| `tests` | the test queue's lines: `item`, `mr`, `device`, `state`, `eta`, `notes`, `gate`, and (new, not yet stable) `yours` and `story`, as in `testQueues` |
 | `members` | every session name the file gives: its reporter (`<story>-report`), each close and each name a `Next:` line carries |
 | `workspace` | new, not yet stable: the workspace the story is in, the one its file's last `> workspace` line names; `default` without such a line, and when that name is listed no more |
 | `creator` | new in 0.5.0, not yet stable: who launched the story's first session, as its file's first `> launched` line says: `kind` (`session`, `you` from outside any session, or `watch`), `name` (the session's, null where it is not one word; the watch's; null for `you`) and `session` (the session's id, else null). `null` where that line names nobody (a line from before), where a heading `## <title> · <YYYY-MM-DD HH:MM>` stands above it (a close, a watch's section, a final report, a review's findings: the story began before that launch), and with no such line. `board` 0.4.0 and older give none |
@@ -221,6 +223,19 @@ lines carry. Each of them owes a close, as a session that a close promised does:
 close nor a launch (a draft) is still no story. The Pane, `/where` and `/forme` show the stories
 that have a close, as before.
 
+A test queue (new, not yet stable): `name` (its file's, without `.tests.md`), `story` (the story of that
+name, `null` where no story file of that name is exported), `workspace` (its story's; with none, the
+workspace its name is, else the one most of its lines' `story` are in, the first of them at a tie,
+else `default`) and `tests`, its lines. A line has the fields of a story's `tests` and two more:
+
+- `yours`: whether it waits on you, by the rule `handoff`'s reminders apply: its `state` says `to
+  test` (a whole word, any case) and its gate does not start `merges on green`. The gate's words
+  alone count for nothing: a line long tested still says `Gate: your device test`. A line of a story
+  that is done stays as written: read the story's `state` beside it.
+- `story`: the story its item names by its first word: that word is the story's name, or starts
+  with it before a `-` (`guest-notice-4242-s1` is `guest-notice-4242`'s), the longest such;
+  `null` where it names none. Such a line is its queue's.
+
 A watch (new, not yet stable): `name`, `story`, `state` (`pending`, `fixing`, `waiting-base` and
 the watch's other states), `phase` (`pipeline`, `merge` or `target`), `url`, `armedAt`, `polledAt` (`null`
 before its first look), `answer` (what that look said, in words for people), `fix` (the fix slice
@@ -238,7 +253,7 @@ it sleeps until (its `state` is `waiting-at` until then, `pending` from its firs
 | `at` | when `status.json` was written |
 | `slots`, `used` | how many sessions may run at once and how many do; `used` is `null` when the sessions could not be counted |
 | `queue` | the launches that wait, oldest first: `id`, `name`, `story`, `tree` (the folder it starts in), `needs` (the resources it asked for), `by` (who queued it), `why` (the sentence to show), `queuedAt`, `eta` (when it is expected to start, or `null`) and `waits`: `null` for a slot or a resource, `restore` while a tmux server may still be restoring its sessions (it resolves by itself), `server` when no tmux server runs (this one is yours to start) |
-| `resources` | each declared resource: `name`, `session` (the id of the session that holds it, `me` for a test hold of your own, `null` when free), `holder` (that session's name), `story`, `why`, `since`, `until`, and (new in 0.6.0, not yet stable) `stop`: on a free resource that `handoff`'s minute pass stopped after it sat free (its `stop` line), `{"state": "stopped", "at": <when>, "code": null}`, or `"state": "failed"` with the stop command's `code` in words (`"exit 1"`, `"timeout"`) once it gave up; `null` otherwise, from the first lease after, and once a session ran a command on it without one (a `status.json` of `handoff` 0.25.0 or older has none: `null`). It says what flowkit did, not whether the resource is down now: one you started by hand outside a session still says `stopped` |
+| `resources` | each declared resource: `name`, `session` (the id of the session that holds it, `me` for a test hold of your own, `null` when free), `holder` (that session's name), `story`, `why`, `since`, `until`, and (new, not yet stable) `stop`: on a free resource that `handoff`'s minute pass stopped after it sat free (its `stop` line), `{"state": "stopped", "at": <when>, "code": null}`, or `"state": "failed"` with the stop command's `code` in words (`"exit 1"`, `"timeout"`) once it gave up; `null` otherwise, from the first lease after, and once a session ran a command on it without one (a `status.json` of `handoff` 0.25.0 or older has none: `null`). It says what flowkit did, not whether the resource is down now: one you started by hand outside a session still says `stopped` |
 | `stalled` | the names of the sessions the gate counts as stalled |
 
 `needsYou` (new, not yet stable) lists what waits for you: first the questions, the oldest first,
@@ -299,7 +314,7 @@ Each prints the file as it is after and exits 0. It exits 2 for anything that is
 keys, and 1, with a line on stderr and the file as it was, when the file is not one this version
 reads (another `version`, another shape) or its lock stays held for five seconds.
 
-**The carry** (new in 0.6.0, not yet stable). The cut of 0.6.0 ("What a card says") shows the list
+**The carry** (new, and not yet stable). The cut ("What a card says") shows the list
 of a story's newest final report where the board showed every close's steps before, when a section
 came after that report: items nobody could tick before. Once per file, `flowkit-board carry` ticks
 each step the cut newly shows on a story that showed no open step by the rule before, so a story
