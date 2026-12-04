@@ -541,7 +541,8 @@
         "story": "",
         "why": "test hold",
         "since": 1786700000000,
-        "until": 1786701800000
+        "until": 1786701800000,
+        "stop": null
       },
       {
         "name": "simulator",
@@ -550,7 +551,8 @@
         "story": "demo",
         "why": "take",
         "since": 1786700000000,
-        "until": null
+        "until": null,
+        "stop": null
       },
       {
         "name": "backend",
@@ -559,7 +561,12 @@
         "story": null,
         "why": null,
         "since": null,
-        "until": null
+        "until": null,
+        "stop": {
+          "state": "stopped",
+          "at": 1786699200000,
+          "code": null
+        }
       }
     ],
     "stalled": []

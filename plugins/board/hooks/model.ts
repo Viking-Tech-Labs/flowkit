@@ -907,6 +907,7 @@ const gateRows = (status: CapacityStatus) => ({
       why: r.why,
       since: msOf(r.since),
       until: msOf(r.until),
+      stop: r.stop == null ? null : { state: r.stop.state, at: msOf(r.stop.at), code: r.stop.code ?? null },
     })),
     stalled: status.chains.flatMap(c => c.sessions.filter(s => s.stalled).map(s => s.name)),
   },

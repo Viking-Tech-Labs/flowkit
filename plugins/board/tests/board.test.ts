@@ -682,12 +682,20 @@ test('the export carries the open watches and the capacity of status.json, each 
       { ...queued, id: 8, name: 'w-s1', story: 'w', needs: [], why, queuedAt: 1786700200000, eta: null, waits: 'server' },
     ],
     resources: [
-      { name: 'emulator', session: 'me', holder: 'me', story: '', why: 'test hold', since: 1786700000000, until: 1786701800000 },
-      { name: 'simulator', session: 'aaaaaaaa-5555-5555-5555-555555555555', holder: 'demo-s2', story: 'demo', why: 'take', since: 1786700000000, until: null },
-      { name: 'backend', session: null, holder: null, story: null, why: null, since: null, until: null },
+      { name: 'emulator', session: 'me', holder: 'me', story: '', why: 'test hold', since: 1786700000000, until: 1786701800000, stop: null },
+      { name: 'simulator', session: 'aaaaaaaa-5555-5555-5555-555555555555', holder: 'demo-s2', story: 'demo', why: 'take', since: 1786700000000, until: null, stop: null },
+      // free, and stopped by the minute pass at that time
+      { name: 'backend', session: null, holder: null, story: null, why: null, since: null, until: null, stop: { state: 'stopped', at: 1786699200000, code: null } },
     ],
     stalled: [],
   })
+  // a stop that failed keeps its code; a status.json of handoff 0.25.0 or older has no stop: null
+  const failed = { ...(STATUS.resources[2] as CapacityStatus['resources'][number]), stop: { state: 'failed' as const, at: 1786699200, code: 'timeout' } }
+  const unstamped = STATUS.resources.slice(0, 1).map(({ stop, ...r }) => r)
+  expect(exportOf(stories(), snap(), { status: { ...STATUS, resources: [failed, ...unstamped] } }).capacity?.resources.map(r => r.stop)).toEqual([
+    { state: 'failed', at: 1786699200000, code: 'timeout' },
+    null,
+  ])
   const uncounted = { ...STATUS, agents: 'unknown', chains: [{ story: 'demo', sessions: [{ name: 'demo-s2', stalled: true }] }] }
   const later = exportOf(stories(), snap(), { status: uncounted }).capacity
   expect([later?.used, later?.stalled]).toEqual([null, ['demo-s2']])
