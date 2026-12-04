@@ -755,6 +755,29 @@ class Capacity(unittest.TestCase):
         self.assertEqual(capacity.take([self.row("demo-s1", a, app)], a, {"simulator"}, t=t)[0], 0)
         self.assertEqual(stops(), {"emulator": None, "simulator": None}, "nor a lease")
 
+    def test_the_minute_pass_writes_status_json_again_once_a_stopped_resource_was_used(self):
+        """The audit stamps a command a session runs on a free resource and writes no status: the next
+        minute pass does, once, so the file does not go on saying stopped."""
+        app, _ = self.stops("exit 0")
+        self.conf.write_text(self.conf.read_text() + "audit simulator = xcrun simctl\n")
+        idle, status = self.claude / "capacity" / "idle", self.claude / "capacity" / "status.json"
+        idle.mkdir(parents=True)
+        t = int(time.time())
+        (idle / "simulator.json").write_text(json.dumps({"state": "stopped", "at": t - 600, "since": t - 1800}))
+        self.agents([])
+        said = lambda: {r["name"]: r["stop"] for r in json.loads(status.read_text())["resources"]}["simulator"]  # noqa: E731
+        self.assertEqual(self.cli("status", at=t).returncode, 0)
+        self.assertEqual(said(), {"state": "stopped", "at": t - 600, "code": None})
+        before = status.read_text()
+        self.assertEqual((self.cli("idle", at=t + 60).returncode, status.read_text()), (0, before),
+                         "a stop that stands: nothing to look at, nothing written")
+        self.assertEqual(capacity.audit({"session_id": "b" * 8 + "-5555-5555-5555-" + "5" * 12, "cwd": str(app),
+                                         "tool_input": {"command": "xcrun simctl boot booted"}}, t=t + 90), ["simulator"])
+        self.assertEqual(said(), {"state": "stopped", "at": t - 600, "code": None}, "the audit writes no status")
+        self.assertEqual((self.cli("idle", at=t + 120).returncode, said()), (0, None), "the next pass does")
+        after = status.read_text()
+        self.assertEqual((self.cli("idle", at=t + 180).returncode, status.read_text()), (0, after), "once")
+
     def test_a_watch_that_opens_or_goes_rewrites_its_part_of_status_json(self):
         path = self.claude / "capacity" / "status.json"
         t = time.time()
