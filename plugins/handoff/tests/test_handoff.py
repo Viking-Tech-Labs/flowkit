@@ -3595,6 +3595,14 @@ esac
             handoff = self.module()
             gone = handoff.session_turns({"sessionId": self.SID, "pid": None}, int(after))
         self.assertEqual(gone[-1]["state"], "stopped", "a session whose process ended runs no turn")
+        with open(transcript, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"type": "assistant", "timestamp": "2026-12-04T17:02:23.000Z",
+                                "message": {"content": [{"type": "tool_use", "name": ["odd"]}]}}) + "\n"
+                    + json.dumps({"type": "assistant", "timestamp": "2026-12-04T17:02:24.000Z", "uuid": "u-half",
+                                  "message": {"content": "half a pair \ud83d"}}) + "\n")
+        odd = self.reach("turns", "s4", "--after", after)
+        self.assertEqual((odd.returncode, odd.stderr, odd.stdout.splitlines()[-1]), (0, "", "17:02 half a pair ?"),
+                         "a line of another shape says nothing, and half of a character pair is printed as ?")
 
     def test_session_turns_read_back_to_a_turn_s_prompt_up_to_a_bound(self):
         """A tool's result can be longer than the megabyte the reader looks at first: the turn is still

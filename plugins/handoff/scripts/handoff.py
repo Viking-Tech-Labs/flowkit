@@ -2330,10 +2330,13 @@ def turn_lines(line):
     text): a /command's, and a prompt Claude Code writes itself (a scheduled task's, a notice)."""
     try:
         row = json.loads(line)
-    except ValueError:
+        return turn_said(row) if isinstance(row, dict) and not row.get("isSidechain") else []
+    except (ValueError, KeyError, TypeError, AttributeError):  # a line of another shape says nothing, as to ask.events
         return []
-    if not isinstance(row, dict) or row.get("isSidechain"):
-        return []
+
+
+def turn_said(row):
+    """turn_lines, of a line that was read."""
     at, kind = turn_time(row), row.get("type")
     if kind == "system":  # stop_hook_summary is the end of a headless turn, which writes no turn_duration
         return [("end", at, "done")] if row.get("subtype") in ("turn_duration", "stop_hook_summary") else []
@@ -2577,7 +2580,7 @@ def session_cmd(argv):
                 after = int(opts["--after"])
                 turns = session_turns(row, after)
                 text = json.dumps({"session": row["sessionId"], "after": after, "turns": turns}) if "--json" in opts else turns_text(turns)
-                print(text, end="\n" if text else "")
+                print(text.encode("utf-8", "replace").decode("utf-8"), end="\n" if text else "")  # half of a character pair is not printable
                 return 0
             at, found = session_place(row)
         if verb == "locate":
