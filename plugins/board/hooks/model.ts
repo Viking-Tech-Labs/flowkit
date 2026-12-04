@@ -207,18 +207,19 @@ export const pendingOf = (story: Story): { left: string[]; thrown: string[] } =>
 }
 
 // The test queue a coordinator keeps beside the story file, <story>.tests.md: one line per item,
-// "item · MR · device · state · ETA". Blank lines, # headings and a leading list marker are skipped;
-// a missing field is empty, a sixth and on are notes. The gate is the first whole field after the
-// item that starts "Gate:"; one written in the place of a field up to the ETA becomes the first note.
-// handoff's capacity.py (read_tests) reads the same line the same way.
+// "item · MR · device · state · ETA". Blank lines and # headings are skipped, then a leading list
+// marker; a missing field is empty, a sixth and on are notes. The gate is the first whole field
+// after the item that starts "Gate:"; one written in the place of a field up to the ETA becomes the
+// first note. handoff's capacity.py (read_tests) reads the same line the same way: both are held to
+// handoff's tests/fixtures/test-lines.json, the board's copy beside its tests.
 const GATE = /^gate:\s*/i
 export const parseTests = (text: string): TestLine[] =>
   text
     .split('\n')
-    .map(line => line.trim().replace(/^[-*]\s+/, ''))
+    .map(line => line.trim())
     .filter(line => line !== '' && !line.startsWith('#'))
     .map(line => {
-      const fields = line.split(/\s*·\s*/)
+      const fields = line.replace(/^[-*]\s+/, '').split(/\s*·\s*/)
       const at = fields.findIndex((f, i) => i > 0 && GATE.test(f))
       const lifted = at > 0 && at < 5 ? fields.splice(at, 1) : []
       const [item = '', mr = '', device = '', state = '', eta = '', ...rest] = fields
@@ -227,15 +228,22 @@ export const parseTests = (text: string): TestLine[] =>
       return { item, mr, device, state, eta, notes: notes.join(' · '), gate }
     })
 
+// Whether a test-queue line waits on the user: its state says "to test" and its gate does not start
+// "merges on green" (the gate's words alone say nothing: an old line keeps "Gate: your device test").
+// handoff's capacity.py (is_yours) is the same rule, which its reminders apply, held to the same
+// cases (test-lines.json).
+export const isYours = (line: TestLine): boolean => /\bto test\b/i.test(line.state) && !/^merges on green/i.test(line.gate)
+
 const normal = (text: string): string => text.toLowerCase().replace(/\s+/g, ' ')
 
-// The steps of a story, newest first: the final report's own list when it is the newest section
-// (the reporter merged and pruned it), else every close's steps, a repeat folded into its newest
-// section, whose name and time it carries. A step is one tick key: story, the section it was listed
-// in, its text.
-export const stepsOf = (story: Story): Step[] => {
-  const last = story.sections[story.sections.length - 1]
-  const from = last?.isFinal === true ? [last] : story.sections.filter(s => !s.isFinal)
+// The sections a story's steps come from: its newest final report (the reporter merged and pruned
+// the list there) and every section after it (a watch's, a fix's close), or every section when it
+// has no final report.
+const cutOf = (story: Story): Section[] => story.sections.slice(Math.max(0, story.sections.map(s => s.isFinal).lastIndexOf(true)))
+
+// The steps of those sections, newest first, a repeat folded into its newest section, whose name
+// and time it carries. A step is one tick key: story, the section it was listed in, its text.
+const stepsIn = (story: Story, from: readonly Section[]): Step[] => {
   const seen = new Map<string, Step>()
   for (const s of [...from].reverse()) {
     for (const text of s.forMe) {
@@ -245,6 +253,24 @@ export const stepsOf = (story: Story): Step[] => {
   }
   return [...seen.values()]
 }
+
+// The steps of a story: those of its cut, so a final report's list stands for every close before it.
+export const stepsOf = (story: Story): Step[] => stepsIn(story, cutOf(story))
+
+// The carry, once per ticks file (`flowkit-board carry`): the keys the cut newly shows on each story
+// that showed no open step by the rule before it (the final report's list only while it was the
+// newest section, else every close's steps), to be ticked, so that a story the user had cleared
+// stays clear. A story with an open step keeps what the cut newly shows open.
+export const carryOf = (stories: readonly Story[], ticks: Ticks): string[] =>
+  stories.flatMap(story => {
+    const last = story.sections[story.sections.length - 1]
+    const before = stepsIn(story, last?.isFinal === true ? [last] : story.sections.filter(s => !s.isFinal))
+    if (before.some(s => ticks[s.key] !== true)) return []
+    const shown = new Set(before.map(s => s.key))
+    return stepsOf(story)
+      .filter(s => !shown.has(s.key) && ticks[s.key] !== true)
+      .map(s => s.key)
+  })
 
 const linksOf = (story: Story): string[] => {
   const links: string[] = []
@@ -485,7 +511,8 @@ export const askedOf = (records: readonly unknown[] | undefined): Asked[] => {
 
 // What the export reads beside the board's own: the listed workspaces, the sessions' entries,
 // status.json as it was parsed, whatever it holds, the pending records of the answer channel, the
-// parked panes, and the ticks of a ticks file that could be read, with their times.
+// parked panes, the ticks of a ticks file that could be read, with their times, and every test
+// queue, <name>.tests.md, by its name.
 export type Beside = {
   workspaces?: readonly string[]
   filed?: ReadonlyMap<string, string>
@@ -494,6 +521,7 @@ export type Beside = {
   parked?: readonly Parked[]
   ticks?: Ticks
   tickedAt?: TickTimes
+  queues?: readonly { name: string; tests: readonly TestLine[] }[]
 }
 
 // One thing that waits for the user. `story`, `session` and `name` are null where there is none
@@ -523,6 +551,22 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
   const named = (name: string | undefined): string => (name !== undefined && listed.includes(name) ? name : DEFAULT_WORKSPACE)
   const home = (story: string): string => named(stories?.find(s => s.name === story)?.workspace)
   const gate = gateOf(beside.status)
+  // A test's task: the story whose name its item's first word is, or starts with before a `-`
+  // (guest-notice-4242-s1 is guest-notice-4242's), the longest such; null for none.
+  const taskOf = (item: string): string | null => {
+    const head = item.split(/\s/)[0] ?? ''
+    return (stories ?? []).map(s => s.name).filter(n => head === n || head.startsWith(`${n}-`)).sort((a, b) => b.length - a.length)[0] ?? null
+  }
+  const linesOf = (tests: readonly TestLine[]) => tests.map(t => ({ ...t, yours: isYours(t), story: taskOf(t.item) }))
+  // A queue's workspace: its story's; with none of its name, the one its name is, else the one most
+  // of its tests' tasks are in (the first of those at a tie), else the default.
+  const filedIn = (name: string, lines: readonly { story: string | null }[]): string => {
+    if (stories?.some(s => s.name === name) === true) return home(name)
+    if (listed.includes(name)) return name
+    const counts = new Map<string, number>()
+    for (const l of lines) if (l.story !== null) counts.set(home(l.story), (counts.get(home(l.story)) ?? 0) + 1)
+    return [...counts].reduce<[string, number] | undefined>((best, c) => (best === undefined || c[1] > best[1] ? c : best), undefined)?.[0] ?? DEFAULT_WORKSPACE
+  }
   // The needs-you items, by kind: a question of the answer channel, a session at a prompt (left out
   // when its question is listed), a pane parked at a start-up prompt, a launch that waits for a
   // tmux server, and a story that needs the user for none of these (its last close's Next line).
@@ -609,6 +653,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
       const workspace = home(card.story)
       return {
         ...card,
+        tests: linesOf(card.tests),
         steps: card.steps.map(s => {
           if (beside.ticks === undefined) return s
           const ticked = beside.ticks[s.key] === true
@@ -616,7 +661,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
         }),
         workspace,
         sessions: chips.map(c => ({ ...c, workspace })),
-        forMeFrom: [...sections].reverse().find(s => s.forMe.length > 0)?.name ?? null,
+        forMeFrom: [...(story === undefined ? [] : cutOf(story))].reverse().find(s => s.forMe.length > 0)?.name ?? null,
         members: [
           ...new Set([
             `${card.story}-report`,
@@ -628,6 +673,11 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
       }
     }),
     loose: snap.loose.map(c => ({ ...c, workspace: named(beside.filed?.get(c.id)) })),
+    testQueues: (beside.queues ?? []).map(q => {
+      const tests = linesOf(q.tests)
+      const story = stories?.some(s => s.name === q.name) === true ? q.name : null
+      return { name: q.name, story, workspace: filedIn(q.name, tests), tests }
+    }),
     workspaces: [...listed],
     needsYou,
     ...gate,
@@ -660,6 +710,11 @@ export const ticksOf = (text: string | undefined): Ticks | undefined => {
     return undefined
   }
 }
+
+// Whether a ticks file is still to be carried (carryOf): one this version reads, with no `carry` key
+// beside its ticks. No file is none: a file that a tick of this release creates is born carried.
+export const isCarryDue = (text: string | undefined): boolean =>
+  text !== undefined && ticksOf(text) !== undefined && !Object.hasOwn(JSON.parse(text) as object, 'carry')
 
 // When each tick was set: the file's `at` beside `ticks`, epoch milliseconds, which `flowkit-board
 // tick` writes (board 0.4.0 and older write none). A time only for a key `ticks` holds: those
@@ -903,6 +958,7 @@ const gateRows = (status: CapacityStatus) => ({
       why: r.why,
       since: msOf(r.since),
       until: msOf(r.until),
+      stop: r.stop == null ? null : { state: r.stop.state, at: msOf(r.stop.at), code: r.stop.code ?? null },
     })),
     stalled: status.chains.flatMap(c => c.sessions.filter(s => s.stalled).map(s => s.name)),
   },

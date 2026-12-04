@@ -6,14 +6,18 @@ import pending from './fixtures/ask-pending'
 import status from './fixtures/capacity-status'
 import lastClose from './fixtures/last-close'
 import launchedBy from './fixtures/launched-by'
+import testLineCases from './fixtures/test-lines'
 import {
   buildSnapshot,
+  carryOf,
   capacityLines,
   capacityParts,
   exportOf,
   filedOf,
   formeLines,
+  isCarryDue,
   isShown,
+  isYours,
   mergeTicks,
   openSteps,
   parkedOf,
@@ -130,6 +134,57 @@ test('the steps of a story merge the closes and fold a repeat, and the final rep
   // each carries the time of the section it stands under, a repeat its newest
   expect(steps.map(s => s.at)).toEqual([NOW - HOUR, NOW - HOUR, NOW - 3 * HOUR])
   expect(stepsOf(stories().find(s => s.name === 'reported') as Story).map(s => [s.text, s.at])).toEqual([['Push main.', NOW - 8 * HOUR]])
+})
+
+test('the newest final report cuts the steps: its list and every section after it, no older close', () => {
+  const report = (msAgo: number, steps: string) => `## Final report · ${stamp(msAgo)}\nDONE\n- all of it\n\n**FOR ME**\n${steps}\n**OPEN**\n- nothing\n\n`
+  const watch = (name: string, msAgo: number) => `## ${name} · ${stamp(msAgo)}\nWatch: pipeline green\nNext: none\n\n`
+  const text = [
+    close('r-s1', 12 * HOUR, 'started r-s2', 'FOR ME\n1. The oldest step.\n'),
+    report(10 * HOUR, '- An old report step.\n'),
+    close('r-s2', 9 * HOUR, 'none', 'FOR ME\n1. An old step.\n2. Push main.\n'),
+    report(8 * HOUR, '- Push main.\n- Tell the team.\n'),
+    close('r-fix-1', 2 * HOUR, 'watching lib!9', 'FOR ME\n1. Merge the fix.\n2. Tell the team.\n'),
+    watch('lib!9', HOUR),
+  ].join('')
+  const story = parseStory('cut', text, NOW) as Story
+  expect(stepsOf(story).map(s => [s.from, s.text, s.at])).toEqual([
+    ['r-fix-1', 'Merge the fix.', NOW - 2 * HOUR],
+    ['r-fix-1', 'Tell the team.', NOW - 2 * HOUR],
+    ['Final report', 'Push main.', NOW - 8 * HOUR],
+  ])
+  const exported = (s: Story) => exportOf([s], buildSnapshot([s], [], new Map(), NOW)).stories[0]
+  expect(exported(story)?.forMeFrom).toBe('r-fix-1')
+  // a report with no list and a watch after it: no step, and no older close named as the list's
+  const bare = parseStory('bare', `${close('b-s1', 9 * HOUR, 'none', 'FOR ME\n1. An old step.\n')}${report(8 * HOUR, '- None.\n')}${watch('lib!3', HOUR)}`, NOW) as Story
+  expect([stepsOf(bare), exported(bare)?.forMeFrom]).toEqual([[], null])
+  // with no final report, every close as before
+  expect(stepsOf(parseStory('plain', close('p-s1', 2 * HOUR, 'started p-s2', 'FOR ME\n1. One.\n') + close('p-s2', HOUR, 'none', 'FOR ME\n1. Two.\n'), NOW) as Story).map(s => s.text)).toEqual(['Two.', 'One.'])
+})
+
+// A story whose final report a watch's section follows: the old rule listed its closes' steps, the cut
+// lists the report's.
+const REPORTED = (name: string, steps: string) =>
+  `${close(`${name}-s1`, 5 * HOUR, 'none', `FOR ME\n${steps}`)}## Final report · ${stamp(4 * HOUR)}\nDONE\n- all of it\n\n**FOR ME**\n- Tell the team.\n\n**OPEN**\n- nothing\n\n## lib!5 · ${stamp(HOUR)}\nWatch: pipeline green\nNext: none\n`
+
+test('the carry ticks what the cut newly shows on a story that showed nothing open, once per file', () => {
+  const of = (name: string, steps: string) => parseStory(name, REPORTED(name, steps), NOW) as Story
+  const all = [of('cleared', '1. Merge it.\n'), of('busy', '1. Merge it.\n2. Say yes.\n'), of('bare', 'None.\n'), ...stories()]
+  const ticks = { 'cleared|cleared-s1|merge it.': true, 'busy|busy-s1|merge it.': true } as const
+  // cleared had its one step ticked; busy has one open; bare showed none; chain and reported have no newly shown step
+  expect(carryOf(all, ticks)).toEqual(['cleared|Final report|tell the team.', 'bare|Final report|tell the team.'])
+  expect(carryOf(all, { ...ticks, 'cleared|Final report|tell the team.': true })).toEqual(['bare|Final report|tell the team.'])
+  // due: a file this version reads that has no `carry`
+  for (const [text, isDue] of [
+    [undefined, false],
+    ['{"version": 1, "ticks": {}}', true],
+    ['{"version": 1, "ticks": {}, "carry": {"at": 1, "keys": []}}', false],
+    ['{"version": 1, "ticks": {}, "carry": null}', false],
+    ['{"version": 2, "ticks": {}}', false],
+    ['{', false],
+  ] as const) {
+    expect([text, isCarryDue(text)]).toEqual([text, isDue])
+  }
 })
 
 test('each card names the state a person acts on: needs you, stalled, running, done', () => {
@@ -333,6 +388,40 @@ test('the gate of a test-queue line is its first whole field that starts "Gate:"
   expect(gate('Gate: not an item name')).toMatchObject({ item: 'Gate: not an item name', gate: '' })
 })
 
+test('test-queue lines are read, and whether each waits on the user is told, as handoff does', () => {
+  for (const c of testLineCases) expect([c.case, parseTests(c.text).map(l => ({ ...l, yours: isYours(l) }))]).toEqual([c.case, c.lines])
+})
+
+test('every test queue is exported, each line with whether it waits on you and the task its item names', () => {
+  const guest = parseStory('guest-4242', `> workspace guest-4242-s1 · ${stamp(2 * HOUR)} · studio\n${close('guest-4242-s1', HOUR, 'none')}`, NOW)
+  const all = [...stories(), guest, parseStory('guest', close('guest-s1', HOUR, 'none'), NOW)].filter((s): s is Story => s !== undefined)
+  const queues = [
+    { name: 'chain', tests: parseTests(QUEUE) },
+    { name: 'epic', tests: parseTests('guest-4242-s1 · !5 · Galaxy · ready to test ·  · Gate: your device test\nchain-s9 fix · !6 · sim · building\nsc-1 live map · !7 ·  · ready to test\n') },
+    { name: 'studio', tests: parseTests('A look · !9 · browser · ready to test ·  · Gate: merges on green\n') },
+    { name: 'loose', tests: parseTests('Nothing named · !1 · sim · to test\n') },
+  ]
+  for (const s of all) if (s.name === 'chain') s.tests = queues[0]?.tests
+  const out = exportOf(all, buildSnapshot(all, [], new Map(), NOW), { workspaces: ['default', 'studio'], queues })
+  const brief = (lines: readonly { item: string; yours: boolean; story: string | null }[] | undefined) => lines?.map(l => [l.item, l.yours, l.story])
+  // a story's own queue, as before, its lines told too
+  expect(brief(out.stories.find(s => s.story === 'chain')?.tests)).toEqual([
+    ['Login screen', true, null],
+    ['Settings toggle', false, null],
+    ['Vehicles list', false, null],
+  ])
+  expect(out.testQueues.map(q => [q.name, q.story, q.workspace, brief(q.tests)])).toEqual([
+    ['chain', 'chain', 'default', brief(out.stories.find(s => s.story === 'chain')?.tests)],
+    // no story of its name: the longest story an item names by its first word, and the workspace most
+    // of those are in, the first of them at a tie
+    ['epic', null, 'studio', [['guest-4242-s1', true, 'guest-4242'], ['chain-s9 fix', false, 'chain'], ['sc-1 live map', true, null]]],
+    // its name is a workspace; and none named, the default
+    ['studio', null, 'studio', [['A look', false, null]]],
+    ['loose', null, 'default', [['Nothing named', true, null]]],
+  ])
+  expect(Object.keys(out.testQueues[1]?.tests[0] ?? {}).sort()).toEqual(['device', 'eta', 'gate', 'item', 'mr', 'notes', 'state', 'story', 'yours'])
+})
+
 test('/where shows a gate column only when a line has one, and never passes 100 columns', () => {
   const old = parseTests(QUEUE)
   expect(testLines(old, '      ')).toEqual([
@@ -513,6 +602,7 @@ test('the export for scripts names each card\'s sessions, the section of its new
     isStoriesKnown: false,
     stories: [],
     loose: [],
+    testQueues: [],
     workspaces: ['default'],
     needsYou: [],
   })
@@ -656,19 +746,27 @@ test('the export carries the open watches and the capacity of status.json, each 
       { ...queued, id: 8, name: 'w-s1', story: 'w', needs: [], why, queuedAt: 1786700200000, eta: null, waits: 'server' },
     ],
     resources: [
-      { name: 'emulator', session: 'me', holder: 'me', story: '', why: 'test hold', since: 1786700000000, until: 1786701800000 },
-      { name: 'simulator', session: 'aaaaaaaa-5555-5555-5555-555555555555', holder: 'demo-s2', story: 'demo', why: 'take', since: 1786700000000, until: null },
-      { name: 'backend', session: null, holder: null, story: null, why: null, since: null, until: null },
+      { name: 'emulator', session: 'me', holder: 'me', story: '', why: 'test hold', since: 1786700000000, until: 1786701800000, stop: null },
+      { name: 'simulator', session: 'aaaaaaaa-5555-5555-5555-555555555555', holder: 'demo-s2', story: 'demo', why: 'take', since: 1786700000000, until: null, stop: null },
+      // free, and stopped by the minute pass at that time
+      { name: 'backend', session: null, holder: null, story: null, why: null, since: null, until: null, stop: { state: 'stopped', at: 1786699200000, code: null } },
     ],
     stalled: [],
   })
+  // a stop that failed keeps its code; a status.json of handoff 0.25.0 or older has no stop: null
+  const failed = { ...(STATUS.resources[2] as CapacityStatus['resources'][number]), stop: { state: 'failed' as const, at: 1786699200, code: 'timeout' } }
+  const unstamped = STATUS.resources.slice(0, 1).map(({ stop, ...r }) => r)
+  expect(exportOf(stories(), snap(), { status: { ...STATUS, resources: [failed, ...unstamped] } }).capacity?.resources.map(r => r.stop)).toEqual([
+    { state: 'failed', at: 1786699200000, code: 'timeout' },
+    null,
+  ])
   const uncounted = { ...STATUS, agents: 'unknown', chains: [{ story: 'demo', sessions: [{ name: 'demo-s2', stalled: true }] }] }
   const later = exportOf(stories(), snap(), { status: uncounted }).capacity
   expect([later?.used, later?.stalled]).toEqual([null, ['demo-s2']])
   // no status.json, one of another version or of another shape: these two keys are not there, the rest is
   for (const status of [undefined, null, 'x', { ...STATUS, version: 2 }, { version: 3 }]) {
     const bare = exportOf(stories(), snap(), { status })
-    expect(Object.keys(bare).sort()).toEqual(['at', 'isAgentsKnown', 'isStoriesKnown', 'loose', 'needsYou', 'stories', 'version', 'workspaces'])
+    expect(Object.keys(bare).sort()).toEqual(['at', 'isAgentsKnown', 'isStoriesKnown', 'loose', 'needsYou', 'stories', 'testQueues', 'version', 'workspaces'])
     expect(bare.stories).toEqual(out.stories)
   }
 })
@@ -862,17 +960,33 @@ const TICKS_FILE = '/home/n/.claude/flowkit/board-ticks.json'
 const stubWorld = (on: On, agentsOut: string = JSON.stringify(AGENTS), capacity: CapacityStatus = STATUS, parked?: string) => {
   const commands: CommandSpec[] = []
   const store: Record<string, unknown> = {}
-  // `flowkit-board tick` and `untick` as scripts/ticks.mjs does them, once a test says the command runs
-  const verb = { isThere: false, runs: 0 }
+  // `flowkit-board tick`, `untick` and `carry` as scripts/ticks.mjs does them, once a test says the
+  // command runs: a file a tick creates is born carried, and a carry runs once per file
+  const verb = { isThere: false, runs: 0, carries: 0 }
   const tell = (name: string, keys: readonly string[]) => {
-    const held = ticksOf(files[TICKS_FILE])
+    const text = files[TICKS_FILE]
+    const held = ticksOf(text)
     if (held === undefined) return { exitCode: 1, stdout: '', stderr: 'no ticks file of version 1' }
     const next: Record<string, true> = { ...held }
     for (const key of keys) {
       if (name === 'tick') next[key] = true
       else delete next[key]
     }
-    files[TICKS_FILE] = JSON.stringify({ version: 1, ticks: next })
+    files[TICKS_FILE] = JSON.stringify({ ...(text === undefined ? { carry: { at: NOW, keys: [] } } : JSON.parse(text)), version: 1, ticks: next })
+    return { exitCode: 0, stdout: files[TICKS_FILE], stderr: '' }
+  }
+  const carry = () => {
+    const text = files[TICKS_FILE]
+    const held = ticksOf(text)
+    if (held === undefined) return { exitCode: 1, stdout: '', stderr: 'no ticks file of version 1' }
+    if (!isCarryDue(text)) return { exitCode: 0, stdout: text ?? '', stderr: '' }
+    const found = Object.entries(files).flatMap(([path, body]) => {
+      const name = /\/stories\/([^/]+)\.md$/.exec(path)?.[1]
+      const story = name === undefined || name.endsWith('.tests') ? undefined : parseStory(name, body, 0)
+      return story === undefined ? [] : [story]
+    })
+    const keys = carryOf(found, held)
+    files[TICKS_FILE] = JSON.stringify({ ...JSON.parse(text ?? '{}'), ticks: { ...held, ...Object.fromEntries(keys.map(k => [k, true])) }, carry: { at: NOW, keys } })
     return { exitCode: 0, stdout: files[TICKS_FILE], stderr: '' }
   }
   const files: Record<string, string> = {
@@ -918,6 +1032,11 @@ const stubWorld = (on: On, agentsOut: string = JSON.stringify(AGENTS), capacity:
     if (e.argv.join(' ').includes('claude agents --json --all')) {
       return { value: { exitCode: 0, stdout: agentsOut, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
+    if (e.argv.at(-1) === 'carry' && e.argv.at(-2)?.endsWith('/plugins/board/bin/flowkit-board') === true) {
+      verb.carries += 1
+      if (!verb.isThere) return { value: { exitCode: 127, stdout: '', stderr: 'needs bun', isStdoutTruncated: false, isStderrTruncated: false } }
+      return { value: { ...carry(), isStdoutTruncated: false, isStderrTruncated: false } }
+    }
     const [board, name, from] = e.argv.slice(-3)
     if (board?.endsWith('/plugins/board/bin/flowkit-board') !== true || from !== '-') return { deny: `unexpected ${e.argv.join(' ')}` }
     verb.runs += 1
@@ -938,7 +1057,7 @@ const stubWorld = (on: On, agentsOut: string = JSON.stringify(AGENTS), capacity:
     const text = files[e.path]
     return text === undefined ? { deny: `ENOENT ${e.path}` } : { value: text }
   })
-  return { commands, store, files, verb, tell }
+  return { commands, store, files, mtimes, verb, tell }
 }
 
 const run = { args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } } as const
@@ -1157,6 +1276,31 @@ test('the release before ran first: its ticks reach the file, and what is untick
   expect([await pane.shown(), filed(files, pane.keys), old.shown(pane.keys), verb.runs - ran]).toEqual([[0, 3], [0, 3], [0, 3], 0])
   // the release after reads the file alone: it holds everything
   expect(ticksOf(files[TICKS_FILE])).toEqual({ [k0]: true, [k3]: true })
+})
+
+test('the Pane carries a file once it holds the store\'s ticks, and never again', async ($, on) => {
+  const { store, files, mtimes, verb } = stubWorld(on)
+  verb.isThere = true
+  files['/home/n/.claude/stories/shipped.md'] = REPORTED('shipped', '1. Merge it.\n')
+  mtimes['shipped.md'] = NOW - HOUR
+  // a file of board 0.5.0, and a tick that has reached only the store (the release before, or a script)
+  files[TICKS_FILE] = JSON.stringify({ version: 1, ticks: {}, at: {} })
+  store.ticks = { 'shipped|shipped-s1|merge it.': true }
+  await $.session.start({ cwd: '/w/app', surface: 'terminal', isInteractive: true })
+  const carried = JSON.parse(files[TICKS_FILE] ?? '{}')
+  expect([carried.ticks, carried.carry.keys, verb.carries]).toEqual([
+    { 'shipped|shipped-s1|merge it.': true, 'shipped|Final report|tell the team.': true },
+    ['shipped|Final report|tell the team.'],
+    1,
+  ])
+  expect(store.ticks).toEqual(carried.ticks)
+  expect((await $.command.run({ ...run, command: 'forme', args: 'shipped' })).text).toContain('all ticked')
+  // the carried step taken off stays off: the file says the carry ran
+  await $.command.run({ ...run, command: 'board' })
+  const pane = await paneOf($)
+  await pane.press('shipped|Final report|tell the team.')
+  await $.session.start({ cwd: '/w/app', surface: 'terminal', isInteractive: true })
+  expect([ticksOf(files[TICKS_FILE]), verb.carries]).toEqual([{ 'shipped|shipped-s1|merge it.': true }, 1])
 })
 
 test('a session start tells the file what the store holds, with no board open', async ($, on) => {

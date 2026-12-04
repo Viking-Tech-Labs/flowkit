@@ -167,10 +167,11 @@ def events(line):
 
 class Transcript:
     """A session's transcript, read forward as it grows from TAIL bytes before its end at the first
-    look; `events` is what its lines said so far."""
+    look; `events` is what its lines said so far, as `parse` reads a line (`events` above, unless
+    another reader's is given)."""
 
-    def __init__(self, path):
-        self.path, self.at, self.rest, self.events = path, None, b"", []
+    def __init__(self, path, parse=events):
+        self.path, self.at, self.rest, self.events, self.parse = path, None, b"", [], parse
 
     def read(self):
         try:
@@ -188,7 +189,7 @@ class Transcript:
         self.at += len(chunk)
         *lines, self.rest = (self.rest + chunk).split(b"\n")
         for line in lines:
-            self.events.extend(events(line))
+            self.events.extend(self.parse(line))
 
     def find(self, questions):
         """Where these questions were asked, as (index, tool_use_id): their last call that has no

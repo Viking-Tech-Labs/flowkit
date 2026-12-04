@@ -726,17 +726,26 @@ def watches():
 
 def status_data(rows, t):
     """The snapshot status.json holds: slots, chains, resources, the queue, oldest first, and the
-    open watches."""
+    open watches. A free resource the minute pass stopped, or could not stop, carries that stamp
+    as `stop` until its next lease, or until a session runs a command on it without one."""
     cfg = load_config()
     found = chains(rows, t, cfg=cfg)
     used = slots(cfg, found)
-    held = leases()
+    held, marks = leases(), stamps()
     resources = []
     for name in sorted(declared(cfg) | set(held)):
-        lease = held.get(name)
+        lease, mark = held.get(name), marks.get(name) or {}
+        try:
+            touched = float((state_dir() / "idle" / f"{name}.used").read_text())
+        except (OSError, ValueError):
+            touched = None
+        stop = not lease and mark.get("state") in ("stopped", "failed") and (touched is None or touched <= mark.get("at", 0))
         resources.append({"name": name, "session": lease and lease["session"], "holder": lease and lease.get("name"),
                           "story": lease and lease.get("story"), "since": lease and lease.get("taken"),
-                          "why": lease and lease.get("why"), "until": lease and lease.get("until")})
+                          "why": lease and lease.get("why"), "until": lease and lease.get("until"),
+                          "stop": {"state": mark["state"], "at": mark.get("at"),
+                                   "code": code_text(mark.get("code")) if mark["state"] == "failed" else None}
+                          if stop else None})
     waiting = entries()
     plan = forecast(cfg, found, waiting, [], t) if waiting else {}
     return {"version": STATUS_VERSION, "at": t, "agents": "unknown" if rows is None else "known",
@@ -1411,6 +1420,13 @@ def gate_of(line):
     return "" if at is None else GATE.sub("", line[at])
 
 
+def is_yours(line):
+    """Whether a line read_tests gave waits on the user's testing: its state says `to test` and its
+    gate does not start `merges on green`. The reminders and the plan line apply it, and the board's
+    export (isYours) is held to the same cases: tests/fixtures/test-lines.json."""
+    return bool(TO_TEST.search(line[3])) and not ON_GREEN.match(gate_of(line))
+
+
 def testq_set(story, item, t, **fields):
     """Under the lock: the item's line in <story>.tests.md set (added at the end when new) with the
     fields given (mr, device, state, eta as epoch seconds or "" to clear, gate as free text or ""
@@ -1582,8 +1598,7 @@ def waves(rows, specs, story="", write=False, t=None):
         parts.append(f"{len(lost)} not placed ({', '.join(lost)})")
     parts.append(f"slots {'?' if found is None else sum(used.values())}/{cfg['slots']}")
     if story:
-        parts.append(f"{sum(bool(TO_TEST.search(x[3])) and not ON_GREEN.match(gate_of(x)) for x in read_tests(story)[1])}"
-                     " wait on your testing")
+        parts.append(f"{sum(is_yours(x) for x in read_tests(story)[1])} wait on your testing")
     if found is None:
         parts.append("claude agents did not answer: no new chain starts until it does")
     return lines + [" · ".join(parts)]
@@ -1671,14 +1686,29 @@ def tell(text):
                         "-e", "end run", text], capture_output=True, timeout=30)
 
 
+def stop_said(marks):
+    """Whether status.json still gives the `stop` of a resource a session has run a command on since:
+    the audit stamps that command and writes no status, so the minute pass writes it again."""
+    used = set()
+    for name, mark in marks.items():
+        with contextlib.suppress(OSError, ValueError, TypeError):
+            if mark.get("state") in ("stopped", "failed") and float((state_dir() / "idle" / f"{name}.used").read_text()) > mark.get("at", 0):
+                used.add(name)
+    try:
+        return bool(used) and any(r.get("stop") and r.get("name") in used
+                                  for r in json.loads((state_dir() / "status.json").read_text())["resources"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
 def idle_pending(cfg):
     """Whether the minute pass has anything to look at: a resource with a `stop` line that is
-    leased, was when the pass last looked, or has its clock running; or a stamp for a name that
-    has no such line any more."""
+    leased, was when the pass last looked, or has its clock running; a stamp for a name that has
+    no such line any more; or a `stop` in status.json that stands no more (stop_said)."""
     marks = stamps()
     return bool(set(marks) - set(cfg["stops"])) or any(
         (state_dir() / "resources" / f"{n}.json").exists() or marks.get(n, {}).get("state") in ("held", "free")
-        for n in cfg["stops"])
+        for n in cfg["stops"]) or stop_said(marks)
 
 
 def idle(rows, t=None):

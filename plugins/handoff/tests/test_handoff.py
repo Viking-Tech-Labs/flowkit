@@ -2010,7 +2010,7 @@ esac
                        "Your last turn ended on an API error (overloaded) at 03:00. Carry on from where you were.",
                        "Your last turn hit the output token limit at 03:00. Carry on, in smaller pieces.",
                        "away since 2026-11-19 23:15: I am off. Answer the question you asked with the recommended option",
-                       "away: I am off. Answer the question", "report now", "closed demo-s2",
+                       "away: I am off. Answer the question", "report now", "closed demo-s2", "closed app!12#2",
                        "last call: the user goes away at 23:15. Ask now anything you need from them",
                        "reminder: from flowkit's tick, not the user. Send the user one push notification now",
                        "wake: S2 merged: rebase onto main and carry on"):
@@ -2914,6 +2914,8 @@ esac
         for wrong in (["type", "s4"], ["type", "s4", "a", "--how", "hard"], ["read", "s4", "--rows", "x"], ["locate"],
                       ["key", "s4"], ["key", "s4", *["1"] * 9], ["key", "--place", "%7"], ["key", "s4", "enter", "--how", "line"],
                       ["pick"], ["pick", "s4", "extra"], ["pick", "s4", "--client", "x"], ["last"], ["last", "s4", "--place", "%7"],
+                      ["turns", "s4"], ["turns", "s4", "--after", "x"], ["turns", "s4", "--after", "-1"], ["turns", "--after", "1"],
+                      ["turns", "s4", "--after", "1.5"],
                       ["read", "--place", ""], ["type", "--place", "", "--how", "line", "ls"], ["key", "--place", "", "enter"],
                       ["pick", "--place", ""],  # tmux reads an empty target as its current pane
                       ["type", "s4", "--help"], ["read", "s4", "--box", "-h"],
@@ -2926,7 +2928,7 @@ esac
             self.assertEqual((out.returncode, out.stdout, out.stderr.split()[0:2]), (2, "", ["flowkit-session", wrong[0]]), wrong)
         self.assertFalse(self.calls.exists(), "a call that is wrong reaches no pane")
         self.assertEqual(self.reach("nonsense").returncode, 2)
-        for verb in ("locate", "read", "type", "key", "pick", "last", "tag", "claim", "release"):  # each says its arguments, what it prints, its exits
+        for verb in ("locate", "read", "type", "key", "pick", "last", "turns", "tag", "claim", "release"):  # each says its arguments, what it prints, its exits
             text = self.reach(verb, "--help")
             self.assertEqual((text.returncode, text.stderr), (0, ""))
             self.assertRegex(text.stdout, rf"^flowkit-session {verb} (<session>|--place)")
@@ -3220,6 +3222,86 @@ esac
         none = self.reach("last", "s4", "--json")
         self.assertEqual((none.returncode, json.loads(none.stdout), self.reach("last", "s4").stdout),
                          (0, {"session": self.SID, "text": None}, ""), "no text in the whole of it: none, once its start is reached")
+
+    def test_session_turns_are_the_fixture_s_turns_since_a_time(self):
+        """fixtures/turns/transcript.jsonl has one of each line `turns` reads or leaves out; turns.json
+        is what it prints for them, the app's golden file (FLOWKIT_RENEW_FIXTURES=1 writes it anew)."""
+        self.retry_setup()
+        recorded, after = PLUGIN / "tests" / "fixtures" / "turns", "1796403660000"
+        none = self.reach("turns", "s4", "--after", after, "--json")
+        self.assertEqual((none.returncode, json.loads(none.stdout), self.reach("turns", "s4", "--after", after).stdout),
+                         (0, {"session": self.SID, "after": int(after), "turns": []}, ""), "no transcript yet")
+        transcript = self.tmp / "claude" / "projects" / "-Users-me-repo" / f"{self.SID}.jsonl"
+        transcript.parent.mkdir(parents=True)
+        shutil.copyfile(recorded / "transcript.jsonl", transcript)
+        out = self.reach("turns", "s4", "--after", after, "--json")
+        self.assertEqual((out.returncode, out.stderr), (0, ""))
+        shown = json.loads(out.stdout)
+        if os.environ.get("FLOWKIT_RENEW_FIXTURES") == "1":
+            (recorded / "turns.json").write_text(json.dumps(shown, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        self.assertEqual(shown, json.loads((recorded / "turns.json").read_text(encoding="utf-8")))
+        turns = shown["turns"]
+        self.assertEqual([(t["from"], t["state"], t["reply"]) for t in turns], [
+            ("you", "done", "Imported: 120 rows, 14 of them with the file's date."),
+            ("agent", "done", "The subagent agrees: the rows match."), ("task", "done", "The backup finished."),
+            ("flowkit", "interrupted", None), ("you", "error", None), ("you", "done", "The December export has 98 rows."),
+            ("other", "done", "billing-s3 is idle: nothing more to send."),
+            ("schedule", "done", "The nightly export ran at 02:00."), ("you", "running", None)],
+            "the turn before --after, the /command Claude Code ran itself, the reminder, the sidechain line and the compaction are no turn")
+        self.assertEqual([i["kind"] for i in turns[3]["items"]], ["text", "step"], "a turn that Escape cut in a step ended on no reply")
+        self.assertEqual((turns[5]["text"], [(i["kind"], i.get("error")) for i in turns[5]["items"]]),
+                         ("/import-check December", [("step", False), ("error", None), ("text", None)]),
+                         "a /command the model answered is a prompt; a turn that went on after an error ends as it ended")
+        self.assertEqual([(i["kind"], i.get("error")) for i in turns[0]["items"]],
+                         [("text", None), ("step", False), ("step", True), ("prompt", None), ("text", None), ("step", False),
+                          ("text", None)], "a prompt typed while it ran is the turn's own; a run of text is one item")
+        self.assertEqual(turns[-1]["items"][-1], {"kind": "step", "at": 1796403742000, "id": "toolu_01Again",
+                                                  "line": "Bash: python3 import.py --month 12", "error": None})
+        later = json.loads(self.reach("turns", "s4", "--after", "1796403705000", "--json").stdout)["turns"]
+        self.assertEqual([t["id"] for t in later], [t["id"] for t in turns[3:]],
+                         "a turn with a line since then is given whole, by the same id; one ended before is not")
+        self.env["TZ"] = "UTC"
+        plain = self.reach("turns", "s4", "--after", after).stdout.splitlines()
+        self.assertEqual((plain[0], plain[3], plain[6], plain[-1]),
+                         ("17:01 you: Import last month's export.", "17:01 · Bash: Import the November rows (failed)",
+                          "", "17:02 · Bash: python3 import.py --month 12"))
+        self.assertIn("17:01 interrupted", plain)
+        self.assertEqual(self.said("turns", "nobody", "--after", after), (3, "flowkit-session: no session answers to 'nobody'"))
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            handoff = self.module()
+            gone = handoff.session_turns({"sessionId": self.SID, "pid": None}, int(after))
+        self.assertEqual(gone[-1]["state"], "stopped", "a session whose process ended runs no turn")
+        with open(transcript, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"type": "assistant", "timestamp": "2026-12-04T17:02:23.000Z",
+                                "message": {"content": [{"type": "tool_use", "name": ["odd"]}]}}) + "\n"
+                    + json.dumps({"type": "assistant", "timestamp": "2026-12-04T17:02:24.000Z", "uuid": "u-half",
+                                  "message": {"content": "half a pair \ud83d"}}) + "\n")
+        odd = self.reach("turns", "s4", "--after", after)
+        self.assertEqual((odd.returncode, odd.stderr, odd.stdout.splitlines()[-1]), (0, "", "17:02 half a pair ?"),
+                         "a line of another shape says nothing, and half of a character pair is printed as ?")
+
+    def test_session_turns_read_back_to_a_turn_s_prompt_up_to_a_bound(self):
+        """A tool's result can be longer than the megabyte the reader looks at first: the turn is still
+        given from its prompt. Past TURNS_BACK the look stops, and the turn has no prompt."""
+        self.retry_setup()
+        transcript = self.tmp / "claude" / "projects" / "-Users-me-repo" / f"{self.SID}.jsonl"
+        transcript.parent.mkdir(parents=True)
+        line = lambda kind, content, at: json.dumps({"type": kind, "timestamp": at, "uuid": f"u-{at}",
+                                                     "message": {"role": kind, "content": content}}) + "\n"
+        transcript.write_text(line("user", "Import last month's export.", "2026-12-04T17:00:00.000Z")
+                              + line("assistant", [{"type": "tool_use", "id": "t1", "name": "Read", "input": {}}], "2026-12-04T17:00:01.000Z")
+                              + line("user", [{"type": "tool_result", "tool_use_id": "t1", "content": "x" * (3 << 20)}], "2026-12-04T17:00:02.000Z")
+                              + line("assistant", [{"type": "text", "text": "Read it."}], "2026-12-04T17:00:03.000Z"))
+        after = 1796403603000
+        turns = json.loads(self.reach("turns", "s4", "--after", str(after), "--json").stdout)["turns"]
+        self.assertEqual([(t["id"], t["text"], [i["kind"] for i in t["items"]]) for t in turns],
+                         [("u-2026-12-04T17:00:00.000Z", "Import last month's export.", ["step", "text"])])
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            handoff = self.module()
+            handoff.TURNS_BACK = 2 << 20
+            turns = handoff.session_turns({"sessionId": self.SID, "pid": self.pid}, after)
+        self.assertEqual([(t["id"], t["from"], t["text"], [i["kind"] for i in t["items"]]) for t in turns],
+                         [(None, None, None, ["text"])], "its prompt lies further back than the bound")
 
     def test_the_docs_examples_of_key_pick_last_and_a_text_of_several_lines_run_as_written(self):
         """Each example of docs/extending.md, as it stands there, in a world that has the two sessions

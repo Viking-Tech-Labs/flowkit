@@ -167,6 +167,8 @@ flowkit-session tag <session> [--workspace <name>] [--role <word>]
 flowkit-session key <session> <key>...          keys pressed where it runs (new, not yet stable)
 flowkit-session pick <session>                  the terminal turns to its place (new, not yet stable)
 flowkit-session last <session> [--json]         the last text it wrote (new, not yet stable)
+flowkit-session turns <session> --after <ms> [--json]
+                                                its turns since a time (new, not yet stable)
 ```
 
 `<session>` is a session id, a name as `claude agents` lists it, or a process id (digits alone).
@@ -279,6 +281,60 @@ flowkit-session last billing-s2 --json
 with exit 0. The transcript's last megabyte is read first, and further back only while that
 holds no text. Later versions may add keys.
 
+**`turns`** (new, not yet stable) gives what a session did since a time, for a program that draws
+it as a chat: each of its prompts, each step it took in one line, its runs of text and the reply
+that ended each turn, every one with its time, read from its transcript. `--after` is a time in
+epoch milliseconds, and every turn that has a line at or after it is given whole, from its
+prompt: a poll with the time a text was sent gets the turn that answers it, also when that turn
+began before. `--json` prints one object, `{"session", "after", "turns"}`; without it a line each,
+`HH:MM you: <text>`, `HH:MM · <step>`, `HH:MM <text>` and `HH:MM <how it ended>`.
+
+```sh
+flowkit-session turns billing-s2 --after 1796403660000 --json
+```
+
+A turn:
+
+- `id`: the prompt's line in the transcript (its `uuid`), the same at every poll. `at`, `from`
+  and `text` are the prompt's: `from` is `you`, `flowkit` (a line flowkit types), `task` (a
+  background task's notice), `agent` (a subagent's report), `session` (another session's
+  message), `schedule` (a scheduled task's prompt) or `other`. A text is cut at 20,000
+  characters, ending in `…`. A `/command` the model answered (a skill, a command of your own)
+  is a prompt from `you`, its `text` the command and its arguments (`/import-check December`),
+  and a notice Claude Code writes itself (a session you sent a message is idle) one from
+  `other`: these two and a scheduled task's are a turn from the model's first text, step or
+  error on, not from when they were sent.
+- `state`: `running`, `done`, `interrupted` (Escape), `error` (an API error or a usage limit),
+  or `stopped` (a prompt came with no end before it, or the session's process is gone). `end` is
+  the time it ended, `null` while it runs. A turn that went on after an error (Claude Code goes
+  on by itself when a connection is lost mid-response) is `running` again, the error among its
+  `items`.
+- `reply`: the run of text that a turn no longer running ended on, `null` while it runs, and
+  when it wrote none or a step or an error came after its last (an Escape during a step).
+- `items`, in the transcript's order: `{"kind": "text", "at", "id", "text"}`, a run of text with
+  no step between its parts; `{"kind": "step", "at", "id", "line", "error"}`, a tool's call as
+  its name and its input's most telling field (`Bash: Import the November rows`), at most 200
+  characters, `error` true or false once its result is in, `null` before (the tool's output is
+  never given); `{"kind": "prompt", "at", "id", "from", "text"}`, a text sent while the turn
+  ran, which Claude Code hands to the running turn; `{"kind": "error", "at", "id", "text"}`.
+
+Times are epoch milliseconds from the transcript; they are not in order within `items` (a text
+typed while a turn runs carries the time it was sent). Left out: a reminder or other text Claude
+Code adds (`isMeta`, except another session's message and a prompt of Claude Code's own), a
+`/command` Claude Code ran itself (`/model`) and a `!` line with their output, a subagent's own
+lines, the summary a compaction writes, thinking. To tie a reply to a
+text you sent at time T with `type`: poll `--after` T, and the first prompt from `you` at T or
+later (allow a second or two), its text the same once whitespace is folded, is yours; a turn's
+`reply` answers every prompt in it, its first and those in its items. The transcript's last
+megabyte is read first, and further back, 64 MB at most, while the first prompt read is not
+older than T: a turn whose prompt lies further back is given from there, its `id`, `from` and
+`text` `null`. `turns` is `[]` for a session with no transcript. Exit 0 either way, 2 without
+`--after` in digits, 3 without a session.
+
+`plugins/handoff/tests/fixtures/turns/` holds a made-up `transcript.jsonl` with one of each line
+`turns` reads or leaves out, and `turns.json`, what `turns --after 1796403660000 --json` prints
+for it; flowkit's tests hold the two to each other, so a program's tests can replay them.
+
 **`tag`** files a running session under a [workspace](#workspaces), gives it a role, or both:
 `flowkit-session tag billing-coord --workspace billing --role coordinator`. The name is `default`
 or one of `workspaces.conf`; the role is a word of your own, `coordinator` being the one flowkit
@@ -292,7 +348,7 @@ installed), 2 when called wrongly, 3 when no session answers to the word or more
 when the session runs in no place flowkit reaches, and 5 when it was not done, with the reason as
 the one line it prints. `flowkit-session <command> --help` has each command's output in full.
 Stable: the commands, their arguments, the keys `locate` prints, the reason words and the exit
-codes. Not yet stable, and so not in that promise: `key`, `pick` and `last`, their reason words
+codes. Not yet stable, and so not in that promise: `key`, `pick`, `last` and `turns`, their reason words
 (`no client`, `not picked`) and `key`'s exit 6, `rc` and the backend `remote` in what `locate`
 prints, and what `type` does with a text of several lines.
 
@@ -1008,12 +1064,32 @@ until a release's notes say they stay, and while they do `version` does not coun
   `plugins/handoff/tests/fixtures/launched-by.json`, which the board's tests read too: hold a
   reader of the line of your own to it.
 
+- A story's `steps` are cut (new): the newest `## Final report`'s list and the steps of each
+  section after it (a watch's, a fix's close); every close's where there is no final report.
+  `forMeFrom` is one of those sections, or null. Once per ticks' file the carry ticks what the cut
+  newly shows on a story that showed no open step before (`flowkit-board carry`, which the Pane
+  runs; the file keeps the keys it ticked as `carry`), and the export shows a file not carried yet
+  as the carry will leave it: it writes nothing. A carried tick has no `tickedAt`.
+- `testQueues` at the top (new, not yet stable): every `<name>.tests.md` of the stories folder,
+  beside a story file or not, with its `story` (null with none of its name) and its `workspace`
+  (its story's; else its name where that is a listed workspace; else the one most of its lines'
+  tasks are in; else `default`). Each line, there and in a story's `tests`, gains `yours`, whether
+  it waits on you by the rule `handoff`'s reminders apply (a `to test` state and a gate that does
+  not start `merges on green`), and `story`, the story its item names by its first word (equal, or
+  that name and a `-`), else null. Both readers of the lines are held to
+  `plugins/handoff/tests/fixtures/test-lines.json`: hold yours to it too.
+- `stop` on each of `capacity.resources` (new, not yet stable): on a free resource that `handoff`'s
+  minute pass stopped (its `stop` line), `{"state": "stopped" | "failed", "at": <ms>, "code":
+  <words, or null>}`, until a lease or a session's command on it; else null. It is what flowkit did,
+  not a look at the device.
+
 One whole export is `plugins/board/tests/fixtures/snapshot.json`, which the board's tests assert:
 build your reader's tests from it.
 
 Three more verbs, new and not yet stable too (the `board` README has each in full):
 
-- `flowkit-board tick <key>...` and `untick <key>...` set a FOR ME step's tick and take it off,
+- `flowkit-board tick <key>...` and `untick <key>...` set a FOR ME step's tick and take it off
+  (and, new, `carry` runs the carry above, once),
   by the step's `key` in the snapshot. They are the one writer of the ticks' file,
   `~/.claude/flowkit/board-ticks.json` (`{"version": 1, "ticks": {"<key>": true}}`), under a lock: read
   the file as you like, and write it through them. New in board 0.5.0, and not yet stable: beside `ticks`, `at`

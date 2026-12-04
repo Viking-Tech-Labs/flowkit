@@ -31,7 +31,9 @@ WORKSPACES = "[billing]\ntarget = default/billing\nfolder = /Users/me/app\n\n[no
 # next names a workspace that is listed no more, fresh has no close yet, late sits at a start-up
 # prompt, held left its next launch to the user, and plan's newest close is billing's coordinator's.
 # rerun's next session waits for a time (its watch sleeps until then), smoke's for an event its
-# watch asks about since that time came.
+# watch asks about since that time came. shipped and reworked have a final report a later section
+# follows: its list cuts the closes before it; shipped's one step before was ticked, so the report's
+# newly shown step is carried (no carry has run on the ticks' file yet), reworked's had one open.
 # Who made each, by its first launch: billing's coordinator demo and rerun, you side and smoke, a watch
 # next, a session whose name is not one word fresh; held's line is from before, plan's comes after a
 # close, late has none.
@@ -57,12 +59,27 @@ WORLD = {
     "rerun": ("> workspace rerun-s1 · 2026-08-14 08:20 · billing\n> launched rerun-s1 · 2026-08-14 08:20 · by billing-coord "
               "(66666666-5555-5555-5555-555555555555)\n## rerun-s1 · 2026-08-14 09:00\nNext: watching rerun-cut\n", 1786698000),
     "smoke": ("> launched smoke-s1 · 2026-08-12 08:30 · by you\n## smoke-s1 · 2026-08-12 09:00\nNext: watching smoke-up\n", 1786525200),
+    "shipped": ("## sh-s1 · 2026-08-13 08:00\nNext: watching lib!11\n\nFOR ME\n1. Merge it.\n\n"
+                "## Final report · 2026-08-13 09:00\nDONE\n- all of it\n\n**FOR ME**\n- Tell the team.\n\n"
+                "## lib!11 · 2026-08-13 10:00\nWatch: pipeline green\nNext: none\n", 1786692000),
+    "reworked": ("## rw-s1 · 2026-08-12 08:00\nNext: none\n\nFOR ME\n1. Merge it.\n2. Say yes.\n\n"
+                 "## Final report · 2026-08-12 09:00\nDONE\n- all of it\n\n**FOR ME**\n- Tell the team.\n\n"
+                 "## rw-fix-1 · 2026-08-12 10:00\nNext: none\n\nFOR ME\n1. Merge the fix.\n", 1786691000),
 }
-TEST_QUEUE = "# demo test queue\nthe export screen · !12 · simulator · waiting · 14:30 · Gate: pipeline green\n"
+# demo's queue: a line that waits on nobody, one that waits on you, one whose item names side's session;
+# billing's has no story of its name and is filed under the workspace its name is.
+TEST_QUEUES = {
+    "demo": ("# demo test queue\nthe export screen · !12 · simulator · waiting · 14:30 · Gate: pipeline green\n"
+             "the receipt · !13 · simulator · ready to test ·  · Gate: device test\n"
+             "side-fix-1 retest · !9 · emulator · building · 15:00\n"),
+    "billing": "plan-s2 screens · !15 · browser · ready to test ·  · Gate: your look\n",
+}
 # The ticks: demo's second step ticked at a time; its first unticked by board 0.4.0, which kept the
-# time it had; held's ticked by board 0.4.0, which wrote none.
+# time it had; held's ticked by board 0.4.0, which wrote none; the steps before shipped's and
+# reworked's final reports, but reworked's second.
 TICKS = {"version": 1,
-         "ticks": {"demo|demo-s1|say which of the two names stays.": True, "held|held-s1|start held-s2 when you choose.": True},
+         "ticks": {"demo|demo-s1|say which of the two names stays.": True, "held|held-s1|start held-s2 when you choose.": True,
+                   "shipped|sh-s1|merge it.": True, "reworked|rw-s1|merge it.": True},
          "at": {"demo|demo-s1|say which of the two names stays.": 1786699500000,
                 f"demo|demo-s1|merge {MR}/12 once it is green.": 1786699400000}}
 S2, REVIEW = "aaaaaaaa-5555-5555-5555-555555555555", "bbbbbbbb-5555-5555-5555-555555555555"  # as capacity-status.ts names them
@@ -114,6 +131,8 @@ ASK_PENDING = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtu
 LAST_CLOSE = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "last-close.json"
 # Story files and who launched each: the board's copy, and handoff's own.
 LAUNCHED_BY = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "launched-by.json"
+# Test-queue texts, their lines and whether each waits on the user: the board's copy, and handoff's own.
+TEST_LINES = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "test-lines.json"
 
 
 def module(name):
@@ -223,7 +242,8 @@ class BoardCommand(unittest.TestCase):
         for name, (body, changed) in WORLD.items():
             (self.claude / "stories" / f"{name}.md").write_text(body, encoding="utf-8")
             os.utime(self.claude / "stories" / f"{name}.md", (changed, changed))
-        (self.claude / "stories" / "demo.tests.md").write_text(TEST_QUEUE, encoding="utf-8")
+        for name, text in TEST_QUEUES.items():
+            (self.claude / "stories" / f"{name}.tests.md").write_text(text, encoding="utf-8")
         for folder in ("session-stats", "flowkit", "capacity"):
             (self.claude / folder).mkdir()
         (self.claude / "session-stats" / f"{S2}.json").write_text('{"ctx_pct": 33.6, "cost_usd": 2.5}')
@@ -241,6 +261,7 @@ class BoardCommand(unittest.TestCase):
         conf.parent.mkdir(parents=True)
         conf.write_text(WORKSPACES)
         out = self.snapshot("--agents", "-", agents=WORLD_AGENTS)
+        self.assertEqual(json.loads((self.claude / "flowkit" / "board-ticks.json").read_text()), TICKS, "the export writes nothing")
         self.assertLess(abs(out["at"] / 1000 - time.time()), 60)
         out["at"] = AT
         if os.environ.get("FLOWKIT_RENEW_FIXTURES"):
@@ -256,6 +277,9 @@ class BoardCommand(unittest.TestCase):
 
     def test_the_launched_by_cases_are_handoff_s_own_fixture(self):
         self.assertEqual(module("launched-by.ts"), json.loads(LAUNCHED_BY.read_text(encoding="utf-8")))
+
+    def test_the_test_line_cases_are_handoff_s_own_fixture(self):
+        self.assertEqual(module("test-lines.ts"), json.loads(TEST_LINES.read_text(encoding="utf-8")))
 
     def test_a_question_waits_while_its_hook_runs(self):
         asked = module("ask-pending.ts")
@@ -359,8 +383,8 @@ class BoardCommand(unittest.TestCase):
         ticks.parent.mkdir()
         for later in ('{"version": 2, "ticks": [{"key": "a|a-s1|push main."}]}', '{"version": 1, "ticks": ["a|a-s1|push main."]}', "{"):
             ticks.write_text(later)
-            for verb in ("tick", "untick"):
-                out = self.board(verb, KEY)
+            for verb in (["tick", KEY], ["untick", KEY], ["carry"]):
+                out = self.board(*verb)
                 self.assertEqual((out.returncode, out.stdout), (1, ""))
                 self.assertIn("is no ticks file of version 1: it is left as it is", out.stderr)
             self.assertEqual(ticks.read_text(), later)
@@ -373,10 +397,60 @@ class BoardCommand(unittest.TestCase):
         file = json.loads(ticks.read_text())
         self.assertEqual((file["version"], file["ticks"], file["later"], list(file["at"])), (1, {KEY: True}, [1], [KEY]))
 
+    def test_the_cut_s_new_steps_on_a_cleared_story_are_carried_once_by_the_writer_and_shown_so_before(self):
+        stories = self.claude / "stories"
+        stories.mkdir(parents=True)
+        report = ("## Final report · 2026-10-16 11:00\nDONE\n- all of it\n\n**FOR ME**\n- Tell the team.\n\n**OPEN**\n- nothing\n\n"
+                  "## lib!9 · 2026-10-16 12:00\nWatch: pipeline green\nNext: none\n")
+        (stories / "cleared.md").write_text("## cl-s1 · 2026-10-16 10:00\nNext: none\n\nFOR ME\n1. Merge it.\n\n" + report)
+        (stories / "busy.md").write_text("## bu-s1 · 2026-10-16 10:00\nNext: none\n\nFOR ME\n1. Merge it.\n2. Say yes.\n\n" + report)
+        ticks = self.claude / "flowkit" / "board-ticks.json"
+        ticks.parent.mkdir()
+        old = {"version": 1, "ticks": {"cleared|cl-s1|merge it.": True, "busy|bu-s1|merge it.": True},
+               "at": {"busy|bu-s1|merge it.": 1786690000000}}
+        ticks.write_text(json.dumps(old))
+        carried, kept = "cleared|Final report|tell the team.", "busy|Final report|tell the team."
+
+        def steps():
+            return {s["story"]: [(x["key"], x["ticked"], x["tickedAt"]) for x in s["steps"]]
+                    for s in self.snapshot("--agents", "-", agents=[])["stories"]}
+
+        self.assertEqual(steps(), {"cleared": [(carried, True, None)], "busy": [(kept, False, None)]},
+                         "the export shows the carry before it ran")
+        self.assertEqual(json.loads(ticks.read_text()), old, "and writes nothing")
+        started = time.time() * 1000
+        out = self.board("carry")
+        self.assertEqual((out.returncode, out.stderr), (0, ""))
+        file = json.loads(ticks.read_text())
+        self.assertEqual(json.loads(out.stdout), file)
+        self.assertEqual((file["ticks"], file["at"], file["carry"]["keys"]), ({**old["ticks"], carried: True}, old["at"], [carried]),
+                         "a carried tick has no time")
+        self.assertTrue(started <= file["carry"]["at"] <= time.time() * 1000)
+        self.assertEqual(steps(), {"cleared": [(carried, True, None)], "busy": [(kept, False, None)]})
+        # never again: a carried step taken off stays off
+        self.board("untick", carried)
+        after = ticks.read_text()
+        self.assertEqual((self.board("carry").returncode, ticks.read_text()), (0, after))
+        self.assertEqual(steps()["cleared"], [(carried, False, None)])
+        # a file a tick creates is born carried; a carry with no file writes none
+        ticks.unlink()
+        self.assertEqual((json.loads(self.board("carry").stdout), ticks.exists()), ({"version": 1, "ticks": {}}, False))
+        self.assertEqual(steps()["cleared"], [(carried, False, None)], "no file: nothing to carry")
+        self.board("tick", KEY)
+        self.assertEqual(json.loads(ticks.read_text())["carry"]["keys"], [])
+        # a stories folder that cannot be read carries nothing and marks nothing
+        ticks.write_text(json.dumps(old))
+        stories.chmod(0)
+        self.addCleanup(stories.chmod, 0o755)
+        out = self.board("carry")
+        self.assertEqual((out.returncode, out.stdout, json.loads(ticks.read_text())), (1, "", old))
+        self.assertIn("stories cannot be read: nothing is carried", out.stderr)
+
     def test_tick_and_untick_take_keys_and_nothing_else(self):
         for args, stdin in ((["tick"], None), (["untick"], None), (["tick", "no bars"], None), (["tick", KEY, "one|bar"], None),
                             (["tick", KEY, ""], None), (["tick", "-"], "{}"), (["tick", "-"], "[]"),
-                            (["untick", "-"], json.dumps([KEY, 3])), (["tick", "-"], "not json"), (["tick", "-"], "")):
+                            (["untick", "-"], json.dumps([KEY, 3])), (["tick", "-"], "not json"), (["tick", "-"], ""),
+                            (["carry", KEY], None), (["carry", "-"], "[]")):
             out = self.board(*args, stdin=stdin)
             self.assertEqual((out.returncode, out.stdout), (2, ""), (args, stdin))
             self.assertIn("flowkit-board tick <key>... | untick <key>...", out.stderr)

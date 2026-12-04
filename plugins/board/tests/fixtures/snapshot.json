@@ -170,7 +170,31 @@
           "state": "waiting",
           "eta": "14:30",
           "notes": "Gate: pipeline green",
-          "gate": "pipeline green"
+          "gate": "pipeline green",
+          "yours": false,
+          "story": null
+        },
+        {
+          "item": "the receipt",
+          "mr": "!13",
+          "device": "simulator",
+          "state": "ready to test",
+          "eta": "",
+          "notes": "Gate: device test",
+          "gate": "device test",
+          "yours": true,
+          "story": null
+        },
+        {
+          "item": "side-fix-1 retest",
+          "mr": "!9",
+          "device": "emulator",
+          "state": "building",
+          "eta": "15:00",
+          "notes": "",
+          "gate": "",
+          "yours": false,
+          "story": "side"
         }
       ],
       "workspace": "billing",
@@ -311,6 +335,72 @@
         "billing-coord"
       ],
       "creator": null
+    },
+    {
+      "story": "shipped",
+      "state": "done",
+      "why": "last close says Next: none",
+      "closes": 2,
+      "touchedMs": 1786692000000,
+      "next": "none",
+      "steps": [
+        {
+          "key": "shipped|Final report|tell the team.",
+          "text": "Tell the team.",
+          "from": "Final report",
+          "at": 1786611600000,
+          "ticked": true,
+          "tickedAt": null
+        }
+      ],
+      "links": [],
+      "tests": [],
+      "workspace": "default",
+      "sessions": [],
+      "forMeFrom": "Final report",
+      "members": [
+        "shipped-report",
+        "sh-s1",
+        "lib!11"
+      ],
+      "creator": null
+    },
+    {
+      "story": "reworked",
+      "state": "done",
+      "why": "last close says Next: none",
+      "closes": 2,
+      "touchedMs": 1786691000000,
+      "next": "none",
+      "steps": [
+        {
+          "key": "reworked|rw-fix-1|merge the fix.",
+          "text": "Merge the fix.",
+          "from": "rw-fix-1",
+          "at": 1786528800000,
+          "ticked": false,
+          "tickedAt": null
+        },
+        {
+          "key": "reworked|Final report|tell the team.",
+          "text": "Tell the team.",
+          "from": "Final report",
+          "at": 1786525200000,
+          "ticked": false,
+          "tickedAt": null
+        }
+      ],
+      "links": [],
+      "tests": [],
+      "workspace": "default",
+      "sessions": [],
+      "forMeFrom": "rw-fix-1",
+      "members": [
+        "reworked-report",
+        "rw-s1",
+        "rw-fix-1"
+      ],
+      "creator": null
     }
   ],
   "loose": [
@@ -355,6 +445,66 @@
       "cwd": "/Users/me/app",
       "isReporter": false,
       "workspace": "billing"
+    }
+  ],
+  "testQueues": [
+    {
+      "name": "billing",
+      "story": null,
+      "workspace": "billing",
+      "tests": [
+        {
+          "item": "plan-s2 screens",
+          "mr": "!15",
+          "device": "browser",
+          "state": "ready to test",
+          "eta": "",
+          "notes": "Gate: your look",
+          "gate": "your look",
+          "yours": true,
+          "story": "plan"
+        }
+      ]
+    },
+    {
+      "name": "demo",
+      "story": "demo",
+      "workspace": "billing",
+      "tests": [
+        {
+          "item": "the export screen",
+          "mr": "!12",
+          "device": "simulator",
+          "state": "waiting",
+          "eta": "14:30",
+          "notes": "Gate: pipeline green",
+          "gate": "pipeline green",
+          "yours": false,
+          "story": null
+        },
+        {
+          "item": "the receipt",
+          "mr": "!13",
+          "device": "simulator",
+          "state": "ready to test",
+          "eta": "",
+          "notes": "Gate: device test",
+          "gate": "device test",
+          "yours": true,
+          "story": null
+        },
+        {
+          "item": "side-fix-1 retest",
+          "mr": "!9",
+          "device": "emulator",
+          "state": "building",
+          "eta": "15:00",
+          "notes": "",
+          "gate": "",
+          "yours": false,
+          "story": "side"
+        }
+      ]
     }
   ],
   "workspaces": [
@@ -541,7 +691,8 @@
         "story": "",
         "why": "test hold",
         "since": 1786700000000,
-        "until": 1786701800000
+        "until": 1786701800000,
+        "stop": null
       },
       {
         "name": "simulator",
@@ -550,7 +701,8 @@
         "story": "demo",
         "why": "take",
         "since": 1786700000000,
-        "until": null
+        "until": null,
+        "stop": null
       },
       {
         "name": "backend",
@@ -559,7 +711,12 @@
         "story": null,
         "why": null,
         "since": null,
-        "until": null
+        "until": null,
+        "stop": {
+          "state": "stopped",
+          "at": 1786699200000,
+          "code": null
+        }
       }
     ],
     "stalled": []

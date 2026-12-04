@@ -657,7 +657,7 @@ class Capacity(unittest.TestCase):
 
     def test_status_and_status_json(self):
         app = self.devices()
-        self.conf.write_text(self.conf.read_text() + "slots = 1\n")
+        self.conf.write_text(self.conf.read_text() + "resource backend = the local stack\nstop backend = true\nslots = 1\n")
         tree = self.tmp / "app-wt"
         git("-C", str(app), "worktree", "add", "-q", str(tree), "-b", "s2")
         lib = self.repo("lib")
@@ -668,6 +668,8 @@ class Capacity(unittest.TestCase):
         launching.mkdir(parents=True)
         (launching / f"{os.getpid()}.json").write_text(json.dumps({"tree": str(lib), "story": "side"}))
         t = time.time()
+        (self.claude / "capacity" / "idle").mkdir()
+        (self.claude / "capacity" / "idle" / "backend.json").write_text(json.dumps({"state": "stopped", "at": t - 600, "since": t - 1800}))
         self.assertEqual(self.cli("take", "simulator", "--session", s2, at=t).returncode, 0)
         self.assertEqual(self.cli("hold", "emulator", "--for", "me", "--minutes", "30", at=t).returncode, 0)
         (self.claude / "capacity" / "queue").mkdir()
@@ -695,6 +697,7 @@ class Capacity(unittest.TestCase):
             f"repo {app} · 1/1",
             f"chain demo · running · {tree} · demo-s2 (busy), demo-review (idle)",
             f"chain side · launching · {lib} · flowkit-spawn pid {os.getpid()}",
+            f"resource backend · free · stopped {time.strftime('%H:%M', time.localtime(t - 600))}",
             f"resource emulator · held for you until {until} (test hold)",
             f"resource simulator · held by demo-s2 (demo) since {hm} (take)",
             f"queue #1 next-s1 (next) · slots 2/3 · needs simulator · queued {hm} by coordinator · "
@@ -709,7 +712,10 @@ class Capacity(unittest.TestCase):
         self.assertEqual(data["version"], capacity.STATUS_VERSION)
         self.assertEqual((data["agents"], data["used"], data["slots"]), ("known", 2, 3))
         self.assertEqual([(c["story"], c["state"]) for c in data["chains"]], [("demo", "running"), ("side", "launching")])
-        self.assertEqual({r["name"]: r["session"] for r in data["resources"]}, {"simulator": s2, "emulator": "me"})
+        self.assertEqual({r["name"]: r["session"] for r in data["resources"]}, {"simulator": s2, "emulator": "me", "backend": None})
+        self.assertEqual({r["name"]: r["stop"] for r in data["resources"]},
+                         {"backend": {"state": "stopped", "at": t - 600, "code": None}, "emulator": None, "simulator": None},
+                         "a free resource the minute pass stopped carries its stamp, a held one none")
         self.assertEqual([(w["name"], w["state"], w["fix"], w["waits"]) for w in data["watches"]], [
             ("app!12", "pending", None, None), ("lib!10", "waiting-base", None, "lib!9"), ("lib!11", "pending", None, None),
             ("lib!9", "fixing", {"name": "side-fix-1", "state": "started"}, None), ("rerun-cut", "waiting-at", None, None)])
@@ -725,7 +731,52 @@ class Capacity(unittest.TestCase):
         self.assertTrue(r.stdout.startswith("slots ?/3 · claude agents did not answer"))
         data = json.loads((self.claude / "capacity" / "status.json").read_text())
         self.assertEqual((data["agents"], data["used"], data["chains"]), ("unknown", None, []))
-        self.assertEqual(len(data["resources"]), 2)
+        self.assertEqual(len(data["resources"]), 3)
+
+    def test_status_json_says_a_free_resource_was_stopped_until_a_lease_or_a_use(self):
+        app = self.devices()
+        self.conf.write_text(self.conf.read_text() + "stop simulator = true\nstop emulator = true\n")
+        idle = self.claude / "capacity" / "idle"
+        idle.mkdir(parents=True)
+        t = time.time()
+        (idle / "simulator.json").write_text(json.dumps({"state": "failed", "at": t - 600, "since": t - 1800, "code": 1}))
+        (idle / "emulator.json").write_text(json.dumps({"state": "stopped", "at": t - 600, "since": t - 1800}))
+
+        def stops():
+            return {r["name"]: r["stop"] for r in capacity.status_data([], t)["resources"]}
+
+        self.assertEqual(stops(), {"emulator": {"state": "stopped", "at": t - 600, "code": None},
+                                   "simulator": {"state": "failed", "at": t - 600, "code": "exit 1"}}, "a code is words")
+        (idle / "simulator.json").write_text(json.dumps({"state": "failed", "at": t - 600, "since": t - 1800, "code": "timeout"}))
+        (idle / "emulator.used").write_text(json.dumps(t - 60))
+        self.assertEqual(stops(), {"emulator": None, "simulator": {"state": "failed", "at": t - 600, "code": "timeout"}},
+                         "a command a session ran on it since says nothing of the stop")
+        a = "a" * 8 + "-5555-5555-5555-" + "5" * 12
+        self.assertEqual(capacity.take([self.row("demo-s1", a, app)], a, {"simulator"}, t=t)[0], 0)
+        self.assertEqual(stops(), {"emulator": None, "simulator": None}, "nor a lease")
+
+    def test_the_minute_pass_writes_status_json_again_once_a_stopped_resource_was_used(self):
+        """The audit stamps a command a session runs on a free resource and writes no status: the next
+        minute pass does, once, so the file does not go on saying stopped."""
+        app, _ = self.stops("exit 0")
+        self.conf.write_text(self.conf.read_text() + "audit simulator = xcrun simctl\n")
+        idle, status = self.claude / "capacity" / "idle", self.claude / "capacity" / "status.json"
+        idle.mkdir(parents=True)
+        t = int(time.time())
+        (idle / "simulator.json").write_text(json.dumps({"state": "stopped", "at": t - 600, "since": t - 1800}))
+        self.agents([])
+        said = lambda: {r["name"]: r["stop"] for r in json.loads(status.read_text())["resources"]}["simulator"]  # noqa: E731
+        self.assertEqual(self.cli("status", at=t).returncode, 0)
+        self.assertEqual(said(), {"state": "stopped", "at": t - 600, "code": None})
+        before = status.read_text()
+        self.assertEqual((self.cli("idle", at=t + 60).returncode, status.read_text()), (0, before),
+                         "a stop that stands: nothing to look at, nothing written")
+        self.assertEqual(capacity.audit({"session_id": "b" * 8 + "-5555-5555-5555-" + "5" * 12, "cwd": str(app),
+                                         "tool_input": {"command": "xcrun simctl boot booted"}}, t=t + 90), ["simulator"])
+        self.assertEqual(said(), {"state": "stopped", "at": t - 600, "code": None}, "the audit writes no status")
+        self.assertEqual((self.cli("idle", at=t + 120).returncode, said()), (0, None), "the next pass does")
+        after = status.read_text()
+        self.assertEqual((self.cli("idle", at=t + 180).returncode, status.read_text()), (0, after), "once")
 
     def test_a_watch_that_opens_or_goes_rewrites_its_part_of_status_json(self):
         path = self.claude / "capacity" / "status.json"
@@ -1324,6 +1375,14 @@ class Capacity(unittest.TestCase):
         self.assertEqual(self.cli("testq", "epic", "set", "New", "--gate", "").stdout.strip(), "New ·  ·  · building ·")
         self.assertEqual([e.get("gate") for e in self.log_events() if e["event"] == "test"],
                          [None, "your look, then merges on green", "Gate: device test", "merges on green", ""])
+
+    def test_the_test_line_cases_read_as_the_board_reads_them(self):
+        """The cases of fixtures/test-lines.json, which the board's tests read too."""
+        for case in json.loads((PLUGIN / "tests" / "fixtures" / "test-lines.json").read_text(encoding="utf-8")):
+            capacity.tests_path("case").write_bytes(case["text"].encode("utf-8"))
+            lines = [{"item": x[0], "mr": x[1], "device": x[2], "state": x[3], "eta": x[4], "notes": " · ".join(x[5:]),
+                      "gate": capacity.gate_of(x), "yours": capacity.is_yours(x)} for x in capacity.read_tests("case")[1]]
+            self.assertEqual(lines, case["lines"], case["case"])
 
     def test_the_plan_line_leaves_out_what_merges_on_green(self):
         app = self.devices()
