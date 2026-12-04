@@ -425,8 +425,8 @@ A turn:
   the time it ended, `null` while it runs. A turn that went on after an error (Claude Code goes
   on by itself when a connection is lost mid-response) is `running` again, the error among its
   `items`.
-- `reply`: the last run of text of a turn that is no longer running, `null` while it runs or
-  when it wrote none (an error, an Escape during a step).
+- `reply`: the run of text that a turn no longer running ended on, `null` while it runs, and
+  when it wrote none or a step or an error came after its last (an Escape during a step).
 - `items`, in the transcript's order: `{"kind": "text", "at", "id", "text"}`, a run of text with
   no step between its parts; `{"kind": "step", "at", "id", "line", "error"}`, a tool's call as
   its name and its input's most telling field (`Bash: Import the November rows`), at most 200

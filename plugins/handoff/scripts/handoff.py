@@ -2458,8 +2458,9 @@ def session_turns(row, after):
     for turn in turns:
         if (turn.pop("seen") or 0) < after:
             continue
-        if turn["state"] != "running":
-            turn["reply"] = next((i["text"] for i in reversed(turn["items"]) if i["kind"] == "text"), None)
+        if turn["state"] != "running":  # the text it ended on: none where a step or an error came after its last
+            last = next((i for i in reversed(turn["items"]) if i["kind"] != "prompt"), None)
+            turn["reply"] = last["text"] if last and last["kind"] == "text" else None
         shown.append(turn)
     return shown
 
