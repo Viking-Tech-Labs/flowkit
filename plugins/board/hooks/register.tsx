@@ -9,6 +9,7 @@ import {
   capacityParts,
   countsOf,
   formeLines,
+  isCarryDue,
   isShown,
   mergeTicks,
   openSteps,
@@ -89,30 +90,33 @@ const stored = async ($: EngineInterface, key: string): Promise<Ticks> => {
   return typeof value === 'object' && value !== null ? (value as Ticks) : {}
 }
 
+// The plugin's own command, with the usual homes of bun and Node after the session's PATH.
+const board = ($: EngineInterface, args: readonly string[], stdin?: string) =>
+  soft(
+    $.process.run(
+      ['/bin/sh', '-c', 'PATH="$PATH:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin" exec "$0" "$@"', `${$.plugin.root}/bin/flowkit-board`, ...args],
+      { ...(stdin === undefined ? {} : { stdin }), timeoutMs: 10_000 },
+    ),
+  )
+
 const loadTicks = async ($: EngineInterface, root: string): Promise<Held> => ({
   text: await soft($.fs.read(`${root}/${TICKS}`)),
   store: await stored($, 'ticks'),
   base: await stored($, 'ticksBase'),
 })
 
-// The plugin's own command, with the usual homes of bun and Node after the session's PATH.
 const put = async ($: EngineInterface, verb: 'tick' | 'untick', keys: readonly string[]): Promise<boolean> => {
   if (keys.length === 0) return true
-  const board = `${$.plugin.root}/bin/flowkit-board`
-  const ran = await soft(
-    $.process.run(['/bin/sh', '-c', 'PATH="$PATH:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin" exec "$0" "$@"', board, verb, '-'], {
-      stdin: JSON.stringify(keys),
-      timeoutMs: 10_000,
-    }),
-  )
-  return ran?.exitCode === 0
+  return (await board($, [verb, '-'], JSON.stringify(keys)))?.exitCode === 0
 }
 
 const isSame = (a: Ticks, b: Ticks): boolean => Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(key => b[key] === true)
 
 // Brings the file and the store's copy together, without the ticks of a story whose file is gone,
 // and returns the ticks to show. What the file could not be told (the command did not run, the
-// file is not one this release reads) stays in the store and is told at a later refresh.
+// file is not one this release reads) stays in the store and is told at a later refresh. A file not
+// carried yet is carried once it holds what the store adds (`flowkit-board carry`), and the two are
+// brought together again.
 const settle = async ($: EngineInterface, held: Held, files: readonly string[] | undefined): Promise<Ticks> => {
   const merged = mergeTicks(held.text, held.store, held.base)
   const kept = files === undefined ? merged.ticks : pruneTicks(merged.ticks, files)
@@ -125,6 +129,10 @@ const settle = async ($: EngineInterface, held: Held, files: readonly string[] |
   if ((await put($, 'tick', tick)) && (await put($, 'untick', untick))) {
     if (!isSame(held.store, kept)) await $.store.set('ticks', kept)
     if (!isSame(held.base, kept)) await $.store.set('ticksBase', kept)
+    if (isCarryDue(held.text) && (await board($, ['carry']))?.exitCode === 0) {
+      const carried = await loadTicks($, await rootOf($))
+      if (!isCarryDue(carried.text)) return settle($, carried, files)
+    }
   }
   return kept
 }
