@@ -2089,7 +2089,7 @@ esac
                        "Your last turn ended on an API error (overloaded) at 03:00. Carry on from where you were.",
                        "Your last turn hit the output token limit at 03:00. Carry on, in smaller pieces.",
                        "away since 2026-11-19 23:15: I am off. Answer the question you asked with the recommended option",
-                       "away: I am off. Answer the question", "report now", "closed demo-s2",
+                       "away: I am off. Answer the question", "report now", "closed demo-s2", "closed app!12#2",
                        "last call: the user goes away at 23:15. Ask now anything you need from them",
                        "reminder: from flowkit's tick, not the user. Send the user one push notification now",
                        "wake: S2 merged: rebase onto main and carry on"):
