@@ -229,13 +229,14 @@ export const parseTests = (text: string): TestLine[] =>
 
 const normal = (text: string): string => text.toLowerCase().replace(/\s+/g, ' ')
 
-// The steps of a story, newest first: the final report's own list when it is the newest section
-// (the reporter merged and pruned it), else every close's steps, a repeat folded into its newest
-// section, whose name and time it carries. A step is one tick key: story, the section it was listed
-// in, its text.
-export const stepsOf = (story: Story): Step[] => {
-  const last = story.sections[story.sections.length - 1]
-  const from = last?.isFinal === true ? [last] : story.sections.filter(s => !s.isFinal)
+// The sections a story's steps come from: its newest final report (the reporter merged and pruned
+// the list there) and every section after it (a watch's, a fix's close), or every section when it
+// has no final report.
+const cutOf = (story: Story): Section[] => story.sections.slice(Math.max(0, story.sections.map(s => s.isFinal).lastIndexOf(true)))
+
+// The steps of those sections, newest first, a repeat folded into its newest section, whose name
+// and time it carries. A step is one tick key: story, the section it was listed in, its text.
+const stepsIn = (story: Story, from: readonly Section[]): Step[] => {
   const seen = new Map<string, Step>()
   for (const s of [...from].reverse()) {
     for (const text of s.forMe) {
@@ -245,6 +246,9 @@ export const stepsOf = (story: Story): Step[] => {
   }
   return [...seen.values()]
 }
+
+// The steps of a story: those of its cut, so a final report's list stands for every close before it.
+export const stepsOf = (story: Story): Step[] => stepsIn(story, cutOf(story))
 
 const linksOf = (story: Story): string[] => {
   const links: string[] = []
@@ -616,7 +620,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
         }),
         workspace,
         sessions: chips.map(c => ({ ...c, workspace })),
-        forMeFrom: [...sections].reverse().find(s => s.forMe.length > 0)?.name ?? null,
+        forMeFrom: [...(story === undefined ? [] : cutOf(story))].reverse().find(s => s.forMe.length > 0)?.name ?? null,
         members: [
           ...new Set([
             `${card.story}-report`,
