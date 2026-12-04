@@ -2432,6 +2432,8 @@ def session_turns(row, after):
         if at is not None:
             turn["seen"] = max(turn["seen"] or at, at)
         items = turn["items"]
+        if what in ("text", "step") and turn["state"] == "error":  # Claude Code went on after it: a connection lost mid-response
+            turn["state"], turn["end"] = "running", None
         if what == "end":  # a turn_duration after a stop_hook_summary moves the end; nothing else changes it
             if turn["state"] in ("running", e[2]):
                 turn["state"], turn["end"] = e[2], at
