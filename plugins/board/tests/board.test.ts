@@ -6,6 +6,7 @@ import pending from './fixtures/ask-pending'
 import status from './fixtures/capacity-status'
 import lastClose from './fixtures/last-close'
 import launchedBy from './fixtures/launched-by'
+import testLineCases from './fixtures/test-lines'
 import {
   buildSnapshot,
   carryOf,
@@ -16,6 +17,7 @@ import {
   formeLines,
   isCarryDue,
   isShown,
+  isYours,
   mergeTicks,
   openSteps,
   parkedOf,
@@ -386,6 +388,40 @@ test('the gate of a test-queue line is its first whole field that starts "Gate:"
   expect(gate('Gate: not an item name')).toMatchObject({ item: 'Gate: not an item name', gate: '' })
 })
 
+test('test-queue lines are read, and whether each waits on the user is told, as handoff does', () => {
+  for (const c of testLineCases) expect([c.case, parseTests(c.text).map(l => ({ ...l, yours: isYours(l) }))]).toEqual([c.case, c.lines])
+})
+
+test('every test queue is exported, each line with whether it waits on you and the task its item names', () => {
+  const guest = parseStory('guest-4242', `> workspace guest-4242-s1 · ${stamp(2 * HOUR)} · studio\n${close('guest-4242-s1', HOUR, 'none')}`, NOW)
+  const all = [...stories(), guest, parseStory('guest', close('guest-s1', HOUR, 'none'), NOW)].filter((s): s is Story => s !== undefined)
+  const queues = [
+    { name: 'chain', tests: parseTests(QUEUE) },
+    { name: 'epic', tests: parseTests('guest-4242-s1 · !5 · Galaxy · ready to test ·  · Gate: your device test\nchain-s9 fix · !6 · sim · building\nsc-1 live map · !7 ·  · ready to test\n') },
+    { name: 'studio', tests: parseTests('A look · !9 · browser · ready to test ·  · Gate: merges on green\n') },
+    { name: 'loose', tests: parseTests('Nothing named · !1 · sim · to test\n') },
+  ]
+  for (const s of all) if (s.name === 'chain') s.tests = queues[0]?.tests
+  const out = exportOf(all, buildSnapshot(all, [], new Map(), NOW), { workspaces: ['default', 'studio'], queues })
+  const brief = (lines: readonly { item: string; yours: boolean; story: string | null }[] | undefined) => lines?.map(l => [l.item, l.yours, l.story])
+  // a story's own queue, as before, its lines told too
+  expect(brief(out.stories.find(s => s.story === 'chain')?.tests)).toEqual([
+    ['Login screen', true, null],
+    ['Settings toggle', false, null],
+    ['Vehicles list', false, null],
+  ])
+  expect(out.testQueues.map(q => [q.name, q.story, q.workspace, brief(q.tests)])).toEqual([
+    ['chain', 'chain', 'default', brief(out.stories.find(s => s.story === 'chain')?.tests)],
+    // no story of its name: the longest story an item names by its first word, and the workspace most
+    // of those are in, the first of them at a tie
+    ['epic', null, 'studio', [['guest-4242-s1', true, 'guest-4242'], ['chain-s9 fix', false, 'chain'], ['sc-1 live map', true, null]]],
+    // its name is a workspace; and none named, the default
+    ['studio', null, 'studio', [['A look', false, null]]],
+    ['loose', null, 'default', [['Nothing named', true, null]]],
+  ])
+  expect(Object.keys(out.testQueues[1]?.tests[0] ?? {}).sort()).toEqual(['device', 'eta', 'gate', 'item', 'mr', 'notes', 'state', 'story', 'yours'])
+})
+
 test('/where shows a gate column only when a line has one, and never passes 100 columns', () => {
   const old = parseTests(QUEUE)
   expect(testLines(old, '      ')).toEqual([
@@ -566,6 +602,7 @@ test('the export for scripts names each card\'s sessions, the section of its new
     isStoriesKnown: false,
     stories: [],
     loose: [],
+    testQueues: [],
     workspaces: ['default'],
     needsYou: [],
   })
@@ -729,7 +766,7 @@ test('the export carries the open watches and the capacity of status.json, each 
   // no status.json, one of another version or of another shape: these two keys are not there, the rest is
   for (const status of [undefined, null, 'x', { ...STATUS, version: 2 }, { version: 3 }]) {
     const bare = exportOf(stories(), snap(), { status })
-    expect(Object.keys(bare).sort()).toEqual(['at', 'isAgentsKnown', 'isStoriesKnown', 'loose', 'needsYou', 'stories', 'version', 'workspaces'])
+    expect(Object.keys(bare).sort()).toEqual(['at', 'isAgentsKnown', 'isStoriesKnown', 'loose', 'needsYou', 'stories', 'testQueues', 'version', 'workspaces'])
     expect(bare.stories).toEqual(out.stories)
   }
 })

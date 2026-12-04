@@ -36,25 +36,34 @@ const root = env.CLAUDE_CONFIG_DIR || `${homedir()}/.claude`
 const text = path => soft(() => readFileSync(path, 'utf8'))
 const json = raw => (raw === undefined ? undefined : soft(() => JSON.parse(raw)))
 
+// The story files, and every test queue, <name>.tests.md, by name: beside a story file it is that
+// story's too.
 const loadStories = () => {
   const dir = `${root}/stories`
   let names
   try {
     names = readdirSync(dir)
   } catch (e) {
-    return e?.code === 'ENOENT' ? [] : undefined
+    return e?.code === 'ENOENT' ? { stories: [], queues: [] } : { stories: undefined, queues: [] }
   }
+  const queues = names
+    .filter(n => n.endsWith(TESTS))
+    .sort()
+    .flatMap(n => {
+      const body = text(`${dir}/${n}`)
+      return body === undefined ? [] : [{ name: n.slice(0, -TESTS.length), tests: parseTests(body) }]
+    })
   const stories = []
   for (const name of names.filter(n => n.endsWith('.md') && !n.endsWith(TESTS))) {
     const body = text(`${dir}/${name}`)
     const mtimeMs = soft(() => statSync(`${dir}/${name}`).mtimeMs)
     const story = body === undefined || mtimeMs === undefined ? undefined : parseStory(name.slice(0, -3), body, mtimeMs, true)
     if (story === undefined) continue
-    const tests = text(`${dir}/${story.name}${TESTS}`)
-    if (tests !== undefined) story.tests = parseTests(tests)
+    const queue = queues.find(q => q.name === story.name)
+    if (queue !== undefined) story.tests = queue.tests
     stories.push(story)
   }
-  return stories
+  return { stories, queues }
 }
 
 const loadAgents = () => {
@@ -74,7 +83,7 @@ const loadAgents = () => {
 }
 
 const now = Date.now()
-const stories = loadStories()
+const { stories, queues } = loadStories()
 const agents = loadAgents()
 const stats = new Map()
 for (const a of agents ?? []) {
@@ -112,5 +121,6 @@ const beside = {
   parked,
   ticks: marks === undefined ? undefined : { ...marks, ...Object.fromEntries(carried.map(key => [key, true])) },
   tickedAt: tickTimesOf(ticks),
+  queues,
 }
 console.log(JSON.stringify(exportOf(stories, buildSnapshot(stories, agents, stats, now, watches, parked, rolesOf(entries)), beside)))
