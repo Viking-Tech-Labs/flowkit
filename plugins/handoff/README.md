@@ -692,6 +692,8 @@ flowkit-session last <session> [--json]         the last text it wrote
 flowkit-session watch <session>                 its screen as frames, while it is read
 flowkit-session read <session> --above <n>      the rows that scrolled off it
 flowkit-session key <session> --hex <bytes>     one key by a terminal's bytes for it
+flowkit-session turns <session> --after <ms> [--json]
+                                                its turns since a time
 flowkit-session claim <session> --by <name> [--for <minutes>] [--wait <seconds>]
 flowkit-session release <session> --by <name>
 ```
@@ -772,6 +774,13 @@ New in 0.23.0, and not yet stable (`docs/extending.md` has each in full):
 - `read --above <n>` prints the rows that scrolled off a tmux pane, the `n` nearest the screen,
   the oldest first; nothing where nothing has scrolled off, `no screen` where the backend keeps
   none.
+
+New, and not yet stable: `turns <session> --after <ms> [--json]` gives a session's turns that have
+a line at or after a time (epoch milliseconds), each whole from its prompt, for a program that
+draws the session as a chat: its prompts (and who sent each), each tool step in one line, its runs
+of text, how each turn ended and its reply, every one with its time, read from its transcript.
+`docs/extending.md` has the keys; `tests/fixtures/turns/` a transcript and what `turns` prints for
+it.
 
 [`docs/extending.md`](../../docs/extending.md) lists every place where something of yours meets
 flowkit (the flag files, the launch hold, the story file's lines, the sessions file, these
