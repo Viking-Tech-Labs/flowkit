@@ -625,6 +625,8 @@ flowkit-session tag <session> [--workspace <name>] [--role <word>]
 flowkit-session key <session> <key>...          keys pressed where it runs
 flowkit-session pick <session>                  the terminal turns to its place
 flowkit-session last <session> [--json]         the last text it wrote
+flowkit-session turns <session> --after <ms> [--json]
+                                                its turns since a time
 flowkit-session claim <session> --by <name> [--for <minutes>] [--wait <seconds>]
 flowkit-session release <session> --by <name>
 ```
@@ -691,6 +693,13 @@ New in 0.23.0, and not yet stable (`docs/extending.md` has each in full):
   bridge's `--sdk-url` on its own command line); with one sign it registers nothing and has no
   place (exit 4). It has no screen and no prompt box here: `read` says `no screen`, `type` says
   `no prompt box`, `key` and `pick` exit 4. `remote` is no name for an outside driver.
+
+New, and not yet stable: `turns <session> --after <ms> [--json]` gives a session's turns that have
+a line at or after a time (epoch milliseconds), each whole from its prompt, for a program that
+draws the session as a chat: its prompts (and who sent each), each tool step in one line, its runs
+of text, how each turn ended and its reply, every one with its time, read from its transcript.
+`docs/extending.md` has the keys; `tests/fixtures/turns/` a transcript and what `turns` prints for
+it.
 
 [`docs/extending.md`](../../docs/extending.md) lists every place where something of yours meets
 flowkit (the flag files, the launch hold, the story file's lines, the sessions file, these

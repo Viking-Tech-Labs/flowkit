@@ -167,6 +167,8 @@ flowkit-session tag <session> [--workspace <name>] [--role <word>]
 flowkit-session key <session> <key>...          keys pressed where it runs (new, not yet stable)
 flowkit-session pick <session>                  the terminal turns to its place (new, not yet stable)
 flowkit-session last <session> [--json]         the last text it wrote (new, not yet stable)
+flowkit-session turns <session> --after <ms> [--json]
+                                                its turns since a time (new, not yet stable)
 ```
 
 `<session>` is a session id, a name as `claude agents` lists it, or a process id (digits alone).
@@ -279,6 +281,52 @@ flowkit-session last billing-s2 --json
 with exit 0. The transcript's last megabyte is read first, and further back only while that
 holds no text. Later versions may add keys.
 
+**`turns`** (new, not yet stable) gives what a session did since a time, for a program that draws
+it as a chat: each of its prompts, each step it took in one line, its runs of text and the reply
+that ended each turn, every one with its time, read from its transcript. `--after` is a time in
+epoch milliseconds, and every turn that has a line at or after it is given whole, from its
+prompt: a poll with the time a text was sent gets the turn that answers it, also when that turn
+began before. `--json` prints one object, `{"session", "after", "turns"}`; without it a line each,
+`HH:MM you: <text>`, `HH:MM · <step>`, `HH:MM <text>` and `HH:MM <how it ended>`.
+
+```sh
+flowkit-session turns billing-s2 --after 1796403660000 --json
+```
+
+A turn:
+
+- `id`: the prompt's line in the transcript (its `uuid`), the same at every poll. `at`, `from`
+  and `text` are the prompt's: `from` is `you`, `flowkit` (a line flowkit types), `task` (a
+  background task's notice), `agent` (a subagent's report), `session` (another session's
+  message), `schedule` or `other`. A text is cut at 20,000 characters, ending in `…`.
+- `state`: `running`, `done`, `interrupted` (Escape), `error` (an API error or a usage limit),
+  or `stopped` (a prompt came with no end before it, or the session's process is gone). `end` is
+  the time it ended, `null` while it runs.
+- `reply`: the last run of text of a turn that is no longer running, `null` while it runs or
+  when it wrote none (an error, an Escape during a step).
+- `items`, in the transcript's order: `{"kind": "text", "at", "id", "text"}`, a run of text with
+  no step between its parts; `{"kind": "step", "at", "id", "line", "error"}`, a tool's call as
+  its name and its input's most telling field (`Bash: Import the November rows`), at most 200
+  characters, `error` true or false once its result is in, `null` before (the tool's output is
+  never given); `{"kind": "prompt", "at", "id", "from", "text"}`, a text sent while the turn
+  ran, which Claude Code hands to the running turn; `{"kind": "error", "at", "id", "text"}`.
+
+Times are epoch milliseconds from the transcript; they are not in order within `items` (a text
+typed while a turn runs carries the time it was sent). Left out: a reminder or other text Claude
+Code adds (`isMeta`, except another session's message), a `/command` and a `!` line with their
+output, a subagent's own lines, the summary a compaction writes, thinking. To tie a reply to a
+text you sent at time T with `type`: poll `--after` T, and the first prompt from `you` at T or
+later (allow a second or two), its text the same once whitespace is folded, is yours; a turn's
+`reply` answers every prompt in it, its first and those in its items. The transcript's last
+megabyte is read first, and further back, 64 MB at most, while the first prompt read is not
+older than T: a turn whose prompt lies further back is given from there, its `id`, `from` and
+`text` `null`. `turns` is `[]` for a session with no transcript. Exit 0 either way, 2 without
+`--after` in digits, 3 without a session.
+
+`plugins/handoff/tests/fixtures/turns/` holds a made-up `transcript.jsonl` with one of each line
+`turns` reads or leaves out, and `turns.json`, what `turns --after 1796403660000 --json` prints
+for it; flowkit's tests hold the two to each other, so a program's tests can replay them.
+
 **`tag`** files a running session under a [workspace](#workspaces), gives it a role, or both:
 `flowkit-session tag billing-coord --workspace billing --role coordinator`. The name is `default`
 or one of `workspaces.conf`; the role is a word of your own, `coordinator` being the one flowkit
@@ -292,7 +340,7 @@ installed), 2 when called wrongly, 3 when no session answers to the word or more
 when the session runs in no place flowkit reaches, and 5 when it was not done, with the reason as
 the one line it prints. `flowkit-session <command> --help` has each command's output in full.
 Stable: the commands, their arguments, the keys `locate` prints, the reason words and the exit
-codes. Not yet stable, and so not in that promise: `key`, `pick` and `last`, their reason words
+codes. Not yet stable, and so not in that promise: `key`, `pick`, `last` and `turns`, their reason words
 (`no client`, `not picked`) and `key`'s exit 6, `rc` and the backend `remote` in what `locate`
 prints, and what `type` does with a text of several lines.
 
