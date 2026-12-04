@@ -1178,7 +1178,7 @@ after the refusals and before anything is typed:
 - The launch's holds go to the new session once `flowkit-spawn` prints `SPAWNED`, and back on any
   other exit (a refusal, a failed start, a kill: an EXIT trap, and the `launching/` marker goes
   with the pid). Every story launch writes `> launched <name> · <time> · by <who>` into the
-  story file, which is what makes the new session count before its first close; `<who>` (new, not
+  story file, which is what makes the new session count before its first close; `<who>` (new in 0.25.0, not
   yet stable) is the session the launch ran in, `<name> (<session id>)`, or `you` from outside one,
   and a queued launch keeps it in its queue entry for the drain.
 
@@ -1665,7 +1665,7 @@ A start you will not make leaves by hand, never by age: `discard <name>` (new in
 inside a session it needs `--why <text>`, which the line keeps beside the session's name. The
 saved prompt stays, and so does a launch that waits for a tmux server: that one starts by itself.
 
-`found` (new, and not yet stable) is for a program that offers to make a workspace for each
+`found` (new in 0.25.0, and not yet stable) is for a program that offers to make a workspace for each
 coordinator you run outside one: read only, it lists those coordinators (a session with the role
 `coordinator`, else one named as a coordinator is or on a coordination board), each with a name
 to suggest for its workspace, the live stories it launched and the one-offs; and the live stories
@@ -1766,7 +1766,7 @@ What a tagged session spawns goes to its workspace (step 3), so a coordinator's 
 its workspace without an option on any launch. `--role -` takes a role away; `--workspace default`
 puts a session back.
 
-New, and not yet stable: a coordinator stays one after a restart. Its entry waits for it while
+New in 0.25.0, and not yet stable: a coordinator stays one after a restart. Its entry waits for it while
 Claude Code keeps its transcript, and a resume (`claude --resume <id>`, a terminal's restore) files
 it as it was, whatever its story or its folder says; `flowkit-launch --workspace <name>` and
 `flowkit-launch coord` count as a tag does. A session that becomes a listed workspace's
