@@ -1310,7 +1310,7 @@ to queued launches), `idle/<name>.json` (the minute pass's stamp for a resource 
 the time of the last command a session ran on it without the lease) and
 `status.json`, rewritten on every change with a `version` field (3 since it lists the open
 watches as `watches`; a chain's `kind` and `weight` came later without a new version, and so did,
-new in 0.26.0, a resource's `stop`: on a free resource the minute pass stopped, its stamp's
+new, and not yet stable, a resource's `stop`: on a free resource the minute pass stopped, its stamp's
 `state` (`stopped` or `failed`), `at` and `code` (`exit 1`, `timeout`), until a lease or a command a
 session runs on it without one (its `.used`), else `null`;
 `../board/tests/fixtures/capacity-status.ts` shows its shape). Every change runs under one lock that is

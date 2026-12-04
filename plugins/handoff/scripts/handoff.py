@@ -2324,7 +2324,7 @@ def remind_found(now):
         story = path.name[:-len(".tests.md")]
         for line in capacity.read_tests(story)[1]:
             gate = capacity.gate_of(line)
-            if capacity.TO_TEST.search(line[3]) and not capacity.ON_GREEN.match(gate):
+            if capacity.is_yours(line):
                 found.append((f"test:{story}:{line[0]}", bool(capacity.DEVICE.search(gate)),
                               f"{story}: {line[0]} is ready to test" + (f" on {line[2]}" if line[2] else "")
                               + (f" · Gate: {gate}" if gate else "")))

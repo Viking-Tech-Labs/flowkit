@@ -1353,6 +1353,14 @@ class Capacity(unittest.TestCase):
         self.assertEqual([e.get("gate") for e in self.log_events() if e["event"] == "test"],
                          [None, "your look, then merges on green", "Gate: device test", "merges on green", ""])
 
+    def test_the_test_line_cases_read_as_the_board_reads_them(self):
+        """The cases of fixtures/test-lines.json, which the board's tests read too."""
+        for case in json.loads((PLUGIN / "tests" / "fixtures" / "test-lines.json").read_text(encoding="utf-8")):
+            capacity.tests_path("case").write_text(case["text"], newline="")
+            lines = [{"item": x[0], "mr": x[1], "device": x[2], "state": x[3], "eta": x[4], "notes": " · ".join(x[5:]),
+                      "gate": capacity.gate_of(x), "yours": capacity.is_yours(x)} for x in capacity.read_tests("case")[1]]
+            self.assertEqual(lines, case["lines"], case["case"])
+
     def test_the_plan_line_leaves_out_what_merges_on_green(self):
         app = self.devices()
         self.agents([])

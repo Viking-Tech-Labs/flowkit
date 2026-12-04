@@ -12,7 +12,7 @@ Sets, or takes off, the tick of each FOR ME step named: a step's \`key\` in \`fl
 snapshot\`. With \`-\` as the only key they are read from stdin, as a JSON list. A tick keeps the
 time it was set, in epoch milliseconds; an untick drops it. Prints the ticks' file as it is after:
 {"version": ${TICKS_VERSION}, "ticks": {"<key>": true}, "at": {"<key>": <ms>}, "carry": {"at": <ms>, "keys": [...]}}.
-carry, once per file: ticks what the newest final report's cut of the steps (board 0.6.0) newly
+carry, once per file: ticks what the newest final report's cut of the steps newly
 shows on a story that showed no open step before it, and keeps those keys in \`carry\`. The Pane
 runs it; a file a tick creates is born carried.`
 
