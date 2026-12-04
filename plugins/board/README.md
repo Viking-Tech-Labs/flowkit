@@ -323,8 +323,8 @@ you had cleared stays clear; a story with an open step keeps them open. It write
 whatever the key holds: `flowkit-board untick` takes off a carried tick like any other, and the
 list says which they were. A carried tick has no time (`tickedAt` is `null`). The Pane runs it at
 a session's start and at its refresh, once what the plugin's store holds has reached the file; a
-file that a tick or an untick creates had nothing to carry and is born with `"keys": []`, and with
-no file it writes nothing. It exits 1, marking nothing, when the stories folder cannot be read.
+file that a tick creates had nothing to carry and is born with `"keys": []`, and with no file it
+writes nothing. It exits 1, marking nothing, when the stories folder cannot be read.
 `flowkit-board snapshot` writes nothing: on a file not carried yet it shows each step as the carry
 will leave it. One case is not carried: ticks that sit only in the store of `board` 0.4.0 or older,
 with no ticks' file yet, reach a file born carried.
