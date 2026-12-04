@@ -1008,12 +1008,32 @@ until a release's notes say they stay, and while they do `version` does not coun
   `plugins/handoff/tests/fixtures/launched-by.json`, which the board's tests read too: hold a
   reader of the line of your own to it.
 
+- A story's `steps` are cut (new): the newest `## Final report`'s list and the steps of each
+  section after it (a watch's, a fix's close); every close's where there is no final report.
+  `forMeFrom` is one of those sections, or null. Once per ticks' file the carry ticks what the cut
+  newly shows on a story that showed no open step before (`flowkit-board carry`, which the Pane
+  runs; the file keeps the keys it ticked as `carry`), and the export shows a file not carried yet
+  as the carry will leave it: it writes nothing. A carried tick has no `tickedAt`.
+- `testQueues` at the top (new, not yet stable): every `<name>.tests.md` of the stories folder,
+  beside a story file or not, with its `story` (null with none of its name) and its `workspace`
+  (its story's; else its name where that is a listed workspace; else the one most of its lines'
+  tasks are in; else `default`). Each line, there and in a story's `tests`, gains `yours`, whether
+  it waits on you by the rule `handoff`'s reminders apply (a `to test` state and a gate that does
+  not start `merges on green`), and `story`, the story its item names by its first word (equal, or
+  that name and a `-`), else null. Both readers of the lines are held to
+  `plugins/handoff/tests/fixtures/test-lines.json`: hold yours to it too.
+- `stop` on each of `capacity.resources` (new, not yet stable): on a free resource that `handoff`'s
+  minute pass stopped (its `stop` line), `{"state": "stopped" | "failed", "at": <ms>, "code":
+  <words, or null>}`, until a lease or a session's command on it; else null. It is what flowkit did,
+  not a look at the device.
+
 One whole export is `plugins/board/tests/fixtures/snapshot.json`, which the board's tests assert:
 build your reader's tests from it.
 
 Three more verbs, new and not yet stable too (the `board` README has each in full):
 
-- `flowkit-board tick <key>...` and `untick <key>...` set a FOR ME step's tick and take it off,
+- `flowkit-board tick <key>...` and `untick <key>...` set a FOR ME step's tick and take it off
+  (and, new, `carry` runs the carry above, once),
   by the step's `key` in the snapshot. They are the one writer of the ticks' file,
   `~/.claude/flowkit/board-ticks.json` (`{"version": 1, "ticks": {"<key>": true}}`), under a lock: read
   the file as you like, and write it through them. New in board 0.5.0, and not yet stable: beside `ticks`, `at`
