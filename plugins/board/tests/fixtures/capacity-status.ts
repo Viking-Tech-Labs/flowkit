@@ -106,7 +106,10 @@ export default {
       "polled": 1786699940.0,
       "answer": "pipeline running",
       "fix": null,
-      "waits": null
+      "waits": null,
+      "starts": null,
+      "at": null,
+      "says": null
     },
     {
       "name": "lib!9",
@@ -122,7 +125,10 @@ export default {
         "name": "side-fix-1",
         "state": "started"
       },
-      "waits": null
+      "waits": null,
+      "starts": null,
+      "at": null,
+      "says": null
     },
     {
       "name": "lib!10",
@@ -135,7 +141,42 @@ export default {
       "polled": 1786698260.0,
       "answer": "pipeline failed",
       "fix": null,
-      "waits": "lib!9"
+      "waits": "lib!9",
+      "starts": null,
+      "at": null,
+      "says": null
+    },
+    {
+      "name": "rerun-cut",
+      "story": "rerun",
+      "state": "waiting-at",
+      "phase": "pipeline",
+      "url": "",
+      "sha": "4444444444444444444444444444444444444444",
+      "armed": 1786698000.0,
+      "polled": null,
+      "answer": "",
+      "fix": null,
+      "waits": null,
+      "starts": "rerun-s2",
+      "at": 1786867200.0,
+      "says": "the release/2.4 branch is cut"
+    },
+    {
+      "name": "smoke-up",
+      "story": "smoke",
+      "state": "pending",
+      "phase": "pipeline",
+      "url": "",
+      "sha": "5555555555555555555555555555555555555555",
+      "armed": 1786525200.0,
+      "polled": 1786699980.0,
+      "answer": "staging still runs 2.3",
+      "fix": null,
+      "waits": null,
+      "starts": "smoke-s2",
+      "at": 1786694400.0,
+      "says": "the staging deploy of 2.4"
     }
   ]
 }

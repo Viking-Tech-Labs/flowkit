@@ -1312,3 +1312,182 @@ class OnGreen(Launches):
         self.assertEqual(lines()[0], f"login · {MR} · simulator · building · {self.clock(T0 + 600 + 20 * 60)}")
         self.poll(T0 + 660, self.mr("success", sha=sha), name=name)
         self.assertEqual(lines()[::2], [f"login · {MR} · simulator · ready to test", "cart · !12 · simulator · ready to test"])
+
+
+class Timed(Launches):
+    """A check that sleeps until its time (--at), then asks every minute for six hours."""
+    AT = T0 + 3 * 86400  # three days after the watch is added
+
+    def test_a_watch_added_days_ahead_asks_nothing_until_its_time_and_its_six_hours_count_from_its_first_ask(self):
+        asked = self.tmp / "asked"
+        check = f"echo asked >> {asked}; echo not yet; exit 2"
+        out = self.watch("add", "--story", "st", "--check", check, "--name", "cut", "--at", self.stamp(self.AT),
+                         "--says", " the release  branch is cut ", at=T0)
+        self.assertEqual((out.stdout, out.stderr),
+                         (f"watching cut · sha {self.pushed[:7]} · until green · asks from {self.stamp(self.AT)}\n", ""))
+        arm = self.arm("cut")
+        self.assertEqual((arm["state"], arm["at"], arm["says"], arm["woke"]), ("waiting-at", self.AT, "the release branch is cut", None))
+        self.assertEqual(self.watch("list").stdout,
+                         f"cut · st · waiting-at (from {self.stamp(self.AT)}) · sha {self.pushed[:7]} · armed {self.clock(T0)}\n")
+        self.assertEqual(self.add("--check", check, "--name", "cut", "--at", self.stamp(self.AT + 3600), at=T0 + 60), "cut",
+                         "added again while it sleeps: the same watch, at its new time")
+        self.assertEqual((self.arm("cut")["at"], self.arm("cut")["state"]), (self.AT + 3600, "waiting-at"))
+        self.add("--check", check, "--name", "cut", "--at", self.stamp(self.AT), "--says", "the release branch is cut", at=T0 + 120)
+        for t in (T0 + 180, T0 + 7 * 3600, self.AT - 1):
+            self.poll(t)
+        arm = self.arm("cut")
+        self.assertEqual((asked.exists(), arm["state"], arm["polled"], self.story(), self.ops()),
+                         (False, "waiting-at", None, "", ["add", "arm", "arm"]), "no ask and no deadline before its time")
+        self.poll(self.AT)
+        arm = self.arm("cut")
+        self.assertEqual((asked.read_text(), arm["state"], arm["targeted"], arm["woke"], arm["answer"], self.ops()),
+                         ("asked\n", "pending", self.AT, self.AT, "not yet", ["add", "arm", "arm", "wake"]), "its first poll at its time asks")
+        self.poll(self.AT + 6 * 3600)
+        self.assertEqual(self.story(), "", "six hours from its first ask, not from its add")
+        self.poll(self.AT + 6 * 3600 + 1)
+        self.assertIn(f"\nWatch: no result in 6 h (last answer: not yet) {self.clock(self.AT + 6 * 3600 + 1)} · sha {self.pushed[:7]} "
+                      "· 360 min\n", self.story(), "its minutes count from its first ask")
+        self.assertEqual(self.ops(), ["add", "arm", "arm", "wake", "deadline", "done"])
+        self.assertEqual(self.events()[-1]["minutes"], 360)
+
+    def test_what_add_refuses_of_a_timed_watch(self):
+        (self.tmp / "p.md").write_text("Today: x\n")
+        for args, why in [(("--mr", MR, "--at", self.stamp(self.AT)), "--at and --says are a --check watch's"),
+                          (("--ref", "main", "--says", "the cut"), "--at and --says are a --check watch's"),
+                          (("--check", "exit 2", "--name", "cut", "--at", "Tue 08:00"), "--at takes a local time, YYYY-MM-DD HH:MM"),
+                          (("--check", "exit 2", "--name", "cut", "--says", "the\x07cut"), "--says takes plain words on one line"),
+                          (("--check", "exit 2", "--name", "cut", "--at", self.stamp(self.AT), "--on-green", str(self.tmp / "p.md")),
+                           "its --on-green prompt is one the store keeps until then")]:
+            out = self.watch("add", "--story", "st", *args)
+            self.assertEqual((out.returncode, out.stdout), (1, ""), args)
+            self.assertIn(why, out.stderr)
+        self.assertEqual(list(self.dir.glob("*.json")), [])
+        self.assertEqual(self.add("--check", "exit 2", "--name", "now", "--at", self.stamp(T0 - 60)), "now")
+        self.assertEqual((self.arm("now")["state"], self.arm("now")["at"]), ("pending", T0 - 60), "a time already past asks at once")
+
+    def test_a_watch_that_sleeps_keeps_nothing_awake_and_its_time_does(self):
+        self.add("--check", "exit 2", "--name", "cut", "--at", self.stamp(self.AT))
+        beat = self.dir / "poller.pid"
+        beat.unlink()
+
+        def poller(t):
+            proc = subprocess.Popen([sys.executable, str(self.script), "run"], cwd=self.tmp,
+                                    env={**self.env, "FLOWKIT_WATCH_POLL": "0.2", "FLOWKIT_WATCH_NOW": str(t)})
+            self.addCleanup(proc.wait)
+            self.addCleanup(proc.terminate)
+            return proc
+
+        early = poller(self.AT - 60)
+        self.until(beat.exists, "the poller")
+        for _ in range(3):
+            last = beat.stat().st_mtime
+            self.until(lambda: beat.stat().st_mtime > last, "its next beat")
+        self.assertEqual((self.arm("cut")["state"], (self.tmp / "caffeinate.calls").exists()), ("waiting-at", False),
+                         "a watch that sleeps for days keeps no computer awake")
+        early.terminate()
+        early.wait()
+        poller(self.AT)
+        self.until(lambda: self.arm("cut")["state"] == "pending", "its first ask, at its time")
+        self.until((self.tmp / "caffeinate.calls").exists, "the keep-awake, once it asks every minute")
+
+    def test_failed_asks_of_a_timed_check_end_at_its_six_hours_and_a_check_that_cannot_run_is_broken(self):
+        self.add("--check", "echo no network >&2; exit 3", "--name", "cut", "--at", self.stamp(self.AT))
+        for n in range(16):
+            self.poll(self.AT + n * 60)
+        arm = self.arm("cut")
+        self.assertEqual((arm["errors"], arm["failing"], self.story()), (16, self.AT, ""), "sixteen failed asks are no outage yet")
+        self.poll(self.AT + 6 * 3600)
+        self.assertEqual(self.story(), "")
+        self.poll(self.AT + 6 * 3600 + 1)
+        self.assertIn("\nFOR ME - 1. no result in 6 h (last answer: error: no network): cut\n", self.story(),
+                      "failed asks do not stretch its six hours")
+        self.assertEqual(self.ops(), ["add", "wake", "error", "deadline", "done"])
+        name = self.add("--check", "gti ls-remote; exit $?", "--name", "cut", "--at", self.stamp(self.AT + 86400))
+        for n in range(15):
+            self.poll(self.AT + 86400 + n * 60)
+        self.assertIn(f"\nFOR ME - 1. watch broken: sh: gti: command not found: {name}\n", self.story().split("\n## ")[-1],
+                      "a check the shell cannot run (exit 127) never answers: no wait mends it")
+
+    def rerun(self, header="Model: opus   Effort: max\nKind: implementation"):
+        """The saved prompt of the session the timed watch starts, as a close leaves it."""
+        path = self.claude / "spawned" / "st-rerun.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"Repo: /Users/me/repo   Session: st-rerun   Story: st\n{header}\nLeft: 1\n\nToday: the rerun.\n")
+        return path
+
+    def test_a_start_whose_watch_ends_with_no_green_waits_for_the_user_again(self):
+        prompt = self.rerun()
+        launch = f'cd {self.repo} && claude -n st-rerun --model opus --effort max "$(cat {prompt})"'
+        code, says = self.tmp / "code", "the release branch is cut"
+        check = f'read c m < {code}; echo "$m"; exit $c'
+        for n, (end, polls, what) in enumerate([
+                ("red", [("1 release 2.4 was deleted", 0)], "check red: release 2.4 was deleted"),
+                ("deadline", [("2 not cut yet", 0), ("2 not cut yet", 6 * 3600 + 1)], "no result in 6 h (last answer: not cut yet)"),
+                ("broken", [("127 gti: not found", m * 60) for m in range(15)], "watch broken: gti: not found")], 1):
+            with self.subTest(end):
+                at = self.AT + n * 86400
+                name = self.add("--check", check, "--name", "cut", "--at", self.stamp(at), "--says", says, "--on-green", str(prompt),
+                                at=at - 86400)
+                for answer, after in polls:
+                    code.write_text(answer)
+                    self.poll(at + after)
+                self.assertEqual(self.section(name)[1:9], [
+                    f"Watch: {what} {self.clock(at + polls[-1][1])} · sha {self.pushed[:7]} · {round(polls[-1][1] / 60)} min",
+                    "Next: pending st-rerun", f"Prompt: {prompt} — launch: {launch}",
+                    f"Waits: the watch for {says} ended with no green: {what}", "DONE - nothing new",
+                    f"FOR ME - 1. {what}: {name}; start st-rerun yourself: `{launch}`", f"OPEN - {what}",
+                    "LEFT - see the close that registered this watch"])
+                self.assertEqual(self.waiting(), [{"name": "st-rerun", "story": "st", "repo": str(self.repo), "prompt": str(prompt),
+                                                   "kind": "implementation", "model": "opus", "effort": "max",
+                                                   "why": f"the watch for {says} ended with no green: {what}", "by": name}],
+                                 "the start is the user's again, with the prompt's own effort: never dropped with its watch")
+                self.assertEqual(self.spawned(), [], "nothing started it")
+
+    def waiting(self):
+        """What `flowkit-start waiting` lists, the keys a close's record decides."""
+        out = subprocess.run([sys.executable, str(self.script.parent / "handoff.py"), "start", "waiting"], capture_output=True,
+                             text=True, env=self.env, check=True)
+        return [{k: entry[k] for k in ("name", "story", "repo", "prompt", "kind", "model", "effort", "why", "by")}
+                for entry in json.loads(out.stdout)["waiting"]]
+
+    def test_a_start_its_watch_could_not_launch_waits_for_the_user_and_one_launched_meanwhile_does_not(self):
+        prompt = self.rerun()
+        self.spawns("the tree has uncommitted changes; commit them first (or --force):", 6)
+        name = self.add("--check", "exit 0", "--name", "cut", "--at", self.stamp(self.AT), "--says", "the cut", "--on-green", str(prompt))
+        self.poll(self.AT)
+        why = (f"flowkit-spawn exit 6, the tree has uncommitted changes; its output: {self.dir / 'launched' / 'st-rerun.log'}")
+        launch = f'cd {self.repo} && claude -n st-rerun --model opus --effort max "$(cat {prompt})"'
+        self.assertEqual(self.section(name)[2:7], [
+            "Next: pending st-rerun", f"Prompt: {prompt} — launch: {launch}",
+            f"Waits: the watch for the cut turned green but could not start it: {why}", "DONE - check green",
+            f"FOR ME - 1. start st-rerun, the watch could not ({why}): `flowkit-spawn --story st --repo {self.repo} --name st-rerun "
+            f"{prompt}`"])
+        self.assertEqual([e["name"] for e in self.waiting()], ["st-rerun"], "a launch that failed is no start dropped")
+        name = self.add("--check", "exit 1", "--name", "cut", "--at", self.stamp(self.AT + 3600), "--on-green", str(prompt))
+        with (self.claude / "stories" / "st.md").open("a") as f:
+            f.write(f"> launched st-rerun · {self.stamp(self.AT + 1800)}\n")
+        self.poll(self.AT + 3600)
+        self.assertEqual(self.section(name)[2:5], [
+            "Next: none", f"DONE - st-rerun not left to you: the story file shows it launched {self.stamp(self.AT + 1800)}, "
+            "since the watch was armed", f"FOR ME - 1. check red: {name}"], "started by hand while it slept: never twice")
+
+    def test_a_dropped_watch_discards_its_start(self):
+        prompt = self.rerun()
+        waiting = self.claude / "flowkit" / "waiting"
+        waiting.mkdir(parents=True)
+        for start, story in (("st-rerun", "st"), ("other-s2", "other")):  # a record an earlier end left, and another story's
+            (waiting / f"{start}.json").write_text(json.dumps({"name": start, "story": story, "prompt": str(prompt)}))
+        self.add("--check", "exit 2", "--name", "cut", "--at", self.stamp(self.AT), "--on-green", str(prompt))
+        out = self.watch("drop", "cut", at=T0 + 600, env={"CLAUDECODE": ""})
+        self.assertEqual((out.stdout, out.stderr), ("dropped cut\ndiscarded st-rerun\n", ""))
+        self.assertEqual(self.story().split("\n## ")[-1].splitlines()[1:], [
+            f"Watch: dropped {self.clock(T0 + 600)} · sha {self.pushed[:7]} · 0 min", "Next: none", "DONE - nothing new",
+            "FOR ME - nothing new", "OPEN - no longer watched: cut; its start st-rerun discarded",
+            "LEFT - see the close that registered this watch", f"> discarded st-rerun · {self.stamp(T0 + 600)} · by you: its watch cut dropped"])
+        self.assertEqual(sorted(p.name for p in waiting.iterdir()), ["other-s2.json"], "its record goes, another story's stays")
+        self.assertEqual(self.ops(), ["add", "done"])
+        self.session()
+        self.add("--check", "exit 2", "--name", "cut", "--at", self.stamp(self.AT), "--on-green", str(prompt))
+        self.watch("drop", "cut#2", at=T0 + 660)
+        self.assertTrue(self.story().endswith(f"> discarded st-rerun · {self.stamp(T0 + 660)} · by st-s1: its watch cut#2 dropped\n"),
+                        "a session that drops it is named")

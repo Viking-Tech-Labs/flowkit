@@ -436,12 +436,17 @@ test('the open watches of status.json keep a story running whose last close is a
   expect(of([arm('lib!4', 'other')])?.state).toBe('done')
   // an arm that has its section (a red one, kept while its fix runs) is the fix session's to carry
   expect(of([arm('app!7', 'two')])?.state).toBe('done')
-  expect(watchesOf(STATUS).map(w => w.name)).toEqual(['app!12', 'lib!9', 'lib!10'])
+  expect(watchesOf(STATUS).map(w => w.name)).toEqual(['app!12', 'lib!9', 'lib!10', 'rerun-cut', 'smoke-up'])
   expect(watchesOf({ ...STATUS, version: 2 })).toEqual([])
+  const day = new Date(1786867200 * 1000)
+  const date = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`
   expect(watchLines(STATUS.watches, 100)).toEqual([
     `WATCHES   app!12 · demo · pending · armed ${at(1786699400)}`,
     `          lib!9 · side · fixing (side-fix-1 started) · armed ${at(1786696400)}`,
     `          lib!10 · next · waiting-base (lib!9) · armed ${at(1786697000)}`,
+    // a watch that sleeps until its time says until when; once it asks, it is pending as any other
+    `          rerun-cut · rerun · waiting-at (from ${date} ${at(1786867200)}) · armed ${at(1786698000)}`,
+    `          smoke-up · smoke · pending · armed ${at(1786525200)}`,
   ])
   const merging = [{ ...arm('app!7', 'two'), phase: 'merge' }]
   expect(watchLines(merging, 100)).toEqual([`WATCHES   app!7 · two · pending (merge) · armed ${at(1786699400)}`])
@@ -628,12 +633,18 @@ test('the export carries the open watches and the capacity of status.json, each 
   const why = "no tmux server 'default' runs: start tmux, and the launch goes to its session 'studio'"
   const waiting = { ...first, id: 8, name: 'w-s1', story: 'w', needs: [], queued: 1786700200, why, eta: null, waits: 'server' }
   const out = exportOf(stories(), snap(), { status: { ...STATUS, queue: [first, waiting] } })
-  const watch = { phase: 'pipeline', fix: null, waits: null }
+  const watch = { phase: 'pipeline', fix: null, waits: null, starts: null, at: null, says: null }
   expect(out.watches).toEqual([
     { ...watch, name: 'app!12', story: 'demo', state: 'pending', url: `${MR}/12`, armedAt: 1786699400000, polledAt: 1786699940000, answer: 'pipeline running' },
     { ...watch, name: 'lib!9', story: 'side', state: 'fixing', url: `${MR}/9`, armedAt: 1786696400000, polledAt: 1786698200000, answer: 'pipeline failed', fix: { name: 'side-fix-1', state: 'started' } },
     { ...watch, name: 'lib!10', story: 'next', state: 'waiting-base', url: `${MR}/10`, armedAt: 1786697000000, polledAt: 1786698260000, answer: 'pipeline failed', waits: 'lib!9' },
+    // a start that waits for its time: asleep until `at`, then asking whether its event came
+    { ...watch, name: 'rerun-cut', story: 'rerun', state: 'waiting-at', url: '', armedAt: 1786698000000, polledAt: null, answer: '', starts: 'rerun-s2', at: 1786867200000, says: 'the release/2.4 branch is cut' },
+    { ...watch, name: 'smoke-up', story: 'smoke', state: 'pending', url: '', armedAt: 1786525200000, polledAt: 1786699980000, answer: 'staging still runs 2.3', starts: 'smoke-s2', at: 1786694400000, says: 'the staging deploy of 2.4' },
   ])
+  // a status.json of handoff 0.25.0 or older has no starts, at or says: each is null
+  const older = STATUS.watches.slice(0, 1).map(({ starts, at, says, ...w }) => w)
+  expect(exportOf(stories(), snap(), { status: { ...STATUS, watches: older } }).watches).toEqual([out.watches?.[0]])
   const queued = { tree: '/Users/me/lib', by: 'coordinator' }
   expect(out.capacity).toEqual({
     at: 1786700000000,
@@ -949,7 +960,7 @@ test('/board, /where and /forme register as immediate and answer from the stubbe
   expect(board).toContain('  5-hour    51%  resets in 2h 14m')
   expect(board).toContain('STORIES  1 need you, 0 stalled, 1 running, 1 done')
   expect(board).toMatch(
-    /\n\nCAPACITY {2}slots 2\/3 · queued 1 \(next ~\d\d:\d\d\) · emulator: you, test hold until .*\n(?: {10}\S.*\n)*WATCHES {3}app!12 · demo · pending · armed \d\d:\d\d\n {10}lib!9 · side · fixing \(side-fix-1 started\) · armed \d\d:\d\d\n {10}lib!10 · next · waiting-base \(lib!9\) · armed \d\d:\d\d\n\nSTORIES /,
+    /\n\nCAPACITY {2}slots 2\/3 · queued 1 \(next ~\d\d:\d\d\) · emulator: you, test hold until .*\n(?: {10}\S.*\n)*WATCHES {3}app!12 · demo · pending · armed \d\d:\d\d\n {10}lib!9 · side · fixing \(side-fix-1 started\) · armed \d\d:\d\d\n {10}lib!10 · next · waiting-base \(lib!9\) · armed \d\d:\d\d\n {10}rerun-cut · rerun · waiting-at \(from \d{4}-\d\d-\d\d \d\d:\d\d\) · armed \d\d:\d\d\n {10}smoke-up · smoke · pending · armed \d\d:\d\d\n\nSTORIES /,
   )
   expect(board).not.toContain('draft')
   expect(board).toMatch(
