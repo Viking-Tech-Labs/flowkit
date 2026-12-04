@@ -733,6 +733,28 @@ class Capacity(unittest.TestCase):
         self.assertEqual((data["agents"], data["used"], data["chains"]), ("unknown", None, []))
         self.assertEqual(len(data["resources"]), 3)
 
+    def test_status_json_says_a_free_resource_was_stopped_until_a_lease_or_a_use(self):
+        app = self.devices()
+        self.conf.write_text(self.conf.read_text() + "stop simulator = true\nstop emulator = true\n")
+        idle = self.claude / "capacity" / "idle"
+        idle.mkdir(parents=True)
+        t = time.time()
+        (idle / "simulator.json").write_text(json.dumps({"state": "failed", "at": t - 600, "since": t - 1800, "code": 1}))
+        (idle / "emulator.json").write_text(json.dumps({"state": "stopped", "at": t - 600, "since": t - 1800}))
+
+        def stops():
+            return {r["name"]: r["stop"] for r in capacity.status_data([], t)["resources"]}
+
+        self.assertEqual(stops(), {"emulator": {"state": "stopped", "at": t - 600, "code": None},
+                                   "simulator": {"state": "failed", "at": t - 600, "code": "exit 1"}}, "a code is words")
+        (idle / "simulator.json").write_text(json.dumps({"state": "failed", "at": t - 600, "since": t - 1800, "code": "timeout"}))
+        (idle / "emulator.used").write_text(json.dumps(t - 60))
+        self.assertEqual(stops(), {"emulator": None, "simulator": {"state": "failed", "at": t - 600, "code": "timeout"}},
+                         "a command a session ran on it since says nothing of the stop")
+        a = "a" * 8 + "-5555-5555-5555-" + "5" * 12
+        self.assertEqual(capacity.take([self.row("demo-s1", a, app)], a, {"simulator"}, t=t)[0], 0)
+        self.assertEqual(stops(), {"emulator": None, "simulator": None}, "nor a lease")
+
     def test_a_watch_that_opens_or_goes_rewrites_its_part_of_status_json(self):
         path = self.claude / "capacity" / "status.json"
         t = time.time()
