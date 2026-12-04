@@ -23,7 +23,9 @@ line gives, plus `<story>-report`. Sessions idle at their prompt do not hold a s
 session that belongs to no story shows only when it needs you.
 
 The FOR ME list is every close's steps, newest first, a step repeated in a later close folded into
-that one. When a final report is the newest section, its own list stands instead. Click a `[ ]`
+that one. A final report cuts it (new in 0.6.0): the newest `## Final report`'s own list stands for
+every section before it, and the steps of each section after it (a watch's, a fix's close) join
+it. Click a `[ ]`
 or its text, press its number key while the Pane has the keyboard (`ctrl+x` then `tab`, or a
 click, hands it over), or Tab to it and press Enter: the tick is kept between sessions and shared
 by every session that has the board open. A card with more than five steps lists the open ones;
@@ -188,7 +190,7 @@ A story:
 | `next` | the last close's `Next:` text, at most 60 characters |
 | `sessions` | the story's sessions that `claude agents` lists |
 | `steps` | the FOR ME steps, newest first, ticked or not: `text`, `from` (the section that lists it), `key` (what a tick is stored under) and, new and not yet stable, `at`: the time in that section's heading (a step listed again stands once, under its newest section, with that one's time); `ticked`: whether the ticks' file holds its key, and `tickedAt`: when its tick was set, `null` when it is not ticked and for a tick of `board` 0.4.0 or older, which keep no time; both left out when that file is not one this version reads. `board` 0.4.0 and older give neither `at` nor `tickedAt` |
-| `forMeFrom` | the newest section that lists FOR ME steps, or `null` |
+| `forMeFrom` | the newest section that lists FOR ME steps, or `null`; from 0.6.0 one of the sections `steps` come from (the newest final report and those after it, else all), `null` where none of them lists any |
 | `links` | up to six merge-request URLs, newest first |
 | `tests` | the test queue's lines: `item`, `mr`, `device`, `state`, `eta`, `notes`, `gate` |
 | `members` | every session name the file gives: its reporter (`<story>-report`), each close and each name a `Next:` line carries |
