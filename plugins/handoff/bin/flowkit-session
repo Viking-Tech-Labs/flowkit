@@ -10,6 +10,8 @@
   flowkit-session key <session> <key>...          keys pressed where it runs: an answer to a dialog
   flowkit-session pick <session>                  the terminal turns to its place
   flowkit-session last <session> [--json]         the last text it wrote
+  flowkit-session turns <session> --after <ms> [--json]
+                                                  its turns since a time: prompts, steps, text, replies
   flowkit-session tag <session> [--workspace <name>] [--role <word>]
                                                   its workspace and its role
   flowkit-session claim <session> --by <name> [--for <minutes>] [--wait <seconds>]

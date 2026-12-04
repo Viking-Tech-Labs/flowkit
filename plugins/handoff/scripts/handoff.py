@@ -1679,6 +1679,7 @@ SESSION = """flowkit-session: a Claude Code session from outside it, for a hook 
   flowkit-session key <session> <key>...
   flowkit-session pick <session>
   flowkit-session last <session> [--json]
+  flowkit-session turns <session> --after <ms> [--json]
   flowkit-session tag <session> [--workspace <name>] [--role <word>]
   flowkit-session claim <session> --by <name> [--for <minutes>] [--wait <seconds>]
   flowkit-session release <session> --by <name>
@@ -1794,6 +1795,16 @@ between, of which the last 8000 characters are kept, from the start of a line. P
 nothing for a session that has written none; --json prints one object, `session` (its id) and
 `text` (null then). The transcript's last megabyte is read first, and further back only while that
 holds no text. Exit 0 either way; 3 without a session.
+""",
+    "turns": """flowkit-session turns <session> --after <ms> [--json]
+
+The session's turns that have a line at or after <ms> (epoch milliseconds), each whole from its
+prompt, read from its transcript: its prompt, each tool step in one line, its runs of text, and
+its reply once the turn ended, each with its time. Prints a line each (`HH:MM you: <text>`,
+`HH:MM · <step>`, `HH:MM <text>`, `HH:MM <how it ended>`); --json prints one object, `session`,
+`after` and `turns`, docs/extending.md has its keys. Nothing (`turns` []) for a session with no
+transcript or no line since <ms>. Exit 0 either way; 2 without --after in digits; 3 without a
+session.
 """,
     "tag": """flowkit-session tag <session> [--workspace <name>] [--role <word>]
 
@@ -1965,6 +1976,189 @@ def session_last(sid):
         back *= 2
 
 
+TURNS_BACK = 64 << 20  # bytes of a transcript's end `turns` reads at most to find the prompt of the oldest turn it gives
+TURN_TEXT = 20000  # characters a prompt or a run of text keeps
+STEP_LINE = 200  # characters a step's line keeps
+STEP_KEYS = {"Bash": ("description", "command"), "Read": ("file_path",), "Edit": ("file_path",), "Write": ("file_path",),
+             "NotebookEdit": ("notebook_path",), "Grep": ("pattern",), "Glob": ("pattern",), "Agent": ("description",),
+             "Task": ("description",), "Skill": ("skill",), "WebFetch": ("url",), "WebSearch": ("query",)}
+INTERRUPTED = "[Request interrupted by user"  # Claude Code's line where Escape ended a turn: no prompt, the turn's end
+
+
+def turn_time(row):
+    """A transcript line's time in epoch milliseconds, None for a line that carries none."""
+    at = stamp(row)
+    return None if at is None else int(round(at * 1000))
+
+
+def turn_cut(text):
+    return text if len(text) <= TURN_TEXT else text[:TURN_TEXT - 1] + "…"
+
+
+def step_line(name, given):
+    """A tool's call in one line: its name and the field of its input that says most."""
+    given = given if isinstance(given, dict) else {}
+    keys = STEP_KEYS.get(name) or [k for k, v in given.items() if isinstance(v, str)][:1]
+    what = next((given[k] for k in keys if isinstance(given.get(k), str) and given[k].strip()), "")
+    line = " ".join(f"{name}: {what}".split()) if what else str(name)
+    return line if len(line) <= STEP_LINE else line[:STEP_LINE - 1] + "…"
+
+
+def prompt_from(origin, text):
+    """Who a prompt is from: you, flowkit (a line it types), task (a background task's notice), agent (a
+    subagent's hand-back), session (another session's message), schedule, or other."""
+    kind = origin.get("kind") if isinstance(origin, dict) else None
+    if "[Subagent hand-back]" in text[:2000]:
+        return "agent"
+    if kind == "peer" or text.startswith(("Another Claude session sent a message", "<cross-session-message", "<relay ")):
+        return "session"
+    if kind == "task-notification" or text.startswith("<task-notification"):
+        return "task"
+    if kind == "scheduled":
+        return "schedule"
+    if FLOWKIT_LINE.match(text):
+        return "flowkit"
+    return "you" if kind in ("human", None) else "other"
+
+
+def turn_lines(line):
+    """What a transcript line says to `turns`, as ask.Transcript's reader: a prompt ("prompt", at, id,
+    from, text), one typed while a turn ran ("queued", …the same), a run's text ("text", at, id,
+    text), a tool's call ("step", at, id, line) and its result ("result", at, id, is_error), an
+    error of the API or a usage limit ("error", at, id, text), and a turn's end ("end", at, how)."""
+    try:
+        row = json.loads(line)
+    except ValueError:
+        return []
+    if not isinstance(row, dict) or row.get("isSidechain"):
+        return []
+    at, kind = turn_time(row), row.get("type")
+    if kind == "system":  # stop_hook_summary is the end of a headless turn, which writes no turn_duration
+        return [("end", at, "done")] if row.get("subtype") in ("turn_duration", "stop_hook_summary") else []
+    if kind == "attachment":
+        att = row.get("attachment") if isinstance(row.get("attachment"), dict) else {}
+        if att.get("type") != "queued_command" or not isinstance(att.get("prompt"), str):
+            return []
+        return [("queued", at, row.get("uuid"), prompt_from(att.get("origin"), att["prompt"]), turn_cut(att["prompt"]))]
+    message = row.get("message") if isinstance(row.get("message"), dict) else {}
+    content = message.get("content")
+    blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+    if kind == "assistant":
+        if message.get("model") == "<synthetic>" or row.get("isApiErrorMessage"):
+            text = content if isinstance(content, str) else "".join(str(b.get("text") or "") for b in blocks)
+            return [("error", at, row.get("uuid"), turn_cut(text))] if row.get("isApiErrorMessage") else [("end", at, "done")]
+        if isinstance(content, str):
+            return [("text", at, row.get("uuid"), content)]
+        return [("text", at, row.get("uuid"), str(b.get("text") or "")) if b.get("type") == "text" else
+                ("step", at, b.get("id"), step_line(b.get("name"), b.get("input")))
+                for b in blocks if b.get("type") in ("text", "tool_use")]
+    if kind != "user" or row.get("isCompactSummary"):
+        return []
+    results = [("result", at, b.get("tool_use_id"), bool(b.get("is_error"))) for b in blocks if b.get("type") == "tool_result"]
+    if results:
+        return results
+    origin = row.get("origin") if isinstance(row.get("origin"), dict) else {}
+    if row.get("isMeta") and origin.get("kind") != "peer":  # another session's message is meta, yet a turn of its own
+        return []
+    text = content if isinstance(content, str) else "\n".join(str(b.get("text") or "") for b in blocks if b.get("type") == "text")
+    if text.startswith(INTERRUPTED):
+        return [("end", at, "interrupted")]
+    if not text.strip() or text.lstrip().startswith(LOCAL):  # a /command's and a ! line's lines are no turn
+        return []
+    return [("prompt", at, row.get("uuid"), prompt_from(origin, text), turn_cut(text))]
+
+
+def session_turns(row, after):
+    """`flowkit-session turns`: the session's turns that have a line at or after `after` (epoch ms),
+    each whole from its prompt, read from its transcript by the answer channel's reader with
+    `turn_lines`. The reader's look is the transcript's last megabyte, and twice as far back while
+    the first prompt it read is not older than `after`, TURNS_BACK at most: a turn whose prompt lies
+    further back is given from there, its `id`, `from` and `text` null."""
+    sid = row["sessionId"]
+    path = next(CLAUDE.glob(f"projects/*/{sid}.jsonl"), None) if SAFE.match(sid) else None
+    try:
+        size = path.stat().st_size if path else 0
+    except OSError:
+        size = 0
+    back, lines = ask.TAIL, []
+    while size:
+        reader = ask.Transcript(path, turn_lines)
+        if back > ask.TAIL:
+            reader.at = max(0, size - back)
+        reader.read()
+        lines = reader.events
+        first = next((e[1] for e in lines if e[0] == "prompt" and e[1] is not None), None)
+        if (first is not None and first < after) or back >= min(size, TURNS_BACK):
+            break
+        back *= 2
+    whole = back >= size  # the look reached the file's start: what precedes its first prompt is no turn
+    turns, turn, steps, when = [], None, {}, None
+    for e in lines:
+        what, at = e[0], e[1] if e[1] is not None else when
+        when = at
+        if what == "prompt" or turn is None:
+            if what != "prompt" and whole:
+                continue
+            if turn and turn["state"] == "running":
+                turn["state"] = "stopped"
+            turn = {"id": None, "at": at, "from": None, "text": None, "state": "running", "end": None, "reply": None,
+                    "items": [], "seen": at}
+            turns.append(turn)
+            if what == "prompt":
+                turn["id"], turn["from"], turn["text"] = e[2], e[3], e[4]
+                continue
+        if at is not None:
+            turn["seen"] = max(turn["seen"] or at, at)
+        items = turn["items"]
+        if what == "end":  # a turn_duration after a stop_hook_summary moves the end; nothing else changes it
+            if turn["state"] in ("running", e[2]):
+                turn["state"], turn["end"] = e[2], at
+        elif what == "error":
+            items.append({"kind": "error", "at": at, "id": e[2], "text": e[3]})
+            turn["state"], turn["end"] = "error", at
+        elif what == "text":
+            if items and items[-1]["kind"] == "text":
+                items[-1]["text"] = turn_cut("\n\n".join(t for t in (items[-1]["text"], e[3].strip()) if t))
+            elif e[3].strip():
+                items.append({"kind": "text", "at": at, "id": e[2], "text": turn_cut(e[3].strip())})
+        elif what == "step":
+            items.append({"kind": "step", "at": at, "id": e[2], "line": e[3], "error": None})
+            steps[e[2]] = items[-1]
+        elif what == "result" and e[2] in steps:
+            steps[e[2]]["error"] = e[3]
+        elif what == "queued":
+            items.append({"kind": "prompt", "at": at, "id": e[2], "from": e[3], "text": e[4]})
+    if turns and turns[-1]["state"] == "running" and not backend.alive(row.get("pid")):
+        turns[-1]["state"] = "stopped"
+    shown = []
+    for turn in turns:
+        if (turn.pop("seen") or 0) < after:
+            continue
+        if turn["state"] != "running":
+            turn["reply"] = next((i["text"] for i in reversed(turn["items"]) if i["kind"] == "text"), None)
+        shown.append(turn)
+    return shown
+
+
+def turns_text(turns):
+    """`turns` without --json: a line per prompt, step and run of text, each with its time; a text's
+    further lines indented under it."""
+    clock = lambda at: datetime.fromtimestamp(at / 1000).strftime("%H:%M") if at is not None else "--:--"
+    out = []
+    say = lambda at, text: out.append(f"{clock(at)} " + "\n".join(f"      {r}" if r and n else r for n, r in enumerate(text.split("\n"))))
+    for turn in turns:
+        if turn["text"] is not None:
+            say(turn["at"], f"{turn['from']}: {turn['text']}")
+        for item in turn["items"]:
+            if item["kind"] == "step":
+                say(item["at"], f"· {item['line']}" + (" (failed)" if item["error"] else ""))
+            else:
+                say(item["at"], f"{item['from']}: {item['text']}" if item["kind"] == "prompt" else item["text"])
+        if turn["state"] != "running":
+            say(turn["end"], turn["state"])
+    return "\n".join(out)
+
+
 def session_cmd(argv):
     """`handoff.py session …`, which bin/flowkit-session runs: the exit code, what is printed on the
     way. The commands reach a session through what flowkit's own lines go through (session_place,
@@ -1975,7 +2169,7 @@ def session_cmd(argv):
         print(SESSION_HELP.get(verb, SESSION), end="", file=sys.stdout if asked else sys.stderr)
         return 0 if asked else 2
     takes = {"locate": {"--json": 0}, "read": {"--rows": 1, "--box": 0, "--place": 1}, "type": {"--how": 1, "--place": 1},
-             "key": {"--place": 1}, "pick": {"--place": 1}, "last": {"--json": 0},
+             "key": {"--place": 1}, "pick": {"--place": 1}, "last": {"--json": 0}, "turns": {"--json": 0, "--after": 1},
              "tag": {"--workspace": 1, "--role": 1}, "claim": {"--by": 1, "--for": 1, "--wait": 1},
              "release": {"--by": 1}}[verb]
     opts, words, wrong = {}, [], False
@@ -2000,6 +2194,7 @@ def session_cmd(argv):
             or (verb in ("claim", "release") and not SAFE.match(opts.get("--by") or "")) \
             or (verb == "tag" and (not opts or not SAFE.match(opts.get("--workspace", "x"))
                                    or not re.fullmatch(r"-|[A-Za-z0-9][A-Za-z0-9._-]*", opts.get("--role", "-")))) \
+            or (verb == "turns" and not ("--after" in opts and number("--after", True))) \
             or not number("--rows", True) or not 1 <= float(opts.get("--rows", 1)) <= ROWS_MOST \
             or not number("--for") or not 0 < float(opts.get("--for", CLAIM)) <= CLAIM_MOST \
             or not number("--wait") or not float(opts.get("--wait", CLAIM_WAIT)) <= CLAIM_MOST * 60:
@@ -2044,6 +2239,12 @@ def session_cmd(argv):
                 text = session_last(row["sessionId"])
                 print(json.dumps({"session": row["sessionId"], "text": text}) if "--json" in opts else text or "",
                       end="\n" if text or "--json" in opts else "")
+                return 0
+            if verb == "turns":
+                after = int(opts["--after"])
+                turns = session_turns(row, after)
+                text = json.dumps({"session": row["sessionId"], "after": after, "turns": turns}) if "--json" in opts else turns_text(turns)
+                print(text, end="\n" if text else "")
                 return 0
             at, found = session_place(row)
         if verb == "locate":
