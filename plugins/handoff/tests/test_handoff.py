@@ -3244,8 +3244,12 @@ esac
         self.assertEqual([(t["from"], t["state"], t["reply"]) for t in turns], [
             ("you", "done", "Imported: 120 rows, 14 of them with the file's date."),
             ("agent", "done", "The subagent agrees: the rows match."), ("task", "done", "The backup finished."),
-            ("flowkit", "interrupted", None), ("you", "error", None), ("you", "running", None)],
-            "the turn before --after, the /command, the reminder, the sidechain line and the compaction are no turn")
+            ("flowkit", "interrupted", None), ("you", "error", None), ("you", "done", "The December export has 98 rows."),
+            ("other", "done", "billing-s3 is idle: nothing more to send."),
+            ("schedule", "done", "The nightly export ran at 02:00."), ("you", "running", None)],
+            "the turn before --after, the /command Claude Code ran itself, the reminder, the sidechain line and the compaction are no turn")
+        self.assertEqual((turns[5]["text"], [(i["kind"], i.get("error")) for i in turns[5]["items"]]),
+                         ("/import-check December", [("step", False), ("text", None)]), "a /command the model answered is a prompt")
         self.assertEqual([(i["kind"], i.get("error")) for i in turns[0]["items"]],
                          [("text", None), ("step", False), ("step", True), ("prompt", None), ("text", None), ("step", False),
                           ("text", None)], "a prompt typed while it ran is the turn's own; a run of text is one item")

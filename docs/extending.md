@@ -298,7 +298,12 @@ A turn:
 - `id`: the prompt's line in the transcript (its `uuid`), the same at every poll. `at`, `from`
   and `text` are the prompt's: `from` is `you`, `flowkit` (a line flowkit types), `task` (a
   background task's notice), `agent` (a subagent's report), `session` (another session's
-  message), `schedule` or `other`. A text is cut at 20,000 characters, ending in `…`.
+  message), `schedule` (a scheduled task's prompt) or `other`. A text is cut at 20,000
+  characters, ending in `…`. A `/command` the model answered (a skill, a command of your own)
+  is a prompt from `you`, its `text` the command and its arguments (`/import-check December`),
+  and a notice Claude Code writes itself (a session you sent a message is idle) one from
+  `other`: these two and a scheduled task's are a turn from the model's first text, step or
+  error on, not from when they were sent.
 - `state`: `running`, `done`, `interrupted` (Escape), `error` (an API error or a usage limit),
   or `stopped` (a prompt came with no end before it, or the session's process is gone). `end` is
   the time it ended, `null` while it runs.
@@ -313,8 +318,9 @@ A turn:
 
 Times are epoch milliseconds from the transcript; they are not in order within `items` (a text
 typed while a turn runs carries the time it was sent). Left out: a reminder or other text Claude
-Code adds (`isMeta`, except another session's message), a `/command` and a `!` line with their
-output, a subagent's own lines, the summary a compaction writes, thinking. To tie a reply to a
+Code adds (`isMeta`, except another session's message and a prompt of Claude Code's own), a
+`/command` Claude Code ran itself (`/model`) and a `!` line with their output, a subagent's own
+lines, the summary a compaction writes, thinking. To tie a reply to a
 text you sent at time T with `type`: poll `--after` T, and the first prompt from `you` at T or
 later (allow a second or two), its text the same once whitespace is folded, is yours; a turn's
 `reply` answers every prompt in it, its first and those in its items. The transcript's last
