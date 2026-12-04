@@ -50,7 +50,7 @@ export type CapacityStatus = {
     why: string | null
     until: number | null
     // the minute pass's stop of a free resource, until its next lease: a status.json of handoff 0.25.0 or older has none
-    stop?: { state: 'stopped' | 'failed'; at: number; code: number | string | null } | null
+    stop?: { state: 'stopped' | 'failed'; at: number; code: string | null } | null
   }[]
   queue: {
     id: number
