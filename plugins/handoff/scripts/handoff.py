@@ -2282,6 +2282,7 @@ STEP_KEYS = {"Bash": ("description", "command"), "Read": ("file_path",), "Edit":
              "NotebookEdit": ("notebook_path",), "Grep": ("pattern",), "Glob": ("pattern",), "Agent": ("description",),
              "Task": ("description",), "Skill": ("skill",), "WebFetch": ("url",), "WebSearch": ("query",)}
 INTERRUPTED = "[Request interrupted by user"  # Claude Code's line where Escape ended a turn: no prompt, the turn's end
+SLASH = re.compile(r"<command-(name|args)>(.*?)</command-\1>", re.S)  # a /command's line: its name, and its arguments where it has any
 
 
 def turn_time(row):
@@ -2324,7 +2325,9 @@ def turn_lines(line):
     """What a transcript line says to `turns`, as ask.Transcript's reader: a prompt ("prompt", at, id,
     from, text), one typed while a turn ran ("queued", …the same), a run's text ("text", at, id,
     text), a tool's call ("step", at, id, line) and its result ("result", at, id, is_error), an
-    error of the API or a usage limit ("error", at, id, text), and a turn's end ("end", at, how)."""
+    error of the API or a usage limit ("error", at, id, text), and a turn's end ("end", at, how).
+    A line that is a prompt only where the model answers it (turn_events) is ("asked", at, id, from,
+    text): a /command's, and a prompt Claude Code writes itself (a scheduled task's, a notice)."""
     try:
         row = json.loads(line)
     except ValueError:
@@ -2357,14 +2360,34 @@ def turn_lines(line):
     if results:
         return results
     origin = row.get("origin") if isinstance(row.get("origin"), dict) else {}
-    if row.get("isMeta") and origin.get("kind") != "peer":  # another session's message is meta, yet a turn of its own
-        return []
     text = content if isinstance(content, str) else "\n".join(str(b.get("text") or "") for b in blocks if b.get("type") == "text")
+    if row.get("isMeta") and origin.get("kind") != "peer":  # another session's message is meta, yet a turn of its own
+        return [("asked", at, row.get("uuid"), "schedule" if row.get("turnOrigin") == "scheduled" else "other", turn_cut(text))] \
+            if row.get("promptSource") == "system" and text.strip() else []
     if text.startswith(INTERRUPTED):
         return [("end", at, "interrupted")]
-    if not text.strip() or text.lstrip().startswith(LOCAL):  # a /command's and a ! line's lines are no turn
+    if text.lstrip().startswith(LOCAL):  # a ! line's lines and a /command's output are no turn; the /command may be one
+        said = {k: v.strip() for k, v in SLASH.findall(text)}
+        return [("asked", at, row.get("uuid"), "you", turn_cut(f"{said['name']} {said.get('args', '')}".strip()))] if said.get("name") else []
+    if not text.strip():
         return []
     return [("prompt", at, row.get("uuid"), prompt_from(origin, text), turn_cut(text))]
+
+
+def turn_events(lines):
+    """turn_lines' lines, with each line that may have begun a turn ("asked") as its prompt where the
+    model answered it, at its first text, step or error, and left out where it did not: a /command
+    that Claude Code ran itself (/model) has no answer."""
+    asked = None
+    for e in lines:
+        if e[0] == "asked":
+            asked = e
+            continue
+        if asked and e[0] in ("text", "step", "error"):
+            yield ("prompt",) + asked[1:]
+        if e[0] != "result":
+            asked = None
+        yield e
 
 
 def session_turns(row, after):
@@ -2385,7 +2408,7 @@ def session_turns(row, after):
         if back > ask.TAIL:
             reader.at = max(0, size - back)
         reader.read()
-        lines = reader.events
+        lines = list(turn_events(reader.events))
         first = next((e[1] for e in lines if e[0] == "prompt" and e[1] is not None), None)
         if (first is not None and first < after) or back >= min(size, TURNS_BACK):
             break
