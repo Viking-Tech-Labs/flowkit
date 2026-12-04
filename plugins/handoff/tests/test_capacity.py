@@ -680,6 +680,8 @@ class Capacity(unittest.TestCase):
                  fix={"name": "side-fix-1", "state": "started", "at": t - 300, "tree": str(lib)})
         self.arm("lib!10", "next", t, state="waiting-base", waits={"base": "lib!9", "story": "side", "branch": "s9"})
         self.arm("lib!11", "next", t, phase="merge", sha="", polled=None, answer="")
+        self.arm("rerun-cut", "rerun", t, state="waiting-at", url="", polled=None, answer="", at=t + 86400, says="the cut",
+                 on_green={"run": "", "prompt": "/p.md", "repo": str(lib), "name": "rerun-s2"})
         (self.claude / "flowkit" / "watches" / ".lib!12.json.4242").write_text("{")  # a write caught halfway
         (self.claude / "flowkit" / "watches" / "poller.pid").write_text("4242")
         r = self.cli("status", at=t)
@@ -700,7 +702,9 @@ class Capacity(unittest.TestCase):
             f"watch app!12 (demo) · pending · sha 1111111 · armed {armed} · asked {asked}: pipeline running · {mr}/12",
             f"watch lib!10 (next) · waiting-base (lib!9) · sha 1111111 · armed {armed} · asked {asked}: pipeline running · {mr}/10",
             f"watch lib!11 (next) · pending (merge) · armed {armed} · {mr}/11",
-            f"watch lib!9 (side) · fixing (side-fix-1 started) · sha 1111111 · armed {armed} · asked {asked}: pipeline failed · {mr}/9"])
+            f"watch lib!9 (side) · fixing (side-fix-1 started) · sha 1111111 · armed {armed} · asked {asked}: pipeline failed · {mr}/9",
+            f"watch rerun-cut (rerun) · waiting-at (from {time.strftime('%Y-%m-%d %H:%M', time.localtime(t + 86400))}) · "
+            f"sha 1111111 · armed {armed}"])
         data = json.loads((self.claude / "capacity" / "status.json").read_text())
         self.assertEqual(data["version"], capacity.STATUS_VERSION)
         self.assertEqual((data["agents"], data["used"], data["slots"]), ("known", 2, 3))
@@ -708,7 +712,9 @@ class Capacity(unittest.TestCase):
         self.assertEqual({r["name"]: r["session"] for r in data["resources"]}, {"simulator": s2, "emulator": "me"})
         self.assertEqual([(w["name"], w["state"], w["fix"], w["waits"]) for w in data["watches"]], [
             ("app!12", "pending", None, None), ("lib!10", "waiting-base", None, "lib!9"), ("lib!11", "pending", None, None),
-            ("lib!9", "fixing", {"name": "side-fix-1", "state": "started"}, None)])
+            ("lib!9", "fixing", {"name": "side-fix-1", "state": "started"}, None), ("rerun-cut", "waiting-at", None, None)])
+        self.assertEqual([(w["starts"], w["at"], w["says"]) for w in data["watches"]], [(None, None, None)] * 4 + [("rerun-s2", t + 86400, "the cut")],
+                         "the session a watch starts, the time it sleeps until and its event, of a timed watch alone")
         self.assertEqual(json.loads(self.cli("status", "--json", at=t).stdout), data)
         fixture = json.loads(FIXTURE.read_text().split("\nexport default ", 1)[1])
         self.assertEqual(fixture["version"], capacity.STATUS_VERSION)

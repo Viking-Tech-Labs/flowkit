@@ -3,7 +3,7 @@
 
   flowkit-watch add --story <slug> --mr <url> [--ready] [--until merged] [--left <text>]
   flowkit-watch add --story <slug> --ref <branch> [--sha <sha>] [--project <path>] [--name <n>]
-  flowkit-watch add --story <slug> --check '<command>' --name <n>
+  flowkit-watch add --story <slug> --check '<command>' --name <n> [--at 'YYYY-MM-DD HH:MM'] [--says '<words>']
       any of them: [--on-green-run '<command>'] [--on-green <prompt> [--repo <tree>] [--on-green-name <n>]]
   flowkit-watch list [--json]
   flowkit-watch drop <name>
@@ -28,7 +28,9 @@ registered tree when it is free and still on the MR's branch, in a repository of
 `.claude/worktrees/`, which goes with the arm. The arm stays `fixing` until the fix slice's close
 arms the next name; a second red is reported. An MR whose target is the branch of another arm that
 is red waits for it (`waiting-base`). On green `--on-green-run` runs a command in the tree and
-`--on-green` starts a prompt (in --repo, as --on-green-name, default the prompt file's name).
+`--on-green` starts a prompt (in --repo, as --on-green-name, default the prompt file's name). A
+command with `--at` sleeps until that time (`waiting-at`: no ask, no keep-awake, no deadline), and
+its six hours count from its first ask.
 
 State: ${CLAUDE_CONFIG_DIR:-~/.claude}/flowkit/watches/<name>.json (one arm), <name>.lock, and
 poller.pid, whose mtime is the poller's heartbeat (poller.kinds: the kinds of arm that poller
@@ -93,7 +95,7 @@ PULL = ("pullRequest(number:$number){state headRefOid baseRefName mergeable merg
         "autoMergeRequest{enabledAt} mergeCommit{oid}}")
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._!#@+-]*$")
 SCRUB = ("CLAUDE_PID", "TMUX_PANE", "FLOWKIT_TARGET")  # with CLAUDE_CODE_*: what would pass the poller off as a session, and where another arm's ring went
-SHOWN = ("state", "phase", "sha", "fix", "waits")  # what capacity's status.json says of an open arm, besides its name
+SHOWN = ("state", "phase", "sha", "fix", "waits", "at", "says", "on_green")  # what capacity's status.json says of an open arm, besides its name
 
 
 def _capacity():
@@ -108,6 +110,10 @@ cap = _capacity()
 
 class Broken(Exception):
     """An ask that got no answer: glab's auth, the network, a command that cannot run."""
+
+
+class Unrunnable(Broken):
+    """A check the shell cannot run (exit 126 or 127: not executable, not found): no wait mends it."""
 
 
 class Stuck(Exception):
@@ -327,6 +333,16 @@ def add(args):
         fail(f"--story needs a slug: {args.story!r}")
     if args.ready and args.until == "merged":
         fail("--ready ends a watch at green; with --until merged the MR is out of Draft at the push")
+    if (args.at or args.says) and not args.check:
+        fail("--at and --says are a --check watch's: it sleeps until --at, then asks its command")
+    at, says = None, " ".join((args.says or "").split())
+    if args.at:
+        try:
+            at = time.mktime(time.strptime(args.at, "%Y-%m-%d %H:%M"))
+        except (ValueError, OverflowError):
+            fail(f"--at takes a local time, YYYY-MM-DD HH:MM: {args.at!r}")
+    if re.search(r"[\x00-\x1f\x7f]", says):
+        fail("--says takes plain words on one line")
     tree = cap.toplevel(args.tree or os.getcwd())
     repo = cap.main_checkout(tree)
     repo_dir = re.sub(r"[^A-Za-z0-9._+-]", "-", os.path.basename(repo))
@@ -387,20 +403,26 @@ def add(args):
             fail(f"a session's name is letters, digits and . _ -: {on_green['name']!r} (--on-green-name)")
     elif args.repo or args.on_green_name:
         fail("--repo and --on-green-name say where and under which name the --on-green prompt starts")
+    store = cap.claude_dir() / "spawned"
+    if at is not None and on_green["prompt"] and Path(on_green["prompt"]).resolve().parent != store.resolve():
+        fail(f"--at waits for its time, maybe for days: its --on-green prompt is one the store keeps until then, {store} "
+             f"(`handoff.py save-prompt <name>` saves it there), not {on_green['prompt']}")
     me = {"sessionId": args.session, "name": ""} if args.session else cap.self_session(None)
     fresh = {**target, "base": base, "story": story, "sha": sha, "tree": tree, "repo": repo, "check": check,
              "branch": branch, "target": "",
              "glab": os.path.abspath(found) if tool == "glab" else "", **({"gh": os.path.abspath(found)} if tool == "gh" else {}),
              "until": args.until, "ready": args.ready,
              "by": {"session": me["sessionId"], "name": me["name"], "left": args.left or ""}, "where": where(), "tmux": tmux_target(),
-             **header_of(prompt_of(me["name"])), "on_green": on_green, "worktree": "",
-             "state": "pending", "phase": "pipeline", "armed": t, "targeted": t, "polled": None, "answer": "",
+             **header_of(prompt_of(me["name"])), "on_green": on_green, "worktree": "", "at": at, "says": says,
+             "woke": t if at is not None and at <= t else None,
+             "state": "waiting-at" if at is not None and at > t else "pending", "phase": "pipeline", "armed": t, "targeted": t,
+             "polled": None, "answer": "",
              "errors": 0, "seen": None, "blocked": None, "noted": [], "retargets": 0, "did": []}
     if old:
         fresh.update(kept(old, args), worktree=old["fix"].get("worktree") or "")
     arm = None
-    for _ in range(5):  # an arm of this target still pending is armed again in place, under its own name
-        same = next((a for a in arms() if a["state"] == "pending" and a["story"] == story and a["base"] == base
+    for _ in range(5):  # an arm of this target still pending, or asleep, is armed again in place, under its own name
+        same = next((a for a in arms() if a["state"] in ("pending", "waiting-at") and a["story"] == story and a["base"] == base
                      and all(a.get(k) == v for k, v in target.items())), None)
         if not same or (arm := commit(same, **{**fresh, **kept(same, args), "worktree": same["worktree"] or fresh["worktree"]})):
             break
@@ -419,7 +441,8 @@ def add(args):
         retire(old, t, f"armed again as {arm['name']}", "armed")
     took = pipeline_minutes(repo) if queued_tests(arm) else None
     testq(arm, t, "building", t + took * 60 if took else None)
-    print(" · ".join(filter(None, [f"watching {arm['name']}", sha and f"sha {sha[:7]}", f"until {arm['until']}"])))
+    print(" · ".join(filter(None, [f"watching {arm['name']}", sha and f"sha {sha[:7]}", f"until {arm['until']}",
+                                   arm["state"] == "waiting-at" and f"asks from {stamp(arm['at'])}"])))
     ensure()
 
 
@@ -430,7 +453,8 @@ def listing(as_json):
         return
     for a in found:
         more = f"{a['fix']['name']} {a['fix']['state']}" if a["state"] == "fixing" else \
-            a["waits"]["base"] if a["state"] == "waiting-base" else "" if a["phase"] == "pipeline" else a["phase"]
+            a["waits"]["base"] if a["state"] == "waiting-base" else f"from {stamp(a['at'])}" if a["state"] == "waiting-at" else \
+            "" if a["phase"] == "pipeline" else a["phase"]
         print(" · ".join(filter(None, [
             a["name"], a["story"], a["state"] + (f" ({more})" if more else ""),
             a["sha"] and f"sha {a['sha'][:7]}", f"armed {clock(a['armed'])}",
@@ -440,14 +464,23 @@ def listing(as_json):
 
 
 def drop(name, t):
+    """A watch ended by hand. Its on-green start leaves with it, by the same hand: a `> discarded`
+    line under the section (`Next: none`) says so, as `flowkit-start discard` writes one (`by you`
+    outside a session, else the session's name), and a waiting record of the start goes."""
+    me = cap.self_session(None)
+    who = (me["name"] or "a session") if me["sessionId"] or os.environ.get("CLAUDECODE") else "you"
     for _ in range(5):
         arm = read(name)
         if arm is None:
             fail(f"no watch named {name!r} (flowkit-watch list)")
         if arm["state"] == "closing":
             fail(f"{name} is closing: its section is being recorded")
-        if close(arm, "dropped", "dropped", t):
+        # a fixing arm's section is its red's, written already: nothing more is said of it
+        discards = arm["on_green"]["name"] if arm["on_green"]["prompt"] and arm["state"] != "fixing" else ""
+        if close(arm, "dropped", "dropped", t, dropper=who, discards=discards):
             print(f"dropped {name}")
+            if discards:
+                print(f"discarded {discards}")
             return
     fail(f"{name} kept changing; try again")
 
@@ -507,7 +540,7 @@ def command(arm, cmd):
         return answer("red", f"check red: {last}" if last else "check red")
     if code == 2:
         return answer("pending", last or "pending")
-    raise Broken(err or last or f"the check exited {code}")
+    raise (Unrunnable if code in (126, 127) else Broken)(err or last or f"the check exited {code}")
 
 
 def blocked(arm, why, more):
@@ -692,7 +725,11 @@ def poll(name, t=None):
         follow(arm, t)
     elif arm["state"] == "waiting-base":
         waiting(arm, t)
-    if arm["state"] != "pending":
+    elif arm["state"] == "waiting-at" and t >= arm["at"]:  # its time came: this first ask starts its six hours
+        arm = commit(arm, state="pending", targeted=t, woke=t)
+        if arm:
+            log("wake", arm, t, at=arm["at"])
+    if not arm or arm["state"] != "pending":
         return
     try:
         found = ask(arm, t)
@@ -703,7 +740,12 @@ def poll(name, t=None):
         new = commit(arm, errors=n, failing=since, polled=t, answer=f"error: {err}")
         if new and n == 1:
             log("error", new, t, error=err)
-        if new and n >= ERRORS and (new["phase"] != "merge" or t - since > SILENT):  # a merge is asked about less often, for days
+        # a merge is asked about less often, for days; a timed check's event may come after hours of a network that is
+        # down, within its six hours, which failed asks do not stretch; a check the shell cannot run never answers
+        lenient = new and (new["phase"] == "merge" or new.get("at") is not None and not isinstance(e, Unrunnable))
+        if new and new.get("at") is not None and t - new["targeted"] > DEADLINE:
+            close(new, "report", f"no result in 6 h (last answer: error: {err})", t, op="deadline")
+        elif new and n >= ERRORS and (not lenient or t - since > SILENT):
             close(new, "report", f"watch broken: {err}", t)
         return
     settle(arm, found, t)
@@ -764,9 +806,15 @@ def pace(arm, t):
     return 5 if t - merging_since(arm) <= DEADLINE else 10
 
 
+def minutes_of(arm, t):
+    """An arm's minutes up to t, from its arm; a timed one's (--at) from its first ask, and none
+    while it slept."""
+    return round((t - (arm.get("woke") or (arm["armed"] if arm.get("at") is None else t))) / 60)
+
+
 def took(arm, t):
     """What a green's log line says for the next arm's ETA: the repository and the minutes from the arm."""
-    return {"repo": arm["repo"], "minutes": round((t - arm["armed"]) / 60)}
+    return {"repo": arm["repo"], "minutes": minutes_of(arm, t)}
 
 
 def close(arm, kind, what, t, op=None, link="", **keep):
@@ -878,10 +926,12 @@ def finish(arm, t):
         testq(arm, t, "ready to test", "")
     if not recorded(arm):
         record(arm, section(arm, t))
+    if out["kind"] == "dropped" and arm.get("discards"):
+        unwait(arm)
     with locked(arm["name"]):
         for suffix in ("json", "lock"):
             (watches() / f"{arm['name']}.{suffix}").unlink(missing_ok=True)
-    log("done", arm, t, outcome=out["what"], end=out["kind"], minutes=round((out["at"] - arm["armed"]) / 60),
+    log("done", arm, t, outcome=out["what"], end=out["kind"], minutes=minutes_of(arm, out["at"]),
         **({"next": arm["next"]} if arm.get("next") else {}))
     cap.write_watches(t)
 
@@ -907,6 +957,21 @@ def hand_over(arm, t):
         log("add", heir, t, kind=heir["kind"], sha=heir["sha"], tree=heir["tree"], until=heir["until"], after=arm["name"])
         cap.write_watches(t)
     return commit(arm, did=arm["did"] + ["heir"])
+
+
+def unwait(arm):
+    """The waiting record of the start a drop discarded goes, as `flowkit-start discard` takes one
+    away: when it is this story's, or names none."""
+    path = cap.claude_dir() / "flowkit" / "waiting" / f"{arm['discards']}.json"
+    try:
+        story = json.loads(path.read_text()).get("story")
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError, AttributeError):
+        story = ""
+    if not isinstance(story, str) or story in ("", arm["story"]):
+        with contextlib.suppress(OSError):
+            path.unlink()
 
 
 def launched_since(arm, name):
@@ -977,6 +1042,10 @@ def section(arm, t):
         still = f"{out['what']}: {out['link'] or arm['url']}"
     else:
         out = arm["outcome"]
+    on = arm["on_green"]
+    owed_start = arm["state"] != "fixing" and start_owed(arm)
+    seen = owed_start and launched_since(arm, on["name"])
+    back = owed_start and not seen  # the start is the user's again: `pending`, so waits() keeps it
     if arm["state"] != "fixing" and out["kind"] == "green":
         done.append(out["what"])
         mr = "PR" if github(arm) else "MR"
@@ -987,7 +1056,7 @@ def section(arm, t):
             done.append(f"{mr} ready")
         if arm.get("back"):
             done.append(arm["back"])
-        on, ran = arm["on_green"], arm.get("ran")
+        ran = arm.get("ran")
         if ran:
             done.append(f"`{on['run']}` " + ("did not finish" if ran["exit"] is None else f"exit {ran['exit']}")
                         + (f": {ran['last']}" if ran["last"] else ""))
@@ -999,13 +1068,17 @@ def section(arm, t):
                         + (f": {arm['unstarted']}" if arm["unstarted"] else ""))
         elif "prompt" in arm["did"] and arm.get("already"):
             done.append(f"{on['name']} not started again: the story file shows it launched {arm['already']}, since the watch was armed")
-        elif "prompt" in arm["did"]:
+        elif "prompt" in arm["did"] and not seen:
             for_me.append(f"start {on['name']}, the watch could not ({arm['unstarted']}): `{launch_line(arm)}`")
     elif arm["state"] != "fixing" and out["kind"] == "dropped":
-        still = f"no longer watched: {arm.get('url') or arm['name']}"
+        still = f"no longer watched: {arm.get('url') or arm['name']}" + \
+            (f"; its start {arm['discards']} discarded" if arm.get("discards") else "")
     elif arm["state"] != "fixing":
-        for_me.append(f"{out['what']}: {out['link'] or arm.get('url') or arm['name']}" + ("" if out["kind"] == "blocked" else owed(arm)))
+        for_me.append(f"{out['what']}: {out['link'] or arm.get('url') or arm['name']}" + ("" if out["kind"] == "blocked" else owed(arm))
+                      + (f"; start {on['name']} yourself: `{by_hand(arm)}`" if back else ""))
         still = out["what"] + (f"; {arm['heir']} waits for the merge" if out["kind"] == "blocked" else "")
+    if seen:
+        done.append(f"{on['name']} not left to you: the story file shows it launched {seen}, since the watch was armed")
     if "worktree" in arm["did"]:
         done.append(arm["kept"] or "the fix worktree removed")
     left = (arm["by"]["left"] or left_of(arm) or "see the close that registered this watch").strip()
@@ -1013,15 +1086,42 @@ def section(arm, t):
     mine = "FOR ME\n" + "\n".join(f"{n}. {text}" for n, text in enumerate(for_me, 1)) if len(for_me) > 1 else \
         f"FOR ME - {'1. ' + for_me[0] if for_me else 'nothing new'}"
     watch = " · ".join(filter(None, [f"Watch: {out['what']} {clock(out['at'])}", arm["sha"] and f"sha {arm['sha'][:7]}",
-                                     f"{round((out['at'] - arm['armed']) / 60)} min", arm.get("url")]))
-    return "\n".join([f"## {arm['name']} · {stamp(t)}", watch, f"Next: {arm.get('next') or 'none'}",
-                      f"DONE - {'; '.join(done) or 'nothing new'}", mine, f"OPEN - {still}", left])
+                                     f"{minutes_of(arm, out['at'])} min", arm.get("url")]))
+    head, tail = [f"## {arm['name']} · {stamp(t)}", watch, f"Next: {arm.get('next') or 'none'}"], []
+    if back:  # as a close writes a start it leaves to the user, so waits() keeps it
+        watcher = f"the watch {'for ' + arm['says'] if arm.get('says') else arm['name']}"
+        why = f"{watcher} turned green but could not start it: {arm['unstarted']}" if out["kind"] == "green" else \
+            f"{watcher} ended with no green: {out['what']}"
+        head[2:] = [f"Next: pending {on['name']}", f"Prompt: {on['prompt']} — launch: {by_hand(arm)}", f"Waits: {' '.join(why.split())}"]
+    elif arm["state"] != "fixing" and arm.get("discards"):  # the start leaves by the hand that dropped the watch
+        tail = [f"> discarded {arm['discards']} · {stamp(t)} · by {arm.get('dropper') or 'you'}: its watch {arm['name']} dropped"]
+    return "\n".join([*head, f"DONE - {'; '.join(done) or 'nothing new'}", mine, f"OPEN - {still}", left, *tail])
 
 
 def launch_line(arm):
     """The line that starts an arm's on-green prompt by hand."""
     on = arm["on_green"]
     return f"flowkit-spawn --story {arm['story']} --repo {on['repo']} --name {on['name']} {on['prompt']}"
+
+
+def start_owed(arm):
+    """Whether an ended arm still owes its on-green start: a command's (a time or an event a
+    command checks, which a close left to the watch) that ended with no green, or whose launch
+    failed, and that was not dropped. Unless the story file shows it launched meanwhile, its
+    section leaves the start to the user, never ended with the watch."""
+    out = arm["outcome"]
+    return arm["kind"] == "command" and bool(arm["on_green"]["prompt"]) and out["kind"] != "dropped" \
+        and (out["kind"] != "green" or "prompt" in arm["did"] and not arm.get("next") and not arm.get("already"))
+
+
+def by_hand(arm):
+    """The launch line of an arm's on-green start as a close's `Prompt:` line gives it: its
+    prompt's own model and effort, else the registering slice's, never capped, since the user
+    starts it."""
+    on = arm["on_green"]
+    model, effort, capped = launch_as(arm, on["prompt"])
+    return " ".join(filter(None, [f"cd {shlex.quote(on['repo'])} && claude -n {on['name']}", model and f"--model {model}",
+                                  (capped or effort) and f"--effort {capped or effort}", f"\"$(cat {shlex.quote(on['prompt'])})\""]))
 
 
 def owed(arm):
@@ -1641,7 +1741,7 @@ def main(argv=None):
     what.add_argument("--ref")
     what.add_argument("--check")
     for flag in ("--name", "--sha", "--project", "--tree", "--left", "--session", "--on-green-run", "--on-green", "--repo",
-                 "--on-green-name"):
+                 "--on-green-name", "--at", "--says"):
         a.add_argument(flag)
     a.add_argument("--ready", action="store_true")
     a.add_argument("--until", choices=("green", "merged"), default="green")

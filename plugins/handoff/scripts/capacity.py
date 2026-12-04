@@ -730,12 +730,13 @@ def watches():
             continue
         if not isinstance(arm, dict) or arm.get("name") != path.stem:
             continue
-        fix, waits = arm.get("fix") or {}, arm.get("waits") or {}
+        fix, waits, on = arm.get("fix") or {}, arm.get("waits") or {}, arm.get("on_green") or {}
         out.append({"name": arm["name"], "story": arm.get("story") or "", "state": arm.get("state") or "",
                     "phase": arm.get("phase") or "", "url": arm.get("url") or "", "sha": arm.get("sha") or "",
                     "armed": arm.get("armed"), "polled": arm.get("polled"), "answer": arm.get("answer") or "",
                     "fix": {"name": fix.get("name") or "", "state": fix.get("state") or ""} if fix else None,
-                    "waits": waits.get("base") or None})
+                    "waits": waits.get("base") or None, "starts": on.get("prompt") and on.get("name") or None,
+                    "at": arm.get("at"), "says": arm.get("says") or None})
     return out
 
 
@@ -829,7 +830,9 @@ def status_lines(data):
                      f" · ~{clock(q['eta'])}")
     for w in data["watches"]:
         more = f"{w['fix']['name']} {w['fix']['state']}" if w["state"] == "fixing" and w["fix"] else \
-            w["waits"] or "" if w["state"] == "waiting-base" else "" if w["phase"] in ("", "pipeline") else w["phase"]
+            w["waits"] or "" if w["state"] == "waiting-base" else \
+            f"from {time.strftime('%Y-%m-%d %H:%M', time.localtime(w['at']))}" if w["state"] == "waiting-at" and w.get("at") else \
+            "" if w["phase"] in ("", "pipeline") else w["phase"]
         lines.append(" · ".join(filter(None, [
             f"watch {w['name']}{' (' + w['story'] + ')' if w['story'] else ''}", w["state"] + (f" ({more})" if more else ""),
             w["sha"] and f"sha {w['sha'][:7]}", w["armed"] and f"armed {clock(w['armed'])}",

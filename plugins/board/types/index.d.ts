@@ -77,6 +77,11 @@ export type Watch = {
   answer: string
   fix: { name: string; state: string } | null
   waits: string | null
+  // the session it starts on green, the time it sleeps until (epoch s) and the event in plain words:
+  // a status.json of handoff 0.25.0 or older has none
+  starts?: string | null
+  at?: number | null
+  says?: string | null
 }
 
 // A pane parked at a start-up prompt, from handoff's flowkit/parked.json: claude asked before any
