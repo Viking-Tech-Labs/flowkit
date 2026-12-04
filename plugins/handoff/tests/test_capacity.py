@@ -657,7 +657,7 @@ class Capacity(unittest.TestCase):
 
     def test_status_and_status_json(self):
         app = self.devices()
-        self.conf.write_text(self.conf.read_text() + "slots = 1\n")
+        self.conf.write_text(self.conf.read_text() + "resource backend = the local stack\nstop backend = true\nslots = 1\n")
         tree = self.tmp / "app-wt"
         git("-C", str(app), "worktree", "add", "-q", str(tree), "-b", "s2")
         lib = self.repo("lib")
@@ -668,6 +668,8 @@ class Capacity(unittest.TestCase):
         launching.mkdir(parents=True)
         (launching / f"{os.getpid()}.json").write_text(json.dumps({"tree": str(lib), "story": "side"}))
         t = time.time()
+        (self.claude / "capacity" / "idle").mkdir()
+        (self.claude / "capacity" / "idle" / "backend.json").write_text(json.dumps({"state": "stopped", "at": t - 600, "since": t - 1800}))
         self.assertEqual(self.cli("take", "simulator", "--session", s2, at=t).returncode, 0)
         self.assertEqual(self.cli("hold", "emulator", "--for", "me", "--minutes", "30", at=t).returncode, 0)
         (self.claude / "capacity" / "queue").mkdir()
@@ -695,6 +697,7 @@ class Capacity(unittest.TestCase):
             f"repo {app} · 1/1",
             f"chain demo · running · {tree} · demo-s2 (busy), demo-review (idle)",
             f"chain side · launching · {lib} · flowkit-spawn pid {os.getpid()}",
+            f"resource backend · free · stopped {time.strftime('%H:%M', time.localtime(t - 600))}",
             f"resource emulator · held for you until {until} (test hold)",
             f"resource simulator · held by demo-s2 (demo) since {hm} (take)",
             f"queue #1 next-s1 (next) · slots 2/3 · needs simulator · queued {hm} by coordinator · "
@@ -709,7 +712,10 @@ class Capacity(unittest.TestCase):
         self.assertEqual(data["version"], capacity.STATUS_VERSION)
         self.assertEqual((data["agents"], data["used"], data["slots"]), ("known", 2, 3))
         self.assertEqual([(c["story"], c["state"]) for c in data["chains"]], [("demo", "running"), ("side", "launching")])
-        self.assertEqual({r["name"]: r["session"] for r in data["resources"]}, {"simulator": s2, "emulator": "me"})
+        self.assertEqual({r["name"]: r["session"] for r in data["resources"]}, {"simulator": s2, "emulator": "me", "backend": None})
+        self.assertEqual({r["name"]: r["stop"] for r in data["resources"]},
+                         {"backend": {"state": "stopped", "at": t - 600, "code": None}, "emulator": None, "simulator": None},
+                         "a free resource the minute pass stopped carries its stamp, a held one none")
         self.assertEqual([(w["name"], w["state"], w["fix"], w["waits"]) for w in data["watches"]], [
             ("app!12", "pending", None, None), ("lib!10", "waiting-base", None, "lib!9"), ("lib!11", "pending", None, None),
             ("lib!9", "fixing", {"name": "side-fix-1", "state": "started"}, None), ("rerun-cut", "waiting-at", None, None)])
@@ -725,7 +731,7 @@ class Capacity(unittest.TestCase):
         self.assertTrue(r.stdout.startswith("slots ?/3 · claude agents did not answer"))
         data = json.loads((self.claude / "capacity" / "status.json").read_text())
         self.assertEqual((data["agents"], data["used"], data["chains"]), ("unknown", None, []))
-        self.assertEqual(len(data["resources"]), 2)
+        self.assertEqual(len(data["resources"]), 3)
 
     def test_a_watch_that_opens_or_goes_rewrites_its_part_of_status_json(self):
         path = self.claude / "capacity" / "status.json"

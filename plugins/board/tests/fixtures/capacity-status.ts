@@ -56,7 +56,8 @@ export default {
       "story": "",
       "since": 1786700000.0,
       "why": "test hold",
-      "until": 1786701800.0
+      "until": 1786701800.0,
+      "stop": null
     },
     {
       "name": "simulator",
@@ -65,7 +66,8 @@ export default {
       "story": "demo",
       "since": 1786700000.0,
       "why": "take",
-      "until": null
+      "until": null,
+      "stop": null
     },
     {
       "name": "backend",
@@ -74,7 +76,12 @@ export default {
       "story": null,
       "since": null,
       "why": null,
-      "until": null
+      "until": null,
+      "stop": {
+        "state": "stopped",
+        "at": 1786699200.0,
+        "code": null
+      }
     }
   ],
   "queue": [

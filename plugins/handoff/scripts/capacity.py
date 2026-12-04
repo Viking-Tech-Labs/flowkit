@@ -742,17 +742,20 @@ def watches():
 
 def status_data(rows, t):
     """The snapshot status.json holds: slots, chains, resources, the queue, oldest first, and the
-    open watches."""
+    open watches. A free resource the minute pass stopped, or could not stop, carries that stamp
+    as `stop` until its next lease."""
     cfg = load_config()
     found = chains(rows, t, cfg=cfg)
     used = slots(cfg, found)
-    held = leases()
+    held, marks = leases(), stamps()
     resources = []
     for name in sorted(declared(cfg) | set(held)):
-        lease = held.get(name)
+        lease, mark = held.get(name), marks.get(name) or {}
         resources.append({"name": name, "session": lease and lease["session"], "holder": lease and lease.get("name"),
                           "story": lease and lease.get("story"), "since": lease and lease.get("taken"),
-                          "why": lease and lease.get("why"), "until": lease and lease.get("until")})
+                          "why": lease and lease.get("why"), "until": lease and lease.get("until"),
+                          "stop": {"state": mark["state"], "at": mark.get("at"), "code": mark.get("code")}
+                          if not lease and mark.get("state") in ("stopped", "failed") else None})
     waiting = entries()
     plan = forecast(cfg, found, waiting, [], t) if waiting else {}
     return {"version": STATUS_VERSION, "at": t, "agents": "unknown" if rows is None else "known",
