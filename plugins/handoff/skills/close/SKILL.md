@@ -130,7 +130,8 @@ other session still uses them, and ends with what is ready for the user to try i
    worth-fixing word, the links, at most ten lines), and on any error or delivery notice (held
    for the receiver's approval, not reachable) say so under OPEN; DONE carries the verdict
    either way.
-9. **With `spawn`**, when step 5 drafted a prompt. Spawn needs a clean tree (step 2 committed
+9. **With `spawn`**, when step 5 drafted a prompt that can start now (one that waits for a time
+   or an event: step 9b). Spawn needs a clean tree (step 2 committed
    everything green); a dirty tree goes under OPEN and nothing launches. Never save two prompts
    for one slice.
    1. Save the prompt: `handoff.py save-prompt <next name>`, the prompt on stdin. It prints the
@@ -246,6 +247,33 @@ other session still uses them, and ends with what is ready for the user to try i
     When `add` fails (exit 1, the reason on stderr: no `glab` on the PATH, or `gh` for a pull
     request, not a merge request's or a pull request's URL, no upstream): say why under OPEN, put the pipeline's link under FOR ME as the step to
     look at, and step 10 writes `Next: none`. Never wait for the pipeline in its place.
+9b. **A next session that waits for a time or an event.** When the session step 5 drafted cannot
+    start yet, and what it waits for is a time, or an event a command can check (a release branch
+    cut on Tuesday morning, a deploy that lands, a file a job writes), neither launch it (step 9.2)
+    nor leave it `pending`: save its prompt (step 9.1, with or without `spawn`) and register a
+    watch that starts it, from the repo's tree:
+    ```sh
+    "${CLAUDE_PLUGIN_ROOT}/bin/flowkit-watch" add --story <slug> --name <slug>-<event> \
+      --check '<command>' [--at 'YYYY-MM-DD HH:MM'] --says '<the event, in the Waits: words>' \
+      --on-green <saved path> [--repo <the next session's repo>]
+    ```
+    - `--check` exits 0 once the event happened and 2 while it has not; 1 is red, anything else
+      an error. For a branch not cut yet: `git ls-remote --exit-code origin refs/heads/<branch>`,
+      which exits 2 while the branch is missing.
+    - `--at` is the local time from which to ask, when the event has one: until then the watch
+      sleeps (no ask, no deadline, the computer not kept awake), and from its first ask it asks
+      every minute for six hours. Without `--at` it asks from now.
+    - `--says` is the event in plain words, what a `Waits:` line would have said: the app and the
+      board's export show it.
+    - On green the watch starts the session as it starts any `--on-green` prompt: through the
+      capacity gate, an effort above `xhigh` capped, since nobody approved that launch, whether or
+      not the user is away. With no green (red, six hours, a check that keeps failing) its
+      section leaves the start to the user (`Next: pending <name>` with its `Prompt:` line), and
+      `flowkit-watch drop <name>` discards the start.
+    Its last line is `watching <name> · … · asks from <time>`: step 10 writes `Next: watching
+    <name>`, and DONE gets one line, "<next name> starts on <name>: <the event>, from <time>". A
+    wait no command can check (a person's answer, a review, a decision) stays `pending` (step 10),
+    and so does one whose `add` failed, with the reason under OPEN.
 10. **Record the close in the story file**, as the last tool call before the reply. The story's
     slug is the `Story:` of the prompt this session started from (started from a command: of the
     brief in the pick-up block); with none, skip this step. Pipe
@@ -263,7 +291,8 @@ other session still uses them, and ends with what is ready for the user to try i
     what follows:
     - `started <name>` when a session was launched;
     - `queued <name>` when the launch was queued (exit 11): it starts by itself;
-    - `pending <name>` when step 5 drafted a prompt and nothing launched it. The prompt must be
+    - `pending <name>` when step 5 drafted a prompt, nothing launched it and no watch of step 9b
+      starts it. The prompt must be
       saved: if step 9 did not save it, run `handoff.py save-prompt <name>` now, and add the
       `Prompt:` line with the path it printed and the launch line of step 9.1, and under it a
       `Waits:` line with the reason in one line (`the close ran without spawn`, `flowkit-spawn
@@ -271,8 +300,8 @@ other session still uses them, and ends with what is ready for the user to try i
       session is listed by `flowkit-start waiting`, where a program of the user's can start it.
       No such line means the `Prompt:` line was not in step 9.1's form: the launch line under
       FOR ME still starts the session, so record nothing twice;
-    - `watching <name> (<link>)` when step 9a registered a watch: the name `flowkit-watch add`
-      printed, several joined by `, ` before the one bracket. The story is not done until each
+    - `watching <name> (<link>)` when step 9a or 9b registered a watch: the name `flowkit-watch add`
+      printed, several joined by `, ` before the one bracket (a watch of step 9b has no link). The story is not done until each
       has its own section. A close that also started a session writes that `Next:` line first
       and this one under it;
     - `none` only when step 5 drafted nothing and step 9a registered no watch: no repo work is left on the story. `Next: none` on the last close (a watch's own section is one), with none of the story's sessions still live,
