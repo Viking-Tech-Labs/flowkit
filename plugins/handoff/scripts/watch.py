@@ -1667,10 +1667,11 @@ def start():
 
 
 def ensure():
-    """The tick, every `handoff.py record`, every flowkit-spawn end and every add call this: a
-    watch that is open with no poller gets one. A poller of an older flowkit than this script's
-    (still running after an update), or one that cannot ask an open arm's kind, is ended first: the
-    one that starts takes over whatever it was in the middle of, as it would a dead poller's."""
+    """Every `handoff.py record`, every flowkit-spawn end and every add call this: a watch that
+    is open with no poller gets one (the tick's own check does only that). A poller of an older
+    flowkit than this script's (still running after an update), or one that cannot ask an open
+    arm's kind, is ended first: the one that starts takes over whatever it was in the middle of,
+    as it would a dead poller's."""
     found, pid = arms(), poller()
     if pid and (version(pid) < version() or not {arm["kind"] for arm in found} <= asks(pid)) \
             and re.search(r"watch\.py run\s*$", sh(["ps", "-o", "command=", "-p", str(pid)], None)[1]):

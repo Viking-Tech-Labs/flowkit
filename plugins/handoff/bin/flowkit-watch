@@ -2,7 +2,7 @@
 # flowkit-watch: a pipeline watched by a script, so no session waits for it (scripts/watch.py).
 #   flowkit-watch add --story <slug> --mr <url> [--ready] [--until merged] [--left <text>]
 #   flowkit-watch add --story <slug> --ref <branch> [--sha <sha>] [--project <path>] [--name <n>]
-#   flowkit-watch add --story <slug> --check '<command>' --name <n>
+#   flowkit-watch add --story <slug> --check '<command>' --name <n> [--at 'YYYY-MM-DD HH:MM'] [--says '<words>']
 #       any of them: [--on-green-run '<command>'] [--on-green <prompt> [--repo <tree>] [--on-green-name <n>]]
 #   flowkit-watch list [--json]
 #   flowkit-watch drop <name>

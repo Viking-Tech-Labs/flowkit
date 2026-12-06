@@ -1395,8 +1395,9 @@ flowkit-watch add --story <slug> --check '<command>' --name <n> --at 'YYYY-MM-DD
 - `status.json` gives each watch `starts` (the session it starts on green), `at` and `says`
   (null where it has none), and the [`board`](../board/README.md)'s export carries them; the
   log's `wake` is the first ask of a watch that slept.
-- A poller of 0.25.0 or older wakes no such watch: the next `add`, recorded close,
-  `flowkit-spawn` or tick ends it and starts one of this version, which does.
+- A poller of 0.25.0 or older wakes no such watch: the next `add`, recorded close or
+  `flowkit-spawn` of this version ends it and starts one that does. The tick starts a poller
+  only where none runs.
 
 **Registering.** `add` runs in the tree that was pushed and arms the sha of `@{u}`, not `HEAD`: a
 close commits its docs after the push. It asks the code host nothing, so a close never waits for the
