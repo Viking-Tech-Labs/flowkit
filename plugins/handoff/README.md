@@ -161,8 +161,8 @@ file is UTF-8: `handoff.py conf` writes it so and reads it so, whatever the loca
 | `remind` | `off` | `on` lets the tick push what waits on you while you are neither away nor at the computer (see "Reminders"). `/handoff:setup` offers it. |
 | `notify` | empty | A shell command that gets a reminder's line on its stdin when no reporter could push it (see "Reminders"); empty falls back to a macOS notification. |
 | `ask_listener` | empty | The one program that may answer a session's questions outside the terminal, as a code requirement (see "A question outside the terminal"). Written by hand: `handoff.py conf` refuses it. |
-| `permission_gate` | `off` | `on` denies a permission prompt that opens while you are away, writes it to the away log and stops a session at its third (see "The night gate"). New and not yet stable. `handoff.py conf` refuses `on` while sessions start in a permission mode that asks by default. `/handoff:setup` offers it. |
-| `permission_gate_wait` | `3` | The seconds the night gate waits before it denies, so that a hook of your own decides first, 1 to 600 (the same section). New and not yet stable. |
+| `permission_gate` | `off` | `on` denies a permission prompt that opens while you are away, writes it to the away log and stops a session at its third (see "The night gate"). New in 0.26.0 and not yet stable. `handoff.py conf` refuses `on` while sessions start in a permission mode that asks by default. `/handoff:setup` offers it. |
+| `permission_gate_wait` | `3` | The seconds the night gate waits before it denies, so that a hook of your own decides first, 1 to 600 (the same section). New in 0.26.0 and not yet stable. |
 | `chain_end` | `mr-ready` | What a story's chain ends with, proposed when its first prompt is drafted (see "Where a chain ends"): `branch`, `draft-mr`, `mr-ready` or `merge`. `/handoff:setup` offers it. |
 | `report_to` | `off` | `on` writes `Report-to: <the launching session>` into the brief of a helper (`/handoff:spawn` with a prompt, or a close's review or investigation beside the chain), so its close sends the verdict back (see "A helper reports back"); a name sends every helper's verdict to that session. `/handoff:setup` offers it. |
 | `rung_cmd` | empty | A shell command that prints the rung `flowkit-launch` starts a session at (see "Starting a session by hand"). Yours to write: `handoff.py conf` refuses it. |
@@ -440,7 +440,7 @@ no `ioreg` answers (anything but macOS); a key set by hand there does nothing.
 
 ### The night gate: `permission_gate`
 
-New and not yet stable, off by default: the setting, the wait before a denial and the away log's
+New in 0.26.0 and not yet stable, off by default: the setting, the wait before a denial and the away log's
 lines may change in a release, and these notes will say so.
 
 A session in a permission mode that does not ask by default still meets a permission prompt now
@@ -775,7 +775,7 @@ New in 0.23.0, and not yet stable (`docs/extending.md` has each in full):
   the oldest first; nothing where nothing has scrolled off, `no screen` where the backend keeps
   none.
 
-New, and not yet stable: `turns <session> --after <ms> [--json]` gives a session's turns that have
+New in 0.26.0, and not yet stable: `turns <session> --after <ms> [--json]` gives a session's turns that have
 a line at or after a time (epoch milliseconds), each whole from its prompt, for a program that
 draws the session as a chat: its prompts (and who sent each), each tool step in one line, its runs
 of text, how each turn ended and its reply, every one with its time, read from its transcript.
@@ -1156,7 +1156,7 @@ counts; the prompt is the one the launch starts with, your file when it lies in
   and, since 0.19.0, a prompt with no `Kind:` line while weights are set (one stderr line at the
   gate for either). Unmarked counts as the `unmarked` line's kind, or 1 without that line.
 - Your own test hold on a resource that implies a kind counts that kind's weight once, however
-  many such resources it holds, until it runs out. New: a hold placed from a session of a story
+  many such resources it holds, until it runs out. New in 0.26.0: a hold placed from a session of a story
   (a slice handing its device test over to you) records that story, and while the hold lasts it
   and that story's heaviest counted chain are one test: the hold counts the heavier of the two
   weights, in the chain's repo, and the chain counts nothing. A hold placed from your shell or a
@@ -1398,10 +1398,10 @@ is one try of a `stop` command, with the `resource`, `since` (what its free minu
 `code` (the exit code, or `timeout`), `seconds`, `tries` and, when it failed, its last line of
 `output`; launch, queue and dequeue carry
 the repo, `Left:`, `Kind:` as `work` and, for a gate call, the launcher and its load-hold seconds; dequeue its `gap`;
-a hold the story it records, when it records one (new);
+a hold the story it records, when it records one (new in 0.26.0);
 queue and over-cap carry `chains`, the chains counted then: each one's `name` (its sessions; its
 story while it launches; `yours` for your test hold), `state` (`busy` when one of its sessions is,
-`idle`, `launching` or `hold`), `holds` (its resources), `kind` and `weight` (new: and `with`
+`idle`, `launching` or `hold`), `holds` (its resources), `kind` and `weight` (new in 0.26.0: and `with`
 on your test hold counted with a chain, naming its story, and on that chain, `yours`), or `null` when
 `claude agents` did not answer; `gone` is a queued launch that left the queue with no drain, its
 file removed by hand, logged once by the next gate call, drain, take, release, hold or status;
@@ -1462,7 +1462,7 @@ A red in a `checkouts = 1` repository whose coordinator runs in the checkout end
 same reading lets a merged branch's main checkout go back to the default branch under a
 coordinator.
 
-New, and not yet stable: a start that waits for its time. A close whose next session cannot start
+New in 0.26.0, and not yet stable: a start that waits for its time. A close whose next session cannot start
 before a time, or before an event a command can check (a release branch cut on Tuesday morning),
 saves its prompt and registers a watch that starts it, in place of leaving the start to you:
 

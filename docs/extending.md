@@ -67,7 +67,7 @@ you, a line each. Full text: the `handoff` README, "The flag files and `flowkit-
 
 ## The away log
 
-New and not yet stable. With `permission_gate=on` in `handoff.conf` the night gate denies a
+New in 0.26.0 and not yet stable. With `permission_gate=on` in `handoff.conf` the night gate denies a
 permission prompt that opens while you are away, and `~/.claude/flowkit/away.jsonl` (under
 `$CLAUDE_CONFIG_DIR` when that is set) gets one JSON line per denial: `at`, `kind` (`permission`),
 `away` (the flag's stamp), `session_id`, `name`, `cwd`, `tool_name`, `what`, `count` and
@@ -101,7 +101,7 @@ per event, each starting with `> `:
 | `> limit <session> · <time> · <what>` | what the usage-limit waiter does: `continues at …`, `not continued: …`, an account change, a claim |
 | `> remote <session> · <time> · <what>` | Remote Control did not come back after an account change |
 | `> watch <name> · … · <time>` | a watch opened, changed or ended |
-| `> discarded <name> · <time> · by <who>` | `flowkit-start discard` ended a start the last close left for you ([below](#flowkit-start-a-start-by-a-program)): the board lists it no more. New, and not yet stable: `flowkit-watch drop` writes one under the section of a watch it drops that would have started that session (`by <who>: its watch <arm> dropped`) |
+| `> discarded <name> · <time> · by <who>` | `flowkit-start discard` ended a start the last close left for you ([below](#flowkit-start-a-start-by-a-program)): the board lists it no more. New in 0.26.0, and not yet stable: `flowkit-watch drop` writes one under the section of a watch it drops that would have started that session (`by <who>: its watch <arm> dropped`) |
 | `> workspace <session> · <time> · <name>` | a launch found no workspace named in the file and wrote the one it belongs to ([Workspaces](#workspaces)); the last such line is the story's workspace |
 
 Stable: the file's place, the section heading, the `Next:` line of a close, and for each line above
@@ -178,11 +178,11 @@ flowkit-session tag <session> [--workspace <name>] [--role <word>]
 flowkit-session key <session> <key>...          keys pressed where it runs (new, not yet stable)
 flowkit-session pick <session>                  the terminal turns to its place (new, not yet stable)
 flowkit-session last <session> [--json]         the last text it wrote (new, not yet stable)
-flowkit-session watch <session>                 its screen as frames, while it is read (new, not yet stable)
-flowkit-session read <session> --above <n>      the rows that scrolled off it (new, not yet stable)
-flowkit-session key <session> --hex <bytes>     one key by a terminal's bytes for it (new, not yet stable)
+flowkit-session watch <session>                 its screen as frames, while it is read (new in 0.26.0, not yet stable)
+flowkit-session read <session> --above <n>      the rows that scrolled off it (new in 0.26.0, not yet stable)
+flowkit-session key <session> --hex <bytes>     one key by a terminal's bytes for it (new in 0.26.0, not yet stable)
 flowkit-session turns <session> --after <ms> [--json]
-                                                its turns since a time (new, not yet stable)
+                                                its turns since a time (new in 0.26.0, not yet stable)
 ```
 
 `<session>` is a session id, a name as `claude agents` lists it, or a process id (digits alone).
@@ -266,7 +266,7 @@ A key that is not in the list is exit 6, with the word on standard error and no 
 caller written for a later list can tell "this flowkit does not know that key" from a call that
 is wrong. Exit 4 also for a session no terminal shows: a background session, a thread.
 
-`--hex <bytes>` (new, not yet stable) presses one key by the bytes a terminal sends for it, in
+`--hex <bytes>` (new in 0.26.0, not yet stable) presses one key by the bytes a terminal sends for it, in
 place of the names: two hexadecimal digits a byte, 1 to 256 bytes.
 
 ```sh
@@ -312,7 +312,7 @@ flowkit-session last billing-s2 --json
 with exit 0. The transcript's last megabyte is read first, and further back only while that
 holds no text. Later versions may add keys.
 
-**`watch`** (new, not yet stable) writes what a session's place shows for as long as somebody reads
+**`watch`** (new in 0.26.0, not yet stable) writes what a session's place shows for as long as somebody reads
 it: the frames from which a program that has a terminal view of its own draws the session live.
 
 ```sh
@@ -384,7 +384,7 @@ it, a dialog whose chosen rows are coloured to the screen's edge, the same after
 smaller), and `stream.jsonl` the four frames `watch` wrote for them. flowkit's tests hold the one
 to the other.
 
-**`read --above <n>`** (new, not yet stable) prints the rows above the screen in place of the
+**`read --above <n>`** (new in 0.26.0, not yet stable) prints the rows above the screen in place of the
 screen's own: the `n` nearest it (1 to 10000), the oldest first, as plain text. They are what has
 scrolled off a tmux pane, of which tmux keeps as many as its `history-limit` says.
 
@@ -397,7 +397,7 @@ of the screen is never among them. `no screen` (exit 5) where the backend keeps 
 session, a thread, a place of an outside driver. It goes with `--place`, and not with `--rows` or
 `--box`.
 
-**`turns`** (new, not yet stable) gives what a session did since a time, for a program that draws
+**`turns`** (new in 0.26.0, not yet stable) gives what a session did since a time, for a program that draws
 it as a chat: each of its prompts, each step it took in one line, its runs of text and the reply
 that ended each turn, every one with its time, read from its transcript. `--after` is a time in
 epoch milliseconds, and every turn that has a line at or after it is given whole, from its
@@ -657,7 +657,7 @@ the close's `Waits:` line (a sentence of its own without one), `by` the session 
 queued a session of that name, once that session closed, once the session that left it closes
 again, and once `discard` ended it. Another session's close, a watch's section and the story's
 final report end nothing: a reporter writes that report while the session still waits, with its
-launch line under FOR ME. New, and not yet stable: a watch leaves a start too. A close whose next
+launch line under FOR ME. New in 0.26.0, and not yet stable: a watch leaves a start too. A close whose next
 session waits for a time or an event a command can check registers a watch that starts it
 (`flowkit-watch add --check … --at … --on-green <saved prompt>`, the `handoff` README's
 "Watches"), and says `Next: watching <arm>`: nothing waits for you meanwhile. When that watch ends
@@ -1159,7 +1159,7 @@ until a release's notes say they stay, and while they do `version` does not coun
 - An object for a story that a launch started and no session has closed yet (`closes` is `0`).
 - `watches` and `capacity` at the top: the open watches, and the capacity gate's slots, its queue
   and its resources, from `capacity/status.json`. A launch that waits for a tmux server is a
-  `queue` row whose `waits` is `server`, with the sentence to show as its `why`. New, and not yet
+  `queue` row whose `waits` is `server`, with the sentence to show as its `why`. New in board 0.6.0, and not yet
   stable: on a watch, `starts` (the session it starts when it turns green), `at` (epoch
   milliseconds: the time a watch of a start that waits for its time sleeps until, its `state`
   `waiting-at` until then and `pending` from its first ask on) and `says` (the event it waits for,
@@ -1192,13 +1192,13 @@ until a release's notes say they stay, and while they do `version` does not coun
   `plugins/handoff/tests/fixtures/launched-by.json`, which the board's tests read too: hold a
   reader of the line of your own to it.
 
-- A story's `steps` are cut (new): the newest `## Final report`'s list and the steps of each
+- A story's `steps` are cut (new in board 0.6.0): the newest `## Final report`'s list and the steps of each
   section after it (a watch's, a fix's close); every close's where there is no final report.
   `forMeFrom` is one of those sections, or null. Once per ticks' file the carry ticks what the cut
   newly shows on a story that showed no open step before (`flowkit-board carry`, which the Pane
   runs; the file keeps the keys it ticked as `carry`), and the export shows a file not carried yet
   as the carry will leave it: it writes nothing. A carried tick has no `tickedAt`.
-- `testQueues` at the top (new, not yet stable): every `<name>.tests.md` of the stories folder,
+- `testQueues` at the top (new in board 0.6.0, not yet stable): every `<name>.tests.md` of the stories folder,
   beside a story file or not, with its `story` (null with none of its name) and its `workspace`
   (its story's; else its name where that is a listed workspace; else the one most of its lines'
   tasks are in; else `default`). Each line, there and in a story's `tests`, gains `yours`, whether
@@ -1206,7 +1206,7 @@ until a release's notes say they stay, and while they do `version` does not coun
   not start `merges on green`), and `story`, the story its item names by its first word (equal, or
   that name and a `-`), else null. Both readers of the lines are held to
   `plugins/handoff/tests/fixtures/test-lines.json`: hold yours to it too.
-- `stop` on each of `capacity.resources` (new, not yet stable): on a free resource that `handoff`'s
+- `stop` on each of `capacity.resources` (new in board 0.6.0, not yet stable): on a free resource that `handoff`'s
   minute pass stopped (its `stop` line), `{"state": "stopped" | "failed", "at": <ms>, "code":
   <words, or null>}`, until a lease or a session's command on it; else null. It is what flowkit did,
   not a look at the device.
@@ -1217,7 +1217,7 @@ build your reader's tests from it.
 Three more verbs, new and not yet stable too (the `board` README has each in full):
 
 - `flowkit-board tick <key>...` and `untick <key>...` set a FOR ME step's tick and take it off
-  (and, new, `carry` runs the carry above, once),
+  (and, new in board 0.6.0, `carry` runs the carry above, once),
   by the step's `key` in the snapshot. They are the one writer of the ticks' file,
   `~/.claude/flowkit/board-ticks.json` (`{"version": 1, "ticks": {"<key>": true}}`), under a lock: read
   the file as you like, and write it through them. New in board 0.5.0, and not yet stable: beside `ticks`, `at`
