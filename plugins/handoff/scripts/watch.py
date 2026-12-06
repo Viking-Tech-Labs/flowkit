@@ -320,10 +320,11 @@ def named(name, base):
 
 def kept(before, args):
     """What an arm keeps of the one before it (the red arm a fix slice answers, or itself armed
-    again) when the call does not say: --ready or --until merged, and what to do on green. A fix
-    slice's close registers the bare MR."""
+    again) when the call does not say: --ready or --until merged, what to do on green, and the
+    event in plain words. A fix slice's close registers the bare MR."""
     return {**({"ready": before["ready"], "until": before["until"]} if not args.ready and args.until == "green" else {}),
-            **({"on_green": before["on_green"]} if not args.on_green and not args.on_green_run else {})}
+            **({"on_green": before["on_green"]} if not args.on_green and not args.on_green_run else {}),
+            **({"says": before.get("says") or ""} if not args.says else {})}
 
 
 def add(args):
@@ -404,9 +405,13 @@ def add(args):
     elif args.repo or args.on_green_name:
         fail("--repo and --on-green-name say where and under which name the --on-green prompt starts")
     store = cap.claude_dir() / "spawned"
-    if at is not None and on_green["prompt"] and Path(on_green["prompt"]).resolve().parent != store.resolve():
-        fail(f"--at waits for its time, maybe for days: its --on-green prompt is one the store keeps until then, {store} "
-             f"(`handoff.py save-prompt <name>` saves it there), not {on_green['prompt']}")
+
+    def stored(on):
+        """The prompt a timed watch starts, given now or kept of its earlier add."""
+        if at is not None and on["prompt"] and Path(on["prompt"]).resolve().parent != store.resolve():
+            fail(f"--at waits for its time, maybe for days: its --on-green prompt is one the store keeps until then, {store} "
+                 f"(`handoff.py save-prompt <name>` saves it there), not {on['prompt']}")
+    stored(on_green)
     me = {"sessionId": args.session, "name": ""} if args.session else cap.self_session(None)
     fresh = {**target, "base": base, "story": story, "sha": sha, "tree": tree, "repo": repo, "check": check,
              "branch": branch, "target": "",
@@ -424,6 +429,8 @@ def add(args):
     for _ in range(5):  # an arm of this target still pending, or asleep, is armed again in place, under its own name
         same = next((a for a in arms() if a["state"] in ("pending", "waiting-at") and a["story"] == story and a["base"] == base
                      and all(a.get(k) == v for k, v in target.items())), None)
+        if same:
+            stored(kept(same, args).get("on_green") or on_green)
         if not same or (arm := commit(same, **{**fresh, **kept(same, args), "worktree": same["worktree"] or fresh["worktree"]})):
             break
     if arm:
