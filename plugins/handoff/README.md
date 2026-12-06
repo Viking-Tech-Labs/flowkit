@@ -1370,14 +1370,16 @@ flowkit-watch add --story <slug> --check '<command>' --name <n> --at 'YYYY-MM-DD
   asks at its next wake. From its first ask at or after `--at` it is a command's watch like any
   other, asked every minute, and its six hours count from that ask, as do the minutes its section
   and the log give. An `--at` already past asks at once; the same `--check` and `--name` added
-  again while it sleeps moves it to the new time.
+  again while it sleeps moves it to the new time, its `--says` and its `--on-green` kept where
+  the call gives none.
 - `--check` exits 0 once the event happened and 2 while it has not: `git ls-remote --exit-code
   origin refs/heads/<branch>` exits 2 for a branch that is not cut yet.
 - Asks that fail (the network down at that hour) do not end it before its six hours are over;
   then it is reported as any watch with no result. A check the shell cannot run (exit 126 or
   127) is reported after 15 failed asks, as any watch's.
 - Its prompt is one the store keeps until then, `~/.claude/spawned/` (`handoff.py save-prompt`
-  saves it there): `add` refuses any other, since a temporary folder may be gone by that day.
+  saves it there): `add` refuses any other, also one the watch keeps of an earlier `add`, since
+  a temporary folder may be gone by that day.
 - Green starts the session as any `--on-green` does: through the capacity gate, an effort above
   `xhigh` capped, whether or not you are away. With no green (red, six hours, a broken check),
   or a launch that did not start, the start is yours again: the watch's section says `Next:

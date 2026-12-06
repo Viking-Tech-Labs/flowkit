@@ -1331,7 +1331,8 @@ class Timed(Launches):
                          f"cut · st · waiting-at (from {self.stamp(self.AT)}) · sha {self.pushed[:7]} · armed {self.clock(T0)}\n")
         self.assertEqual(self.add("--check", check, "--name", "cut", "--at", self.stamp(self.AT + 3600), at=T0 + 60), "cut",
                          "added again while it sleeps: the same watch, at its new time")
-        self.assertEqual((self.arm("cut")["at"], self.arm("cut")["state"]), (self.AT + 3600, "waiting-at"))
+        self.assertEqual((self.arm("cut")["at"], self.arm("cut")["state"], self.arm("cut")["says"]),
+                         (self.AT + 3600, "waiting-at", "the release branch is cut"), "its words stay when the call gives none")
         self.add("--check", check, "--name", "cut", "--at", self.stamp(self.AT), "--says", "the release branch is cut", at=T0 + 120)
         for t in (T0 + 180, T0 + 7 * 3600, self.AT - 1):
             self.poll(t)
@@ -1364,6 +1365,11 @@ class Timed(Launches):
         self.assertEqual(list(self.dir.glob("*.json")), [])
         self.assertEqual(self.add("--check", "exit 2", "--name", "now", "--at", self.stamp(T0 - 60)), "now")
         self.assertEqual((self.arm("now")["state"], self.arm("now")["at"]), ("pending", T0 - 60), "a time already past asks at once")
+        self.add("--check", "exit 2", "--name", "soon", "--on-green", str(self.tmp / "p.md"))
+        out = self.watch("add", "--story", "st", "--check", "exit 2", "--name", "soon", "--at", self.stamp(self.AT))
+        self.assertEqual((out.returncode, out.stdout), (1, ""))
+        self.assertIn("its --on-green prompt is one the store keeps until then", out.stderr, "nor the prompt it keeps of its earlier add")
+        self.assertEqual((self.arm("soon")["state"], self.arm("soon")["at"]), ("pending", None))
 
     def test_a_watch_that_sleeps_keeps_nothing_awake_and_its_time_does(self):
         self.add("--check", "exit 2", "--name", "cut", "--at", self.stamp(self.AT))
