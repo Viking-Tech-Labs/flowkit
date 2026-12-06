@@ -131,7 +131,7 @@ other session still uses them, and ends with what is ready for the user to try i
    for the receiver's approval, not reachable) say so under OPEN; DONE carries the verdict
    either way.
 9. **With `spawn`**, when step 5 drafted a prompt that can start now (one that waits for a time
-   or an event: step 9b). Spawn needs a clean tree (step 2 committed
+   or an event is never launched here: step 9b). Spawn needs a clean tree (step 2 committed
    everything green); a dirty tree goes under OPEN and nothing launches. Never save two prompts
    for one slice.
    1. Save the prompt: `handoff.py save-prompt <next name>`, the prompt on stdin. It prints the
@@ -270,8 +270,9 @@ other session still uses them, and ends with what is ready for the user to try i
       not the user is away. With no green (red, six hours, a check that keeps failing) its
       section leaves the start to the user (`Next: pending <name>` with its `Prompt:` line), and
       `flowkit-watch drop <name>` discards the start.
-    Its last line is `watching <name> · … · asks from <time>`: step 10 writes `Next: watching
-    <name>`, and DONE gets one line, "<next name> starts on <name>: <the event>, from <time>". A
+    Its last line is `watching <name> · …`, ending `· asks from <time>` when `--at` lies ahead:
+    step 10 writes `Next: watching <name>`, and DONE gets one line, "<next name> starts on
+    <name>: <the event>", with ", from <time>" when the line gave one. A
     wait no command can check (a person's answer, a review, a decision) stays `pending` (step 10),
     and so does one whose `add` failed, with the reason under OPEN.
 10. **Record the close in the story file**, as the last tool call before the reply. The story's
