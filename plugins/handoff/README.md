@@ -1478,8 +1478,8 @@ flowkit-watch add --story <slug> --check '<command>' --name <n> --at 'YYYY-MM-DD
   pending <name>` with its `Prompt:` and `Waits:` lines, as a close that launched nothing does,
   so `flowkit-start waiting` lists it again, with the prompt's own model and effort, and FOR ME
   carries its launch line. Not when the story file shows that session launched since the watch
-  was registered: DONE says so instead. This holds for every `--check` watch with an
-  `--on-green` prompt, timed or not.
+  was registered, by anything but this watch's own launch: DONE says so instead. This holds for
+  every `--check` watch with an `--on-green` prompt, timed or not.
 - `flowkit-watch drop <name>` discards the start with the watch: the section says `Next: none`
   with a `> discarded <name> · <time> · by <who>: its watch <arm> dropped` line under it, which
   ends the start as `flowkit-start discard` does (`by you` outside a session), and a waiting

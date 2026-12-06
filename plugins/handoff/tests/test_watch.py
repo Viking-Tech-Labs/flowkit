@@ -1473,6 +1473,22 @@ class Timed(Launches):
             "Next: none", f"DONE - st-rerun not left to you: the story file shows it launched {self.stamp(self.AT + 1800)}, "
             "since the watch was armed", f"FOR ME - 1. check red: {name}"], "started by hand while it slept: never twice")
 
+    def test_a_launch_refused_after_its_own_launched_line_leaves_the_start_to_the_user(self):
+        prompt = self.rerun()
+        story = self.claude / "stories" / "st.md"
+        story.parent.mkdir(parents=True)
+        # flowkit-spawn writes its `> launched` line before the pane can still refuse the session
+        (self.script.parent.parent / "bin" / "flowkit-spawn").write_text(
+            f'#!/bin/sh\necho "> launched st-rerun · {self.stamp(self.AT)} · launched-by: watch cut" >> "{story}"\n'
+            'echo "pane %3 is running vim, not an idle shell"\nexit 5\n')
+        name = self.add("--check", "exit 0", "--name", "cut", "--at", self.stamp(self.AT), "--says", "the cut", "--on-green", str(prompt))
+        self.poll(self.AT)
+        why = f"flowkit-spawn exit 5, the pane is busy; its output: {self.dir / 'launched' / 'st-rerun.log'}"
+        self.assertEqual((self.section(name)[2], self.section(name)[4:6]), (
+            "Next: pending st-rerun", [f"Waits: the watch for the cut turned green but could not start it: {why}", "DONE - check green"]),
+            "the line its own launch wrote is no start by somebody else")
+        self.assertEqual([e["name"] for e in self.waiting()], ["st-rerun"])
+
     def test_a_dropped_watch_discards_its_start(self):
         prompt = self.rerun()
         waiting = self.claude / "flowkit" / "waiting"
