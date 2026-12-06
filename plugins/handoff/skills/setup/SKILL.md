@@ -210,7 +210,7 @@ user set, so it is off until they turn it on, and it needs macOS.
 The `permission_gate` key of `handoff.conf` turns the night gate on (the plugin README's "The
 night gate" says how): a permission prompt that opens while the user is away is denied instead of
 waiting until they are back. It answers a prompt in the user's name, with a no, and it stops a
-session at its third denial, so it is off until they turn it on. It is new and not yet stable.
+session at its third denial, so it is off until they turn it on. It is new in 0.26.0 and not yet stable.
 
 1. Say in plain words what it does: while the away flag is in effect, a permission prompt that
    opens in a session they have not typed to in the last five minutes is denied after three
