@@ -977,13 +977,14 @@ def unwait(arm):
 def launched_since(arm, name):
     """The stamp of the story file's last `> launched <name>` line that is no older than the arm,
     or "": somebody started the on-green's session while the watch waited (for a merge, for days),
-    and a second one would work beside it."""
+    and a second one would work beside it. Never this watch's own launch: flowkit-spawn writes its
+    line before a pane can still refuse the session."""
     try:
         text = story_file(arm["story"]).read_text(errors="replace")
     except OSError:
         return ""
-    stamps = re.findall(rf"^> launched {re.escape(name)} · (\d{{4}}-\d\d-\d\d \d\d:\d\d)", text, re.M)
-    return next((s for s in reversed(stamps) if s >= stamp(arm["armed"])), "")
+    lines = re.findall(rf"^> launched {re.escape(name)} · (\d{{4}}-\d\d-\d\d \d\d:\d\d)(.*)$", text, re.M)
+    return next((s for s, by in reversed(lines) if s >= stamp(arm["armed"]) and by != f" · launched-by: watch {arm['name']}"), "")
 
 
 def record(arm, text):
