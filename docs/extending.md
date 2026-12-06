@@ -91,7 +91,7 @@ per event, each starting with `> `:
 | `> limit <session> · <time> · <what>` | what the usage-limit waiter does: `continues at …`, `not continued: …`, an account change, a claim |
 | `> remote <session> · <time> · <what>` | Remote Control did not come back after an account change |
 | `> watch <name> · … · <time>` | a watch opened, changed or ended |
-| `> discarded <name> · <time> · by <who>` | `flowkit-start discard` ended a start the last close left for you ([below](#flowkit-start-a-start-by-a-program)): the board lists it no more |
+| `> discarded <name> · <time> · by <who>` | `flowkit-start discard` ended a start the last close left for you ([below](#flowkit-start-a-start-by-a-program)): the board lists it no more. New, and not yet stable: `flowkit-watch drop` writes one under the section of a watch it drops that would have started that session (`by <who>: its watch <arm> dropped`) |
 | `> workspace <session> · <time> · <name>` | a launch found no workspace named in the file and wrote the one it belongs to ([Workspaces](#workspaces)); the last such line is the story's workspace |
 
 Stable: the file's place, the section heading, the `Next:` line of a close, and for each line above
@@ -99,7 +99,8 @@ but `> discarded` its first word and that a name follows it. The text after that
 may be reworded, but for the `· by <who>` that ends a `> launched` line, which is data, new and not
 yet stable. `> discarded` is new and not yet stable, as the command that writes it.
 New, and not yet stable: a close's `Next: pending <name>` with the `Prompt:` line under it is also
-kept as data, which `flowkit-start waiting` prints ([below](#flowkit-start-a-start-by-a-program)).
+kept as data, which `flowkit-start waiting` prints ([below](#flowkit-start-a-start-by-a-program)),
+and so is a watch's section that leaves its start to you the same way.
 
 A line of your own: append `> <word> <session> · <YYYY-MM-DD HH:MM> · <text>` with a word that is
 not in the table (your tool's name is a good one). flowkit reads past a line it does not know.
@@ -484,7 +485,13 @@ the close's `Waits:` line (a sentence of its own without one), `by` the session 
 queued a session of that name, once that session closed, once the session that left it closes
 again, and once `discard` ended it. Another session's close, a watch's section and the story's
 final report end nothing: a reporter writes that report while the session still waits, with its
-launch line under FOR ME.
+launch line under FOR ME. New, and not yet stable: a watch leaves a start too. A close whose next
+session waits for a time or an event a command can check registers a watch that starts it
+(`flowkit-watch add --check … --at … --on-green <saved prompt>`, the `handoff` README's
+"Watches"), and says `Next: watching <arm>`: nothing waits for you meanwhile. When that watch ends
+with no green, or its launch does not start, its section says `Next: pending <name>` with the
+`Prompt:` and `Waits:` lines, so the start is listed here again, `by` the watch's name; and
+`flowkit-watch drop <arm>` discards it, as `discard` does.
 The list also leaves out a name a live session carries (one started by hand with the launch line)
 and one whose saved prompt is gone.
 
@@ -980,7 +987,12 @@ until a release's notes say they stay, and while they do `version` does not coun
 - An object for a story that a launch started and no session has closed yet (`closes` is `0`).
 - `watches` and `capacity` at the top: the open watches, and the capacity gate's slots, its queue
   and its resources, from `capacity/status.json`. A launch that waits for a tmux server is a
-  `queue` row whose `waits` is `server`, with the sentence to show as its `why`.
+  `queue` row whose `waits` is `server`, with the sentence to show as its `why`. New, and not yet
+  stable: on a watch, `starts` (the session it starts when it turns green), `at` (epoch
+  milliseconds: the time a watch of a start that waits for its time sleeps until, its `state`
+  `waiting-at` until then and `pending` from its first ask on) and `says` (the event it waits for,
+  in plain words), each null where the watch has none and where `handoff` 0.25.0 or older wrote
+  `status.json`, whose version stays 3. Take a `state` you do not know as a watch that is open.
 
 - `workspaces` at the top: the listed names, `default` first, also those nothing is in.
 - `needsYou` at the top: everything that waits for you, each with its `kind`, `story`, `workspace`,
@@ -1053,7 +1065,8 @@ Each is described where it lives, and each takes a value or a file, never code i
 - your own model ladder, `~/.config/flowkit/ladder.md`: the `handoff` README, "Your own ladder";
 - a step of your own in every close: the `handoff` README, "Close step";
 - a watch on anything a command can check, and a command run when it turns green
-  (`flowkit-watch add --check …`, `--on-green-run …`): the `handoff` README, "Watches";
+  (`flowkit-watch add --check …`, `--on-green-run …`), or a session started then, from a time on
+  (`--at …`, `--on-green …`): the `handoff` README, "Watches";
 - machine resources that only one session may use at a time (a device, a local stack): the
   `handoff` README, "Capacity";
 - the plan's usage as data, `flowkit-usage --json`: the `handoff` README, "The flag files and

@@ -114,8 +114,9 @@ when the last section says `Next: none` and the second watch still runs. A red w
 starts a fix slice (`Next: started <name>`), which the card follows like any promised session.
 
 `/where` lists the open watches under CAPACITY, one line each: the name, the story, the state
-(`pending`, `fixing` with its fix slice, `waiting-base` with the watch it waits for, or the phase
-after the pipeline: `merge`, `target`) and when it was armed:
+(`pending`, `fixing` with its fix slice, `waiting-base` with the watch it waits for, `waiting-at`
+with the time it sleeps until, or the phase after the pipeline: `merge`, `target`) and when it
+was armed:
 
 ```
 WATCHES   app!12 · demo · pending · armed 14:10
@@ -221,7 +222,11 @@ A watch (new, not yet stable): `name`, `story`, `state` (`pending`, `fixing`, `w
 the watch's other states), `phase` (`pipeline`, `merge` or `target`), `url`, `armedAt`, `polledAt` (`null`
 before its first look), `answer` (what that look said, in words for people), `fix` (the fix slice
 a red started, `name` and `state`, or `null`) and `waits` (the watch whose green it waits for, or
-`null`).
+`null`). New, and not yet stable, for a start that waits for its time (`flowkit-watch add --check …
+--at …`, the `handoff` README's "Watches"): `starts`, the session it starts on green, `at`, the time
+it sleeps until (its `state` is `waiting-at` until then, `pending` from its first ask on), and
+`says`, the event it waits for in plain words; each is `null` where the watch has none, and a
+`status.json` written by `handoff` 0.25.0 or older carries none of them.
 
 `capacity` (new, not yet stable):
 

@@ -1330,7 +1330,7 @@ still wait for green and for your word.
 ```
 flowkit-watch add --story <slug> --mr <url> [--ready] [--until merged] [--left <text>]
 flowkit-watch add --story <slug> --ref <branch> [--sha <sha>] [--project <path>] [--name <n>]
-flowkit-watch add --story <slug> --check '<command>' --name <n>
+flowkit-watch add --story <slug> --check '<command>' --name <n> [--at 'YYYY-MM-DD HH:MM'] [--says '<words>']
     any of them: [--on-green-run '<command>'] [--on-green <prompt> [--repo <tree>] [--on-green-name <n>]]
 flowkit-watch list [--json]
 flowkit-watch drop <name>
@@ -1355,6 +1355,46 @@ A red in a `checkouts = 1` repository whose coordinator runs in the checkout end
 (`session <name> works there, in the repository's one checkout`) and started no fix slice. The
 same reading lets a merged branch's main checkout go back to the default branch under a
 coordinator.
+
+New, and not yet stable: a start that waits for its time. A close whose next session cannot start
+before a time, or before an event a command can check (a release branch cut on Tuesday morning),
+saves its prompt and registers a watch that starts it, in place of leaving the start to you:
+
+```
+flowkit-watch add --story <slug> --check '<command>' --name <n> --at 'YYYY-MM-DD HH:MM' \
+    [--says '<the event, in plain words>'] --on-green <saved prompt> [--repo <tree>]
+```
+
+- Until `--at`, a local time, the watch sleeps (`waiting-at`): read every minute and asked
+  nothing, with no deadline, keeping no computer awake. A computer asleep or off at that time
+  asks at its next wake. From its first ask at or after `--at` it is a command's watch like any
+  other, asked every minute, and its six hours count from that ask, as do the minutes its section
+  and the log give. An `--at` already past asks at once; the same `--check` and `--name` added
+  again while it sleeps moves it to the new time.
+- `--check` exits 0 once the event happened and 2 while it has not: `git ls-remote --exit-code
+  origin refs/heads/<branch>` exits 2 for a branch that is not cut yet.
+- Asks that fail (the network down at that hour) do not end it before its six hours are over;
+  then it is reported as any watch with no result. A check the shell cannot run (exit 126 or
+  127) is reported after 15 failed asks, as any watch's.
+- Its prompt is one the store keeps until then, `~/.claude/spawned/` (`handoff.py save-prompt`
+  saves it there): `add` refuses any other, since a temporary folder may be gone by that day.
+- Green starts the session as any `--on-green` does: through the capacity gate, an effort above
+  `xhigh` capped, whether or not you are away. With no green (red, six hours, a broken check),
+  or a launch that did not start, the start is yours again: the watch's section says `Next:
+  pending <name>` with its `Prompt:` and `Waits:` lines, as a close that launched nothing does,
+  so `flowkit-start waiting` lists it again, with the prompt's own model and effort, and FOR ME
+  carries its launch line. Not when the story file shows that session launched since the watch
+  was registered: DONE says so instead. This holds for every `--check` watch with an
+  `--on-green` prompt, timed or not.
+- `flowkit-watch drop <name>` discards the start with the watch: the section says `Next: none`
+  with a `> discarded <name> · <time> · by <who>: its watch <arm> dropped` line under it, which
+  ends the start as `flowkit-start discard` does (`by you` outside a session), and a waiting
+  record of that start in this story goes. It prints `dropped <arm>`, then `discarded <name>`.
+- `status.json` gives each watch `starts` (the session it starts on green), `at` and `says`
+  (null where it has none), and the [`board`](../board/README.md)'s export carries them; the
+  log's `wake` is the first ask of a watch that slept.
+- A poller of 0.25.0 or older wakes no such watch: the next `add`, recorded close,
+  `flowkit-spawn` or tick ends it and starts one of this version, which does.
 
 **Registering.** `add` runs in the tree that was pushed and arms the sha of `@{u}`, not `HEAD`: a
 close commits its docs after the push. It asks the code host nothing, so a close never waits for the
@@ -1481,13 +1521,15 @@ which stands for no promise.
 - **Reported**, each a section with `Next: none`: no pipeline for the armed head after 15 minutes;
   a pipeline that is `manual`, `canceled` or `skipped`; 15 asks failed in a row (`watch broken:`
   with the error: `glab`'s login, the network, a command that cannot run; while a watch waits for
-  its merge, only once the first of them is also six hours old); six hours with no result since
+  its merge, only once the first of them is also six hours old; a timed watch's, at the end of
+  its six hours, as no result, unless its check cannot run); six hours with no result since
   the watch last moved (registered, a new head, the merge), the time it spent waiting for a
   merge, `fixing` or `waiting-base` aside. A merge request's watch that ends this way before the
   merge, and had `--until merged`, `--ready` or an on-green, prints in FOR ME the whole
   `flowkit-watch add` line that registers it again. An ask whose tree is gone by then (a worktree
   removed while the merge was waited for) is made from the repository.
-- `flowkit-watch drop <name>` ends a watch with a section of its own (`Watch: dropped`).
+- `flowkit-watch drop <name>` ends a watch with a section of its own (`Watch: dropped`); one with an
+  `--on-green` prompt discards that start with it (above).
 
 **What reads `Next: watching`.** It is a promise like `started`: the story is not complete until
 the name has its own section. The tmux kit shows the story's tab as `watching` while nothing in it
@@ -1503,8 +1545,8 @@ the log has three), `fixing`, `ready to test`.
 State lives under `${CLAUDE_CONFIG_DIR:-~/.claude}/flowkit/watches/`: `<name>.json` (one watch;
 the file goes once its last section is recorded), `<name>.lock`, `poller.pid`, `poller.kinds` and
 `launched/<session>.log` (the output of a launch the watch made). Events go to capacity's
-`log.jsonl` as `watch` with an `op`: add, arm, retarget, green, red, fix, report, blocked, merged,
-error, deadline, done (how it ended, and its minutes).
+`log.jsonl` as `watch` with an `op`: add, arm, wake, retarget, green, red, fix, report, blocked,
+merged, error, deadline, done (how it ended, and its minutes).
 
 ## Your own ladder
 
