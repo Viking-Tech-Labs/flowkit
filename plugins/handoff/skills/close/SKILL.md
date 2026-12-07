@@ -137,7 +137,8 @@ other session still uses them, and ends with what is ready for the user to try i
      text is "in the session", "in my previous message" or "given in the session":
      `handoff.py record` (step 10) refuses such a DONE or FOR ME, and one that names a text's
      file that is not there; fix the close and record it again.
-   - `OPEN`: what is blocked, and on what, and each step an earlier close still holds (FOR ME).
+   - `OPEN`: what is blocked, and on what, and each step FOR ME leaves out because an earlier
+     close still holds it.
    - `LEFT`: what is left on the story, or "nothing left".
    Then the prompt in a fenced block when step 5 drafted one, otherwise its one line. With
    `prompt-only`, print only that block or that line.
