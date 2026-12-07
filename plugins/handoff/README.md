@@ -1007,6 +1007,13 @@ requests hear nothing, and without the status line the hook stays silent.
   work is left; on the last close (a watch's own section is one), with no session of the story
   still live, it is what marks the story done. Its header carries the story's
   `Chain end:` line (below).
+- **A text for you to send or paste** (a chat reply, an e-mail, a review comment), whenever the
+  session drafted one: a file beside the story file, `~/.claude/stories/<slug>.<name>.md` (`<name>`
+  a short word such as `reply`), holding the text alone, ready to paste, and the FOR ME step that
+  asks you to send it names that file's path. The text is never left in the session alone:
+  `handoff.py record` refuses a DONE or FOR ME that says a text is "in the session" or "in my
+  previous message", and one that names a `<slug>.<name>.md` that is not there. The board and the
+  story readers skip every dotted name in that folder, so the file is never read as a story.
 
 Unattended (`overnight`, the away flag set, or a headless run without the question tool) the close
 never asks: it takes the recommended option at every fork and marks it "(auto)".

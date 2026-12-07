@@ -3075,7 +3075,10 @@ def record(story):
     if not section:  # the heading the reporter, the board and the tmux kit read a close by
         fail("nothing recorded: the first line must be `## <session name> · YYYY-MM-DD HH:MM`, "
              f"not {text.splitlines()[0]!r}")
-    head = "" if path.exists() else f"# {slug}\n"
+    unreached = texts_unreached(slug, text)
+    if unreached:
+        fail(f"nothing recorded: {unreached}")
+    head ="" if path.exists() else f"# {slug}\n"
     with path.open("a") as f:
         f.write(f"{head}\n{text}\n")
     print(path)
@@ -3088,7 +3091,50 @@ def record(story):
     watch_poller()
 
 
-PENDING = re.compile(r"^Next: pending (.+)$", re.M)  # a close's line for a session nothing launched
+CLOSE_BLOCK = re.compile(r"^[\s#*_`]*(DONE|FOR ME|OPEN|LEFT)\b[*_`]*:?\s*(.*)$")  # a block's heading, its first words after
+IN_SESSION = re.compile(r"\b(?:is|are|was|were|sits|stays|lives|given|drafted|pasted|printed)\s+(?:above\s+)?in\s+"
+                        r"(?:the\s+|this\s+|that\s+|my\s+)?session\b(?!['’]s\b)"
+                        r"|\bin\s+my\s+(?:previous|last|earlier)\s+(?:message|reply|answer|turn)\b", re.I)
+MD_FILE = re.compile(r"[^\s`'\"()<>\[\]]+\.md\b")
+
+
+def texts_unreached(slug, text):
+    """Why a close's DONE or FOR ME leaves a text for the user out of reach, or None. A text a
+    session drafted for the user to send or paste is a file beside the story,
+    <stories>/<slug>.<name>.md, which a FOR ME step names: a line saying the text is in the session
+    or in a message before is refused, and so is a dotted file of the stories folder (written as a
+    path there, or bare as <slug>.<name>.md) that is not there."""
+    block, stories = None, os.path.realpath(STORIES)
+    for line in text.splitlines()[1:]:
+        heading = CLOSE_BLOCK.match(line)
+        if heading:
+            block, line = heading.group(1), heading.group(2)
+        elif line.startswith("## "):
+            block = None
+        if block not in ("DONE", "FOR ME"):
+            continue
+        if IN_SESSION.search(line):
+            return (f"{block} says a text is in the session or in a message, where nobody finds it: {line.strip()!r}. "
+                    f"Write each text for the user, alone and ready to paste, to {STORIES}/{slug}.<name>.md (<name> "
+                    "a short word such as reply) and name that path in its FOR ME step")
+        for word in MD_FILE.findall(line):
+            name = os.path.basename(word)
+            if "." not in name[:-3]:
+                continue  # a story's own file, or a doc of a repo
+            if "/" in word:
+                path = Path(os.path.expanduser(word))
+                if not path.is_absolute() or os.path.realpath(path.parent) != stories:
+                    continue
+            elif name.startswith(f"{slug}."):
+                path = STORIES / name
+            else:
+                continue
+            if not path.is_file():
+                return f"{block} names {word}, which is not there: write the text to it first"
+    return None
+
+
+PENDING =re.compile(r"^Next: pending (.+)$", re.M)  # a close's line for a session nothing launched
 LAUNCH_LINE = re.compile(r"^Prompt: (.+?) — launch: cd (.+?) && claude -n (\S+)(.*)$", re.M)  # and the line under it
 SECTION_HEAD = re.compile(r"^## (.+?) · \d{4}-\d{2}-\d{2} \d{2}:\d{2}\s*$")  # a section of a story file, as the board reads one
 DISCARDED = re.compile(r"^> discarded (\S+)")  # `flowkit-start discard`'s line: a start that waited, ended by hand
@@ -4287,7 +4333,7 @@ def start_discard(name, opts, dry, listed, refuse, out):
         has = None if slug and has not in (None, "", slug) else has  # another story's entry: not this one's start
         story = slug or has or None
         if not story:
-            found = [path.stem for path in sorted(STORIES.glob("*.md")) if name in left_pending(path)]
+            found = [path.stem for path in sorted(STORIES.glob("*.md")) if "." not in path.stem and name in left_pending(path)]
             if len(found) > 1:
                 return refuse(2, "usage", f"{name} waits in the stories {', '.join(found)}: name one with --story", name=name)
             story = (found or [None])[0]

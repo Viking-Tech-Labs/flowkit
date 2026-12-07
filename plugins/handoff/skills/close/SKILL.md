@@ -118,6 +118,16 @@ other session still uses them, and ends with what is ready for the user to try i
      yes/no.
    - `FOR ME`: numbered, only steps that need the user's hands. A step that unblocks more work
      names what follows it. "Nothing" when nothing needs them.
+   - **A text for the user is a file.** Every text this session drafted for the user to send or
+     paste (a chat reply, an e-mail, a review comment) is written, before the close blocks, with
+     the Write tool to `<stories>/<task>.<name>.md`: `<stories>` the folder `handoff.py record`
+     prints the story file in (`~/.claude/stories`, under `$CLAUDE_CONFIG_DIR` when set), `<task>`
+     the story's slug (with no `Story:`, this session's name), `<name>` a short kebab word
+     (`reply`, `email`, `review-comment`). The file holds the text alone, ready to paste: no
+     heading, no fence, no note around it. The FOR ME step that asks the user to send it names
+     that absolute path. Never say a text is "in the session", "in my previous message" or
+     "given in the session": `handoff.py record` (step 10) refuses such a DONE or FOR ME, and one
+     that names a `<task>.<name>.md` that is not there; fix the close and record it again.
    - `OPEN`: what is blocked, and on what.
    - `LEFT`: what is left on the story, or "nothing left".
    Then the prompt in a fenced block when step 5 drafted one, otherwise its one line. With
