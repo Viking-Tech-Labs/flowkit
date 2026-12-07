@@ -1019,6 +1019,12 @@ test('a line of a watch says so, with its request; a red after the merge is an a
   expect(steps.filter(s => s.watch === null)).toHaveLength(12)
   // the alarm names no request of its own: the watch's is the one it is about
   expect(steps.find(s => s.watch?.alarm === true)?.requests).toEqual([])
+  // a watch of a branch or a command has no request to outgrow its line: the line stands, an alarm
+  const cut = `## cut · ${stamp(HOUR)}\nWatch: no result in 6 h (last answer: not yet) 13:00 · 361 min\nNext: none\nDONE - nothing new\nFOR ME - 1. no result in 6 h (last answer: not yet): cut\nOPEN - no result in 6 h\nLEFT - nothing\n`
+  const branch = parseStory('br', `# br\n\n${cut}`, NOW) as Story
+  expect(exportOf([branch], buildSnapshot([branch], [], new Map(), NOW)).stories[0]?.steps.map(s => s.watch)).toEqual([
+    { name: 'cut', request: null, alarm: true },
+  ])
 })
 
 test('every line a watch writes is read as handoff\'s fixture says: an alarm, or a notice its request outgrows', () => {

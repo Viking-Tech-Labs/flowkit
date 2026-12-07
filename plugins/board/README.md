@@ -251,7 +251,8 @@ could not start, an on-green command that failed, what it saw after the merge (t
 pipeline, or no result there), a fix slice that did not start. `false` for a line that tells the
 request's way to its merge (a red, a block, auto-merge off, a Draft it could not lift, no pipeline,
 no result in time, the watch broken, the request closed): a newer line about the request, or its
-merge, makes such a line old. A line of a watch's words that this release does not know is an alarm.
+merge, makes such a line old. A line of a watch's words that this release does not know is an alarm,
+and so is every line of a watch that has no request (a branch's, a command's): nothing makes it old.
 Each line a watch writes is a case of `handoff`'s `tests/fixtures/watch-lines.json`, which the
 board's tests read too: hold a reader of your own to it.
 
