@@ -1017,7 +1017,7 @@ requests hear nothing, and without the status line the hook stays silent.
   reply, a message, a comment) is "in the session" or "in my previous message" and names no such
   file, and one that names a `<slug>.<name>.md` that is not there (but the test queue,
   `<slug>.tests.md`, which goes with its last line). The board and the story readers skip every
-  dotted name in that folder, so the file is never read as a story.
+  dotted name in that folder, so the file is never read as a story. New in 0.27.0.
 
 Unattended (`overnight`, the away flag set, or a headless run without the question tool) the close
 never asks: it takes the recommended option at every fork and marks it "(auto)".
