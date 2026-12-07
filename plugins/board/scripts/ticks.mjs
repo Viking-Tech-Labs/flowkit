@@ -4,7 +4,7 @@
 import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 
-import { TICKS_VERSION, carryOf, isCarryDue, parseStory, ticksOf } from '../hooks/model.ts'
+import { TICKS_VERSION, carryOf, isCarryDue, isStoryFile, parseStory, ticksOf } from '../hooks/model.ts'
 
 const USAGE = `flowkit-board tick <key>... | untick <key>... | carry
 
@@ -64,7 +64,7 @@ try {
 if (isDue) {
   try {
     stories = readdirSync(`${root}/stories`)
-      .filter(n => n.endsWith('.md') && !n.endsWith('.tests.md'))
+      .filter(isStoryFile)
       .flatMap(n => {
         try {
           return [parseStory(n.slice(0, -3), readFileSync(`${root}/stories/${n}`, 'utf8'), 0)].filter(s => s !== undefined)

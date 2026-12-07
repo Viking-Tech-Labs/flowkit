@@ -188,6 +188,8 @@ class BoardCommand(unittest.TestCase):
         (self.claude / "stories" / "a.md").write_text(STORY)
         (self.claude / "stories" / "a.tests.md").write_text("# a test queue\n")
         (self.claude / "stories" / "b.md").write_text("a draft, no close section\n")
+        # a text the close wrote for the user beside the story, which may quote a close: no story
+        (self.claude / "stories" / "a.reply.md").write_text("For the thread:\n\n" + STORY + "> launched a-s9 · 2026-10-16 09:00\n")
         (self.claude / "session-stats").mkdir()
         (self.claude / "session-stats" / "x1.json").write_text('{"ctx_pct": 33.6, "cost_usd": 2.5}')
         out = self.snapshot("--agents", "-", agents=AGENTS)

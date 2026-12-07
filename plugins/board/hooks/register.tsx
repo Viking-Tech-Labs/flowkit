@@ -11,6 +11,7 @@ import {
   formeLines,
   isCarryDue,
   isShown,
+  isStoryFile,
   mergeTicks,
   openSteps,
   parkedOf,
@@ -61,7 +62,7 @@ const loadStories = async ($: EngineInterface, root: string): Promise<{ stories:
   })
   // <story>.tests.md beside a story file is its test queue, not a story.
   const queues = new Set(listed.filter(f => f.kind === 'file' && f.name.endsWith(TESTS)).map(f => f.name.slice(0, -TESTS.length)))
-  const files = listed.filter(f => f.kind === 'file' && f.name.endsWith('.md') && !f.name.endsWith(TESTS))
+  const files = listed.filter(f => f.kind === 'file' && isStoryFile(f.name))
   const rows = await Promise.all(
     files.map(async f => {
       const text = await soft($.fs.read(`${dir}/${f.name}`))

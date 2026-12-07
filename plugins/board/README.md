@@ -36,7 +36,9 @@ a step of theirs is still open), fold into one line that unfolds.
 
 - `~/.claude/stories/<story>.md`: sections `## <session> · <YYYY-MM-DD HH:MM>` with a `Next:` line
   (`started`, `spawned`, `queued`, `pending`, `watching` or `none`), the FOR ME block and any
-  merge-request URL, and the `> discarded <name>` lines of `flowkit-start discard`.
+  merge-request URL, and the `> discarded <name>` lines of `flowkit-start discard`. A story's name
+  has no dot: a dotted name beside it (`<story>.tests.md`, a text a close wrote for you such as
+  `<story>.reply.md`) is never read as a story, even when it quotes a close.
 - `claude agents --json --all`: interactive sessions by `status`, background ones by `state`.
   Called only while the board is open.
 - `~/.claude/session-stats/<session id>.json`, for the context and cost figures. The `handoff`

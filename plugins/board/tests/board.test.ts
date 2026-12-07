@@ -17,6 +17,7 @@ import {
   formeLines,
   isCarryDue,
   isShown,
+  isStoryFile,
   isYours,
   mergeTicks,
   openSteps,
@@ -121,6 +122,10 @@ test('a story counts its closes, its Next, its steps and its MR links, and skips
   })
   expect(parseStory('x', '# a plan\n\n## Scope\nFOR ME\n1. x\n\n## review · 2026-10-16 10:00 — findings\n', 0)).toBeUndefined()
   expect(parseStory('x', '## Final report · 2026-10-16 10:00\nDONE\n- x\n', 0)?.sections[0]?.isFinal).toBe(true)
+})
+
+test('a story file is <slug>.md; a dotted name beside it is none, a text written for the user among them', () => {
+  expect(['chain.md', 'chain.tests.md', 'chain.reply.md', 'chain.md.bak', '.chain.md', 'chain.txt'].filter(isStoryFile)).toEqual(['chain.md'])
 })
 
 test('the steps of a story merge the closes and fold a repeat, and the final report replaces them', () => {

@@ -800,6 +800,9 @@ class Capacity(unittest.TestCase):
         self.story("demo", "## demo-s2 · 2026-11-17 15:20\nSession: " + "a" * 8 + "-5555-5555-5555-" + "5" * 12 +
                    "\nNext: watching app!12 (https://gitlab.com/g/p/-/merge_requests/12)\n")
         self.assertEqual(capacity.stories()[0], {"demo-s2": "demo", "app!12": "demo"})
+        # a text a close wrote for the user beside it, quoting another story's close, is no story
+        (self.claude / "stories" / "a.reply.md").write_text("## other-s1 · 2026-11-17 15:00\nNext: started other-s2\n")
+        self.assertEqual(capacity.stories()[0], {"demo-s2": "demo", "app!12": "demo"})
 
     def sleeper(self):
         """A live pid that is not this process: a launch's flowkit-spawn stand-in."""
