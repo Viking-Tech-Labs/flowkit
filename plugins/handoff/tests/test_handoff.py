@@ -204,6 +204,31 @@ class Handoff(unittest.TestCase):
         self.assertEqual(len(typed), 1, typed)
         self.assertRegex(typed[0], r"-t %7 C-u ; send-keys -t %7 -l -- closed s1 ; run-shell sleep 0.5 ; send-keys -t %7 Enter$")
 
+    def test_record_refuses_a_text_for_the_user_left_in_the_session_or_named_and_missing(self):
+        stories = self.tmp / "claude" / "stories"
+        story, reply = stories / "my-story.md", stories / "my-story.reply.md"
+        head = "## s1 · 2026-12-07 10:00\nSession: x · Repo: /r\nNext: none\n"
+        for said in ("FOR ME\n1. Paste the Slack reply; the text is in session shareable-links-answer.\n",
+                     "DONE\n- the paste-ready Slack reply is in my previous message\n",
+                     "**FOR ME:** send the e-mail given in the session\n",
+                     f"FOR ME\n1. Paste {reply} into the thread.\n",
+                     "FOR ME\n1. Paste my-story.reply.md into the thread.\n"):
+            out = self.handoff("record", "my-story", stdin=head + said)
+            self.assertEqual(out.returncode, 1, said)
+            self.assertTrue(out.stderr.startswith("nothing recorded: "), out.stderr)
+            self.assertFalse(story.exists(), "a refused record writes nothing")
+        self.assertIn(f"{stories}/my-story.<name>.md", self.handoff("record", "my-story", stdin=head + "FOR ME\n1. The "
+                                                                    "text is in the session.\n").stderr)
+        self.assertIn(f"names {reply}, which is not there", self.handoff("record", "my-story", stdin=head + f"FOR ME\n1. "
+                                                                         f"Paste {reply}.\n").stderr)
+        reply.write_text("Yes, the links last a week.\n")
+        fine = (f"FOR ME\n1. Paste {reply} into the thread.\n2. Type back in the session's pane.\n"
+                "OPEN\n- the earlier answer is in my previous message\nLEFT\n- the notes in docs/notes.v2.md, "
+                "other.reply.md\n")
+        out = self.handoff("record", "my-story", stdin=head + fine)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn(str(reply), story.read_text())
+
     def test_spawn_hands_over_to_a_newer_installed_release_once(self):
         fake = self.tmp / "fake"
         (fake / "bin").mkdir(parents=True)
