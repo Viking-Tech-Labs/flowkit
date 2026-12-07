@@ -120,7 +120,8 @@ first launch or close.
 A file of that folder whose name has a dot before `.md` is never a story: `<slug>.tests.md` is
 the story's test queue, `<slug>.<name>.md` a text a close saved for you to send or paste
 (`handoff.py save-text`). Neither the board nor its export nor flowkit's readers take such a file
-for a story, so a file of your own beside a story takes a dotted name too. New, and not yet stable.
+for a story, so a file of your own beside a story takes a dotted name too. New in handoff 0.27.0
+and board 0.7.0, and not yet stable.
 
 ## The sessions file
 
