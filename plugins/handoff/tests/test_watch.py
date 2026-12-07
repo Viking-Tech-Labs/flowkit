@@ -1550,7 +1550,10 @@ class Lines(Watch):
         check = self.arm("cut")
         spec = importlib.util.spec_from_file_location("flowkit_watch_lines", WATCH)
         watch = importlib.util.module_from_spec(spec)
-        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.claude), "HOME": str(self.tmp)}):
+        self.addCleanup(time.tzset)
+        # the fixture's clock is UTC, on any machine
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.claude), "HOME": str(self.tmp), "TZ": "UTC"}):
+            time.tzset()
             spec.loader.exec_module(watch)
 
             def end(kind, what, arm=request, link="", **more):
