@@ -835,7 +835,8 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
             : {
                 name: from.name,
                 request: about === null ? null : request({ ref: about, number: Number(/(\d+)$/.exec(about)?.[1]), url: about }),
-                alarm: isAlarm(step.text),
+                // a watch of a branch or a command has no request whose newer line or merge makes its line old
+                alarm: about === null || isAlarm(step.text),
               },
         later: laterOf(step.text),
       }
