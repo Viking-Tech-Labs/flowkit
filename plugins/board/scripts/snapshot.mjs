@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 
-import { buildSnapshot, carryOf, exportOf, filedOf, isCarryDue, parkedOf, parseStory, parseTests, rolesOf, tickTimesOf, ticksOf, watchesOf, workspacesOf } from '../hooks/model.ts'
+import { buildSnapshot, carryOf, exportOf, filedOf, isCarryDue, isStoryFile, parkedOf, parseStory, parseTests, rolesOf, tickTimesOf, ticksOf, watchesOf, workspacesOf } from '../hooks/model.ts'
 
 const USAGE = `flowkit-board snapshot [--agents -]
 flowkit-board tick <key>... | untick <key>... | carry
@@ -54,7 +54,7 @@ const loadStories = () => {
       return body === undefined ? [] : [{ name: n.slice(0, -TESTS.length), tests: parseTests(body) }]
     })
   const stories = []
-  for (const name of names.filter(n => n.endsWith('.md') && !n.endsWith(TESTS))) {
+  for (const name of names.filter(isStoryFile)) {
     const body = text(`${dir}/${name}`)
     const mtimeMs = soft(() => statSync(`${dir}/${name}`).mtimeMs)
     const story = body === undefined || mtimeMs === undefined ? undefined : parseStory(name.slice(0, -3), body, mtimeMs, true)

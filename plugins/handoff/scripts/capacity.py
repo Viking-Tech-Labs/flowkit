@@ -330,8 +330,8 @@ def stories():
     with a recorded close."""
     members, closed = {}, set()
     for path in sorted((claude_dir() / "stories").glob("*.md")):
-        if path.name.endswith(".tests.md"):
-            continue
+        if "." in path.stem:
+            continue  # x.tests, x.reply: a file beside a story, never one
         try:
             text = path.read_text(errors="replace")
         except OSError:

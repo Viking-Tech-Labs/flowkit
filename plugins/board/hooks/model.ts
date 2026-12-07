@@ -101,6 +101,11 @@ const parseNext = (rest: string): Next => {
   return { kind: /^none\b/i.test(text) ? 'none' : 'other', names: [], text }
 }
 
+// A story's file in the stories folder: <slug>.md, and a slug has no dot. A dotted name is a file
+// beside a story (<story>.tests.md, a text written for the user such as <story>.reply.md), as
+// handoff's handoff.py skips it, even when its text quotes a close.
+export const isStoryFile = (name: string): boolean => name.endsWith('.md') && !name.slice(0, -3).includes('.')
+
 // A file with no section is no story; with isUnclosedRead, one that a `> launched` line started is.
 export const parseStory = (name: string, text: string, mtimeMs: number, isUnclosedRead = false): Story | undefined => {
   const sections: Section[] = []
