@@ -236,6 +236,72 @@ class Handoff(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn(str(reply), story.read_text())
 
+    def test_the_for_me_steps_are_read_as_the_board_reads_them(self):
+        """The cases of fixtures/for-me.json, which the board's tests read too: record checks a close
+        by the keys the board ticks."""
+        loader = importlib.machinery.SourceFileLoader("flowkit_handoff", str(HANDOFF))
+        handoff = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(handoff)
+        for case in json.loads((PLUGIN / "tests" / "fixtures" / "for-me.json").read_text(encoding="utf-8")):
+            steps = handoff.story_steps("st", handoff.story_read(case["story"].encode("utf-8")))
+            self.assertEqual([{"key": step["key"], "text": step["text"]} for step in steps], case["steps"], case["case"])
+
+    def test_record_refuses_a_for_me_step_an_earlier_close_still_holds_or_one_the_board_would_hide(self):
+        story = self.tmp / "claude" / "stories" / "my-story.md"
+        ticks = self.tmp / "claude" / "flowkit" / "board-ticks.json"
+        story.parent.mkdir(parents=True)
+        ticks.parent.mkdir(parents=True)
+        earlier = ("# my-story\n\n## s1 · 2026-12-07 10:00\nSession: x · Repo: /r\nNext: started s2\n\nFOR ME\n"
+                   "1. Approve the pull request when the review is in.\n2. Run the  Migration.\n\nOPEN\n- nothing\n")
+        close = "Session: y · Repo: /r\nNext: none\n\n"
+        again = close + "FOR ME\n1. Approve the pull request when the review is in.\n"
+
+        def record(name, body):
+            story.write_text(earlier)
+            out = self.handoff("record", "my-story", stdin=f"## {name} · 2026-12-07 11:00\n{body}")
+            if out.returncode:
+                self.assertTrue(out.stderr.startswith("nothing recorded: "), out.stderr)
+                self.assertEqual(story.read_text(), earlier, "a refused record writes nothing")
+            return out
+
+        self.assertEqual(record("s2", again).returncode, 0, "no ticks' file: nothing can be ticked, nothing is refused")
+        for text in (json.dumps({"version": 2, "ticks": {}}), json.dumps({"version": True, "ticks": {}}),
+                     json.dumps({"version": 1, "ticks": []}), "{not json"):
+            ticks.write_text(text)
+            self.assertEqual(record("s2", again).returncode, 0, f"a file the board takes nothing from: {text}")
+        ticks.write_text(json.dumps({"version": 1, "ticks": {"my-story|s1|approve the pull request when the review is in.": "yes"}}))
+        out = record("s2", again)
+        self.assertEqual(out.returncode, 1, "a step that is not ticked, the board's `true`")
+        self.assertIn("FOR ME asks again 'Approve the pull request when the review is in.', which the FOR ME of "
+                      "s1 · 2026-12-07 10:00 still holds", out.stderr)
+        self.assertIn("name it under OPEN, as \"Approve the pull request when the review is in. waits for you: s1's FOR "
+                      "ME\"", out.stderr)
+        for said in ("FOR ME: approve the pull request  when the review is in.\n",  # one line, case and spacing aside
+                     "**FOR ME** - 2. Run the migration.\n",  # one line, its number aside
+                     "FOR ME\n- Tick the box.\n3) run the migration.\n"):  # one item of several
+            self.assertEqual(record("s2", close + said).returncode, 1, said)
+        for said in ("FOR ME\n1. Approve the pull request now that the review is in.\n",  # in other words: the rule's, not record's
+                     "FOR ME - nothing new\nOPEN\n- Approve the pull request when the review is in. waits for you: s1's FOR ME\n"):
+            self.assertEqual(record("s2", close + said).returncode, 0, said)
+        self.assertEqual(record("Final report", again).returncode, 0, "a final report's list stands for the closes before it")
+        watch = ("Watch: pipeline green 10:58 · sha abc1234 · 5 min · https://gitlab.com/g/p/-/merge_requests/12\nNext: none\n"
+                 "DONE - pipeline green\nFOR ME - 1. Approve the pull request when the review is in.\nLEFT - nothing left\n")
+        self.assertEqual(record("app!12", watch).returncode, 0, "a watch's section is not checked")
+        ticks.write_text(json.dumps({"version": 1, "ticks": {"my-story|s1|approve the pull request when the review is in.": True}}))
+        self.assertEqual(record("s2", again).returncode, 0, "once its step is ticked, the same line asks it anew")
+        for name in ("s1", "s1 (re-pointed to main)"):  # a second close of that name: the board would hide it as ticked
+            out = record(name, again)
+            self.assertEqual(out.returncode, 1, name)
+            self.assertIn("under s1, the name of an earlier close whose step of these words is ticked on the board, which "
+                          "would hide it as done: reword it", out.stderr)
+        self.assertEqual(record("s1", close + "FOR ME\n1. Approve the pull request again: two commits came after.\n").returncode, 0)
+        ticks.write_text(json.dumps({"version": 1, "ticks": {}}))
+        earlier += "\n## Final report · 2026-12-07 10:30\n\nFOR ME\n1. Run the migration.\n"
+        self.assertEqual(record("s2", again).returncode, 0, "a step the newest final report left out is no longer held")
+        out = record("s2", close + "FOR ME\n1. Run the migration.\n")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("which the FOR ME of Final report · 2026-12-07 10:30 still holds", out.stderr)
+
     def test_save_text_writes_the_file_beside_the_story_whose_path_record_takes(self):
         stories = self.tmp / "claude" / "stories"
         reply = stories / "my-story.reply.md"
