@@ -8,6 +8,10 @@ saved prompts and story files. The skills call this with plain arguments; nothin
                                                  stdin -> ~/.claude/spawned/<name>.md; with a session,
                                                  `Report-to: <session>` goes into the prompt's header; a
                                                  prompt starting with `/` is a command, one line, saved as is
+  handoff.py save-text <story> <name>            stdin -> ~/.claude/stories/<slug>.<name>.md, a text for the
+                                                 user to send or paste beside the story file (<name>: lowercase
+                                                 letters, digits and `-`, never tests); prints the path, and
+                                                 refuses a name that another text of the story holds
   handoff.py self                                this session's name (what a helper's Report-to line names)
   handoff.py record <story>                      stdin (first line `## <name> · YYYY-MM-DD HH:MM`) appended
                                                  to ~/.claude/stories/<slug>.md (the story slugified as
@@ -3130,15 +3134,38 @@ def texts_unreached(slug, text):
             else:
                 continue
             if not path.is_file():
-                return (f"{block} names {word}, which is not there: write the text to it first, or leave out the name "
-                        "of a file that is gone")
+                return (f"{block} names {word}, which is not there: save the text first (handoff.py save-text), or "
+                        "leave out the name of a file that is gone")
             named = True
         if not named and IN_SESSION.search(line) and A_TEXT.search(line):
             return (f"{block} says a text is in the session or in a message, where nobody finds it: {line.strip()!r}. "
-                    f"Write each text for the user, alone and ready to paste, to {STORIES}/{slug}.<name>.md (<name> "
-                    "a short word such as reply) and name that path in its FOR ME step, or reword a line that is "
-                    "about no such text")
+                    f"Save each text for the user, alone and ready to paste, with `handoff.py save-text {slug} <name>` "
+                    f"(<name> a short word such as reply), which writes {STORIES}/{slug}.<name>.md, and name that "
+                    "path in its FOR ME step, or reword a line that is about no such text")
     return None
+
+
+def save_text(story, name):
+    """A text a session drafted for the user to send or paste, from stdin, written alone to the file
+    beside the story that its close's FOR ME step names, <stories>/<slug>.<name>.md (the slug as
+    record makes it), and that path printed. A name another text of the story holds is refused, so a
+    text the user may not have sent yet is never written over; the same text again is no change."""
+    slug = safe(slugify(story), "the story slug")
+    if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name) or name == "tests":
+        fail(f"a text's name is a short word of lowercase letters, digits and `-`, and never tests, the test "
+             f"queue's: {name!r}")
+    text = sys.stdin.buffer.read().strip(b"\n") + b"\n"  # the bytes as written, whatever the locale
+    if not text.strip():
+        fail("nothing to save: the text goes on stdin")
+    STORIES.mkdir(parents=True, exist_ok=True)
+    path = STORIES / f"{slug}.{name}.md"
+    if path.exists() and path.read_bytes() != text:
+        n = 2
+        while (STORIES / f"{slug}.{name}-{n}.md").exists():
+            n += 1
+        fail(f"{path} holds another text, which the user may not have sent yet: save this one as {name}-{n}")
+    path.write_bytes(text)
+    print(path)
 
 
 PENDING = re.compile(r"^Next: pending (.+)$", re.M)  # a close's line for a session nothing launched
@@ -4878,6 +4905,8 @@ def main(argv):
         pickup_doc(*args)
     elif cmd == "save-prompt" and (len(args) == 1 or (len(args) == 3 and args[1] == "--report-to")):
         save_prompt(args[0], *args[2:])
+    elif cmd == "save-text" and len(args) == 2:
+        save_text(*args)
     elif cmd == "self" and not args:
         whoami()
     elif cmd == "record" and len(args) == 1:

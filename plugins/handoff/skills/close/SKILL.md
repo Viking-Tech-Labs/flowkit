@@ -119,17 +119,16 @@ other session still uses them, and ends with what is ready for the user to try i
    - `FOR ME`: numbered, only steps that need the user's hands. A step that unblocks more work
      names what follows it. "Nothing" when nothing needs them.
    - **A text for the user is a file.** Every text this session drafted for the user to send or
-     paste (a chat reply, an e-mail, a review comment) is written, before the close blocks, with
-     the Write tool (the one file of a close that is yours to write, not `handoff.py`'s) to
-     `<stories>/<task>.<name>.md`: `<stories>` the `stories-dir:` that `state` printed in step 1,
-     `<task>` the story's slug as `handoff.py record` names the story file, in lowercase letters,
-     digits and `-`, 32 characters at most (with no `Story:`, this session's name written that
-     way), `<name>` a short kebab word (`reply`, `email`, `review-comment`; never `tests`, the
-     test queue's name). The file holds the text alone, ready to paste: no
-     heading, no fence, no note around it. The FOR ME step that asks the user to send it names
-     that absolute path. Never say a text is "in the session", "in my previous message" or
-     "given in the session": `handoff.py record` (step 10) refuses such a DONE or FOR ME, and one
-     that names a `<task>.<name>.md` that is not there; fix the close and record it again.
+     paste (a chat reply, an e-mail, a review comment) is saved, before the close blocks, with
+     `handoff.py save-text <story> <name>`, the text alone on stdin, ready to paste: no heading,
+     no fence, no note around it. `<story>` is the slug step 10 records under (with no `Story:`,
+     this session's name), `<name>` a short kebab word (`reply`, `email`, `review-comment`; never
+     `tests`, the test queue's name). It writes the file beside the story file and prints its
+     path; the FOR ME step that asks the user to send it names that printed path. A name that
+     another text of the story holds is refused: save under the name it proposes. Never say a
+     text is "in the session", "in my previous message" or "given in the session":
+     `handoff.py record` (step 10) refuses such a DONE or FOR ME, and one that names a text's
+     file that is not there; fix the close and record it again.
    - `OPEN`: what is blocked, and on what.
    - `LEFT`: what is left on the story, or "nothing left".
    Then the prompt in a fenced block when step 5 drafted one, otherwise its one line. With
