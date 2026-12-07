@@ -564,7 +564,9 @@ const namedOf = (stories: readonly Story[], watches: readonly Watched[]): Map<st
 // request's names it holds a word of that ask and else only small words; each (…) or […] aside, and
 // each sentence that only explains (Why:, Needs you:, Unblocks…, The watch…), holds besides only why
 // it needs you, the gate, what the watch does about the merge, and names with a digit (a slice, a
-// story). Read narrowly: a word it does not know is something more asked.
+// story). Read narrowly: a word it does not know is something more asked, and so is a bare number
+// beside the request (`PRs 24 and 25` names two, of which one is read), the step's own leading
+// number aside (a watch's `1. …`).
 const ASIDE = /\([^()]*\)|\[[^[\]]*\]/g
 const EXPLAINS = /^(?:why\b|needs (?:you|your)\b|(?:it |this |that )?unblocks\b|(?:the|a|no) watch\b)/i
 const setOf = (words: string): Set<string> => new Set(words.split(' '))
@@ -576,14 +578,14 @@ const asksOnlyOf = (text: string, refs: readonly Ref[]): string | null => {
   const url = refs.length === 1 ? (refs[0]?.url ?? null) : null
   if (url === null) return null
   const asides: string[] = []
-  let rest = text.replace(REF, ' ')
+  let rest = text.replace(/^\s*\d+[.)]\s+/, '').replace(REF, ' ')
   for (let was = ''; was !== rest; ) [was, rest] = [rest, rest.replace(ASIDE, aside => (asides.push(aside), ' '))]
   const sentences = rest.split(/[.;!?]+(?:\s+|$)|\n/)
   const beside = (w: string): boolean => ACT.has(w) || SMALL.has(w) || BESIDE.has(w) || /\d/.test(w)
   const asks = sentences.filter(s => !EXPLAINS.test(s.trim())).flatMap(wordsOf)
   const isOnly =
     asks.some(w => ACT.has(w)) &&
-    asks.every(w => ACT.has(w) || SMALL.has(w) || /^\d+$/.test(w)) &&
+    asks.every(w => ACT.has(w) || SMALL.has(w)) &&
     [...asides, ...sentences.filter(s => EXPLAINS.test(s.trim()))].every(s => wordsOf(s).every(beside))
   return isOnly ? url : null
 }

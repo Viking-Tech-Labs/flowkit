@@ -986,6 +986,19 @@ test('a step asks for its one request alone, or for more: a second half, two req
     '1. auto-merge is off: ht': null,
     '1. merged; main pipeline': null,
   })
+  // a bare number beside the request is a second thing asked for; the step's own leading number is not
+  const more = parseStory(
+    'nr',
+    close('nr-s1', 2 * HOUR, 'none', `PR: ${GH}/7\n\nFOR ME - 1. Merge PR 7.\n`) +
+      close('nr-s2', HOUR, 'none', 'FOR ME\n1. Merge PRs 7 and 8.\n2. Review PR 7, 8.\n3. Merge PR 7 and #8.\n'),
+    NOW,
+  ) as Story
+  expect(exportOf([more], buildSnapshot([more], [], new Map(), NOW)).stories[0]?.steps.map(s => [s.text, s.asksOnly])).toEqual([
+    ['Merge PRs 7 and 8.', null],
+    ['Review PR 7, 8.', null],
+    ['Merge PR 7 and #8.', null],
+    ['1. Merge PR 7.', `${GH}/7`],
+  ])
 })
 
 test('a line of a watch says so, with its request; a red after the merge is an alarm, a block is a notice', () => {
