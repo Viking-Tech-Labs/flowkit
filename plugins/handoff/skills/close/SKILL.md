@@ -120,10 +120,12 @@ other session still uses them, and ends with what is ready for the user to try i
      names what follows it. "Nothing" when nothing needs them.
    - **A text for the user is a file.** Every text this session drafted for the user to send or
      paste (a chat reply, an e-mail, a review comment) is written, before the close blocks, with
-     the Write tool to `<stories>/<task>.<name>.md`: `<stories>` the folder `handoff.py record`
-     prints the story file in (`~/.claude/stories`, under `$CLAUDE_CONFIG_DIR` when set), `<task>`
-     the story's slug (with no `Story:`, this session's name), `<name>` a short kebab word
-     (`reply`, `email`, `review-comment`). The file holds the text alone, ready to paste: no
+     the Write tool (the one file of a close that is yours to write, not `handoff.py`'s) to
+     `<stories>/<task>.<name>.md`: `<stories>` the `stories-dir:` that `state` printed in step 1,
+     `<task>` the story's slug as `handoff.py record` names the story file, in lowercase letters,
+     digits and `-`, 32 characters at most (with no `Story:`, this session's name written that
+     way), `<name>` a short kebab word (`reply`, `email`, `review-comment`; never `tests`, the
+     test queue's name). The file holds the text alone, ready to paste: no
      heading, no fence, no note around it. The FOR ME step that asks the user to send it names
      that absolute path. Never say a text is "in the session", "in my previous message" or
      "given in the session": `handoff.py record` (step 10) refuses such a DONE or FOR ME, and one
