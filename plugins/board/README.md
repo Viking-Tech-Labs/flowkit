@@ -203,6 +203,57 @@ A story:
 | `workspace` | new, not yet stable: the workspace the story is in, the one its file's last `> workspace` line names; `default` without such a line, and when that name is listed no more |
 | `creator` | new in 0.5.0, not yet stable: who launched the story's first session, as its file's first `> launched` line says: `kind` (`session`, `you` from outside any session, or `watch`), `name` (the session's, null where it is not one word; the watch's; null for `you`) and `session` (the session's id, else null). `null` where that line names nobody (a line from before), where a heading `## <title> · <YYYY-MM-DD HH:MM>` stands above it (a close, a watch's section, a final report, a review's findings: the story began before that launch), and with no such line. `board` 0.4.0 and older give none |
 
+A step also says what the board reads in it beside its text (new in 0.8.0, and not yet stable), for
+a reader that groups and folds the steps: which merge or pull requests it names and what became
+of each, whether it asks for one of them alone, whether a watch wrote it, and whether it can wait.
+The board ticks, drops and rewrites nothing by them; its own Pane and `/forme` show the steps as
+before, and a step's `key` is built as before, so no tick moves. `board` 0.7.0 and older give none
+of the four:
+
+| Field | Holds |
+|---|---|
+| `requests` | the merge and pull requests its text names, each once, in the order it names them; `[]` for none. Each is `ref`, how the text names it (a URL, `!12`, `app!12`, `MR !12`, `PR 24`, `pull request #24`; a bare `#24` is never read), `number`, `url`, `state`, `seenAt`, `seenBy` and `watched`, below |
+| `asksOnly` | the `url` of the one request the step asks you to review, approve or merge, when it asks nothing else; else `null`. Two steps of one story with the same `asksOnly` ask the same thing, as two closes put it |
+| `watch` | `null`, or, for a line of a watch's section (the `handoff` README's "Watches"): `name`, the watch's; `request`, the request its section is about, as an entry of `requests` whose `ref` is its URL, or `null` for a watch of a branch or a command; and `alarm`, below |
+| `later` | why the step can wait, `[]` when nothing says so: `waits` (it waits on something it names: it begins `After`, `Once`, `As soon as`, `Only if`, `Only once` or `Only after`, or says `once <something>`, `as soon as <something>` or `, after <something>`, but for something of yours: `once you …`), `optional` (it begins `Optional` or `Optionally`, or says `(optional)`, `if you want`, `when you like`, `nothing waits` and the like), `nothing-now` (it begins `Nothing now`, `Nothing yet`, `None for now` and the like, with more after: a line with nothing after is no step). Read a word you do not know as a step that can wait |
+
+A request's `url` is the one written, or, for a name without one, the request that name gives: a
+watch of that name or its next arm (`app!12`, `app!12#2`) where a story's section or an open watch
+has one, else the one request of that number among the URLs of the step's own story (of that
+repository where the name has one: the last part of the URL's project; of the forge `MR` or `PR`
+says). With none or several, `url` is `null`, and so is a name of another story's request; a URL of
+the same number that a later section adds can make it `null` then. It is written as a watch stores
+one: `https`, the host in lower case, the path up to the number, GitLab's with its `/-/`.
+
+Its `state` is what flowkit's watches last saw of that URL, and nothing else: no forge is asked, and
+a close's words are no state. Of an open watch (`status.json`), `merged` once it watches the target
+branch after the merge, else `open`; of the newest section of a watch that ended, by its `Watch:`
+line, `merged` (`merged; …`, `MR merged`, `PR merged`), `closed` (`MR closed`, `PR closed`) or else
+`open`, a dropped watch's saying nothing; the newer of the two counts. `unknown` where `url` is
+`null` or no watch looked at it. Read a value you do not know as `unknown`. `seenAt` is when it was
+seen (epoch milliseconds: an open watch's last ask, else when it was registered; the section's
+heading time), `seenBy` the watch's name, both `null` with `unknown`. `watched` is true while an
+open watch looks at it, so its `state` follows the request; false where it comes from a watch that
+ended, a state as last seen: a request you merge by hand after its watch ended still says `open`.
+
+`asksOnly` is read narrowly, so that one tick of two such steps never ticks a second thing: the
+step names exactly one request and its `url` is known; what is left of its text without that
+request's names holds only words of asking for a review or a merge (`review`, `approve`, `merge`,
+`give the merge word`) and small words; a `(…)` or `[…]` aside and a sentence that only explains
+(`Why: …`, `Needs you: …`, `Unblocks …`, `The watch …`) hold nothing else but approval and gate
+words, slice and story names. A look, a check, a Draft to lift, a device test, `then …` or a second
+request are something else: `null`. The reading may take more words in a later release, never a
+looser meaning.
+
+A watch's line is an `alarm` when it stands whatever becomes of its request: a session the watch
+could not start, an on-green command that failed, what it saw after the merge (the target branch's
+pipeline, or no result there), a fix slice that did not start. `false` for a line that tells the
+request's way to its merge (a red, a block, auto-merge off, a Draft it could not lift, no pipeline,
+no result in time, the watch broken, the request closed): a newer line about the request, or its
+merge, makes such a line old. A line of a watch's words that this release does not know is an alarm.
+Each line a watch writes is a case of `handoff`'s `tests/fixtures/watch-lines.json`, which the
+board's tests read too: hold a reader of your own to it.
+
 A session: `id`, `name`, `state` (`working`, `needs-you`, `idle` or `ended`), `isReporter`, and,
 left out when not known, `detail` (what it waits for, or how it ended), `ctx` (context used,
 percent), `cost` (dollars), `startedAt` (epoch milliseconds) and `repo` (its folder's name). New,

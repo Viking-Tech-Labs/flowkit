@@ -1212,6 +1212,23 @@ until a release's notes say they stay, and while they do `version` does not coun
   not start `merges on green`), and `story`, the story its item names by its first word (equal, or
   that name and a `-`), else null. Both readers of the lines are held to
   `plugins/handoff/tests/fixtures/test-lines.json`: hold yours to it too.
+- Four more fields on every FOR ME step (new in board 0.8.0, not yet stable): what the board reads
+  in it beside its text, for a reader that groups and folds steps. The board ticks, drops and
+  rewrites nothing by them, and a step's `key` is built as before. `requests`: the merge and pull
+  requests its text names (a URL, `!12`, `app!12`, `MR !12`, `PR 24`), each with its `url` (a name
+  without one resolved through a watch of that name, else among the story's own URLs; `null` where
+  that gives none or several), its `state` (`open`, `merged`, `closed` or `unknown`: what flowkit's
+  watches last saw of that URL, an open one in `capacity/status.json` or the newest section of one
+  that ended; no forge is asked, and a close's words are no state), `seenAt`, `seenBy` and
+  `watched` (whether an open watch still looks at it, or the state is as last seen). `asksOnly`: the
+  URL of the one request the step asks to be reviewed or merged when it asks nothing else, read
+  narrowly; two steps of one story with the same `asksOnly` ask the same thing. `watch`: on a line
+  of a watch's section, the watch's `name`, the `request` its section is about and `alarm`, whether
+  the line stands whatever becomes of that request (a start that failed, a red after the merge)
+  rather than one that a newer line about it, or its merge, makes old. `later`: why it can wait
+  (`waits`, `optional`, `nothing-now`; read a word you do not know as one that can wait). The
+  `board` README has each rule. Every line a watch writes, with what the board reads in it, is a
+  case of `plugins/handoff/tests/fixtures/watch-lines.json`: hold a reader of your own to it.
 - `stop` on each of `capacity.resources` (new in board 0.6.0, not yet stable): on a free resource that `handoff`'s
   minute pass stopped (its `stop` line), `{"state": "stopped" | "failed", "at": <ms>, "code":
   <words, or null>}`, until a lease or a session's command on it; else null. It is what flowkit did,
