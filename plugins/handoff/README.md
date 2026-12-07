@@ -1614,7 +1614,8 @@ which stands for no promise.
   one reason is reported once per head. Once merged it watches the target branch's pipeline at
   the merge commit and reports the result; a red target is reported, never fixed (a fix there is a
   new merge request: your call), with the `--on-green` that was not run printed in FOR ME as
-  your call too.
+  your call too. Every end after the merge begins `merged; ` (new in 0.28.0), no result in six
+  hours, a broken and a dropped watch too: the board reads the request as merged there.
   Then, when the tree is the main checkout on that branch, clean and nobody works in it (read
   as for a fix slice's tree: a coordinator that sits there is nobody), it
   switches to the default branch, pulls and deletes the merged branch.

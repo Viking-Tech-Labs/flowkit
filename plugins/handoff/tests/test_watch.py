@@ -4,6 +4,7 @@ fake `glab` that answers hand-written JSON per call, stub `claude`, `tmux` and `
 clock it sets, so nothing reaches GitLab, a real session or the user's files. The tests of a launch
 run a copy of the plugin's scripts beside a fake `flowkit-spawn` that answers what the test left it."""
 import importlib.util
+import inspect
 import json
 import os
 import re
@@ -578,6 +579,19 @@ class Green(Watch):
                       "your call: `echo moved`\n", self.story())
         self.assertNotIn("exit 0", self.story())
         self.assertEqual(self.ops(), ["add", "merged", "report", "done"], "a red target is his call: a fix there is a new MR")
+
+    def test_every_end_after_the_merge_says_merged_first(self):
+        self.add("--mr", MR, "--until", "merged")
+        git(self.origin, "update-ref", "refs/heads/main", self.pushed)
+        self.poll(T0 + 60, self.merged())
+        self.poll(T0 + 120, [{"status": "running"}])
+        self.poll(T0 + 60 + 6 * 3600 + 1, [{"status": "running"}])
+        self.assertIn("\nWatch: merged; no result in 6 h (last answer: running) ", self.story(), "the board reads it as merged")
+        self.assertIn(f"\nFOR ME - 1. merged; no result in 6 h (last answer: running): {MR}\n", self.story())
+        self.add("--mr", MR, "--until", "merged", "--name", "again")
+        self.poll(T0 + 7 * 3600, self.merged(), name="again")
+        self.assertEqual(self.watch("drop", "again", at=T0 + 7 * 3600 + 60).returncode, 0)
+        self.assertIn(f"## again · {self.stamp(T0 + 7 * 3600 + 60)}\nWatch: merged; dropped ", self.story())
 
     def test_a_tree_somebody_works_in_stays_on_its_branch(self):
         (self.tmp / "agents.json").write_text(json.dumps([
@@ -1515,3 +1529,67 @@ class Timed(Launches):
         self.watch("drop", "cut#2", at=T0 + 660)
         self.assertTrue(self.story().endswith(f"> discarded st-rerun · {self.stamp(T0 + 660)} · by st-s1: its watch cut#2 dropped\n"),
                         "a session that drops it is named")
+
+
+WATCH_LINES = PLUGIN / "tests" / "fixtures" / "watch-lines.json"
+
+
+class Lines(Watch):
+    """Every FOR ME line a watch's section can hold, and what the board reads in it: whether it stands
+    whatever becomes of its request (an alarm), or a newer line about the request, or its merge, makes
+    it old. The board's tests read the cases (their copy, tests/fixtures/watch-lines.ts); after a change
+    of the words that is meant, FLOWKIT_RENEW_FIXTURES=1 writes the file anew: read its diff."""
+
+    def test_every_line_a_watch_writes_is_a_case_of_the_fixture(self):
+        prompt = self.tmp / "st-next.md"
+        prompt.write_text("Repo: /r   Session: st-next   Story: st\nModel: opus   Effort: high\n\nPin it.\n")
+        self.add("--mr", MR, "--until", "merged", "--on-green-run", "echo pin", "--on-green", str(prompt),
+                 "--left", "nothing left")
+        request = self.arm()
+        self.add("--check", "exit 2", "--name", "cut", "--on-green", str(prompt), "--left", "nothing left")
+        check = self.arm("cut")
+        spec = importlib.util.spec_from_file_location("flowkit_watch_lines", WATCH)
+        watch = importlib.util.module_from_spec(spec)
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.claude), "HOME": str(self.tmp)}):
+            spec.loader.exec_module(watch)
+
+            def end(kind, what, arm=request, link="", **more):
+                return {**arm, "state": "closing", "did": [], "next": "", "unstarted": "", "ready_error": "",
+                        "outcome": {"kind": kind, "what": what, "at": T0 + 2700, "link": link}, **more}
+
+            # (site: which for_me.append of section() writes it, case, arm, alarm)
+            cases = [
+                (1, "a Draft the watch could not lift", end("green", "pipeline green", did=["ready"],
+                                                             ready_error="glab exited 1"), False),
+                (2, "an on-green command that failed", end("green", "pipeline green", did=["run"],
+                                                           ran={"exit": 1, "last": "no pin"}), True),
+                (3, "a start the watch could not make", end("green", "pipeline green", did=["prompt"],
+                                                            unstarted="the tree has uncommitted changes"), True),
+                (4, "a second red", end("red", "red again after one fix: rspec", link=PIPELINE), False),
+                (4, "a conflict", end("blocked", "merge blocked: conflict", heir="repo!12#2"), False),
+                (4, "auto-merge off", end("blocked", "auto-merge is off", heir="repo!12#2"), False),
+                (4, "the request closed", end("report", "MR closed"), False),
+                (4, "no pipeline", end("report", "no pipeline for abc1234 after 15 min"), False),
+                (4, "a pipeline cancelled", end("report", "pipeline canceled", link=PIPELINE), False),
+                (4, "no result in time", end("report", "no result in 6 h (last answer: running)"), False),
+                (4, "the watch broken", end("report", "watch broken: glab: 401 Unauthorized"), False),
+                (4, "no merge in a week", end("report", "not merged in 7 days (last answer: waiting for approval)"), False),
+                (4, "a fix slice that did not start", end("report", "pipeline red; no fix slice started: session x works there",
+                                                          link=PIPELINE), True),
+                (4, "a red after the merge", end("report", "merged; main pipeline red", link=PIPELINE, phase="target"), True),
+                (4, "no result after the merge", end("report", "merged; no result in 6 h (last answer: running)",
+                                                     phase="target"), True),
+                (4, "a check's start left to you", end("report", "no result in 6 h (last answer: not yet)", arm=check), True),
+            ]
+            # the paths and the commit are this run's: written as the docs write them
+            same = [(str(self.tmp), "/Users/me"), (request["sha"], "f" * 40), (request["sha"][:7], "f" * 7)]
+            found = [{"case": case, "site": site, "section": watch.section(arm, T0 + 2760), "alarm": alarm} for site, case, arm, alarm in cases]
+            for case in found:
+                for this, that in same:
+                    case["section"] = case["section"].replace(this, that)
+            sites = inspect.getsource(watch.section).count("for_me.append(")
+        self.assertEqual({case["site"] for case in found}, set(range(1, sites + 1)), "a line of each kind section() writes")
+        self.assertTrue(all("\nFOR ME - 1. " in case["section"] for case in found), "one line each")
+        if os.environ.get("FLOWKIT_RENEW_FIXTURES") == "1":
+            WATCH_LINES.write_text(json.dumps(found, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        self.assertEqual(found, json.loads(WATCH_LINES.read_text(encoding="utf-8")))

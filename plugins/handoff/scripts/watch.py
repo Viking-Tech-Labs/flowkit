@@ -827,7 +827,10 @@ def took(arm, t):
 def close(arm, kind, what, t, op=None, link="", **keep):
     """An arm's end (green, red, report or dropped), claimed under its lock; the claimer alone
     finishes it, or the wrapper it starts when the end launches a session (an on-green prompt).
-    False when another poll or an add changed the arm first."""
+    False when another poll or an add changed the arm first. Every end after the merge says so first
+    (`merged; …`), a deadline, a broken or a dropped watch too: the board reads its request's state there."""
+    if arm["phase"] == "target" and not what.startswith("merged"):
+        what = f"merged; {what}"
     launches = kind == "green" and bool(arm["on_green"]["prompt"])
     new = commit(arm, **keep, state="closing", closer=None if launches else os.getpid(), claimed=time.time(),
                  outcome={"kind": kind, "what": what, "at": t, "link": link})
