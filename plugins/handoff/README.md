@@ -1006,7 +1006,15 @@ requests hear nothing, and without the status line the hook stays silent.
   a watch has its pipeline, see "Watches") or `none`. `Next: none` is written only when no repo
   work is left; on the last close (a watch's own section is one), with no session of the story
   still live, it is what marks the story done. Its header carries the story's
-  `Chain end:` line (below).
+  `Chain end:` line (below). A FOR ME step that an earlier close still holds is not written
+  again: the close names it under OPEN ("<the ask> waits for you: <that close>'s FOR ME"). Where
+  the board's ticks' file is (`~/.claude/flowkit/board-ticks.json`, version 1), `handoff.py record`
+  refuses, writing nothing, a FOR ME line that repeats word for word (case, spacing and a leading
+  number aside) a step that is not ticked in the story's newest Final report or a section after
+  it (else in any section), and one that asks again a step the board shows ticked under the very
+  name of this close, which the board would hide as done. It reads the steps and their keys as
+  the board does, both held to `tests/fixtures/for-me.json`. A Final report and a watch's section
+  are not checked. New in 0.28.0.
 - **A text for you to send or paste** (a chat reply, an e-mail, a review comment), whenever the
   session drafted one: a file beside the story file, `~/.claude/stories/<slug>.<name>.md` (`<name>`
   a short word such as `reply`), holding the text alone, ready to paste, and the FOR ME step that
