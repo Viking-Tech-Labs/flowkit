@@ -117,6 +117,11 @@ not in the table (your tool's name is a good one). flowkit reads past a line it 
 Append whole lines in one write, and only to a file that exists: a story's file is made by its
 first launch or close.
 
+A file of that folder whose name has a dot before `.md` is never a story: `<slug>.tests.md` is
+the story's test queue, `<slug>.<name>.md` a text a close saved for you to send or paste
+(`handoff.py save-text`). Neither the board nor its export nor flowkit's readers take such a file
+for a story, so a file of your own beside a story takes a dotted name too. New, and not yet stable.
+
 ## The sessions file
 
 `~/.claude/flowkit/sessions.json` is what flowkit knows of each session and no terminal has to
