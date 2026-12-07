@@ -236,6 +236,32 @@ class Handoff(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn(str(reply), story.read_text())
 
+    def test_save_text_writes_the_file_beside_the_story_whose_path_record_takes(self):
+        stories = self.tmp / "claude" / "stories"
+        reply = stories / "my-story.reply.md"
+        text = "Да, the links last a week — then they expire.\n\n  Thanks\n"
+        out = self.handoff("save-text", "My Story", "reply", stdin=f"\n{text}\n\n")
+        self.assertEqual((out.returncode, out.stdout), (0, f"{reply}\n"), out.stderr)
+        self.assertEqual(reply.read_bytes(), text.encode(), "the text alone, as written, its blank lines around it gone")
+        head = "## s1 · 2026-12-07 12:00\nSession: x · Repo: /r\nNext: none\n"
+        out = self.handoff("record", "My Story", stdin=f"{head}FOR ME\n1. Paste {out.stdout.strip()} into the thread.\n")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        out = self.handoff("save-text", "my-story", "reply", stdin=text)
+        self.assertEqual((out.returncode, out.stdout), (0, f"{reply}\n"), "the same text again is no change")
+        out = self.handoff("save-text", "my-story", "reply", stdin="Another answer.\n")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn(f"{reply} holds another text", out.stderr)
+        self.assertIn("save this one as reply-2", out.stderr)
+        self.assertEqual(reply.read_bytes(), text.encode(), "a text the user may not have sent is never written over")
+        out = self.handoff("save-text", "my-story", "reply-2", stdin="Another answer.\n")
+        self.assertEqual(out.stdout, f"{stories / 'my-story.reply-2.md'}\n", out.stderr)
+        for name, said in (("tests", "Yes.\n"), ("Reply", "Yes.\n"), ("re.ply", "Yes.\n"), ("-reply", "Yes.\n"),
+                           ("", "Yes.\n"), ("email", " \n\n")):
+            self.assertEqual(self.handoff("save-text", "my-story", name, stdin=said).returncode, 1, name)
+        self.assertEqual(self.handoff("save-text", "my-story", stdin="Yes.\n").returncode, 1, "a name is needed")
+        self.assertEqual(sorted(path.name for path in stories.iterdir()),
+                         ["my-story.md", "my-story.reply-2.md", "my-story.reply.md"], "a refused text writes nothing")
+
     def test_spawn_hands_over_to_a_newer_installed_release_once(self):
         fake = self.tmp / "fake"
         (fake / "bin").mkdir(parents=True)
