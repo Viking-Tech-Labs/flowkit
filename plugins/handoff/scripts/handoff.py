@@ -3078,7 +3078,7 @@ def record(story):
     unreached = texts_unreached(slug, text)
     if unreached:
         fail(f"nothing recorded: {unreached}")
-    head ="" if path.exists() else f"# {slug}\n"
+    head = "" if path.exists() else f"# {slug}\n"
     with path.open("a") as f:
         f.write(f"{head}\n{text}\n")
     print(path)
@@ -3141,7 +3141,7 @@ def texts_unreached(slug, text):
     return None
 
 
-PENDING =re.compile(r"^Next: pending (.+)$", re.M)  # a close's line for a session nothing launched
+PENDING = re.compile(r"^Next: pending (.+)$", re.M)  # a close's line for a session nothing launched
 LAUNCH_LINE = re.compile(r"^Prompt: (.+?) — launch: cd (.+?) && claude -n (\S+)(.*)$", re.M)  # and the line under it
 SECTION_HEAD = re.compile(r"^## (.+?) · \d{4}-\d{2}-\d{2} \d{2}:\d{2}\s*$")  # a section of a story file, as the board reads one
 DISCARDED = re.compile(r"^> discarded (\S+)")  # `flowkit-start discard`'s line: a start that waited, ended by hand
