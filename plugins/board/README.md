@@ -239,11 +239,12 @@ ended, a state as last seen: a request you merge by hand after its watch ended s
 `asksOnly` is read narrowly, so that one tick of two such steps never ticks a second thing: the
 step names exactly one request and its `url` is known; what is left of its text without that
 request's names holds only words of asking for a review or a merge (`review`, `approve`, `merge`,
-`give the merge word`) and small words; a `(…)` or `[…]` aside and a sentence that only explains
-(`Why: …`, `Needs you: …`, `Unblocks …`, `The watch …`) hold nothing else but approval and gate
-words, slice and story names. A look, a check, a Draft to lift, a device test, `then …` or a second
-request are something else: `null`. The reading may take more words in a later release, never a
-looser meaning.
+`give the merge word`) and small words, and no number but the step's own leading one (`PRs 24 and
+25` asks for two requests, of which one is read); a `(…)` or `[…]` aside and a sentence that only
+explains (`Why: …`, `Needs you: …`, `Unblocks …`, `The watch …`) hold nothing else but approval and
+gate words, slice and story names. A look, a check, a Draft to lift, a device test, `then …` or a
+second request are something else: `null`. The reading may take more words in a later release,
+never a looser meaning.
 
 A watch's line is an `alarm` when it stands whatever becomes of its request: a session the watch
 could not start, an on-green command that failed, what it saw after the merge (the target branch's
