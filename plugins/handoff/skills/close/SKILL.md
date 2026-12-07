@@ -117,7 +117,15 @@ other session still uses them, and ends with what is ready for the user to try i
      spans sessions opens with one line: code left · shipped · safe to close this session:
      yes/no.
    - `FOR ME`: numbered, only steps that need the user's hands. A step that unblocks more work
-     names what follows it. "Nothing" when nothing needs them.
+     names what follows it. "Nothing" when nothing needs them. A step an earlier close of the
+     story still holds (in the FOR ME of the story file's newest Final report or a section after
+     it, else of any section, and not ticked on the board) is not written again, in the same
+     words or in others (the same request asked again, a launch line given before): name it
+     under OPEN instead, as "<the ask> waits for you: <that close>'s FOR ME", so the reply still
+     says it. A step that changed is written new.
+     `handoff.py record` (step 10) refuses a FOR ME line that repeats such a step word for word,
+     and one that asks again, under the name of the close that listed it, a step the board shows
+     ticked (it would stay hidden: reword it); fix the close and record it again.
    - **A text for the user is a file.** Every text this session drafted for the user to send or
      paste (a chat reply, an e-mail, a review comment) is saved, before the close blocks, with
      `handoff.py save-text <story> <name>`, the text alone on stdin, ready to paste: no heading,
@@ -129,7 +137,7 @@ other session still uses them, and ends with what is ready for the user to try i
      text is "in the session", "in my previous message" or "given in the session":
      `handoff.py record` (step 10) refuses such a DONE or FOR ME, and one that names a text's
      file that is not there; fix the close and record it again.
-   - `OPEN`: what is blocked, and on what.
+   - `OPEN`: what is blocked, and on what, and each step an earlier close still holds (FOR ME).
    - `LEFT`: what is left on the story, or "nothing left".
    Then the prompt in a fenced block when step 5 drafted one, otherwise its one line. With
    `prompt-only`, print only that block or that line.
