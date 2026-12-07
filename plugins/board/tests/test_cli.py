@@ -136,6 +136,8 @@ LAUNCHED_BY = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtu
 TEST_LINES = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "test-lines.json"
 # Every line a watch writes and whether it is an alarm: the board's copy, and handoff's own.
 WATCH_LINES = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "watch-lines.json"
+# Story texts and their FOR ME steps with the keys the board ticks: the board's copy, and handoff's own.
+FOR_ME = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "for-me.json"
 
 
 def module(name):
@@ -288,6 +290,9 @@ class BoardCommand(unittest.TestCase):
 
     def test_the_watch_line_cases_are_handoff_s_own_fixture(self):
         self.assertEqual(module("watch-lines.ts"), json.loads(WATCH_LINES.read_text(encoding="utf-8")))
+
+    def test_the_for_me_cases_are_handoff_s_own_fixture(self):
+        self.assertEqual(module("for-me.ts"), json.loads(FOR_ME.read_text(encoding="utf-8")))
 
     def test_a_question_waits_while_its_hook_runs(self):
         asked = module("ask-pending.ts")

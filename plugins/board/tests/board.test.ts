@@ -4,6 +4,7 @@ import type { TestBody } from 'claude-code/testing'
 
 import pending from './fixtures/ask-pending'
 import status from './fixtures/capacity-status'
+import forMeCases from './fixtures/for-me'
 import lastClose from './fixtures/last-close'
 import launchedBy from './fixtures/launched-by'
 import testLineCases from './fixtures/test-lines'
@@ -801,6 +802,13 @@ test('the starts a last close leaves are read as handoff reads them', () => {
   for (const { case: what, story, left } of lastClose) {
     const parsed = parseStory('x', story, 0)
     expect([what, parsed === undefined ? [] : pendingOf(parsed).left]).toEqual([what, left])
+  }
+})
+
+test('the FOR ME steps of a story and their keys are what handoff reads in it', () => {
+  for (const { case: what, story, steps } of forMeCases) {
+    const parsed = parseStory('st', story, 0)
+    expect([what, parsed === undefined ? [] : stepsOf(parsed).map(({ key, text }) => ({ key, text }))]).toEqual([what, steps])
   }
 })
 

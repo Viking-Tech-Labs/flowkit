@@ -275,6 +275,9 @@ const cutOf = (story: Story): Section[] => story.sections.slice(Math.max(0, stor
 
 // The steps of those sections, newest first, a repeat folded into its newest section, whose name
 // and time it carries. A step is one tick key: story, the section it was listed in, its text.
+// handoff's handoff.py (story_steps), by which its record checks a close's FOR ME against the ticks,
+// reads the same steps and keys, held to the same cases: handoff's tests/fixtures/for-me.json, the
+// board's copy beside its tests.
 const stepsIn = (story: Story, from: readonly Section[]): Step[] => {
   const seen = new Map<string, Step>()
   for (const s of [...from].reverse()) {
