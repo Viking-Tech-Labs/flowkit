@@ -1038,6 +1038,24 @@ test('a step that waits on something it names, an optional one and a nothing-now
     'Optional: tidy the old b': ['optional'],
     'Nothing now. The pin fol': ['nothing-now'],
   })
+  // `once` as "one time" and `as soon as possible` name nothing to wait on
+  const once = parseStory(
+    'on',
+    close(
+      'on-s1',
+      HOUR,
+      'none',
+      'FOR ME\n1. Open the app once and look.\n2. Run it once (as root).\n3. Run the migration once on staging.\n4. Sign in once more.\n' +
+        '5. Rotate the key as soon as possible.\n6. The card shows the time at once.\n7. Merge it once the pipeline is green.\n' +
+        '8. Test it as soon as the build is out.\n',
+    ),
+    NOW,
+  ) as Story
+  const waits = exportOf([once], buildSnapshot([once], [], new Map(), NOW)).stories[0]?.steps.filter(s => s.later.length > 0)
+  expect(waits?.map(s => [s.text, s.later])).toEqual([
+    ['Merge it once the pipeline is green.', ['waits']],
+    ['Test it as soon as the build is out.', ['waits']],
+  ])
 })
 
 test('the ticks file is read by its version, and a step of the export says whether it is ticked', () => {

@@ -602,9 +602,10 @@ const isAlarm = (text: string): boolean => !NOTICE.test(text) || /; start \S+ yo
 
 // Why a step can wait, by its words: it waits on something it names (not on something of yours), it is
 // optional, or it says there is nothing now. A reader takes any of them, and a word it does not know,
-// as a step that can wait.
+// as a step that can wait. `once` as "one time" (once and …, once in …, once (…), at once) and `as soon
+// as possible` name nothing to wait on.
 const WAITS =
-  /^(?:\([^()]*\)\s*)*(?:after|once|as soon as|only (?:if|once|after))\b(?!\s+(?:you|your|you've|you're)\b)|\b(?:once|as soon as)\s+(?!(?:you|your|you've|you're)\b)[^\s,.;:]|,\s*(?:only\s+)?after\s+(?!(?:you|your|you've|you're)\b)\S/i
+  /^(?:\([^()]*\)\s*)*(?:after|once|as soon as|only (?:if|once|after))\b(?!\s+(?:you|your|you've|you're|possible|more|again)\b)|(?<!\bat )\b(?:once|as soon as)\s+(?!(?:you|your|you've|you're|possible|and|or|in|on|per|to|for|with|at|by|from|before|after|whether|more|again|every|each)\b)[^\s,.;:(]|,\s*(?:only\s+)?after\s+(?!(?:you|your|you've|you're)\b)\S/i
 const OPTIONAL =
   /^(?:\([^()]*\)\s*)*optional(?:ly)?\b|\(optional\)|\bif you (?:want|like|wish)\b|\bwhen(?:ever)? you(?:'re| are)? (?:like|want|wish|have time|next|get a chance)\b|\bnothing waits\b|\bno rush\b/i
 const NOTHING_NOW = /^(?:\([^()]*\)\s*)*(?:nothing|none)(?:\s+(?:now|yet|for now|for you now|today|needed now|to do now))?\s*[.;:,—–-]/i
