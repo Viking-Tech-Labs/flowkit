@@ -15,7 +15,10 @@ saved prompts and story files. The skills call this with plain arguments; nothin
   handoff.py self                                this session's name (what a helper's Report-to line names)
   handoff.py record <story>                      stdin (first line `## <name> · YYYY-MM-DD HH:MM`) appended
                                                  to ~/.claude/stories/<slug>.md (the story slugified as
-                                                 flowkit-spawn does), then the reporter is told `closed <name>`
+                                                 flowkit-spawn does), then the reporter is told `closed <name>`.
+                                                 Refused, nothing written, when a DONE or FOR ME line says a
+                                                 text for the user is in the session or in a message before,
+                                                 or names a <slug>.<name>.md that is not there (save-text)
   handoff.py chain-end <story> [<value|words>]   the story file's `Chain end:` line (what the chain's last
                                                  slice leaves behind): print it, or none; with a chain_end=
                                                  value or your own words, write it into the header
