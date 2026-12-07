@@ -1,0 +1,177 @@
+[
+  {
+    "case": "numbered items; an indented line goes on with the step before, an indented bullet too, and so does a number indented four spaces",
+    "story": "## s1 · 2026-12-07 10:00\nSession: x · Repo: /r\nNext: started s2\n\nDONE\n- the branch is pushed\n\nFOR ME\n1. Approve the pull request when the review is in.\n2. Tap through the new screen on the device,\n   then say which of the two layouts stays.\n   - the first layout is the old one\n3) Run the migration.\n 10. Read the notes.\n    4. Four spaces in.\n\nOPEN\n- nothing blocked\n",
+    "steps": [
+      {
+        "key": "st|s1|approve the pull request when the review is in.",
+        "text": "Approve the pull request when the review is in."
+      },
+      {
+        "key": "st|s1|tap through the new screen on the device, then say which of the two layouts stays. - the first layout is the old one",
+        "text": "Tap through the new screen on the device, then say which of the two layouts stays. - the first layout is the old one"
+      },
+      {
+        "key": "st|s1|run the migration.",
+        "text": "Run the migration."
+      },
+      {
+        "key": "st|s1|read the notes. 4. four spaces in.",
+        "text": "Read the notes. 4. Four spaces in."
+      }
+    ]
+  },
+  {
+    "case": "a heading in bold, a step's bold taken out; bullets of either kind; a step that is only bold is none",
+    "story": "## s1 · 2026-12-07 10:00\n**FOR ME**\n- **Merge** the branch.\n* Restart the app.\n- **\n",
+    "steps": [
+      {
+        "key": "st|s1|merge the branch.",
+        "text": "Merge the branch."
+      },
+      {
+        "key": "st|s1|restart the app.",
+        "text": "Restart the app."
+      }
+    ]
+  },
+  {
+    "case": "a first step on the heading's own line, after a colon, a dash or a long dash",
+    "story": "## s1 · 2026-12-07 10:00\nFOR ME: Push main.\n2. Push the tags.\n\n## s2 · 2026-12-07 11:00\n**FOR ME** - Tick the box.\n\n## s3 · 2026-12-07 12:00\nFOR ME — Read the report.\n",
+    "steps": [
+      {
+        "key": "st|s3|read the report.",
+        "text": "Read the report."
+      },
+      {
+        "key": "st|s2|tick the box.",
+        "text": "Tick the box."
+      },
+      {
+        "key": "st|s1|push main.",
+        "text": "Push main."
+      },
+      {
+        "key": "st|s1|push the tags.",
+        "text": "Push the tags."
+      }
+    ]
+  },
+  {
+    "case": "a line that is only a marker is no step; one with a sentence after its stop is",
+    "story": "## s1 · 2026-12-07 10:00\nFOR ME\n- Nothing.\n- None for now\n- n/a\n- No steps left\n- Nothing now. At the gate: your word.\n\n## s2 · 2026-12-07 11:00\nFOR ME: Nothing\n",
+    "steps": [
+      {
+        "key": "st|s1|nothing now. at the gate: your word.",
+        "text": "Nothing now. At the gate: your word."
+      }
+    ]
+  },
+  {
+    "case": "DONE, OPEN, LEFT, a Next: line and another heading end the block; a blank line or a note in it does not",
+    "story": "## s1 · 2026-12-07 10:00\nDONE\n- 1. not a step: DONE comes first\nFOR ME\n1. First.\n\nMR: https://gitlab.com/g/p/-/merge_requests/12\n2. Second.\nOPEN: nothing\n3. Not a step: OPEN ended the block.\nFOR ME\n4. Third.\nLEFT - the rest\n5. Not a step: LEFT ended the block.\nFOR ME\n6. Fourth.\nNext: none\n7. Not a step: the Next line ended the block.\nFOR ME\n8. Fifth.\n## Notes\n9. Not a step: another heading ends the section.\n",
+    "steps": [
+      {
+        "key": "st|s1|first.",
+        "text": "First."
+      },
+      {
+        "key": "st|s1|second.",
+        "text": "Second."
+      },
+      {
+        "key": "st|s1|third.",
+        "text": "Third."
+      },
+      {
+        "key": "st|s1|fourth.",
+        "text": "Fourth."
+      },
+      {
+        "key": "st|s1|fifth.",
+        "text": "Fifth."
+      }
+    ]
+  },
+  {
+    "case": "a step listed again stands once, under its newest section; its key is in lower case with its spaces squeezed, and a section's name loses its trailing (…)",
+    "story": "## s1 · 2026-12-07 10:00\nFOR ME\n1. Approve   PR 25.\n2. Run the migration.\n\n## s2 (re-pointed to main) · 2026-12-07 11:00\nFOR ME\n1. approve pr 25.\n",
+    "steps": [
+      {
+        "key": "st|s2|approve pr 25.",
+        "text": "approve pr 25."
+      },
+      {
+        "key": "st|s1|run the migration.",
+        "text": "Run the migration."
+      }
+    ]
+  },
+  {
+    "case": "the cut: the newest Final report and every section after it",
+    "story": "## s1 · 2026-12-07 10:00\nFOR ME\n1. Gone with the report.\n2. Kept by the report.\n\n## Final report · 2026-12-07 12:00\nFOR ME\n1. Kept by the report.\n\n## s2 · 2026-12-07 13:00\nFOR ME\n1. New after the report.\n",
+    "steps": [
+      {
+        "key": "st|s2|new after the report.",
+        "text": "New after the report."
+      },
+      {
+        "key": "st|Final report|kept by the report.",
+        "text": "Kept by the report."
+      }
+    ]
+  },
+  {
+    "case": "a review's findings are no section, and their lines belong to none",
+    "story": "## s1 · 2026-12-07 10:00\nFOR ME\n1. Merge it.\n\n## s1 — findings · 2026-12-07 10:30\nFOR ME\n1. Not a step: a finding.\n",
+    "steps": [
+      {
+        "key": "st|s1|merge it.",
+        "text": "Merge it."
+      }
+    ]
+  },
+  {
+    "case": "a watch's section: the step on the heading's line keeps its number",
+    "story": "## st-watch · 2026-12-07 14:00\nWatch: pipeline red 13:58 · sha abc1234 · 12 min · https://gitlab.com/g/p/-/merge_requests/12\nNext: none\nDONE - pipeline red\nFOR ME - 1. the pipeline is red: https://gitlab.com/g/p/-/merge_requests/12\nOPEN - nothing\nLEFT - nothing left\n",
+    "steps": [
+      {
+        "key": "st|st-watch|1. the pipeline is red: https://gitlab.com/g/p/-/merge_requests/12",
+        "text": "1. the pipeline is red: https://gitlab.com/g/p/-/merge_requests/12"
+      }
+    ]
+  },
+  {
+    "case": "a line ends at a line feed alone: a carriage return or a line separator in a line, or at its end, makes it no item",
+    "story": "## s1 · 2026-12-07 10:00\r\nNext: none\r\nFOR ME\r\n1. Push main.\r\n\r\n## s2 · 2026-12-07 11:00\nFOR ME\n1. Push\rthe tags.\n2. Tap the\u2028button.\n3. Merge it.\n",
+    "steps": [
+      {
+        "key": "st|s2|merge it.",
+        "text": "Merge it."
+      }
+    ]
+  },
+  {
+    "case": "JavaScript's spaces, not Python's: a no-break space and a byte-order mark are spaces, a next-line character is none",
+    "story": "## s1 · 2026-12-07 10:00\nFOR ME\n1.\u00a0Tap\u00a0the  button.\n2.\ufeffOpen the app.\n3. Read the\u0085log.\n",
+    "steps": [
+      {
+        "key": "st|s1|tap the button.",
+        "text": "Tap\u00a0the  button."
+      },
+      {
+        "key": "st|s1|open the app.",
+        "text": "Open the app."
+      },
+      {
+        "key": "st|s1|read the\u0085log.",
+        "text": "Read the\u0085log."
+      }
+    ]
+  },
+  {
+    "case": "a story with no section has no step",
+    "story": "# st\nChain end: a branch per idea\n> launched st-s1 · 2026-12-07 10:00 · by you\n",
+    "steps": []
+  }
+]

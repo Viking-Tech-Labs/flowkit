@@ -18,7 +18,11 @@ saved prompts and story files. The skills call this with plain arguments; nothin
                                                  flowkit-spawn does), then the reporter is told `closed <name>`.
                                                  Refused, nothing written, when a DONE or FOR ME line says a
                                                  text for the user is in the session or in a message before,
-                                                 or names a <slug>.<name>.md that is not there (save-text)
+                                                 or names a <slug>.<name>.md that is not there (save-text);
+                                                 and, where the board's ticks file is, when a FOR ME line
+                                                 repeats a step of an earlier close that is not ticked, or
+                                                 asks a ticked one again under its close's name (a Final
+                                                 report and a watch's section are not checked)
   handoff.py chain-end <story> [<value|words>]   the story file's `Chain end:` line (what the chain's last
                                                  slice leaves behind): print it, or none; with a chain_end=
                                                  value or your own words, write it into the header
@@ -3082,7 +3086,7 @@ def record(story):
     if not section:  # the heading the reporter, the board and the tmux kit read a close by
         fail("nothing recorded: the first line must be `## <session name> · YYYY-MM-DD HH:MM`, "
              f"not {text.splitlines()[0]!r}")
-    unreached = texts_unreached(slug, text)
+    unreached = texts_unreached(slug, text) or for_me_again(slug, path, text)
     if unreached:
         fail(f"nothing recorded: {unreached}")
     head = "" if path.exists() else f"# {slug}\n"
@@ -3145,6 +3149,60 @@ def texts_unreached(slug, text):
                     f"Save each text for the user, alone and ready to paste, with `handoff.py save-text {slug} <name>` "
                     f"(<name> a short word such as reply), which writes {STORIES}/{slug}.<name>.md, and name that "
                     "path in its FOR ME step, or reword a line that is about no such text")
+    return None
+
+
+BOARD_TICKS = CLAUDE / "flowkit" / "board-ticks.json"  # the board's FOR ME ticks, which `flowkit-board tick` alone writes
+
+
+def board_ticks():
+    """The keys the board's ticks file holds ticked, as its ticksOf reads them, or None where there
+    is no such file or one that board would take nothing from (not version 1, no `ticks` object)."""
+    try:
+        data = json.loads(BOARD_TICKS.read_bytes().decode("utf-8", errors="replace"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or type(data.get("version")) not in (int, float) or data["version"] != 1 \
+            or not isinstance(data.get("ticks"), dict):
+        return None
+    return {key for key, value in data["ticks"].items() if value is True}
+
+
+def for_me_again(slug, path, text):
+    """Why a close's FOR ME asks again what the board holds already, or None. Only with the board's
+    ticks file (board_ticks): without it nothing can be ticked, and nothing is refused. A step of
+    the close, as the board reads it (story_read), is refused when it repeats word for word (case,
+    spacing and a leading number aside) a step of the story's cut (story_steps) that is not ticked,
+    which that close's FOR ME still asks; and when its key under this close's own name is ticked,
+    which the board would hide as done. A Final report (its list stands for the closes before it)
+    and a watch's section (its `Watch:` line) are not checked."""
+    ticks = board_ticks()
+    close = ticks is not None and story_read(text.encode("utf-8", errors="replace"))
+    if not close:
+        return None
+    try:
+        story = story_read(path.read_bytes())
+    except OSError:
+        story = None
+    held = {}
+    for step in story_steps(slug, story):
+        if step["key"] not in ticks:
+            held.setdefault(re.sub(r"^[0-9]+[.)] ", "", step_words(step["text"])), step)
+    for section in close["sections"]:
+        if section["final"] or section["watch"]:
+            continue
+        for said in section["forMe"]:
+            words = step_words(said)
+            earlier = held.get(re.sub(r"^[0-9]+[.)] ", "", words))
+            if earlier:
+                return (f"FOR ME asks again {said!r}, which the FOR ME of {earlier['section']['name']} · "
+                        f"{earlier['section']['at']} still holds, not ticked on the board: leave it out of FOR ME and "
+                        f"name it under OPEN, as \"{said} waits for you: {earlier['section']['name']}'s FOR ME\"; a step "
+                        "that changed is written new, in its new words")
+            if f"{slug}|{section['name']}|{words}" in ticks:
+                return (f"FOR ME asks {said!r} under {section['name']}, the name of an earlier close whose step of "
+                        "these words is ticked on the board, which would hide it as done: reword it to say what is "
+                        "new, or leave it out")
     return None
 
 
@@ -3837,6 +3895,15 @@ STORY_BY = re.compile(r"> launched [A-Za-z0-9][A-Za-z0-9._-]* · [0-9]{4}-[0-9]{
                       r"(?:by (?:(you)|a session \(([0-9A-Za-z-]+)\)|([A-Za-z0-9][A-Za-z0-9._-]*) \(([0-9A-Za-z-]+)\))"
                       r"|launched-by: watch ([A-Za-z0-9][A-Za-z0-9._!#@+-]*))")
 STORY_NEXT = re.compile(rf"Next:{JS_S}*({JS_DOT}*)\Z")
+# A close's FOR ME block (parseStory's FORME, ITEM, BLOCK_END and NOTHING), held to the board's steps by
+# tests/fixtures/for-me.json: its heading, with `**` and a first step after `:` or a dash; a numbered or
+# bulleted item; an indented line, which goes on with the step before; what ends the block; and a step
+# that is only a "Nothing", "None", "n/a" or "No steps", which is none.
+STORY_FOR_ME = re.compile(rf"(?:\*\*)?FOR ME(?:\*\*)?{JS_S}*(?:[:—–-]{JS_S}*({JS_DOT}*))?\Z")
+STORY_ITEM = re.compile(rf"(?: {{0,3}}[0-9]+[.)]|[-*]){JS_S}+({JS_DOT}*)\Z")
+STORY_MORE = re.compile(rf"{JS_S}+[^{JS_S[1:-1]}]")
+STORY_BLOCK_END = re.compile(rf"(?:\*\*)?(?:DONE|OPEN|LEFT)(?:\*\*)?(?:{JS_S}*\Z|{JS_S}*:|{JS_S}+[—–(-])|## |Next:")
+STORY_NOTHING = re.compile(rf"(?:nothing|none|n/a|no steps)\b[^.;:]*[.;:]?{JS_S}*\Z", re.I | re.A)
 FOUND_QUIET = 7 * 86400  # the board's QUIET_DAYS: a story not over and this long unchanged is shown no more
 FOUND_TOOLS = (b"flowkit-spawn", b"flowkit-start", b"flowkit-watch")  # a transcript's lines that can hold a launch call
 
@@ -3849,12 +3916,14 @@ def story_read(data):
     """A story file's bytes as the board reads them, None for a file with no section and no
     `> launched` line: {"creator" (its first `> launched` line's, with no section's heading above
     it, as the board's `creatorOf` gives it), "launched" ([(name, "YYYY-MM-DD HH:MM" or None)]),
-    "sections" ([{"name", "final", "next": (kind, names)}]), "discarded" ([(name, closes before
-    it)])}. A line ends at a line feed alone."""
+    "sections" ([{"name", "at" ("YYYY-MM-DD HH:MM"), "final", "watch" (a `Watch:` line right under
+    its heading), "next": (kind, names), "forMe" ([its FOR ME steps' texts])}]), "discarded"
+    ([(name, closes before it)])}. A line ends at a line feed alone."""
     found = {"creator": None, "launched": [], "sections": [], "discarded": []}
-    past = launch = False
+    past = launch = block = under = False
     cur, closes = None, 0
     for line in data.decode("utf-8", errors="replace").split("\n"):
+        was_under, under = under, False
         begun = STORY_LAUNCH.match(line)
         if begun:
             found["launched"].append((begun.group(1), begun.group(2)))
@@ -3870,18 +3939,23 @@ def story_read(data):
             found["discarded"].append((thrown.group(1), closes))
         head = STORY_HEAD.match(line)
         if head:
-            past, cur = True, None
+            past, cur, block = True, None, False
             if not head.group(1).endswith(" — findings"):
-                cur = {"name": re.sub(rf"{JS_S}*\({JS_DOT}*\){JS_S}*\Z", "", head.group(1)), "final": head.group(1) == "Final report",
-                       "next": ("none", [])}
+                cur = {"name": re.sub(rf"{JS_S}*\({JS_DOT}*\){JS_S}*\Z", "", head.group(1)), "at": head.group(2),
+                       "final": head.group(1) == "Final report", "watch": False, "next": ("none", []), "forMe": []}
                 found["sections"].append(cur)
                 closes += not cur["final"]
+                under = True
             continue
         if line.startswith("## "):
             cur = None
             continue
-        said = STORY_NEXT.match(line) if cur else None
+        if cur is None:
+            continue
+        cur["watch"] = cur["watch"] or (was_under and line.startswith("Watch: "))
+        said = STORY_NEXT.match(line)
         if said:
+            block = False
             text = js_trim(said.group(1))
             named = re.match(rf"(started|spawned|pending|queued|watching){JS_S}+({JS_DOT}+)\Z", text, re.I | re.A)
             if named:
@@ -3891,7 +3965,43 @@ def story_read(data):
                                    rf"{JS_S}*\({JS_DOT}*\Z", "", re.sub(r"\([^)]*\)", "", named.group(2))))) if n not in ("", "none")])
             else:
                 cur["next"] = ("none" if re.match(r"none\b", text, re.I | re.A) else "other", [])
+            continue
+        mine = STORY_FOR_ME.match(line)
+        if mine:
+            block = True
+            if mine.group(1):
+                cur["forMe"].append(js_trim(mine.group(1).replace("**", "")))
+        elif STORY_BLOCK_END.match(line):
+            block = False
+        elif block:
+            item = STORY_ITEM.match(line)
+            if item:
+                cur["forMe"].append(js_trim(item.group(1).replace("**", "")))
+            elif STORY_MORE.match(line) and cur["forMe"]:
+                cur["forMe"][-1] += " " + js_trim(line.replace("**", ""))
+    for section in found["sections"]:
+        section["forMe"] = [step for step in section["forMe"] if step and not STORY_NOTHING.match(step)]
     return found if found["sections"] or found["launched"] else None
+
+
+def step_words(text):
+    """A FOR ME step's text as its tick key holds it, the board's `normal`: in lower case, each run
+    of spaces one space."""
+    return re.sub(rf"{JS_S}+", " ", text.lower())
+
+
+def story_steps(slug, story):
+    """A story's FOR ME steps (story_read) as the board's stepsOf gives them: those of its cut, its
+    newest Final report and every section after it (else every section), newest first, a repeat
+    folded into its newest section, each with its tick key `<slug>|<section name>|<step_words>`."""
+    sections = story["sections"] if story else []
+    finals = [n for n, section in enumerate(sections) if section["final"]]
+    steps = {}
+    for section in reversed(sections[finals[-1] if finals else 0:]):
+        for text in section["forMe"]:
+            words = step_words(text)
+            steps.setdefault(words, {"key": f"{slug}|{section['name']}|{words}", "text": text, "section": section})
+    return list(steps.values())
 
 
 def story_over(slug, story, running, arms):
