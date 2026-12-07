@@ -17,6 +17,7 @@ BOARD = Path(__file__).resolve().parent.parent / "bin" / "flowkit-board"
 STORY = "## a-s1 · 2026-10-16 10:00\nNext: started a-s2\n\nFOR ME\n1. Push main.\n"
 KEY = "a|a-s1|push main."  # that step's key
 STEP_AT = 1792144800000  # and its close's time, read in UTC
+MARKS = {"requests": [], "asksOnly": None, "watch": None, "later": []}  # what the board reads in it: nothing
 AGENTS = [{"kind": "interactive", "status": "busy", "name": "a-s2", "sessionId": "x1", "cwd": "/w/app"}]
 
 # One whole export, every key of it: what the command prints for the small world below, with `at`
@@ -133,6 +134,8 @@ LAST_CLOSE = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtur
 LAUNCHED_BY = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "launched-by.json"
 # Test-queue texts, their lines and whether each waits on the user: the board's copy, and handoff's own.
 TEST_LINES = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "test-lines.json"
+# Every line a watch writes and whether it is an alarm: the board's copy, and handoff's own.
+WATCH_LINES = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "watch-lines.json"
 
 
 def module(name):
@@ -201,7 +204,7 @@ class BoardCommand(unittest.TestCase):
         self.assertEqual(story["sessions"], [{"id": "x1", "name": "a-s2", "state": "working", "ctx": 34,
                                               "cost": 2.5, "repo": "app", "cwd": "/w/app", "isReporter": False,
                                               "workspace": "default"}])
-        self.assertEqual(story["steps"], [{"key": KEY, "text": "Push main.", "from": "a-s1", "at": STEP_AT, "ticked": False,
+        self.assertEqual(story["steps"], [{"key": KEY, "text": "Push main.", "from": "a-s1", "at": STEP_AT, **MARKS, "ticked": False,
                                            "tickedAt": None}])
         (self.claude / "flowkit").mkdir()
         (self.claude / "flowkit" / "parked.json").write_text(json.dumps(
@@ -282,6 +285,9 @@ class BoardCommand(unittest.TestCase):
 
     def test_the_test_line_cases_are_handoff_s_own_fixture(self):
         self.assertEqual(module("test-lines.ts"), json.loads(TEST_LINES.read_text(encoding="utf-8")))
+
+    def test_the_watch_line_cases_are_handoff_s_own_fixture(self):
+        self.assertEqual(module("watch-lines.ts"), json.loads(WATCH_LINES.read_text(encoding="utf-8")))
 
     def test_a_question_waits_while_its_hook_runs(self):
         asked = module("ask-pending.ts")
@@ -391,7 +397,7 @@ class BoardCommand(unittest.TestCase):
                 self.assertIn("is no ticks file of version 1: it is left as it is", out.stderr)
             self.assertEqual(ticks.read_text(), later)
             (step,) = self.snapshot("--agents", "-", agents=[])["stories"][0]["steps"]
-            self.assertEqual(step, {"key": KEY, "text": "Push main.", "from": "a-s1", "at": STEP_AT}, "whether it is ticked is not known")
+            self.assertEqual(step, {"key": KEY, "text": "Push main.", "from": "a-s1", "at": STEP_AT, **MARKS}, "whether it is ticked is not known")
         self.assertEqual([f.name for f in ticks.parent.iterdir()], ["board-ticks.json"])
         # what a later release keeps beside the ticks stays
         ticks.write_text('{"version": 1, "ticks": {}, "later": [1]}')
