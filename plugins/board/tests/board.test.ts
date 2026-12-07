@@ -997,13 +997,15 @@ test('a step asks for its one request alone, or for more: a second half, two req
   const more = parseStory(
     'nr',
     close('nr-s1', 2 * HOUR, 'none', `PR: ${GH}/7\n\nFOR ME - 1. Merge PR 7.\n`) +
-      close('nr-s2', HOUR, 'none', 'FOR ME\n1. Merge PRs 7 and 8.\n2. Review PR 7, 8.\n3. Merge PR 7 and #8.\n'),
+      close('nr-s2', HOUR, 'none', 'FOR ME\n1. Merge PRs 7 and 8.\n2. Review PR 7, 8.\n3. Merge PR 7 and #8.\n4. Merge PR 7. Unblocks s3.\n'),
     NOW,
   ) as Story
   expect(exportOf([more], buildSnapshot([more], [], new Map(), NOW)).stories[0]?.steps.map(s => [s.text, s.asksOnly])).toEqual([
     ['Merge PRs 7 and 8.', null],
     ['Review PR 7, 8.', null],
     ['Merge PR 7 and #8.', null],
+    // what it unblocks is a sentence that only explains
+    ['Merge PR 7. Unblocks s3.', `${GH}/7`],
     ['1. Merge PR 7.', `${GH}/7`],
   ])
 })

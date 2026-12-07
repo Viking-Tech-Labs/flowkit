@@ -572,7 +572,7 @@ const EXPLAINS = /^(?:why\b|needs (?:you|your)\b|(?:it |this |that )?unblocks\b|
 const setOf = (words: string): Set<string> => new Set(words.split(' '))
 const ACT = setOf('review reviews approve merge merges merging')
 const SMALL = setOf('word give say the a an it its this that and or your please for on to of in mr pr request pull')
-const BESIDE = setOf('approval gate look only why you is needs needed call decision hands eyes watch then reports report merged')
+const BESIDE = setOf('approval gate look only why you is needs needed call decision hands eyes watch then reports report merged unblocks')
 const wordsOf = (text: string): string[] => text.toLowerCase().split(/[^a-z0-9'-]+/).filter(w => /[a-z0-9]/.test(w))
 const asksOnlyOf = (text: string, refs: readonly Ref[]): string | null => {
   const url = refs.length === 1 ? (refs[0]?.url ?? null) : null
