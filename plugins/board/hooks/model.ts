@@ -512,9 +512,9 @@ const refsOf = (text: string, urls: readonly string[], named: ReadonlyMap<string
     if (link !== undefined) url = canonical(link)
     else if (repo !== undefined && named.has(`${repo}!${number}`)) url = named.get(`${repo}!${number}`) ?? null
     else {
-      const mine = urls.filter(u => u.endsWith(`/${number}`) && (repo === undefined || repoOf(u) === repo.toLowerCase()))
-      const forge = word === undefined ? [] : mine.filter(u => u.includes(/^(?:MR|merge request)$/i.test(word) ? '/-/merge_requests/' : '/pull/'))
-      url = forge.length === 1 ? (forge[0] ?? null) : mine.length === 1 ? (mine[0] ?? null) : null
+      const forge = word === undefined ? '/' : /^(?:MR|merge request)$/i.test(word) ? '/-/merge_requests/' : '/pull/'
+      const mine = urls.filter(u => u.endsWith(`/${number}`) && u.includes(forge) && (repo === undefined || repoOf(u) === repo.toLowerCase()))
+      url = mine.length === 1 ? (mine[0] ?? null) : null
     }
     const id = url ?? `${(repo ?? '').toLowerCase()}!${number}`
     if (!Number.isSafeInteger(number) || ids.has(id)) continue

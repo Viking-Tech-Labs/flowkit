@@ -964,6 +964,13 @@ test('a step names its requests, each once, with what the watches last saw of it
   expect(exportOf([story, written], buildSnapshot([story, written], [], new Map(), NOW)).stories.find(s => s.story === 'w')?.steps[0]?.requests).toEqual([
     { ref: 'HTTP://GitLab.Example/g/app/merge_requests/12', number: 12, url: `${GL}/12`, state: 'merged', seenAt: NOW - 2 * HOUR, seenBy: 'app!12#2', watched: false },
   ])
+  // the forge a step names counts: a `PR 12` is not the story's merge request 12
+  const forge = parseStory('fg', close('fg-s1', HOUR, 'none', `MR: ${GL}/12\n\nFOR ME\n1. Approve PR 12.\n2. Approve MR 12.\n3. Approve !12.\n`), NOW) as Story
+  expect(exportOf([forge], buildSnapshot([forge], [], new Map(), NOW)).stories[0]?.steps.map(s => s.requests.map(r => r.url))).toEqual([
+    [null],
+    [`${GL}/12`],
+    [`${GL}/12`],
+  ])
 })
 
 test('a step asks for its one request alone, or for more: a second half, two requests, an aside or another act', () => {
