@@ -23,6 +23,8 @@ export type Limit = { kind: string; percentUsed: number; resetsAt?: string }
 export type Ticks = Readonly<Record<string, true>>
 
 export type Next = { kind: 'started' | 'pending' | 'queued' | 'watching' | 'none' | 'other'; names: string[]; text: string }
+// watch: of a watch's section (handoff's watch.py, section()), what the `Watch:` line right under its
+// heading says: its words, and the merge or pull request it ends with, else null.
 export type Section = {
   name: string
   at: number
@@ -30,6 +32,7 @@ export type Section = {
   next: Next
   forMe: string[]
   links: string[]
+  watch?: { what: string; url: string | null }
 }
 // Who launched a story's first session: a session (its name null where it is not one word), you
 // (from outside any session), or a watch (its arm's name).
@@ -101,6 +104,25 @@ const parseNext = (rest: string): Next => {
   return { kind: /^none\b/i.test(text) ? 'none' : 'other', names: [], text }
 }
 
+// A merge or pull request's URL as a watch stores it (handoff's watch.py, MR_URL and PR_URL), so that
+// two ways of writing one compare equal: `https`, the host in lower case, the path up to the number,
+// GitLab's with its `/-/`.
+const REQUEST = /^https?:\/\/([^/\s]+)\/(.+?)\/(?:-\/)?(merge_requests|pull)\/(\d+)/i
+const canonical = (url: string): string | null => {
+  const m = REQUEST.exec(url)
+  if (m === null) return null
+  const [, host = '', path = '', what = '', n = ''] = m
+  return `https://${host.toLowerCase()}/${path}/${what.toLowerCase() === 'pull' ? 'pull' : '-/merge_requests'}/${n}`
+}
+
+// A watch's `Watch: <words> <HH:MM> · sha <sha> · <N> min · <its URL>` (watch.py, section()): its
+// words without the clock, and the request URL its last field is, else null.
+const watchOf = (line: string): { what: string; url: string | null } => {
+  const fields = line.slice('Watch: '.length).split(' · ')
+  const last = fields.length > 1 ? (fields[fields.length - 1] ?? '').trim() : ''
+  return { what: (fields[0] ?? '').replace(/\s+\d{2}:\d{2}\s*$/, '').trim(), url: /^https?:\/\/\S+$/.test(last) ? canonical(last) : null }
+}
+
 // A story's file in the stories folder: <slug>.md, and a slug has no dot. A dotted name is a file
 // beside a story (<story>.tests.md, a text written for the user such as <story>.reply.md), as
 // handoff's handoff.py skips it, even when its text quotes a close.
@@ -120,7 +142,10 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
   let cur: Section | undefined
   let steps: string[] | undefined
   let isInBlock = false
+  let isHead = false
   for (const line of text.split('\n')) {
+    const isUnderHead = isHead
+    isHead = false
     // As handoff's backend.py reads it (story_workspace): the last such line, its last " · " field.
     if (line.startsWith('> workspace ')) workspace = line.includes(' · ') ? strip(line.slice(line.lastIndexOf(' · ') + 3)) : ''
     const begun = LAUNCHED.exec(line)
@@ -156,6 +181,7 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
         sections.push(cur)
         if (!cur.isFinal) closes += 1
         steps = cur.forMe
+        isHead = true
       }
       continue
     }
@@ -166,6 +192,7 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
       continue
     }
     if (cur === undefined || steps === undefined) continue
+    if (isUnderHead && line.startsWith('Watch: ')) cur.watch = watchOf(line)
     for (const url of line.match(LINK) ?? []) {
       const link = url.replace(/[.,;:]+$/, '')
       if (!cur.links.includes(link)) cur.links.push(link)
@@ -458,6 +485,130 @@ export const buildSnapshot = (
   return { at: now, cards, loose, isAgentsKnown: agents !== undefined, isStoriesKnown: stories !== undefined }
 }
 
+// ---- what the export says of a step beside its text: its requests, a watch's line, what can wait ----
+
+// How a step names a merge or pull request: its URL; `MR !12`, `PR 24`, `merge request 12`, `pull
+// request #24`; `!12`, or a watch's name `<repo>!12`, its next arms `#2`, `#3`. A bare `#24` is none.
+const REF =
+  /(https?:\/\/[^\s)>\]`'"]+\/(?:merge_requests|pull)\/\d+)|\b(MR|PR|merge request|pull request)s?\s*[!#]?(\d+)\b|(?<![\w.!#/-])([A-Za-z0-9][\w.-]*)?!(\d+)(?:#\d+)?(?!\w)/gi
+type Ref = { ref: string; number: number; url: string | null }
+// The last part of a canonical URL's project: what a watch's name says before its `!`.
+const repoOf = (url: string): string => (/\/([^/]+)\/(?:-\/merge_requests|pull)\/\d+$/.exec(url)?.[1] ?? '').toLowerCase()
+
+// The requests a text names, each once, in the order it names them. A name without its URL is the
+// request a watch of that name or its next arm looked at (`named`, by the name before any `#`), else
+// the one of that number among the story's own URLs (`urls`), of its repository where the name has
+// one and of its forge where its word says (MR, PR); with none or several, its url is null.
+const refsOf = (text: string, urls: readonly string[], named: ReadonlyMap<string, string>): Ref[] => {
+  const found: Ref[] = []
+  const ids = new Set<string>()
+  for (const m of text.matchAll(REF)) {
+    const [whole = '', link, word, wordN, repo, shortN] = m
+    const number = Number(link === undefined ? (wordN ?? shortN) : /(\d+)$/.exec(link)?.[1])
+    let url: string | null
+    if (link !== undefined) url = canonical(link)
+    else if (repo !== undefined && named.has(`${repo}!${number}`)) url = named.get(`${repo}!${number}`) ?? null
+    else {
+      const mine = urls.filter(u => u.endsWith(`/${number}`) && (repo === undefined || repoOf(u) === repo.toLowerCase()))
+      const forge = word === undefined ? [] : mine.filter(u => u.includes(/^(?:MR|merge request)$/i.test(word) ? '/-/merge_requests/' : '/pull/'))
+      url = forge.length === 1 ? (forge[0] ?? null) : mine.length === 1 ? (mine[0] ?? null) : null
+    }
+    const id = url ?? `${(repo ?? '').toLowerCase()}!${number}`
+    if (!Number.isSafeInteger(number) || ids.has(id)) continue
+    ids.add(id)
+    found.push({ ref: whole, number, url })
+  }
+  return found
+}
+
+// What the watches last saw of each request, by URL: the newer of an open watch's (merged in its
+// target phase, else open; `watched`) and the newest section of one that ended (saidOf). Nothing else
+// is read: no forge is asked, and a close's words are no state.
+type Seen = { state: 'open' | 'merged' | 'closed'; at: number; watch: string; watched: boolean }
+// `merged; …` (every end after the merge, handoff 0.28.0), `MR merged`, `PR merged` merged; `MR
+// closed`, `PR closed` closed; a dropped watch's, and an `MR <state>` of another word (`locked`: a merge
+// under way), nothing; the rest open.
+const saidOf = (what: string): Seen['state'] | undefined => {
+  if (/^dropped\b/.test(what)) return undefined
+  if (/^merged\b/.test(what)) return 'merged'
+  const word = /^(?:MR|PR) (\w+)/.exec(what)?.[1]
+  return word === undefined ? 'open' : word === 'merged' ? 'merged' : word === 'closed' ? 'closed' : undefined
+}
+type Watched = { name: string; url: string; phase: string; armedAt: number | null; polledAt: number | null }
+const seenOf = (stories: readonly Story[], watches: readonly Watched[]): Map<string, Seen> => {
+  const seen = new Map<string, Seen>()
+  const saw = (url: string | null, state: Seen['state'] | undefined, at: number, watch: string, watched: boolean): void => {
+    if (url === null || state === undefined) return
+    const held = seen.get(url)
+    if (held === undefined || at >= held.at) seen.set(url, { state, at, watch, watched })
+  }
+  for (const story of stories) for (const s of story.sections) if (s.watch !== undefined) saw(s.watch.url, saidOf(s.watch.what), s.at, s.name, false)
+  for (const w of watches) saw(canonical(w.url), w.phase === 'target' ? 'merged' : 'open', w.polledAt ?? w.armedAt ?? 0, w.name, true)
+  return seen
+}
+// The URL each watch looked at, by its name before any `#`: a story's sections, then the open watches.
+const namedOf = (stories: readonly Story[], watches: readonly Watched[]): Map<string, string> => {
+  const named = new Map<string, string>()
+  const name = (watch: string, url: string | null): void => {
+    if (url !== null) named.set(watch.replace(/#\d+$/, ''), url)
+  }
+  for (const story of stories) for (const s of story.sections) name(s.name, s.watch?.url ?? null)
+  for (const w of watches) name(w.name, canonical(w.url))
+  return named
+}
+
+// Whether a text asks for its one request to be reviewed or merged and for nothing else. Without the
+// request's names it holds a word of that ask and else only small words; each (…) or […] aside, and
+// each sentence that only explains (Why:, Needs you:, Unblocks…, The watch…), holds besides only why
+// it needs you, the gate, what the watch does about the merge, and names with a digit (a slice, a
+// story). Read narrowly: a word it does not know is something more asked.
+const ASIDE = /\([^()]*\)|\[[^[\]]*\]/g
+const EXPLAINS = /^(?:why\b|needs (?:you|your)\b|(?:it |this |that )?unblocks\b|(?:the|a|no) watch\b)/i
+const setOf = (words: string): Set<string> => new Set(words.split(' '))
+const ACT = setOf('review reviews approve merge merges merging')
+const SMALL = setOf('word give say the a an it its this that and or your please for on to of in mr pr request pull')
+const BESIDE = setOf('approval gate look only why you is needs needed call decision hands eyes watch then reports report merged')
+const wordsOf = (text: string): string[] => text.toLowerCase().split(/[^a-z0-9'-]+/).filter(w => /[a-z0-9]/.test(w))
+const asksOnlyOf = (text: string, refs: readonly Ref[]): string | null => {
+  const url = refs.length === 1 ? (refs[0]?.url ?? null) : null
+  if (url === null) return null
+  const asides: string[] = []
+  let rest = text.replace(REF, ' ')
+  for (let was = ''; was !== rest; ) [was, rest] = [rest, rest.replace(ASIDE, aside => (asides.push(aside), ' '))]
+  const sentences = rest.split(/[.;!?]+(?:\s+|$)|\n/)
+  const beside = (w: string): boolean => ACT.has(w) || SMALL.has(w) || BESIDE.has(w) || /\d/.test(w)
+  const asks = sentences.filter(s => !EXPLAINS.test(s.trim())).flatMap(wordsOf)
+  const isOnly =
+    asks.some(w => ACT.has(w)) &&
+    asks.every(w => ACT.has(w) || SMALL.has(w) || /^\d+$/.test(w)) &&
+    [...asides, ...sentences.filter(s => EXPLAINS.test(s.trim()))].every(s => wordsOf(s).every(beside))
+  return isOnly ? url : null
+}
+
+// The lines a watch writes about its request's way to the merge (watch.py, section(): a red, a block,
+// a Draft it could not lift, no pipeline or no result in time, a broken watch, the request closed): a
+// newer line about the request, or its merge, makes one old. Every other line of a watch is an alarm,
+// one that stands whatever becomes of the request: a start it could not make, an on-green command that
+// failed, an end after the merge (`merged; …`), a line of words this release does not know. The cases
+// are handoff's fixture watch-lines.json.
+const NOTICE =
+  /^(?:\d+\.\s+)?(?:take the (?:MR|PR) out of Draft, the watch could not\b|(?:pipeline|checks) (?:red|canceled|cancelled|skipped|manual|action required|stale)(?![;\w])|red again after one fix\b|merge blocked: |auto-merge (?:is off|cancelled)\b|no (?:pipeline|checks) for \S+ (?:on \S+ )?after 15 min\b|no result in 6 h\b|not merged in 7 days\b|watch broken: |(?:MR|PR) (?:closed|locked)\b)/
+const isAlarm = (text: string): boolean => !NOTICE.test(text) || /; start \S+ yourself: |; its on-green was not run\b/.test(text)
+
+// Why a step can wait, by its words: it waits on something it names (not on something of yours), it is
+// optional, or it says there is nothing now. A reader takes any of them, and a word it does not know,
+// as a step that can wait.
+const WAITS =
+  /^(?:\([^()]*\)\s*)*(?:after|once|as soon as|only (?:if|once|after))\b(?!\s+(?:you|your|you've|you're)\b)|\b(?:once|as soon as)\s+(?!(?:you|your|you've|you're)\b)[^\s,.;:]|,\s*(?:only\s+)?after\s+(?!(?:you|your|you've|you're)\b)\S/i
+const OPTIONAL =
+  /^(?:\([^()]*\)\s*)*optional(?:ly)?\b|\(optional\)|\bif you (?:want|like|wish)\b|\bwhen(?:ever)? you(?:'re| are)? (?:like|want|wish|have time|next|get a chance)\b|\bnothing waits\b|\bno rush\b/i
+const NOTHING_NOW = /^(?:\([^()]*\)\s*)*(?:nothing|none)(?:\s+(?:now|yet|for now|for you now|today|needed now|to do now))?\s*[.;:,—–-]/i
+const laterOf = (text: string): string[] => [
+  ...(WAITS.test(text) ? ['waits'] : []),
+  ...(OPTIONAL.test(text) ? ['optional'] : []),
+  ...(NOTHING_NOW.test(text) ? ['nothing-now'] : []),
+]
+
 // The workspace everyone has, listed or not, and where a name that is listed no more leaves one.
 export const DEFAULT_WORKSPACE = 'default'
 const SLUG = /^[a-z0-9][a-z0-9-]*$/
@@ -647,6 +798,43 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
         }
       }),
   ]
+  // What a step says beside its text: the requests it names with what the watches saw of each, the
+  // one it asks for alone, the watch whose line it is, and why it can wait.
+  const seen = seenOf(stories ?? [], gate.watches ?? [])
+  const watchNames = namedOf(stories ?? [], gate.watches ?? [])
+  const request = (ref: Ref) => {
+    const saw = ref.url === null ? undefined : seen.get(ref.url)
+    return {
+      ...ref,
+      state: saw?.state ?? ('unknown' as const),
+      seenAt: saw?.at ?? null,
+      seenBy: saw?.watch ?? null,
+      watched: saw?.watched ?? false,
+    }
+  }
+  const marksOf = (story: Story | undefined) => {
+    const urls = [...new Set((story?.sections ?? []).flatMap(s => s.links.map(canonical)).filter((u): u is string => u !== null))]
+    const cut = [...(story === undefined ? [] : cutOf(story))].reverse()
+    return (step: Step) => {
+      const refs = refsOf(step.text, urls, watchNames)
+      // the section that lists it as stepsIn folds it: the newest of the cut of its name with its text
+      const from = cut.find(s => s.name === step.from && s.forMe.some(t => normal(t) === normal(step.text)))
+      const about = from?.watch?.url ?? null
+      return {
+        requests: refs.map(request),
+        asksOnly: asksOnlyOf(step.text, refs),
+        watch:
+          from?.watch === undefined
+            ? null
+            : {
+                name: from.name,
+                request: about === null ? null : request({ ref: about, number: Number(/(\d+)$/.exec(about)?.[1]), url: about }),
+                alarm: isAlarm(step.text),
+              },
+        later: laterOf(step.text),
+      }
+    }
+  }
   return {
     version: EXPORT_VERSION,
     at: snap.at,
@@ -656,13 +844,15 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
       const story = stories?.find(s => s.name === card.story)
       const sections = story?.sections ?? []
       const workspace = home(card.story)
+      const marks = marksOf(story)
       return {
         ...card,
         tests: linesOf(card.tests),
         steps: card.steps.map(s => {
-          if (beside.ticks === undefined) return s
+          const step = { ...s, ...marks(s) }
+          if (beside.ticks === undefined) return step
           const ticked = beside.ticks[s.key] === true
-          return { ...s, ticked, tickedAt: ticked ? (beside.tickedAt?.[s.key] ?? null) : null }
+          return { ...step, ticked, tickedAt: ticked ? (beside.tickedAt?.[s.key] ?? null) : null }
         }),
         workspace,
         sessions: chips.map(c => ({ ...c, workspace })),

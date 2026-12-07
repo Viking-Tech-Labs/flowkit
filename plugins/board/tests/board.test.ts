@@ -7,6 +7,7 @@ import status from './fixtures/capacity-status'
 import lastClose from './fixtures/last-close'
 import launchedBy from './fixtures/launched-by'
 import testLineCases from './fixtures/test-lines'
+import watchLineCases from './fixtures/watch-lines'
 import {
   buildSnapshot,
   carryOf,
@@ -897,6 +898,127 @@ test('the needs-you items are what waits for the user, each with its story and i
   expect(blind.needsYou.find(n => n.kind === 'next')?.name).toBe('p-s2')
 })
 
+// A story of two requests and their watches: app's !12 on GitLab, lib's PR 7 on GitHub.
+const GL = 'https://gitlab.example/g/app/-/merge_requests'
+const GH = 'https://github.com/o/lib/pull'
+const watchSection = (name: string, msAgo: number, what: string, url: string, next: string, forMe: string) =>
+  `## ${name} · ${stamp(msAgo)}\nWatch: ${what} 13:00 · sha abc1234 · 45 min · ${url}\nNext: ${next}\nDONE - nothing new\n${forMe}\nOPEN - nothing\nLEFT - nothing\n\n`
+const REQUESTS =
+  close(
+    'rq-s1',
+    6 * HOUR,
+    'watching app!12',
+    `MR: ${GL}/12, PR: ${GH}/7\n\nFOR ME\n1. Review and merge !12 (approval; gate "your look"). The watch reports the merge.\n` +
+      '2. Merge !12, then QA the build on the device.\n3. Merge app!12 and PR #7.\n4. Look at !99 on the dev server.\n' +
+      '5. Review and merge !12 (deploy the back end first).\n6. Take !12 out of Draft.\n',
+  ) +
+  watchSection('app!12', 5 * HOUR, 'auto-merge is off', `${GL}/12`, 'watching app!12#2', `FOR ME - 1. auto-merge is off: ${GL}/12`) +
+  close(
+    'rq-s2',
+    4 * HOUR,
+    'watching app!12#2',
+    'FOR ME\n1. Give the merge word for MR !12. Why: your approval.\n2. Once the release is out, tell the team.\n' +
+      '3. Optional: tidy the old branches.\n4. Nothing now. The pin follows the merge.\n5. After your device test, merge app!12.\n' +
+      '6. Approve PR 7: it makes the e-mail field optional.\n',
+  ) +
+  watchSection(
+    'app!12#2',
+    2 * HOUR,
+    'merged; main pipeline red',
+    `${GL}/12`,
+    'none',
+    `FOR ME - 1. merged; main pipeline red: https://gitlab.example/g/app/-/pipelines/5; its on-green was not run, your call: \`echo pin\``,
+  )
+
+test('a step names its requests, each once, with what the watches last saw of it, and unknown where none did', () => {
+  const story = parseStory('rq', REQUESTS, NOW) as Story
+  expect(story.sections.map(s => s.watch ?? null)).toEqual([
+    null,
+    { what: 'auto-merge is off', url: `${GL}/12` },
+    null,
+    { what: 'merged; main pipeline red', url: `${GL}/12` },
+  ])
+  const pr7 = { ...status.watches[0], name: 'lib!7', story: 'rq', url: `${GH}/7`, phase: 'merge', polled: (NOW - HOUR) / 1000 }
+  const out = exportOf([story], buildSnapshot([story], [], new Map(), NOW), { status: { ...status, watches: [pr7] } })
+  const steps = out.stories[0]?.steps ?? []
+  const of = (start: string) => steps.find(s => s.text.startsWith(start))
+  expect(of('Merge app!12 and PR #7')?.requests).toEqual([
+    { ref: 'app!12', number: 12, url: `${GL}/12`, state: 'merged', seenAt: NOW - 2 * HOUR, seenBy: 'app!12#2', watched: false },
+    { ref: 'PR #7', number: 7, url: `${GH}/7`, state: 'open', seenAt: NOW - HOUR, seenBy: 'lib!7', watched: true },
+  ])
+  expect(of('Look at !99')?.requests).toEqual([
+    { ref: '!99', number: 99, url: null, state: 'unknown', seenAt: null, seenBy: null, watched: false },
+  ])
+  expect(of('Merge !12, then')?.requests.map(r => r.url)).toEqual([`${GL}/12`])
+  expect(of('Once the release')?.requests).toEqual([])
+  // a step names a URL the way it is written; the request it is is the same
+  const written = parseStory('w', close('w-s1', HOUR, 'none', `FOR ME\n1. Merge HTTP://GitLab.Example/g/app/merge_requests/12/diffs.\n`), NOW) as Story
+  expect(exportOf([story, written], buildSnapshot([story, written], [], new Map(), NOW)).stories.find(s => s.story === 'w')?.steps[0]?.requests).toEqual([
+    { ref: 'HTTP://GitLab.Example/g/app/merge_requests/12', number: 12, url: `${GL}/12`, state: 'merged', seenAt: NOW - 2 * HOUR, seenBy: 'app!12#2', watched: false },
+  ])
+})
+
+test('a step asks for its one request alone, or for more: a second half, two requests, an aside or another act', () => {
+  const story = parseStory('rq', REQUESTS, NOW) as Story
+  const steps = exportOf([story], buildSnapshot([story], [], new Map(), NOW)).stories[0]?.steps ?? []
+  const only = Object.fromEntries(steps.map(s => [s.text.slice(0, 24), s.asksOnly]))
+  expect(only).toEqual({
+    'Review and merge !12 (ap': `${GL}/12`,
+    'Give the merge word for ': `${GL}/12`,
+    'Merge !12, then QA the b': null,
+    'Merge app!12 and PR #7.': null,
+    'Look at !99 on the dev s': null,
+    'Review and merge !12 (de': null,
+    'Take !12 out of Draft.': null,
+    'Once the release is out,': null,
+    'Optional: tidy the old b': null,
+    'Nothing now. The pin fol': null,
+    'After your device test, ': null,
+    'Approve PR 7: it makes t': null,
+    '1. auto-merge is off: ht': null,
+    '1. merged; main pipeline': null,
+  })
+})
+
+test('a line of a watch says so, with its request; a red after the merge is an alarm, a block is a notice', () => {
+  const story = parseStory('rq', REQUESTS, NOW) as Story
+  const steps = exportOf([story], buildSnapshot([story], [], new Map(), NOW)).stories[0]?.steps ?? []
+  const watched = steps.filter(s => s.watch !== null).map(s => [s.watch?.name, s.watch?.alarm, s.watch?.request?.url, s.watch?.request?.state])
+  expect(watched).toEqual([
+    ['app!12#2', true, `${GL}/12`, 'merged'],
+    ['app!12', false, `${GL}/12`, 'merged'],
+  ])
+  expect(steps.filter(s => s.watch === null)).toHaveLength(12)
+  // the alarm names no request of its own: the watch's is the one it is about
+  expect(steps.find(s => s.watch?.alarm === true)?.requests).toEqual([])
+})
+
+test('every line a watch writes is read as handoff\'s fixture says: an alarm, or a notice its request outgrows', () => {
+  for (const { case: name, section, alarm } of watchLineCases) {
+    const story = parseStory('st', `# st\n\n${section}`, NOW) as Story
+    const [step, ...more] = exportOf([story], buildSnapshot([story], [], new Map(), NOW)).stories[0]?.steps ?? []
+    const request = section.includes('\nWatch: ') && /· (https:\S+merge_requests\/12)$/m.test(section) ? 'https://gitlab.com/g/p/-/merge_requests/12' : null
+    expect([name, more.length, step?.watch?.name, step?.watch?.alarm, step?.watch?.request?.url ?? null]).toEqual([
+      name,
+      0,
+      section.slice(3, section.indexOf(' · ')),
+      alarm,
+      request,
+    ])
+  }
+})
+
+test('a step that waits on something it names, an optional one and a nothing-now line say why they can wait', () => {
+  const story = parseStory('rq', REQUESTS, NOW) as Story
+  const steps = exportOf([story], buildSnapshot([story], [], new Map(), NOW)).stories[0]?.steps ?? []
+  const later = Object.fromEntries(steps.filter(s => s.later.length > 0).map(s => [s.text.slice(0, 24), s.later]))
+  expect(later).toEqual({
+    'Once the release is out,': ['waits'],
+    'Optional: tidy the old b': ['optional'],
+    'Nothing now. The pin fol': ['nothing-now'],
+  })
+})
+
 test('the ticks file is read by its version, and a step of the export says whether it is ticked', () => {
   const file = (ticks: unknown, version: unknown = 1): string => JSON.stringify({ version, ticks })
   expect(ticksOf(undefined)).toEqual({})
@@ -908,7 +1030,7 @@ test('the ticks file is read by its version, and a step of the export says wheth
   const steps = (ticks?: Record<string, true>, tickedAt?: Record<string, number>) =>
     exportOf(stories(), snap(), { ticks, tickedAt }).stories.find(s => s.story === 'chain')?.steps ?? []
   const [first, second] = steps()
-  expect(Object.keys(first ?? {})).toEqual(['key', 'text', 'from', 'at'])
+  expect(Object.keys(first ?? {})).toEqual(['key', 'text', 'from', 'at', 'requests', 'asksOnly', 'watch', 'later'])
   expect(steps({ [second?.key ?? '']: true, 'gone|s|x': true }).map(s => [s.key === second?.key, 'ticked' in s && s.ticked])).toEqual([
     [false, false],
     [true, true],
