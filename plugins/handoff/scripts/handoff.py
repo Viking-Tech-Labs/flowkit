@@ -3095,15 +3095,18 @@ CLOSE_BLOCK = re.compile(r"^[\s#*_`]*(DONE|FOR ME|OPEN|LEFT)\b[*_`]*:?\s*(.*)$")
 IN_SESSION = re.compile(r"\b(?:is|are|was|were|sits|stays|lives|given|drafted|pasted|printed)\s+(?:above\s+)?in\s+"
                         r"(?:the\s+|this\s+|that\s+|my\s+)?session\b(?!['’]s\b)"
                         r"|\bin\s+my\s+(?:previous|last|earlier)\s+(?:message|reply|answer|turn)\b", re.I)
+A_TEXT = re.compile(r"\b(?:texts?|repl(?:y|ies)|responses?|answers?|messages?|e-?mails?|comments?|drafts?|posts?|wording)\b",
+                    re.I)  # what a line calls a text for the user: without one, "in the session" is about something else
 MD_FILE = re.compile(r"[^\s`'\"()<>\[\]]+\.md\b")
 
 
 def texts_unreached(slug, text):
     """Why a close's DONE or FOR ME leaves a text for the user out of reach, or None. A text a
     session drafted for the user to send or paste is a file beside the story,
-    <stories>/<slug>.<name>.md, which a FOR ME step names: a line saying the text is in the session
-    or in a message before is refused, and so is a dotted file of the stories folder (written as a
-    path there, or bare as <slug>.<name>.md) that is not there."""
+    <stories>/<slug>.<name>.md, which a FOR ME step names: a line saying a text is in the session
+    or in a message before is refused unless it names such a file that is there, and so is a dotted
+    file of the stories folder (written as a path there, or bare as <slug>.<name>.md) that is not
+    there."""
     block, stories = None, os.path.realpath(STORIES)
     for line in text.splitlines()[1:]:
         heading = CLOSE_BLOCK.match(line)
@@ -3113,10 +3116,7 @@ def texts_unreached(slug, text):
             block = None
         if block not in ("DONE", "FOR ME"):
             continue
-        if IN_SESSION.search(line):
-            return (f"{block} says a text is in the session or in a message, where nobody finds it: {line.strip()!r}. "
-                    f"Write each text for the user, alone and ready to paste, to {STORIES}/{slug}.<name>.md (<name> "
-                    "a short word such as reply) and name that path in its FOR ME step")
+        named = False
         for word in MD_FILE.findall(line):
             name = os.path.basename(word)
             if "." not in name[:-3]:
@@ -3131,6 +3131,12 @@ def texts_unreached(slug, text):
                 continue
             if not path.is_file():
                 return f"{block} names {word}, which is not there: write the text to it first"
+            named = True
+        if not named and IN_SESSION.search(line) and A_TEXT.search(line):
+            return (f"{block} says a text is in the session or in a message, where nobody finds it: {line.strip()!r}. "
+                    f"Write each text for the user, alone and ready to paste, to {STORIES}/{slug}.<name>.md (<name> "
+                    "a short word such as reply) and name that path in its FOR ME step, or reword a line that is "
+                    "about no such text")
     return None
 
 
