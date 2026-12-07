@@ -3106,7 +3106,7 @@ def texts_unreached(slug, text):
     <stories>/<slug>.<name>.md, which a FOR ME step names: a line saying a text is in the session
     or in a message before is refused unless it names such a file that is there, and so is a dotted
     file of the stories folder (written as a path there, or bare as <slug>.<name>.md) that is not
-    there."""
+    there, the test queue aside."""
     block, stories = None, os.path.realpath(STORIES)
     for line in text.splitlines()[1:]:
         heading = CLOSE_BLOCK.match(line)
@@ -3119,8 +3119,8 @@ def texts_unreached(slug, text):
         named = False
         for word in MD_FILE.findall(line):
             name = os.path.basename(word)
-            if "." not in name[:-3]:
-                continue  # a story's own file, or a doc of a repo
+            if "." not in name[:-3] or name.endswith(".tests.md"):
+                continue  # a story's own file, a doc of a repo, or the test queue, which goes with its last line
             if "/" in word:
                 path = Path(os.path.expanduser(word))
                 if not path.is_absolute() or os.path.realpath(path.parent) != stories:
@@ -3130,7 +3130,8 @@ def texts_unreached(slug, text):
             else:
                 continue
             if not path.is_file():
-                return f"{block} names {word}, which is not there: write the text to it first"
+                return (f"{block} names {word}, which is not there: write the text to it first, or leave out the name "
+                        "of a file that is gone")
             named = True
         if not named and IN_SESSION.search(line) and A_TEXT.search(line):
             return (f"{block} says a text is in the session or in a message, where nobody finds it: {line.strip()!r}. "

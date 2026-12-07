@@ -220,13 +220,15 @@ class Handoff(unittest.TestCase):
         said = self.handoff("record", "my-story", stdin=head + "FOR ME\n1. The text is in the session.\n").stderr
         self.assertIn(f"{stories}/my-story.<name>.md", said)
         self.assertIn("or reword a line that is about no such text", said)
-        self.assertIn(f"names {reply}, which is not there", self.handoff("record", "my-story", stdin=head + f"FOR ME\n1. "
-                                                                         f"Paste {reply}.\n").stderr)
+        said = self.handoff("record", "my-story", stdin=head + f"FOR ME\n1. Paste {reply}.\n").stderr
+        self.assertIn(f"names {reply}, which is not there", said)
+        self.assertIn("or leave out the name of a file that is gone", said)
         reply.write_text("Yes, the links last a week.\n")
-        # a line with no text in it, and one that names the file the text is in, say nothing of the kind
+        # a line with no text in it, and one that names the file the text is in, say nothing of the kind;
+        # the test queue is `testq`'s file, gone with its last line, and never a text
         fine = ("DONE\n- the harness lives in the session scratchpad; a key's first characters were printed in this "
                 f"session\n- the fault was in the session picker\n- the reply was drafted in this session and written "
-                f"to {reply}\n"
+                f"to {reply}\n- my-story.tests.md went with its last item ({stories}/my-story.tests.md)\n"
                 f"FOR ME\n1. Paste {reply} into the thread.\n2. Type back in the session's pane.\n"
                 "OPEN\n- the earlier answer is in my previous message\nLEFT\n- the notes in docs/notes.v2.md, "
                 "other.reply.md\n")
