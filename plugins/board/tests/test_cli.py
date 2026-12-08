@@ -75,14 +75,16 @@ TEST_QUEUES = {
              "side-fix-1 retest · !9 · emulator · building · 15:00\n"),
     "billing": "plan-s2 screens · !15 · browser · ready to test ·  · Gate: your look\n",
 }
-# The ticks: demo's second step ticked at a time; its first unticked by board 0.4.0, which kept the
-# time it had; held's ticked by board 0.4.0, which wrote none; the steps before shipped's and
-# reworked's final reports, but reworked's second.
+# The ticks: demo's second step ticked at a time, and dropped then; its first unticked by board 0.4.0,
+# which kept the time it had, and titled; held's ticked by board 0.4.0, which wrote none; the steps
+# before shipped's and reworked's final reports, but reworked's second.
 TICKS = {"version": 1,
          "ticks": {"demo|demo-s1|say which of the two names stays.": True, "held|held-s1|start held-s2 when you choose.": True,
                    "shipped|sh-s1|merge it.": True, "reworked|rw-s1|merge it.": True},
          "at": {"demo|demo-s1|say which of the two names stays.": 1786699500000,
-                f"demo|demo-s1|merge {MR}/12 once it is green.": 1786699400000}}
+                f"demo|demo-s1|merge {MR}/12 once it is green.": 1786699400000},
+         "drops": {"demo|demo-s1|say which of the two names stays.": 1786699500000},
+         "titles": {f"demo|demo-s1|merge {MR}/12 once it is green.": {"title": "Merge !12 when green", "at": 1786699600000}}}
 S2, REVIEW = "aaaaaaaa-5555-5555-5555-555555555555", "bbbbbbbb-5555-5555-5555-555555555555"  # as capacity-status.ts names them
 SCRATCH, ADHOC = "cccccccc-5555-5555-5555-555555555555", "dddddddd-5555-5555-5555-555555555555"
 ASKER = "77777777-5555-5555-5555-555555555555"
@@ -207,7 +209,7 @@ class BoardCommand(unittest.TestCase):
                                               "cost": 2.5, "repo": "app", "cwd": "/w/app", "isReporter": False,
                                               "workspace": "default"}])
         self.assertEqual(story["steps"], [{"key": KEY, "text": "Push main.", "from": "a-s1", "at": STEP_AT, **MARKS, "ticked": False,
-                                           "tickedAt": None}])
+                                           "tickedAt": None, "dropped": False, "title": None, "titledAt": None}])
         (self.claude / "flowkit").mkdir()
         (self.claude / "flowkit" / "parked.json").write_text(json.dumps(
             {"at": time.time(), "panes": [{"story": "a", "line": "Trust this folder?"}]}))
@@ -500,6 +502,8 @@ class BoardCommand(unittest.TestCase):
         plugin = json.loads((BOARD.parent.parent / ".claude-plugin" / "plugin.json").read_text())
         self.assertEqual((said["board"], said["snapshot"]["version"]), (plugin["version"], self.snapshot("--agents", "-", agents=[])["version"]))
         self.assertEqual(said["ticks"]["version"], json.loads(self.board("tick", KEY).stdout)["version"])
+        self.stub("exit 1")
+        self.assertEqual(said["check"]["version"], json.loads(self.board("digest").stdout)["version"])
 
     def test_the_sessions_come_from_claude_unless_handed_in(self):
         self.stub(f"[ \"$*\" = 'agents --json --all' ] && echo '{json.dumps(AGENTS)}'")
@@ -515,6 +519,254 @@ class BoardCommand(unittest.TestCase):
             out = self.board(*args)
             self.assertEqual((out.returncode, out.stdout), (2, ""))
             self.assertIn("flowkit-board snapshot [--agents -]", out.stderr)
+
+
+# The To Do Check's world: shop (newest, so numbered first) has a watch whose red was a notice and whose
+# red after the merge is an alarm, a look to make, and a merge and a start shop-s3 has done since; notes
+# leaves notes-s2's start to you, and one of its steps is ticked.
+CHECK_WORLD = {
+    "shop": ("## shop-s1 · 2026-12-07 10:00\nNext: started shop-s2\n\n"
+             f"FOR ME\n1. Merge {MR}/12 once it is green.\n2. Start shop-s3 with its saved prompt.\n\n"
+             "## shop-s2 · 2026-12-07 12:00\nNext: watching app!12\n\n"
+             "FOR ME\n1. Look at the export screen on the simulator and say which of the two names stays, the long or the short.\n\n"
+             f"## app!12 · 2026-12-07 13:00\nWatch: pipeline red 13:00 · sha abc1234 · 10 min · {MR}/12\nNext: started shop-fix-1\n\n"
+             "FOR ME\n1. pipeline red on abc1234: shop-fix-1 looks at it.\n\n"
+             f"## app!12#2 · 2026-12-07 14:00\nWatch: merged; main red 14:00 · sha def5678 · 30 min · {MR}/12\nNext: none\n\n"
+             "FOR ME\n1. red after the merge: main's pipeline failed.\n\n"
+             "## shop-s3 · 2026-12-07 16:00\nNext: none\n", 1796700000),
+    "notes": ("## notes-s1 · 2026-12-06 09:00\nNext: pending notes-s2 (saved prompt)\n\n"
+              "FOR ME\n1. Tick this one.\n2. Start notes-s2 once shop-fix-1 has closed.\n3. Done by hand.\n", 1796600000),
+}
+ALARM, NOTICE = "shop|app!12#2|red after the merge: main's pipeline failed.", "shop|app!12|pipeline red on abc1234: shop-fix-1 looks at it."
+LOOK = "shop|shop-s2|look at the export screen on the simulator and say which of the two names stays, the long or the short."
+MERGE, START = f"shop|shop-s1|merge {MR}/12 once it is green.", "shop|shop-s1|start shop-s3 with its saved prompt."
+TICK, LATER, BY_HAND = "notes|notes-s1|tick this one.", "notes|notes-s1|start notes-s2 once shop-fix-1 has closed.", "notes|notes-s1|done by hand."
+CHECK_AGENTS = [session("shop-s3", "s3", "idle", "/Users/me/shop", 1796650000000),
+                session("shop-fix-1", "f1", "busy", "/Users/me/shop", 1796648000000)]
+
+
+@unittest.skipUnless(runtime(), "needs bun, or Node 22.18 or newer")
+class ToDoCheck(unittest.TestCase):
+    """`flowkit-board digest`, `check` and `apply` (README "The To Do Check"), with a claude of the test's
+    own that lists the sessions, answers the check as told, and keeps what it was given."""
+    setUp, stub, board, snapshot = BoardCommand.setUp, BoardCommand.stub, BoardCommand.board, BoardCommand.snapshot
+
+    def world(self, ticks=None):
+        (self.claude / "stories").mkdir(parents=True, exist_ok=True)
+        for name, (body, changed) in CHECK_WORLD.items():
+            (self.claude / "stories" / f"{name}.md").write_text(body, encoding="utf-8")
+            os.utime(self.claude / "stories" / f"{name}.md", (changed, changed))
+        (self.claude / "flowkit").mkdir(exist_ok=True)
+        (self.claude / "flowkit" / "board-ticks.json").write_text(json.dumps(ticks or {"version": 1, "ticks": {BY_HAND: True}}))
+
+    def fake(self, answer, code=0, stderr=""):
+        """claude: `agents` lists CHECK_AGENTS; anything else keeps its arguments and stdin, prints `answer`
+        (a result object as JSON, or the text given) and `stderr`, and exits `code`."""
+        (self.tmp / "answer").write_text(answer if isinstance(answer, str) else json.dumps(answer))
+        (self.tmp / "agents.json").write_text(json.dumps(CHECK_AGENTS))
+        self.stub(f'if [ "$1" = agents ]; then cat "{self.tmp}/agents.json"; exit 0; fi\n'
+                  f'printf "%s\\0" "$@" > "{self.tmp}/args"; cat > "{self.tmp}/read"; cat "{self.tmp}/answer"\n'
+                  f'printf "%s" "{stderr}" >&2; exit {code}')
+
+    def said(self, text, **more):
+        return {"type": "result", "subtype": "success", "is_error": False, "session_id": "c0ffee", "total_cost_usd": 0.03,
+                "duration_ms": 4200, "result": text, **more}
+
+    def run_json(self, *args, stdin=None, code=0):
+        out = self.board(*args, stdin=stdin)
+        self.assertEqual(out.returncode, code, out.stderr)
+        return json.loads(out.stdout)
+
+    def test_the_digest_numbers_the_open_steps_with_what_happened_since(self):
+        self.world()
+        self.fake(self.said(""))
+        digest = self.run_json("digest")
+        self.assertEqual((digest["version"], digest["skipped"]), (1, []))
+        self.assertEqual([(s["n"], s["key"]) for s in digest["steps"]],
+                         [(1, TICK), (2, LATER), (3, ALARM), (4, NOTICE), (5, LOOK), (6, MERGE), (7, START)],
+                         "needs you first, as the board orders them; the ticked one is not open")
+        steps = {s["key"]: s for s in digest["steps"]}
+        self.assertEqual((steps[ALARM]["watch"]["name"], steps[ALARM]["watch"]["alarm"], steps[NOTICE]["watch"]["alarm"]),
+                         ("app!12#2", True, False))
+        self.assertEqual([(r["ref"], r["state"], r["seenBy"], r["watched"]) for r in steps[MERGE]["requests"]],
+                         [(f"{MR}/12", "merged", "app!12#2", False)])
+        self.assertEqual(steps[START]["sessions"], [{"name": "shop-s3", "state": "closed", "at": 1796659200000}],
+                         "a close outranks a session idle at its prompt")
+        self.assertEqual(steps[LATER]["sessions"], [{"name": "notes-s2", "state": "pending", "at": 1796547600000},
+                                                    {"name": "shop-fix-1", "state": "working", "at": 1796648000000}])
+        self.assertEqual(steps[NOTICE]["sessions"], [{"name": "shop-fix-1", "state": "working", "at": 1796648000000}])
+        self.assertEqual((steps[LATER]["later"], steps[MERGE]["later"]), (["waits"], ["waits"]))
+        notes, shop = digest["stories"]
+        self.assertEqual((shop["story"], shop["state"], shop["closes"], shop["earlier"]), ("shop", "running", 5, 0), "shop-fix-1 is its session, at work")
+        self.assertEqual(shop["since"], [
+            {"name": "shop-s2", "at": 1796644800000, "final": False, "next": "watching app!12", "watch": None},
+            {"name": "app!12", "at": 1796648400000, "final": False, "next": "started shop-fix-1", "watch": "pipeline red"},
+            {"name": "app!12#2", "at": 1796652000000, "final": False, "next": "none", "watch": "merged; main red"},
+            {"name": "shop-s3", "at": 1796659200000, "final": False, "next": "none", "watch": None}])
+        self.assertEqual((notes["story"], notes["state"], notes["since"]), ("notes", "needs-you", []))
+        for line in ("Task shop · workspace default · running: shop-fix-1 working · 5 closes",
+                     "3. (from app!12#2, 2026-12-07 14:00, a line of the watch app!12#2 about "
+                     f"{MR}/12 (merged), an alarm) red after the merge: main's pipeline failed.",
+                     f"   Requests: {MR}/12 merged (as app!12#2 saw it 2026-12-07 14:00; that watch has ended)",
+                     "   Sessions: shop-s3 closed 2026-12-07 16:00", "   Can wait: waits"):
+            self.assertIn(f"\n{line}\n", digest["text"])
+        # narrowed to keys: in the export's order, the rest skipped with why
+        narrowed = self.run_json("digest", "-", stdin=json.dumps([TICK, "shop|shop-s9|gone.", MERGE, BY_HAND, TICK]))
+        self.assertEqual([(s["n"], s["key"]) for s in narrowed["steps"]], [(1, TICK), (2, MERGE)])
+        self.assertEqual(narrowed["skipped"], [{"key": "shop|shop-s9|gone.", "why": "gone"}, {"key": BY_HAND, "why": "ticked"}])
+        self.assertEqual([s["story"] for s in narrowed["stories"]], ["notes", "shop"])
+        # the limit: 150 steps a check
+        long = "## many-s1 · 2026-12-08 09:00\nNext: none\n\nFOR ME\n" + "".join(f"{n}. Step {n}.\n" for n in range(1, 161))
+        (self.claude / "stories" / "many.md").write_text(long)
+        limited = self.run_json("digest")
+        self.assertEqual((len(limited["steps"]), limited["steps"][-1]["n"]), (150, 150))
+        self.assertEqual([s["why"] for s in limited["skipped"]], ["limit"] * 17)
+        self.assertEqual(json.loads((self.claude / "flowkit" / "board-ticks.json").read_text()),
+                         {"version": 1, "ticks": {BY_HAND: True}}, "the digest writes nothing")
+        self.assertFalse((self.tmp / "args").exists(), "and starts no session")
+
+    def test_the_check_hands_the_digest_to_one_session_and_reads_its_answer_by_number(self):
+        self.world()
+        self.fake(self.said("Here is my answer.\n"
+                            "3 done: main is green since\n"          # an alarm: never proposed for removal
+                            "4. outdated - the merge came after it\n"  # a watch's notice: ticked, never dropped
+                            "**5** shorter: \"Pick the export screen's name\"\n"
+                            "- 6 done already: !12 merged\n"
+                            "7 keep\n"
+                            "7 done: shop-s3 closed\n"                # a second answer in other words
+                            "1 shorter: Tick this one, please, as soon as you can.\n"  # no shorter than the step
+                            "1 Not sure: maybe\n"
+                            "99 done: no such step\n"
+                            "2 tick it\n"
+                            "Close: safe"))
+        out = self.run_json("check")
+        args = (self.tmp / "args").read_text().split("\0")[:-1]
+        self.assertEqual(args[:13], ["-p", "--safe-mode", "--model", "sonnet", "--effort", "high", "--tools", "", "--strict-mcp-config",
+                                     "--disable-slash-commands", "--no-session-persistence", "--output-format", "json"])
+        self.assertEqual(args[13], "--system-prompt")
+        self.assertIn("<n> shorter: <a title of at most 60 characters>", args[14])
+        self.assertEqual((self.tmp / "read").read_text(), self.run_json("digest")["text"], "it reads the digest's text")
+        self.assertEqual({k: out[k] for k in ("version", "count", "kept", "unanswered", "skipped", "error", "text")},
+                         {"version": 1, "count": 7, "kept": [], "unanswered": [2], "skipped": [], "error": None, "text": None})
+        self.assertEqual(out["session"], {"model": "sonnet", "effort": "high", "id": "c0ffee", "costUsd": 0.03, "ms": 4200})
+        self.assertEqual([(p["n"], p["key"], p["answer"], p["do"], p["title"], p["why"]) for p in out["proposals"]], [
+            (1, TICK, "unsure", None, None, "maybe"),
+            (3, ALARM, "unsure", None, None, "an alarm, answered done: main is green since"),
+            (4, NOTICE, "outdated", "tick", None, "the merge came after it"),
+            (5, LOOK, "shorter", "title", "Pick the export screen's name", None),
+            (6, MERGE, "done", "tick", None, "!12 merged"),
+            (7, START, "unsure", None, None, "answered keep, then done")])
+        self.assertEqual([p["at"] for p in out["proposals"]][1:3], [1796652000000, 1796648400000])
+        self.assertEqual(out["unread"], [{"line": "7 done: shop-s3 closed", "why": "again"},
+                                         {"line": "1 shorter: Tick this one, please, as soon as you can.", "why": "title"},
+                                         {"line": "99 done: no such step", "why": "number"},
+                                         {"line": "2 tick it", "why": "word"}])
+        self.assertEqual(json.loads((self.claude / "flowkit" / "board-ticks.json").read_text()),
+                         {"version": 1, "ticks": {BY_HAND: True}}, "the check writes nothing")
+
+    def test_a_check_that_fails_says_why_in_a_word_and_one_with_nothing_open_starts_no_session(self):
+        self.world({"version": 1, "ticks": {k: True for k in (ALARM, NOTICE, LOOK, MERGE, START, TICK, LATER, BY_HAND)}})
+        self.fake(self.said("1 keep"))
+        out = self.run_json("check")
+        self.assertEqual((out["count"], out["session"], out["error"], out["proposals"]), (0, None, None, []))
+        self.assertFalse((self.tmp / "args").exists(), "nothing open: no session")
+        self.world()
+        for answer, code, stderr, word in ((self.said("I cannot help with that."), 0, "", "answer"),
+                                           (self.said("Invalid API key", is_error=True), 1, "", "failed"),
+                                           ("not json", 0, "", "answer"),
+                                           ("", 1, "error: unknown option '--safe-mode'", "old")):
+            self.fake(answer, code, stderr)
+            out = self.run_json("check", code=1)
+            self.assertEqual((out["error"], out["proposals"], out["kept"]), (word, [], []), answer)
+            self.assertTrue(out["text"], answer)
+        self.assertEqual((out["count"], out["session"]["model"]), (7, "sonnet"))
+        (self.tmp / "bin" / "claude").unlink()
+        out = self.run_json("check", code=1)
+        self.assertEqual((out["error"], out["session"]), ("claude", None))
+        (self.claude / "flowkit" / "board-ticks.json").write_text('{"version": 2, "ticks": []}')
+        self.assertEqual(self.run_json("check", code=1)["error"], "ticks")
+        out = self.board("digest")
+        self.assertEqual((out.returncode, out.stdout), (1, ""))
+        for args, stdin in ((["check", "no bars"], None), (["digest", "-"], "[]"), (["digest", "-"], "{}"), (["check", KEY, "-"], None)):
+            out = self.board(*args, stdin=stdin)
+            self.assertEqual((out.returncode, out.stdout), (2, ""), args)
+
+    def test_apply_makes_each_change_and_reports_each_step_it_no_longer_finds(self):
+        self.world()
+        self.fake(self.said(""))
+        ticks = self.claude / "flowkit" / "board-ticks.json"
+        at = {s["key"]: s["at"] for s in self.run_json("digest")["steps"]}
+
+        def results(changes):
+            out = self.run_json("apply", "-", stdin=json.dumps(changes))
+            self.assertEqual(out["file"], json.loads(ticks.read_text()), "it prints the file as it is after")
+            return [(r["result"], r["why"]) for r in out["results"]]
+
+        def steps():
+            return {s["key"]: (s["ticked"], s["dropped"], s["title"]) for st in self.snapshot("--agents", "-", agents=[])["stories"]
+                    for s in st["steps"]}
+
+        # the step as the check saw it changes meanwhile: reworded, or listed again under the same name
+        story = self.claude / "stories" / "notes.md"
+        story.write_text(story.read_text().replace("2. Start notes-s2", "2. Now start notes-s2") +
+                         "\n## notes-s1 · 2026-12-06 11:00\nNext: none\n\nFOR ME\n1. Tick this one.\n")
+        self.assertEqual(results([{"key": TICK, "do": "tick", "at": at[TICK]},
+                                  {"key": LATER, "do": "drop", "at": at[LATER]},
+                                  {"key": MERGE, "do": "tick", "at": at[MERGE]},
+                                  {"key": LOOK, "do": "drop"},
+                                  {"key": START, "do": "title", "title": "  Start shop-s3  "},
+                                  {"key": NOTICE, "do": "drop"},
+                                  {"key": ALARM, "do": "title", "title": "red after the merge: main's pipeline failed, twice."},
+                                  {"key": BY_HAND, "do": "tick"},
+                                  {"key": BY_HAND, "do": "untitle"}]),
+                         [("gone", "again"), ("gone", None), ("applied", None), ("applied", None), ("applied", None),
+                          ("refused", "watch"), ("refused", "title"), ("already", None), ("already", None)])
+        file = json.loads(ticks.read_text())
+        self.assertEqual(file["drops"], {LOOK: file["at"][LOOK]})
+        self.assertEqual(file["titles"][START]["title"], "Start shop-s3")
+        self.assertEqual({k: steps()[k] for k in (MERGE, LOOK, START, TICK)},
+                         {MERGE: (True, False, None), LOOK: (True, True, None), START: (False, False, "Start shop-s3"),
+                          TICK: (False, False, None)})
+        # the way back, and a list of it alone reads no story file
+        (self.claude / "stories").chmod(0)
+        self.addCleanup((self.claude / "stories").chmod, 0o755)
+        self.assertEqual(results([{"key": LOOK, "do": "untick"}, {"key": START, "do": "untitle"}, {"key": START, "do": "untitle"}]),
+                         [("applied", None), ("applied", None), ("already", None)])
+        self.assertEqual(json.loads(ticks.read_text())["drops"], {})
+        out = self.board("apply", "-", stdin=json.dumps([{"key": MERGE, "do": "untick"}, {"key": LOOK, "do": "tick"}]))
+        self.assertEqual((out.returncode, out.stdout), (1, ""))
+        self.assertIn("stories cannot be read: nothing is applied", out.stderr)
+        (self.claude / "stories").chmod(0o755)
+        self.assertEqual({k: steps()[k] for k in (MERGE, LOOK, START)},
+                         {MERGE: (True, False, None), LOOK: (False, False, None), START: (False, False, None)})
+        before = ticks.read_text()
+        for stdin in ("", "[]", "{}", json.dumps([{"key": MERGE, "do": "keep"}]), json.dumps([{"key": MERGE}]),
+                      json.dumps([{"key": "no bars", "do": "tick"}]), json.dumps([{"key": MERGE, "do": "title"}]),
+                      json.dumps([{"key": MERGE, "do": "tick", "at": "today"}])):
+            out = self.board("apply", "-", stdin=stdin)
+            self.assertEqual((out.returncode, out.stdout), (2, ""), stdin)
+        self.assertEqual(self.board("apply").returncode, 2)
+        self.assertEqual(ticks.read_text(), before, "a wrong call writes nothing")
+
+    def test_a_drop_counts_while_its_key_is_ticked_at_its_time(self):
+        self.world({"version": 1, "ticks": {LOOK: True}, "at": {LOOK: 5}, "drops": {LOOK: 5, MERGE: 5}})
+        ticks = self.claude / "flowkit" / "board-ticks.json"
+
+        def dropped():
+            return {s["key"]: s["dropped"] for st in self.snapshot("--agents", "-", agents=[])["stories"] for s in st["steps"]
+                    if s["key"] in (LOOK, MERGE)}
+
+        self.assertEqual(dropped(), {LOOK: True, MERGE: False}, "not ticked: no drop")
+        # board 0.8.0 unticks it and keeps the map; a tick then has a time of its own, and is no drop
+        ticks.write_text(json.dumps({"version": 1, "ticks": {}, "at": {}, "drops": {LOOK: 5}}))
+        self.assertEqual(self.board("tick", LOOK).returncode, 0)
+        self.assertEqual((dropped(), json.loads(ticks.read_text())["drops"]), ({LOOK: False, MERGE: False}, {}))
+        ticks.write_text(json.dumps({"version": 1, "ticks": {LOOK: True}, "at": {LOOK: 6}, "drops": {LOOK: 5}}))
+        self.assertEqual(dropped()[LOOK], False)
+        # an untick takes the drop off with the tick
+        ticks.write_text(json.dumps({"version": 1, "ticks": {LOOK: True}, "at": {LOOK: 5}, "drops": {LOOK: 5}}))
+        self.board("untick", LOOK)
+        self.assertEqual(json.loads(ticks.read_text()), {"version": 1, "ticks": {}, "at": {}, "drops": {}})
 
 
 class BoardVersion(unittest.TestCase):
@@ -537,8 +789,8 @@ class BoardVersion(unittest.TestCase):
         code, out, err = self.board("version", "--json")
         self.assertEqual((code, err), (0, ""))
         said = json.loads(out)
-        self.assertEqual(sorted(said), ["board", "needs", "runtime", "snapshot", "ticks"])
-        self.assertEqual((said["snapshot"], said["ticks"], said["needs"]), ({"version": 1}, {"version": 1}, self.NEEDS))
+        self.assertEqual(sorted(said), ["board", "check", "needs", "runtime", "snapshot", "ticks"])
+        self.assertEqual((said["snapshot"], said["ticks"], said["check"], said["needs"]), ({"version": 1}, {"version": 1}, {"version": 1}, self.NEEDS))
         self.assertRegex(said["board"], r"^\d+\.\d+\.\d+$")
         return said["runtime"]
 
@@ -546,7 +798,7 @@ class BoardVersion(unittest.TestCase):
         self.assertIsNone(self.version())
         code, out, err = self.board("version")
         self.assertEqual((code, err), (0, ""))
-        self.assertRegex(out, rf"^board: \d+\.\d+\.\d+\nsnapshot version: 1\nticks version: 1\nruntime: none \(needs {self.NEEDS}\)\n$")
+        self.assertRegex(out, rf"^board: \d+\.\d+\.\d+\nsnapshot version: 1\nticks version: 1\ncheck version: 1\nruntime: none \(needs {self.NEEDS}\)\n$")
         for verb in (["snapshot"], ["tick", "a|b|c"], ["version", "--jsn"], []):
             self.assertEqual(self.board(*verb), (127, "", f"flowkit-board: needs {self.NEEDS}, on PATH\n"))
 
