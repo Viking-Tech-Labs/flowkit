@@ -1543,11 +1543,11 @@ How to read the facts:
 - You have no tools and cannot ask anyone: judge from what is here.`
 
 // The session's answer, read by number: a line that begins with a number (a list's `-` or `*`, a `#` and
-// bold around it aside) and then one of the five answers, `done already` read as `done` and `not sure` as
-// `unsure`, its why or title after a `:`, a dash or a full stop. A line with no number at its start is
-// passed over; one whose number no step has, one with no answer word or with other words after it (a
-// sentence that begins with a number), a `shorter` with no title shorter than the step's text, and a
-// second for a number are unread, and a second that says otherwise makes the first `unsure`. What
+// bold around it or the answer aside) and then one of the five answers, `done already` read as `done` and
+// `not sure` as `unsure`, its why or title after a `:`, a dash or a full stop. A line with no number at
+// its start is passed over; one whose number no step has, one with no answer word or with other words
+// after it (a sentence that begins with a number), a `shorter` with no title shorter than the step's text,
+// and a second for a number are unread, and a second that says otherwise makes the first `unsure`. What
 // `apply` would do with each is `do`: `done` a tick, `outdated` a drop, `shorter` a title, `unsure`
 // nothing. A line of a watch is never dropped: its `outdated` is a tick; and an alarm, which can
 // be the only one, is never proposed for removal: its `done` and `outdated` are `unsure`.
@@ -1589,7 +1589,7 @@ export const answersOf = (result: string, steps: readonly DigestStep[]) => {
     }
     const said = (m[1] ?? '').toLowerCase().replace(/\s+/g, ' ')
     const word: Word = said.startsWith('done') ? 'done' : said === 'not sure' ? 'unsure' : (said as Word)
-    const rest = (m[2] ?? '').replace(/^\s*[:—–.-]?\s*/, '').trim()
+    const rest = (m[2] ?? '').replace(/^\s*[:—–.-]?\s*(?:\*\*)?\s*/, '').replace(/\s*\*\*$/, '').trim()
     const title = word === 'shorter' ? unquote(rest) : ''
     if (word === 'shorter' && (title === '' || title.length >= step.text.length)) unread.push({ line, why: 'title' })
     else if (first.has(n)) {
