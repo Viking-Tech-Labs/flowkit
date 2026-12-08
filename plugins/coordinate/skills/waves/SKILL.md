@@ -63,7 +63,9 @@ its chain counts toward the slots. Exit 0 with `SPAWNED`: started. **Exit 11 wit
 `QUEUED #<n>, ~<HH:MM> · id=<id> · <why>` is not a failure**: the launch waits in the machine's
 queue and starts by itself when its slot and resources free up; put `queued ~HH:MM` on the board
 and go on with the next item. Never retry a queued launch, never wait for it, and pass
-`--over-cap` only on the user's word.
+`--over-cap` only on the user's word. **Exit 19** (`already queued as id=<id> (#<n>, ~<HH:MM>):
+flowkit-capacity start <id> launches it now`) is that launch waiting already: the same as exit 11,
+and `flowkit-capacity start <id>` only on the user's word.
 
 ## 3. Tell, in one line, no question
 

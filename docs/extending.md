@@ -103,11 +103,13 @@ per event, each starting with `> `:
 | `> watch <name> · … · <time>` | a watch opened, changed or ended |
 | `> discarded <name> · <time> · by <who>` | `flowkit-start discard` ended a start the last close left for you ([below](#flowkit-start-a-start-by-a-program)): the board lists it no more. New in 0.26.0, and not yet stable: `flowkit-watch drop` writes one under the section of a watch it drops that would have started that session (`by <who>: its watch <arm> dropped`) |
 | `> workspace <session> · <time> · <name>` | a launch found no workspace named in the file and wrote the one it belongs to ([Workspaces](#workspaces)); the last such line is the story's workspace |
+| `> dropped <name> · <time> · by <who>` | `flowkit-capacity drop` took a queued launch of the story out of the queue: nothing starts it. `<who>` as on a `> launched` line |
 
 Stable: the file's place, the section heading, the `Next:` line of a close, and for each line above
-but `> discarded` its first word and that a name follows it. The text after that is for people and
-may be reworded, but for the `· by <who>` that ends a `> launched` line, which is data, new and not
-yet stable. `> discarded` is new and not yet stable, as the command that writes it.
+but `> discarded` and `> dropped` its first word and that a name follows it. The text after that is
+for people and may be reworded, but for the `· by <who>` that ends a `> launched` line, which is
+data, new and not yet stable. `> discarded` and `> dropped` are new and not yet stable, as the
+commands that write them.
 New, and not yet stable: a close's `Next: pending <name>` with the `Prompt:` line under it is also
 kept as data, which `flowkit-start waiting` prints ([below](#flowkit-start-a-start-by-a-program)),
 and so is a watch's section that leaves its start to you the same way.
@@ -1005,6 +1007,7 @@ refusal a start would get, or `up` as the start itself would.
 | 16 | `gone` | `next`, `discard`: no session of that name waits |
 | 17 | `inside` | `tmux`: not from inside a Claude Code session |
 | 18 | `session` | `new --take`: no running session answers to the word, or more than one does |
+| 19 | `queued` | the launch waits in the capacity queue already (an entry with its story and name, or its prompt file), so no second one is made; `text` is `already queued as id=<n> (#<position>, ~HH:MM): flowkit-capacity start <n> launches it now`. New, and not yet stable |
 
 A reader should take a word it does not know as a refusal with its `text`, and a key it does not
 know as nothing: later versions may add both.
@@ -1121,8 +1124,7 @@ server runs: this one is yours to start), with the sentence as its `why`. Both a
 `capacity/queue/<id>.json` and in the `queue` rows of `capacity/status.json`. Such an entry is
 looked at again every 5 minutes and counts no try, however long the wait: the 6 tries of a queued
 launch are for launches that were started and failed. So a launch that waits for a tmux server
-stays queued until that server runs, and the one way to drop it is to remove its
-`capacity/queue/<id>.json`.
+stays queued until that server runs, and `flowkit-capacity drop <id>` takes it out.
 
 **What a session is filed under** is in its entry of [the sessions file](#the-sessions-file):
 `workspace`, and `role` for a coordinator. A session `flowkit-spawn` starts in a tmux pane or in
