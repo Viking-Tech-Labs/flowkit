@@ -5,6 +5,7 @@ machine's plugins. Global and system git config are switched off for the same re
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -78,11 +79,73 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         for line in ("[1] checks", "would fetch origin", "0.1.0 -> 0.2.0", "[2] tests", "would run every suite",
                      "[3] bump", '[4] commit: "demo 0.2.0"', "[5] tag: demo-v0.2.0", "[6] fast-forward main to v3",
-                     "[7] push: main and demo-v0.2.0", "[8] this machine: claude plugin marketplace update kit",
-                     "[9] this machine: claude plugin update demo@kit", "would release demo-v0.2.0"):
+                     "[7] push: main and demo-v0.2.0", "[8] check: none, git config flowkit.releaseCheck is not set",
+                     "[9] this machine: claude plugin marketplace update kit",
+                     "[10] this machine: claude plugin update demo@kit", "would release demo-v0.2.0"):
             self.assertIn(line, done.stdout)
         self.assertNotIn("stub tests", done.stdout, "a dry run does not run the tests")
         self.assertEqual(self.state(), before)
+
+    def checker(self, line, code=0):
+        """`git config flowkit.releaseCheck` names a stub that logs beside the claude stub the tags
+        origin holds when it runs, prints two lines and exits `code`. Returns the command."""
+        path = self.tmp / "check"
+        path.write_text(f'#!/bin/sh\necho "check $* after $(git --git-dir={shlex.quote(str(self.origin))} tag -l)" '
+                        f'>> "$CLAUDE_LOG"\necho scanning\necho {shlex.quote(line)}\nexit {code}\n')
+        path.chmod(0o755)
+        command = f"{shlex.quote(str(path))} g/p"
+        self.git(self.work, "config", "flowkit.releaseCheck", command)
+        return command
+
+    def test_dry_run_says_it_would_run_the_check(self):
+        command = self.checker("public side of g/p: clean")
+        before = self.state()
+        done = self.release("demo", "minor", "--dry-run")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn(f"[7] push: main and demo-v0.2.0 to origin, together\n[8] check: would run {command}\n[9] ",
+                      done.stdout)
+        self.assertEqual(done.stdout.splitlines()[-1], "would release demo-v0.2.0")
+        self.assertEqual(self.state(), before, "the check did not run")
+
+    def test_without_a_check_the_release_says_none(self):
+        done = self.release("demo", "minor")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("[8] check: none, git config flowkit.releaseCheck is not set\n[9] this machine", done.stdout)
+        self.assertEqual(done.stdout.splitlines()[-1],
+                         "released demo-v0.2.0; sessions already running keep the old version until they restart")
+
+    def test_a_clean_check_runs_after_the_push_and_its_last_line_is_said_twice(self):
+        self.checker("public side of g/p: 3 commits · clean")
+        done = self.release("demo", "minor")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("[8] check: public side of g/p: 3 commits · clean\n[9] this machine", done.stdout)
+        self.assertNotIn("scanning", done.stdout)
+        self.assertEqual(done.stdout.splitlines()[-1], "released demo-v0.2.0; check: public side of g/p: 3 commits "
+                                                       "· clean; sessions already running keep the old version "
+                                                       "until they restart")
+        self.assertEqual((self.tmp / "claude.log").read_text(),
+                         "check g/p after demo-v0.2.0\nplugin marketplace update kit\nplugin update demo@kit\n")
+
+    def test_a_finding_is_said_and_the_release_stands(self):
+        self.checker("public side of g/p: 3 commits · 1 finding(s)", code=1)
+        done = self.release("demo", "minor")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("[8] check: finding: public side of g/p: 3 commits · 1 finding(s)\n", done.stdout)
+        self.assertIn("released demo-v0.2.0; check: finding: public side of g/p", done.stdout.splitlines()[-1])
+        self.assertEqual(self.git(self.origin, "tag", "-l"), "demo-v0.2.0")
+        self.assertIn("plugin update demo@kit", (self.tmp / "claude.log").read_text())
+
+    def test_a_check_that_fails_or_cannot_run_is_not_checked(self):
+        self.checker("public side of g/p: not scanned, the fetch failed", code=2)
+        done = self.release("demo", "minor")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("[8] check: not checked: public side of g/p: not scanned, the fetch failed\n", done.stdout)
+        self.git(self.work, "config", "flowkit.releaseCheck", shlex.quote(str(self.tmp / "missing")))
+        again = self.release("demo", "patch")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertIn("[8] check: not checked: no output, exit 127\n", again.stdout)
+        self.assertIn("released demo-v0.2.1; check: not checked: no output, exit 127;", again.stdout)
+        self.assertEqual(self.git(self.origin, "tag", "-l"), "demo-v0.2.0\ndemo-v0.2.1")
 
     def test_release_from_a_branch_bumps_tags_fast_forwards_pushes_and_updates(self):
         before = (self.work / PLUGIN_JSON).read_text()
