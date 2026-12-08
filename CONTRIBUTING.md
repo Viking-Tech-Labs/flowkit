@@ -81,5 +81,8 @@ scripts/release.py <plugin> patch|minor
 
 It is run on `main` after the pull request has merged. It refuses a dirty tree, red tests or an
 existing tag; then it bumps the version in the plugin's `.claude-plugin/plugin.json`, commits, tags
-`<plugin>-v<version>` and pushes `main` and the tag. README "Maintaining" has the details. A pull
+`<plugin>-v<version>` and pushes `main` and the tag. When `git config flowkit.releaseCheck` names a
+command, it runs it after the push and prints its last line of output as `[8] check: <line>`: as it
+is on exit 0, as `finding: <line>` on exit 1, as `not checked: <line>` on any other; the release
+stands whatever it says. README "Maintaining" has the details. A pull
 request does not bump versions; the release does.
