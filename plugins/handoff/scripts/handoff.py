@@ -3086,7 +3086,7 @@ def record(story):
     if not section:  # the heading the reporter, the board and the tmux kit read a close by
         fail("nothing recorded: the first line must be `## <session name> · YYYY-MM-DD HH:MM`, "
              f"not {text.splitlines()[0]!r}")
-    unreached = texts_unreached(slug, text) or for_me_again(slug, path, text)
+    unreached = texts_unreached(slug, text) or alone_in_for_me(text) or for_me_again(slug, path, text)
     if unreached:
         fail(f"nothing recorded: {unreached}")
     head = "" if path.exists() else f"# {slug}\n"
@@ -3149,6 +3149,24 @@ def texts_unreached(slug, text):
                     f"Save each text for the user, alone and ready to paste, with `handoff.py save-text {slug} <name>` "
                     f"(<name> a short word such as reply), which writes {STORIES}/{slug}.<name>.md, and name that "
                     "path in its FOR ME step, or reword a line that is about no such text")
+    return None
+
+
+def alone_in_for_me(text):
+    """Why a close's FOR ME holds a call the session took alone, or None. A step, as the board reads
+    it (story_read), that holds "(auto)" is refused: such a call is no step for the user, and the
+    close lists it in DONE's one line "Decided alone: …". A Final report and a watch's section are
+    not checked, nor is a story file written before."""
+    close = story_read(text.encode("utf-8", errors="replace"))
+    for section in close["sections"] if close else []:
+        if section["final"] or section["watch"]:
+            continue
+        for said in section["forMe"]:
+            if "(auto)" in said.lower():
+                return (f"FOR ME holds a call taken alone: {said!r}. A call the session took alone (\"(auto)\") is no "
+                        "step for the user: list it in DONE's one line \"Decided alone: …\" and leave it out of FOR ME; "
+                        "where something waits on the user's word about it, it is a step: write it without \"(auto)\" "
+                        "and name what follows it")
     return None
 
 

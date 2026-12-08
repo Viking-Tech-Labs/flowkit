@@ -12,5 +12,5 @@ those steps were left out, and a stopped session waits for them to carry on. The
 session waiting on the user right now (or `nobody waits on you`), so they know where to go first.
 Every session hears at its next
 turn that the flag was cleared, by whom and when. Then say that whatever was decided while they
-were away is marked "(auto)" in the closes recorded under `~/.claude/stories/` and in the repos'
-pick-up blocks, for them to review.
+were away is marked "(auto)" in the closes recorded under `~/.claude/stories/` (each close's
+`Decided alone: …` line in its DONE) and in the repos' pick-up blocks, for them to review.

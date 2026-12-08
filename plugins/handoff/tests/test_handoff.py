@@ -302,6 +302,49 @@ class Handoff(unittest.TestCase):
         self.assertEqual(out.returncode, 1)
         self.assertIn("which the FOR ME of Final report · 2026-12-07 10:30 still holds", out.stderr)
 
+    def test_record_refuses_a_call_taken_alone_as_a_for_me_step(self):
+        """A call the session took alone ("(auto)") goes into DONE's one line "Decided alone: …", never
+        into FOR ME; a story file written before, which holds such a step, is read as it was."""
+        story = self.tmp / "claude" / "stories" / "my-story.md"
+        story.parent.mkdir(parents=True)
+        earlier = ("# my-story\n\n## s1 · 2026-12-07 10:00\nSession: x · Repo: /r\nNext: started s2\n\nFOR ME\n"
+                   "1. Look at the retry count of 3, taken (auto).\n\nOPEN\n- nothing\n")
+        close = ("Session: y · Repo: /r\nNext: none\n\nDONE\n- Decided alone: the retry count is 3 (auto); the log keeps "
+                 "7 days (auto)\n")
+
+        def record(name, body):
+            story.write_text(earlier)
+            out = self.handoff("record", "my-story", stdin=f"## {name} · 2026-12-07 11:00\n{body}")
+            if out.returncode:
+                self.assertTrue(out.stderr.startswith("nothing recorded: "), out.stderr)
+                self.assertEqual(story.read_text(), earlier, "a refused record writes nothing")
+            return out
+
+        out = record("s2", close + "FOR ME\n1. Run the migration on staging.\n2. Overturn the retry count if 3 is wrong (auto).\n")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("FOR ME holds a call taken alone: 'Overturn the retry count if 3 is wrong (auto).'", out.stderr)
+        self.assertIn('list it in DONE\'s one line "Decided alone: …" and leave it out of FOR ME', out.stderr)
+        self.assertIn('it is a step: write it without "(auto)" and name what follows it', out.stderr)
+        for said in ("FOR ME - 1. The log keeps 7 days (Auto).\n",  # one line, the mark in another case
+                     "**FOR ME**\n- Check the\n  retry count (auto)\n"):  # bold, the mark on the step's next line
+            self.assertEqual(record("s2", close + said).returncode, 1, said)
+        for said in ("FOR ME\n1. Approve the retry count of 3: the release waits on it.\n",
+                     "FOR ME - nothing (every call was taken alone)\nOPEN\n- the retry count (auto) waits for a look\n",
+                     "FOR ME - nothing\nLEFT - the docs of the (auto) calls\n"):
+            self.assertEqual(record("s2", close + said).returncode, 0, said)
+            self.assertIn("Decided alone: the retry count is 3 (auto)", story.read_text())
+        self.assertEqual(record("Final report", "FOR ME\n1. Look at the retry count of 3, taken (auto).\n").returncode, 0,
+                         "a final report's list stands for the closes before it")
+        watch = ("Watch: pipeline green 10:58 · sha abc1234 · 5 min · https://gitlab.com/g/p/-/merge_requests/12\n"
+                 "Next: none\nDONE - pipeline green\nFOR ME - 1. Look at the (auto) retry count.\nLEFT - nothing left\n")
+        self.assertEqual(record("app!12", watch).returncode, 0, "a watch's section is not checked")
+        loader = importlib.machinery.SourceFileLoader("flowkit_handoff", str(HANDOFF))
+        handoff = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(handoff)
+        story.write_text(earlier)
+        self.assertEqual([step["text"] for step in handoff.story_steps("my-story", handoff.story_read(story.read_bytes()))],
+                         ["Look at the retry count of 3, taken (auto)."], "the older file's step is read as before")
+
     def test_save_text_writes_the_file_beside_the_story_whose_path_record_takes(self):
         stories = self.tmp / "claude" / "stories"
         reply = stories / "my-story.reply.md"
