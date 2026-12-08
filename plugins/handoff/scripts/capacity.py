@@ -14,6 +14,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import signal
 import statistics
 import subprocess
@@ -33,6 +34,12 @@ STOP_TRIES = 5  # failed stops in one free spell, a pass apart, before the user 
 QUEUED = 11  # the gate's exit code when a launch is queued, which flowkit-spawn exits with
 LOST = 12  # launched's exit code when a drained launch's entry is gone from the queue and nothing queued it again
 ALREADY = 19  # the gate's exit code for a launch that waits in the queue already, which flowkit-spawn exits with
+RESTART_AFTER = 20  # restart-check's exit code when something should end, or be done, before a restart (safe now is 0)
+RESTART_UNKNOWN = 21  # restart-check's exit code when `claude agents` did not answer
+RESTART_VERSION = 1  # restart-check --json's schema
+NEXT_SLICE = "a slice's close starts the next one: hold launches first (flowkit-capacity restart-hold on)"
+WORK = {"monitor": ("Monitor", "Monitors"), "bash": ("background command", "background commands"),
+        "agent": ("background agent", "background agents"), "cron": ("cron", "crons"), "wakeup": ("wakeup", "wakeups")}
 RETRY = 5 * 60  # a drained launch that ended with no session is tried again this long after
 RETRY_TRIES = 6  # failed tries of one queued launch before it leaves the queue and the user is told
 HOLD_STALE = 2 * 3600  # a load hold this old is ignored, as flowkit-spawn ignores it
@@ -1628,6 +1635,191 @@ def hold_restart(rows, on, me, t=None):
     return 0, "restart hold lifted: the queue drains again" if held else "restart hold removed: it was set before the last boot"
 
 
+def spawning():
+    """The flowkit-spawn processes running now, {pid: their arguments}, from `ps -axo pid=,command=`:
+    a program, or the script a Python runs, named flowkit-spawn (a session whose prompt names it is
+    none). FLOWKIT_CAPACITY_PS names a file whose text stands in for ps's in tests."""
+    try:
+        if os.environ.get("FLOWKIT_CAPACITY_PS"):
+            text = Path(os.environ["FLOWKIT_CAPACITY_PS"]).read_text()
+        else:
+            text = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    out = {}
+    for line in text.splitlines():
+        pid, _, command = line.strip().partition(" ")
+        words = command.split()
+        if words and os.path.basename(words[0]).lower().startswith("python"):
+            words = words[1:]
+            while words and words[0].startswith("-"):
+                words.pop(0)
+        if pid.isdigit() and words and os.path.basename(words[0]) == "flowkit-spawn":
+            out[int(pid)] = words[1:]
+    return out
+
+
+def session_file(pid):
+    """~/.claude/sessions/<pid>.json, Claude Code's own record of a running session ({} without one);
+    its `tmux` names the pane the session runs in, where it runs in one."""
+    try:
+        data = json.loads((claude_dir() / "sessions" / f"{pid}.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+@functools.lru_cache(None)
+def transcript_reader():
+    """scripts/transcripts.py beside this file: the background work a session started and has not
+    ended, read from its transcript."""
+    spec = importlib.util.spec_from_file_location("flowkit_transcripts", Path(__file__).resolve().parent / "transcripts.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def work_words(work):
+    """`2 Monitors, 1 cron`: what transcripts.py's background() found, counted by kind, in the order
+    it started."""
+    counts = {}
+    for w in work:
+        counts[w[0]] = counts.get(w[0], 0) + 1
+    return ", ".join(f"{n} {WORK.get(k, (k, k + 's'))[n != 1]}" for k, n in counts.items())
+
+
+def restart_check(rows, me, t=None):
+    """`restart-check`: whether this machine can restart now, read and never written (no refresh, no
+    status.json, no log line): a dead launching marker, an in-flight queue entry whose flowkit-spawn
+    is gone and a lease that is over are left out as they are read, and the session asking (me) is
+    left out. Every other live session `claude agents` lists, and every launch on its way, is a row
+    with its reasons, each a wait (it ends first; `until` says when), a step (yours to do first) or a
+    note (what a restart costs it); a reason of nobody's is in `notes`. A busy story slice waits
+    until its latest start plus its repo's median slice (now + 10 min once that is past), a busy
+    one-off for its turn (now + 10 min), and, without the restart hold, asks for the hold, since its
+    close starts the next slice; with the hold its own end is all it waits for. A busy session whose
+    last turn ended and that has background work open waits for nothing: the work is its note.
+    Returns {version, at, verdict (safe, after, or unknown when `claude agents` did not answer),
+    until (after's latest wait), hold, sessions, notes}."""
+    t = now() if t is None else t
+    cfg = load_config()
+    hold = restart_hold()
+    members, closed = stories()
+    coords = coordinators()
+    log_events = events()
+    med, began = medians(log_events), {s["name"]: s["t"] for s in starts(log_events)}
+    tx = transcript_reader()
+    found, holders_of, notes = [], {}, []
+
+    def ends(start, tree):
+        span = med.get(main_checkout(tree), cfg["slice_minutes"] * 60) if tree else cfg["slice_minutes"] * 60
+        return start + span if start + span > t else t + OVERDUE
+
+    def add(row, kind, why, until=None):
+        (row["reasons"] if row is not None else notes).append({"kind": kind, "why": why, "until": until})
+
+    for r in rows or []:
+        sid = r.get("sessionId")
+        if not r.get("pid") or sid == me.get("sessionId"):
+            continue
+        name = r.get("name") or sid[:8]
+        kind = ("reporter" if name.endswith("-report") else "coordinator" if COORD_NAME.search(name) or name in coords
+                else "slice" if name in members else "one-off")
+        started = (r.get("startedAt") or 0) / 1000
+        path = next((claude_dir() / "projects").glob(f"*/{sid}.jsonl"), None)
+        lines = tx.since(path, started) if path else []
+        work = tx.open_work(tx.background(lines), t)
+        info = session_file(r["pid"])
+        row = holders_of[sid] = {"name": name, "sessionId": sid, "pane": info.get("tmux") or None, "kind": kind, "reasons": []}
+        found.append(row)
+        if r.get("status") == "busy" and not (work and tx.reply(lines)):
+            if kind == "slice":
+                end = ends(began.get(name) or started or t, toplevel(r["cwd"]) if r.get("cwd") else "")
+                add(row, "wait", f"{name} closes about {clock(end)}", end)
+                if not hold:
+                    add(row, "step", NEXT_SLICE)
+            elif kind == "one-off":
+                add(row, "wait", f"{name} finishes its turn, about {clock(t + OVERDUE)}", t + OVERDUE)
+            else:
+                add(row, "note", f"{name} is cut off mid-turn; the restore tells it to carry on")
+        elif r.get("status") == "waiting":
+            add(row, "note", f"{name} waits on you: its open prompt is lost; answer it first if it matters")
+        if work:
+            add(row, "note", f"{name}: {work_words(work)} stop; the restore tells it to re-arm them")
+        if kind == "reporter":
+            continue
+        if r.get("kind") == "background":
+            add(row, "note", f"{name} runs in the background, in no pane: after the restart, "
+                             f"cd {shlex.quote(r.get('cwd') or '.')} && claude --bg --resume {sid}")
+        elif info and not info.get("tmux"):
+            add(row, "note", f"{name} is in no tmux pane: not in the tmux restore")
+    alive = [m for m in markers() if m["alive"]]
+    for m in alive:
+        name = m.get("name") or f"flowkit-spawn pid {m['pid']}"
+        try:
+            end = ends(m["path"].stat().st_mtime, m.get("tree") or "")
+        except OSError:
+            end = t + OVERDUE
+        row = holders_of[f"{LAUNCH}{m['pid']}"] = {"name": name, "sessionId": None, "pane": None, "kind": "launch",
+                                                    "reasons": []}
+        found.append(row)
+        add(row, "wait", f"{name}'s launch: its slice closes about {clock(end)}", end)
+        if m.get("story") and not hold:
+            add(row, "step", NEXT_SLICE)
+    marked = {m["pid"] for m in alive}
+    for pid, words in spawning().items():
+        if str(pid) in marked or "--dry-run" in words:
+            continue
+        name = words[words.index("--name") + 1] if "--name" in words[:-1] else f"flowkit-spawn pid {pid}"
+        row = {"name": name, "sessionId": None, "pane": None, "kind": "launch", "reasons": []}
+        found.append(row)
+        add(row, "wait", f"{name}'s launch, about {clock(t + OVERDUE)}: "
+                         f"{'asleep in the load hold' if load_held() else 'not started yet'}, and a reboot loses it", t + OVERDUE)
+    if hold:
+        add(None, "note", f"restart hold set at {clock(hold['at'])}{' by ' + hold['by'] if hold['by'] else ''}: every "
+                          f"launch waits in the queue until the restart; flowkit-capacity restart-hold off lifts it")
+    leased = {n: lease for n, lease in leases().items()
+              if lease.get("why") != STOPPING and why_free(lease, rows, closed, t) is None}
+    yours = sorted(n for n, lease in leased.items() if lease["session"] == ME)
+    if yours:
+        add(None, "step", f"release your test hold ({', '.join(yours)}): flowkit-capacity release --for me")
+    for n, lease in sorted(leased.items()):
+        if lease["session"] not in (ME, me.get("sessionId")):
+            add(holders_of.get(lease["session"]), "note",
+                f"{n} (held by {lease.get('name') or lease['session']}) stops: what runs on it does not come back")
+    queue = entries() + [e for e in entries(True) if not pid_alive(e["flight"].get("pid"))]
+    open_watches = watches()
+    if queue or open_watches:
+        said = [f"{len(open_watches)} {'watch' if len(open_watches) == 1 else 'watches'} open" if open_watches else "",
+                f"{len(queue)} {'launch' if len(queue) == 1 else 'launches'} queued" if queue else ""]
+        add(None, "note", f"{', '.join(filter(None, said))}: they go on after login once the tick runs and, with "
+                          f"driver=tmux, a tmux server is up")
+    due = [x for row in found for x in row["reasons"] if x["kind"] != "note"] + [x for x in notes if x["kind"] != "note"]
+    verdict = "unknown" if rows is None else "after" if due else "safe"
+    return {"version": RESTART_VERSION, "at": t, "verdict": verdict,
+            "until": max([x["until"] for x in due if x["until"]] or [t]) if verdict == "after" else None,
+            "hold": hold, "sessions": sorted(found, key=lambda row: row["name"]), "notes": notes}
+
+
+def restart_lines(data):
+    """restart-check's text: the verdict line, then each wait (the soonest first), step and note,
+    once each."""
+    reasons = [x for row in data["sessions"] for x in row["reasons"]] + data["notes"]
+    order = sorted((x for x in reasons if x["kind"] == "wait"), key=lambda x: x["until"] or 0)
+    order += [x for x in reasons if x["kind"] == "step"] + [x for x in reasons if x["kind"] == "note"]
+    said = []
+    for x in order:
+        if (x["kind"], x["why"]) not in said:
+            said.append((x["kind"], x["why"]))
+    if data["verdict"] == "unknown":
+        head = "Restart: unknown (claude agents did not answer)"
+    elif data["verdict"] == "safe":
+        head = "Restart: safe now"
+    else:
+        head = f"Restart: after {'; '.join(why for kind, why in said if kind != 'note')}, about {clock(data['until'])}"
+    return [head, *(f"{kind} · {why}" for kind, why in said)]
+
+
 def tests_path(story):
     return claude_dir() / "stories" / f"{story}.tests.md"
 
@@ -2414,6 +2606,9 @@ def main(argv=None):
     p.add_argument("which", metavar="ID|NAME", help="its queue id, or the name of the one queued launch so named")
     p = sub.add_parser("drop", help="take a waiting launch out of the queue")
     p.add_argument("which", metavar="ID|NAME", help="its queue id, or the name of the one queued launch so named")
+    p = sub.add_parser("restart-check", help="whether this machine can restart now: safe (exit 0), after what "
+                       "(exit 20), unknown (exit 21); writes nothing")
+    p.add_argument("--json", action="store_true", help="print it as JSON (new, not yet stable)")
     p = sub.add_parser("restart-hold", help="on: queue every launch until the next restart; off: launch again")
     p.add_argument("state", choices=["on", "off"])
     p = sub.add_parser("waves", help="plan a batch: each item's wave, start and ready times, and the plan line")
@@ -2508,6 +2703,10 @@ def main(argv=None):
     if args.cmd == "idle" and not idle_pending(load_config()):
         return 0  # no `stop` line, or nothing leased and no clock running: no snapshot, no lock
     rows = snapshot()  # before the lock, never under it
+    if args.cmd == "restart-check":
+        data = restart_check(rows, self_session(rows))
+        print(json.dumps(data, indent=2) if args.json else "\n".join(restart_lines(data)))
+        return {"safe": 0, "after": RESTART_AFTER}.get(data["verdict"], RESTART_UNKNOWN)
     see(rows)
     if args.cmd == "restart-hold":
         code, msg = hold_restart(rows, args.state == "on", self_session(rows))

@@ -42,7 +42,38 @@ def git(*args):
     subprocess.run(["git", *args], check=True, capture_output=True)
 
 
-T = 1796700000.0  # the restart hold's clock in its tests; the boot is a day before
+T = 1796700000.0  # restart-check's clock in its tests (FLOWKIT_CAPACITY_NOW); the boot is a day before
+GOLDEN = PLUGIN / "tests" / "fixtures" / "restart-check.json"
+
+
+def sid(c):
+    return c * 8 + "-2222-2222-2222-" + "2" * 12
+
+
+# Transcript lines as transcripts.py reads them (test_tmux has the full shapes), at an epoch time.
+def stamped(t):
+    return time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(t))
+
+
+def tool_use(t, tool, tid):
+    return {"type": "assistant", "timestamp": stamped(t), "message": {
+        "model": "claude-opus-5-5", "stop_reason": "tool_use", "content": [{"type": "tool_use", "id": tid, "name": tool, "input": {}}]}}
+
+
+def tool_result(t, tid, **result):
+    return {"type": "user", "timestamp": stamped(t), "toolUseResult": result,
+            "message": {"role": "user", "content": [{"tool_use_id": tid, "type": "tool_result", "content": "TEXT"}]}}
+
+
+def ended_turn(t, text="TEXT"):
+    return {"type": "assistant", "timestamp": stamped(t), "message": {
+        "model": "claude-opus-5-5", "stop_reason": "end_turn", "content": [{"type": "text", "text": text}]}}
+
+
+def task_done(t, task):
+    return {"type": "user", "timestamp": stamped(t), "message": {"role": "user", "content": (
+        f"<task-notification>\n<task-id>{task}</task-id>\n<status>completed</status>\n<summary>TEXT</summary>\n"
+        "</task-notification>")}}
 
 
 class Capacity(unittest.TestCase):
@@ -2151,13 +2182,168 @@ class Capacity(unittest.TestCase):
         self.assertEqual(self.log_events()[-1], {"t": self.log_events()[-1]["t"], "event": "note", "kind": "collision",
                                                  "text": "two installs"})
 
-    # the restart hold
+    # restart-check and the restart hold
 
     def restart_env(self):
-        """The restart hold's stand-in: the boot a day before T, so that no test reads this machine's."""
-        patch = mock.patch.dict(os.environ, {"FLOWKIT_CAPACITY_BOOT": str(T - 86400)})
+        """restart-check's stand-ins: the boot a day before T and an empty process list, so that no
+        test reads this machine's."""
+        ps = self.tmp / "ps.txt"
+        ps.write_text("")
+        patch = mock.patch.dict(os.environ, {"FLOWKIT_CAPACITY_BOOT": str(T - 86400), "FLOWKIT_CAPACITY_PS": str(ps)})
         patch.start()
         self.addCleanup(patch.stop)
+        return ps
+
+    def gone(self):
+        """The pid of a process that has ended."""
+        done = subprocess.Popen(["true"])
+        done.wait()
+        return done.pid
+
+    def restart_machine(self):
+        """Every row of restart-check's table once, at T: demo-s3 asks (pid 777, its sessions file
+        says so); the slice demo-s2 is busy, holds the simulator and runs a background command; side-1
+        is busy, asker waits on you, the coordinator and the reporter are busy, quiet-1 is busy with a
+        Monitor alone, bg-1 runs in the background, loose-1 in no pane, idle-1 has nothing; demo-fix-1
+        launches and late-s1's flowkit-spawn has no marker yet; your test hold on the backend, a watch
+        and two queued launches. What is over is there too and left out: a dead session, a dead
+        marker, a dead in-flight entry, an expired test hold and a lease of a dead launch."""
+        ps = self.restart_env()
+        app = self.repo("app")
+        self.story("demo", "> launched demo-s2\n> launched demo-fix-1\n")
+        (self.claude / "sessions").mkdir()
+        (self.claude / "projects" / "-repo").mkdir(parents=True)
+        rows = [{"id": "6" * 8, "sessionId": sid("6"), "name": "old-1", "cwd": str(app), "kind": "background", "state": "done",
+                 "startedAt": int((T - 7200) * 1000)}]
+        for name, c, pid, status, kind, pane in (
+                ("demo-s3", "0", 777, "busy", "interactive", "main:@1.%1"), ("demo-s2", "d", 51002, "busy", "interactive", "main:@1.%2"),
+                ("side-1", "e", 51003, "busy", "interactive", "main:@2.%3"), ("asker", "a", 51004, "waiting", "interactive", "main:@3.%4"),
+                ("demo-coord", "c", 51005, "busy", "interactive", "main:@4.%5"), ("demo-report", "f", 51006, "busy", "interactive", None),
+                ("bg-1", "9", 51007, "idle", "background", ""), ("quiet-1", "b", 51008, "busy", "interactive", "main:@5.%6"),
+                ("loose-1", "8", 51009, "idle", "interactive", None), ("idle-1", "7", 51010, "idle", "interactive", "main:@6.%7")):
+            cwd = "/Users/me/repo" if kind == "background" else str(app)
+            rows.append({"id": sid(c)[:8], "sessionId": sid(c), "name": name, "cwd": cwd, "kind": kind, "status": status,
+                         "pid": pid, "startedAt": int((T - 3600) * 1000)})
+            if pane != "":
+                (self.claude / "sessions" / f"{pid}.json").write_text(json.dumps(
+                    {"pid": pid, "sessionId": sid(c), "name": name, "cwd": cwd, **({"tmux": pane} if pane else {})}))
+        self.agents(rows)
+        transcripts = self.claude / "projects" / "-repo"
+        quiet = [tool_use(T - 7200, "Bash", "t0"), tool_result(T - 7200, "t0", backgroundTaskId="old0"),  # before its start
+                 tool_use(T - 500, "Monitor", "t1"), tool_result(T - 500, "t1", taskId="m1"), ended_turn(T - 400)]
+        slice_ = [tool_use(T - 550, "Monitor", "t2"), tool_result(T - 550, "t2", taskId="m2"), task_done(T - 450, "m2"),
+                  tool_use(T - 300, "Bash", "t3"), tool_result(T - 300, "t3", backgroundTaskId="b3"), tool_use(T - 10, "Bash", "t4")]
+        for c, lines in (("b", quiet), ("d", slice_)):
+            (transcripts / f"{sid(c)}.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
+        state, dead, alive = self.claude / "capacity", self.gone(), self.sleeper()
+        for sub in ("resources", "launching", "queue"):
+            (state / sub).mkdir(parents=True)
+        (state / "log.jsonl").write_text(json.dumps({"t": T - 600, "event": "launch", "name": "demo-s2", "story": "demo",
+                                                     "tree": str(app), "repo": str(app), "left": 2}) + "\n")
+        for name, lease in (("simulator", {"session": sid("d"), "name": "demo-s2", "story": "demo", "tree": str(app), "why": "take"}),
+                            ("backend", {"session": "me", "name": "me", "story": "", "tree": "", "why": "test hold", "until": T + 3000}),
+                            ("emulator", {"session": "me", "name": "me", "story": "", "tree": "", "why": "test hold", "until": T - 60}),
+                            ("printer", {"session": f"launch:{dead}", "name": "gone-s1", "story": "", "tree": "", "why": "launch"})):
+            (state / "resources" / f"{name}.json").write_text(json.dumps({**lease, "taken": T - 500}))
+        for pid in (alive, dead):
+            marker = state / "launching" / f"{pid}.json"
+            marker.write_text(json.dumps({"tree": str(app), "story": "demo", "name": "demo-fix-1" if pid == alive else "gone-s1"}))
+            os.utime(marker, (T - 300, T - 300))
+        entry = {"story": "q", "tree": str(app), "prompt": "", "argv": [], "needs": [], "queued": T - 50, "by": "user"}
+        (state / "queue" / "5.json").write_text(json.dumps({**entry, "name": "q-s1"}))
+        (state / "queue" / "6.json").write_text(json.dumps({**entry, "name": "q-s2", "flight": {"pid": dead, "log_at": 0, "at": T - 40}}))
+        self.arm("app!12", "demo", T)
+        ps.write_text(f"{alive} /usr/bin/python3 /Users/me/plugins/handoff/bin/flowkit-spawn --from-queue 3 --name demo-fix-1\n"
+                      "61001 /opt/homebrew/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python -u "
+                      "/Users/me/plugins/handoff/bin/flowkit-spawn --repo /Users/me/repo --name late-s1 --story late\n"
+                      "61002 claude --name side-2 Today: flowkit-spawn --name nobody\n"
+                      "61003 python3 /Users/me/plugins/handoff/bin/flowkit-spawn --name dry-s1 --dry-run\n")
+        return app, rows
+
+    def test_restart_check_rows_every_finding_and_the_latest_time_wins(self):
+        app, rows = self.restart_machine()
+        data = capacity.restart_check(rows, {"sessionId": sid("0")}, t=T)
+        c, nxt, rearm, cut = capacity.clock, capacity.NEXT_SLICE, "the restore tells it to re-arm them", "the restore tells it to carry on"
+        self.assertEqual({s["name"]: (s["kind"], [(x["kind"], x["why"], x["until"]) for x in s["reasons"]]) for s in data["sessions"]}, {
+            "asker": ("one-off", [("note", "asker waits on you: its open prompt is lost; answer it first if it matters", None)]),
+            "bg-1": ("one-off", [("note", "bg-1 runs in the background, in no pane: after the restart, cd /Users/me/repo && "
+                                          f"claude --bg --resume {sid('9')}", None)]),
+            "demo-coord": ("coordinator", [("note", f"demo-coord is cut off mid-turn; {cut}", None)]),
+            "demo-fix-1": ("launch", [("wait", f"demo-fix-1's launch: its slice closes about {c(T + 2700)}", T + 2700),
+                                      ("step", nxt, None)]),
+            "demo-report": ("reporter", [("note", f"demo-report is cut off mid-turn; {cut}", None)]),
+            "demo-s2": ("slice", [("wait", f"demo-s2 closes about {c(T + 2400)}", T + 2400), ("step", nxt, None),
+                                  ("note", f"demo-s2: 1 background command stop; {rearm}", None),
+                                  ("note", "simulator (held by demo-s2) stops: what runs on it does not come back", None)]),
+            "idle-1": ("one-off", []),
+            "late-s1": ("launch", [("wait", f"late-s1's launch, about {c(T + 600)}: not started yet, and a reboot loses it",
+                                    T + 600)]),
+            "loose-1": ("one-off", [("note", "loose-1 is in no tmux pane: not in the tmux restore", None)]),
+            "quiet-1": ("one-off", [("note", f"quiet-1: 1 Monitor stop; {rearm}", None)]),
+            "side-1": ("one-off", [("wait", f"side-1 finishes its turn, about {c(T + 600)}", T + 600)])},
+            "the asker demo-s3 is left out, as is all that is over")
+        self.assertEqual([(x["kind"], x["why"]) for x in data["notes"]], [
+            ("step", "release your test hold (backend): flowkit-capacity release --for me"),
+            ("note", "1 watch open, 2 launches queued: they go on after login once the tick runs and, with driver=tmux, "
+                     "a tmux server is up")])
+        self.assertEqual((data["verdict"], data["until"], data["hold"]), ("after", T + 2700, None), "the latest time wins")
+        self.assertEqual([(s["pane"], s["sessionId"]) for s in data["sessions"] if s["name"] in ("demo-s2", "demo-fix-1")],
+                         [(None, None), ("main:@1.%2", sid("d"))])
+        lines = capacity.restart_lines(data)
+        self.assertEqual(lines[0], (
+            f"Restart: after late-s1's launch, about {c(T + 600)}: not started yet, and a reboot loses it; side-1 finishes its "
+            f"turn, about {c(T + 600)}; demo-s2 closes about {c(T + 2400)}; demo-fix-1's launch: its slice closes about "
+            f"{c(T + 2700)}; {nxt}; release your test hold (backend): flowkit-capacity release --for me, about {c(T + 2700)}"))
+        self.assertEqual(lines[1:6], [f"wait · late-s1's launch, about {c(T + 600)}: not started yet, and a reboot loses it",
+                                      f"wait · side-1 finishes its turn, about {c(T + 600)}", f"wait · demo-s2 closes about {c(T + 2400)}",
+                                      f"wait · demo-fix-1's launch: its slice closes about {c(T + 2700)}", f"step · {nxt}"])
+        self.assertEqual(len(lines), 1 + 4 + 2 + 9, "each line once: the two slices' step is one")
+        # a load hold puts the launch with no marker to sleep in it
+        (self.claude / "load-hold").write_text("free memory 9%\n")
+        late = next(s for s in capacity.restart_check(rows, {"sessionId": sid("0")}, t=T)["sessions"] if s["name"] == "late-s1")
+        self.assertIn("asleep in the load hold, and a reboot loses it", late["reasons"][0]["why"])
+
+    def test_restart_check_is_safe_on_an_idle_machine_leaves_its_caller_out_and_is_unknown_without_agents(self):
+        self.restart_env()
+        app = self.repo("app")
+        self.story("demo", "> launched demo-s1\n> launched demo-s2\n")
+        (self.claude / "sessions").mkdir()
+        for pid, name, c in ((777, "demo-s2", "0"), (51001, "demo-s1", "1")):
+            (self.claude / "sessions" / f"{pid}.json").write_text(json.dumps({"sessionId": sid(c), "name": name, "cwd": str(app),
+                                                                              "tmux": f"main:@1.%{c}"}))
+        self.agents([self.row("demo-s2", sid("0"), app, "busy", pid=777), self.row("demo-s1", sid("1"), app, "idle", pid=51001)])
+        with mock.patch.dict(os.environ, {"CLAUDE_PID": "777"}):  # demo-s2 asks: its own busy turn is no wait
+            out = self.cli("restart-check", at=T)
+            self.assertEqual((out.returncode, out.stdout), (0, "Restart: safe now\n"), out.stderr)
+            data = json.loads(self.cli("restart-check", "--json", at=T).stdout)
+        self.assertEqual((data["verdict"], data["until"], data["notes"]), ("safe", None, []))
+        self.assertEqual([(s["name"], s["kind"], s["pane"], s["reasons"]) for s in data["sessions"]],
+                         [("demo-s1", "slice", "main:@1.%1", [])])
+        self.agents([], mode="fail")
+        out = self.cli("restart-check", at=T)
+        self.assertEqual((out.returncode, out.stdout), (capacity.RESTART_UNKNOWN, "Restart: unknown (claude agents did not answer)\n"))
+        data = json.loads(self.cli("restart-check", "--json", at=T).stdout)
+        self.assertEqual((data["verdict"], data["sessions"]), ("unknown", []))
+
+    def test_restart_check_json_is_its_golden_file(self):
+        self.restart_machine()
+        with mock.patch.dict(os.environ, {"CLAUDE_PID": "777", "TZ": "UTC"}):
+            out, text = self.cli("restart-check", "--json", at=T), self.cli("restart-check", at=T)
+        self.assertEqual((out.returncode, text.returncode), (capacity.RESTART_AFTER, capacity.RESTART_AFTER), out.stderr)
+        self.assertEqual(json.loads(out.stdout), json.loads(GOLDEN.read_text()))
+        self.assertTrue(text.stdout.startswith("Restart: after late-s1's launch, about 03:30: "), text.stdout)
+
+    def test_restart_check_writes_nothing(self):
+        self.restart_machine()
+
+        def files():
+            return {str(p.relative_to(self.claude)): p.is_file() and (p.stat().st_mtime_ns, p.read_bytes())
+                    for p in self.claude.rglob("*")}
+        before = files()
+        with mock.patch.dict(os.environ, {"CLAUDE_PID": "777"}):
+            for args in (["restart-check"], ["restart-check", "--json"]):
+                self.assertEqual(self.cli(*args, at=T).returncode, capacity.RESTART_AFTER)
+        self.assertEqual(files(), before, "no refresh, no status.json, no log line, no transcripts cache")
 
     def test_the_restart_hold_queues_a_continuation_and_a_watchs_launch_and_launches_nothing(self):
         self.restart_env()
@@ -2183,6 +2369,10 @@ class Capacity(unittest.TestCase):
                              (capacity.QUEUED, "id=2 demo-fix-1 waits for the restart hold: starts first after the restart, or "
                                                "once `flowkit-capacity restart-hold off` lifts it"))
             spawned.assert_not_called()
+        data = capacity.restart_check(rows, {}, t=T + 120)  # it names the hold, and the busy slice waits for its own end alone
+        self.assertEqual(([x["kind"] for s in data["sessions"] for x in s["reasons"]], data["hold"]), (["wait"], {"at": T, "by": "you"}))
+        self.assertEqual(data["notes"][0]["why"], f"restart hold set at {capacity.clock(T)} by you: every launch waits in the "
+                                                  "queue until the restart; flowkit-capacity restart-hold off lifts it")
         with mock.patch.object(capacity, "spawn", side_effect=lambda e: self.sleeper()) as spawned:
             self.assertEqual(capacity.hold_restart(rows, False, {}, t=T + 180), (0, "restart hold lifted: the queue drains again"))
             self.assertEqual(spawned.call_args_list[0][0][0]["name"], "demo-fix-1", "the watch's launch first")
