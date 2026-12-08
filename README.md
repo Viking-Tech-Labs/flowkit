@@ -193,13 +193,20 @@ refuses a dirty tree, a branch behind its upstream, a `main` it cannot fast-forw
 tag, a tag of the current version that never reached `origin`, red tests and tests that leave
 changes; then it bumps the plugin's `version` alone, commits that file as
 `<plugin> <version>`, tags `<plugin>-v<version>`, fast-forwards `main` to the branch, pushes
-`main` and the tag together, and runs `claude plugin marketplace update flowkit` and
-`claude plugin update <plugin>@flowkit` on your machine, printing each step. A commit or a push
-that fails (a hook that blocks, the network) puts the file, the branch, `main` and the tag back,
-so the same command runs again once the cause is fixed. `--dry-run` prints the steps and changes
-nothing. `scripts/release.py tags` lists every version that reached `main` without a tag, and
-every tag that is here and not on `origin` or the other way round (`--create` tags each untagged
-version at the commit that set it and prints the push, which is yours).
+`main` and the tag together, runs the check `git config flowkit.releaseCheck` names, and runs
+`claude plugin marketplace update flowkit` and `claude plugin update <plugin>@flowkit` on your
+machine, printing each step. A commit or a push that fails (a hook that blocks, the network) puts
+the file, the branch, `main` and the tag back, so the same command runs again once the cause is
+fixed. The check is a command line of your own in the clone's untracked `.git/config` (`git config
+flowkit.releaseCheck '<command>'`), for a look at what the push made public, such as a secret scan
+of the published repository. It runs after the push, so it reports and never undoes: its last line
+of output is printed as `[8] check: <line>` and again on the closing `released` line, as it is
+when the command exits 0, as `finding: <line>` when it exits 1, and as `not checked: <line>` on
+any other exit (a command that cannot start exits 127); without the key the step reads
+`[8] check: none`. `--dry-run` prints the steps and changes nothing. `scripts/release.py tags`
+lists every version that reached `main` without a tag, and every tag that is here and not on
+`origin` or the other way round (`--create` tags each untagged version at the commit that set it
+and prints the push, which is yours).
 
 Fresh-install check, 2026-11-27, macOS, Claude Code 2.1.332: a new profile with no login added the
 marketplace from GitHub (over SSH, and over HTTPS with no key), installed brain 0.1.1,
