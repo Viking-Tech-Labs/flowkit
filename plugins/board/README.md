@@ -491,7 +491,8 @@ happened:
 | `error` | `null`, or one word for why the check failed: `claude` (no `claude` on `PATH`), `old` (it does not know a flag the check passes), `timeout`, `failed` (the session failed: not logged in, a refusal, an error), `answer` (it printed no answer, or one that names none of the steps), `ticks` (a ticks' file of another version or shape), `stories` (a stories folder that cannot be read). Take a word you do not know as a failure with its `text` |
 | `text` | `null`, or the sentence that goes with `error`, for a person |
 
-A line that begins with no number is passed over, and so are the answer's words around the lines.
+A line that begins with no number is passed over, and so are the answer's words around the lines; a
+control character in the answer is read as a space.
 `done already` is read as `done`, and `not sure` as `unsure`. A number answered twice in other words
 is `unsure`, its `why` saying both. `do` is what `apply` takes for the proposal: `done` is a `tick`,
 `outdated` a `drop`, `shorter` a `title`, and `unsure` nothing (`null`): it asks for your look, and a
@@ -523,7 +524,7 @@ the same order: `key`, `do`, `result` and `why`:
 | `applied` | made |
 | `already` | nothing to make: ticked already (a drop is a tick), not ticked, the same title, no title |
 | `gone` | the step as the check saw it is not there now, so nothing is made: no step has that key (a close after the check listed it again under its own name, or reworded it, a final report cut the list, its story's file is gone), or, `why` `again`, a newer section lists it under the same name, its `at` not the one given |
-| `refused` | not made; `why` says why: `watch`, a drop of a watch's line (tick it); `title`, a title that is empty, more than one line, or no shorter than the step's text |
+| `refused` | not made; `why` says why: `watch`, a drop of a watch's line (tick it); `title`, a title that is empty, more than one line, holds a control character, or is no shorter than the step's text |
 
 `why` is `null` but for `refused` and that `gone`. `untick` and `untitle` need no step: they put
 back what the file holds for that key, whether a step has it now or not, and a list of them alone
