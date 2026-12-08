@@ -637,7 +637,7 @@ def refresh(rows, t):
         listed = []
     here = {e["id"] for e in entries() + flown}
     missing = [q for q in listed if isinstance(q, dict) and q.get("id") not in here]
-    over = {e.get("id") for e in events() if e["event"] in ("dequeue", "gone")} if missing else set()
+    over = {e.get("id") for e in events() if e["event"] in ("dequeue", "gone", "drop")} if missing else set()
     for q in missing:
         if q.get("id") not in over:
             log("gone", t, id=q.get("id"), name=q.get("name", ""), story=q.get("story", ""), queued=q.get("queued"))
@@ -771,6 +771,7 @@ def status_data(rows, t):
             "queue": [{"id": e["id"], "name": e.get("name", ""), "story": e.get("story", ""), "tree": e.get("tree", ""),
                        "needs": sorted(e.get("needs", [])), "left": e.get("left"), "queued": e.get("queued"),
                        "by": e.get("by", ""), "continuation": bool(e.get("continuation")), "why": e.get("why", ""),
+                       "first": bool(e.get("first")), "over_cap": bool(e.get("over_cap")),
                        "eta": plan[("queue", e["id"])]["start"] or e.get("eta"),
                        **({"waits": e["waits"]} if e.get("waits") else {})} for e in waiting],
             "watches": watches()}
@@ -803,9 +804,9 @@ def clock(t):
 
 
 def status_lines(data):
-    """One line for the slots, then one per repo limit, chain, resource, queued launch and watch. A
-    free resource the minute pass stopped, or could not stop, says so (from its stamp: status.json
-    does not carry it)."""
+    """One line for the slots, then one per repo limit, chain, resource, queued launch (numbered in
+    the drain's order, with its id) and watch. A free resource the minute pass stopped, or could not
+    stop, says so (from its stamp: status.json does not carry it)."""
     left = {n: f" · stopped {clock(m['at'])}" if m.get("state") == "stopped" else
             f" · stop failed ({code_text(m.get('code'))}) {clock(m['at'])}"
             for n, m in stamps().items() if m.get("state") in ("stopped", "failed")}
@@ -833,8 +834,9 @@ def status_lines(data):
         else:
             lines.append(f"resource {r['name']} · held by {r['holder'] or r['session']}"
                          f"{' (' + r['story'] + ')' if r['story'] else ''} since {clock(r['since'])} ({r['why']})")
-    for n, q in enumerate(data["queue"], 1):
-        lines.append(f"queue #{n} {q['name']}{' (' + q['story'] + ')' if q['story'] else ''} · {q['why']}"
+    for n, q in enumerate(sorted(data["queue"], key=lambda q: (q["by"] != "watch", not q.get("first"))), 1):
+        lines.append(f"queue #{n} {q['name']}{' (' + q['story'] + ')' if q['story'] else ''} · id={q['id']}"
+                     f"{' · first' if q.get('first') else ''} · {q['why']}"
                      f"{' · needs ' + ', '.join(q['needs']) if q['needs'] else ''} · queued {clock(q['queued'])} by {q['by']}"
                      f" · ~{clock(q['eta'])}")
     for w in data["watches"]:
@@ -902,6 +904,12 @@ def entries(flying=False):
         if path.stem.isdigit() and isinstance(data, dict) and isinstance(data.get("flight"), dict) == flying:
             out.append({**data, "id": int(path.stem)})
     return sorted(out, key=lambda e: e["id"])
+
+
+def in_line(waiting):
+    """Queued launches in the order the drain takes them: a watch's launches, then those `start`
+    put first, then the rest, each in the order given (entries() gives the oldest first)."""
+    return sorted(waiting, key=lambda e: (not e.get("watch"), not e.get("first")))
 
 
 def queued():
@@ -1017,8 +1025,9 @@ def medians(log_events):
 
 def forecast(cfg, found, waiting, items, t, log_events=None):
     """When each queued launch, then each planned item, would start and be ready to test: drain's
-    rules replayed (oldest first; a new chain needs room for its weight on the machine and in its
-    repo, a tree already running needs none, nor does a continuation; every need free at once;
+    rules replayed (a watch's launches, then those put first, then the oldest first; a new chain
+    needs room for its weight on the machine and in its repo, a tree already running needs none,
+    nor does a continuation; every need free at once;
     nobody passes an earlier one that waits for a slot or wants the same resource) over the running
     chains' remaining slices (`Left:` of their latest start) at per-repo medians, each at the
     weight it counts now; the user's hold counted with a chain counts until the later of the two
@@ -1049,7 +1058,7 @@ def forecast(cfg, found, waiting, items, t, log_events=None):
     pending = [{"key": ("queue", e["id"]), "tree": e.get("tree") or "", "story": e.get("story") or "",
                 "needs": set(e.get("needs", [])),
                 "slices": (e.get("left") or 0) + 1, "free": bool(e.get("continuation") or e.get("over_cap")),
-                "work": e.get("work") or ""} for e in waiting]
+                "work": e.get("work") or ""} for e in in_line(waiting)]
     pending += [{"key": ("item", n), "tree": i["tree"], "story": i.get("story") or "", "needs": set(i["needs"]),
                  "slices": max(i["slices"], 1),
                  "free": False, "work": i.get("kind") or ""} for n, i in enumerate(items)]
@@ -1177,15 +1186,17 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
         busy = {n: leased[n] for n in needs if n in leased and not (cont and n in mine)}
         later = sorted(n for n in needs - set(leased) if n in wanted)
         fixes = {n for e in waiting if e.get("watch") for n in e.get("needs", [])}
-        first = sorted(needs & mine & fixes) if cont else []  # no hand-over past a watch's launch
+        put = {n for e in waiting if e.get("first") for n in e.get("needs", [])}  # what `start` put first waits for
+        first = sorted(needs & mine & (fixes | put)) if cont else []  # no hand-over past a watch's launch, nor one put first
+        ahead = "a watch's launch" if set(first) & fixes else "a launch put first"
         if not why and (busy or later or first):
             why = "; ".join(filter(None, [busy and f"busy: {busy_line(busy)}",
                                           later and f"{', '.join(later)} wanted by an earlier launch",
-                                          first and f"{', '.join(first)} goes to a watch's launch first"]))
+                                          first and f"{', '.join(first)} goes to {ahead} first"]))
         if why:
             position = len(waiting) + 1
             start = eta(cfg, found, waiting, {"tree": tree, "story": story, "needs": needs, "left": left, "continuation": cont,
-                                              "over_cap": over_cap, "work": work}, t)
+                                              "over_cap": over_cap, "work": work, "watch": watch}, t)
             start = max(start, t + RETRY) if forced else start
             if dry:
                 return 0, f"QUEUED #{position}, ~{clock(start)} · {why} (dry run: nothing queued)"
@@ -1346,10 +1357,48 @@ def spawn(entry):
     return proc.pid
 
 
+def turn(e, t, cfg, found, held, wanted, slot_wait, gap=None):
+    """The drain's step for one queued entry, under the lock, which `start` takes too: the entry
+    starts when it has room (a continuation and an entry over the cap need none; another needs a
+    slot, and no earlier entry waiting for one) and none of its needs is held or wanted by an
+    earlier entry. It then runs as a detached flowkit-spawn, its entry kept in flight under that pid
+    (`at` saying since when), its marker and leases written for the pid, a tied test-queue line set
+    running, and found counting it. Returns (the pid, None while it waits; its room; its needs)."""
+    needs = set(e.get("needs", []))
+    # the kind as the prompt says it now, a line added or changed since the gate included
+    work = prompt_kind(e["prompt"]) if os.path.isfile(e.get("prompt") or "") else e.get("work") or ""
+    kind, weight = weigh(cfg, work, needs)
+    room = e.get("continuation") or e.get("over_cap") or (
+        found is not None and not slot_wait and full(cfg, found, e["tree"], e.get("story", ""), kind, weight) is None)
+    if not room or needs & (held | wanted):
+        return None, room, needs
+    out = state_dir() / "launched" / f"{e['id']}.log"
+    at = out.stat().st_size if out.exists() else 0
+    pid = spawn(e)
+    # retry: a drain of 0.18.0 or older, which knows no flight, leaves it alone as well
+    write_json(state_dir() / "queue" / f"{e['id']}.json",
+               {**{k: v for k, v in e.items() if k != "id"}, "flight": {"pid": pid, "log_at": at, "at": t}, "retry": t + DAY})
+    reserve(pid, e["tree"], e.get("story", ""), e.get("name", ""), needs, t, work=work)
+    log("dequeue", t, id=e["id"], name=e.get("name", ""), story=e.get("story", ""), pid=pid,
+        waited=round(t - (e.get("queued") or t)), tree=e["tree"], repo=repo_of(e["tree"]),
+        left=e.get("left"), gap=None if gap is None else round(min(gap, t - (e.get("queued") or t))),
+        work=work, **({"watch": e["watch"]} if e.get("watch") else {}))
+    tie = ties().get(e.get("name"))
+    if tie:
+        m = medians(events()).get(repo_of(e["tree"]), cfg["slice_minutes"] * 60)
+        testq_set(tie["story"], tie["item"], t, state="running", eta=t + ((e.get("left") or 0) + 1) * m)
+        tie_launch(e["name"], None)
+    if found is not None:
+        found.append({"tree": e["tree"], "repo": main_checkout(e["tree"]), "story": e.get("story", ""),
+                      "state": "launching", "weight": weight})
+    return pid, room, needs
+
+
 def drain(rows, t=None, ending=()):
-    """Under the lock, a watch's launches first, then oldest first: launches every queued entry
-    whose slot (a continuation needs none) and needs are free, unless a load hold is set. An entry
-    never passes an earlier one that waits for a slot, or for a resource it needs too. Its marker and leases are written for the
+    """Under the lock, in line (a watch's launches, then those `start` put first, then the oldest
+    first): launches every queued entry whose slot (a continuation needs none) and needs are free
+    (turn), unless a load hold is set. An entry never passes an earlier one that waits for a slot,
+    or for a resource it needs too. Its marker and leases are written for the
     new flowkit-spawn's pid before the lock goes, so the next gate counts them, and its entry stays
     in the queue in flight under that pid (entries) until `launched` has the session's name: a
     launcher that ends any other way leaves it to be queued again. ending: session
@@ -1367,42 +1416,127 @@ def drain(rows, t=None, ending=()):
         found = chains(rows, t, ending, cfg)
         held = set(leases())
         slot_wait, wanted = False, set()
-        for e in sorted(entries(), key=lambda e: not e.get("watch")):
+        for e in in_line(entries()):
             if (e.get("retry") or 0) > t:
                 continue
-            needs = set(e.get("needs", []))
-            # the kind as the prompt says it now, a line added or changed since the gate included
-            work = prompt_kind(e["prompt"]) if os.path.isfile(e.get("prompt") or "") else e.get("work") or ""
-            kind, weight = weigh(cfg, work, needs)
-            room = e.get("continuation") or e.get("over_cap") or (
-                found is not None and not slot_wait and full(cfg, found, e["tree"], e.get("story", ""), kind, weight) is None)
-            if room and not needs & (held | wanted):
-                out = state_dir() / "launched" / f"{e['id']}.log"
-                at = out.stat().st_size if out.exists() else 0
-                pid = spawn(e)
-                # retry: a drain of 0.18.0 or older, which knows no flight, leaves it alone as well
-                write_json(state_dir() / "queue" / f"{e['id']}.json",
-                           {**{k: v for k, v in e.items() if k != "id"}, "flight": {"pid": pid, "log_at": at}, "retry": t + DAY})
-                reserve(pid, e["tree"], e.get("story", ""), e.get("name", ""), needs, t, work=work)
-                log("dequeue", t, id=e["id"], name=e.get("name", ""), story=e.get("story", ""), pid=pid,
-                    waited=round(t - (e.get("queued") or t)), tree=e["tree"], repo=repo_of(e["tree"]),
-                    left=e.get("left"), gap=None if gap is None else round(min(gap, t - (e.get("queued") or t))),
-                    work=work, **({"watch": e["watch"]} if e.get("watch") else {}))
-                tie = ties().get(e.get("name"))
-                if tie:
-                    m = medians(events()).get(repo_of(e["tree"]), cfg["slice_minutes"] * 60)
-                    testq_set(tie["story"], tie["item"], t, state="running", eta=t + ((e.get("left") or 0) + 1) * m)
-                    tie_launch(e["name"], None)
+            pid, room, needs = turn(e, t, cfg, found, held, wanted, slot_wait, gap)
+            if pid is not None:
                 held |= needs
-                if found is not None:
-                    found.append({"tree": e["tree"], "repo": main_checkout(e["tree"]), "story": e.get("story", ""),
-                                  "state": "launching", "weight": weight})
                 started.append({**e, "pid": pid})
             else:
                 slot_wait = slot_wait or not room
                 wanted |= needs
         write_status(rows, t)
     return started
+
+
+def pick(which):
+    """The queued launch `start` and `drop` name, waiting or in flight: by its id, or by the name of
+    exactly one. (entry, None), else (None, why not, with the ids queued now)."""
+    every = sorted(entries() + entries(True), key=lambda e: e["id"])
+    hits = [e for e in every if (str(e["id"]) == which if which.isdigit() else e.get("name") == which)]
+    if len(hits) == 1:
+        return hits[0], None
+    why = (f"{len(hits)} queued launches are named {which}" if hits else
+           f"no queued launch has id {which}" if which.isdigit() else f"no queued launch is named {which}")
+    listed = ", ".join(f"id={e['id']} {e.get('name', '')}" for e in every) or "none"
+    return None, f"{why}; queued now: {listed}"
+
+
+def runner(me):
+    """Who runs a command, as a story's `> launched` line names its launcher: `<name> (<session
+    id>)`, `a session (<session id>)` when its name is not one word, `you` outside a session."""
+    sid, name = me.get("sessionId"), me.get("name") or ""
+    return f"{name} ({sid})" if sid and re.fullmatch(r"\S+", name) else f"a session ({sid})" if sid else "you"
+
+
+def start(rows, which, me, t=None):
+    """`start <id|name>`: a queued launch goes now, over the cap and first in line. Under the lock,
+    refused without it, the entry gets `over_cap` and `first` and loses its retry wait, and it
+    launches at once when the drain's own step would (turn): none of its needs held, or wanted by
+    an entry ahead of it in line (a watch's launch). When a held need, a load hold or a `waits`
+    stands in the way it launches nothing and says what it waits for and when, exit QUEUED: it
+    starts first once that is gone. An entry already in flight gets the two marks in its file, so a
+    requeue keeps them, and says since when it launches. Logged as `start`, and as `over-cap` with
+    the chains counted when it had no slot. (exit code, message)."""
+    t = now() if t is None else t
+    cfg = load_config()
+    with lock(float(os.environ.get("FLOWKIT_CAPACITY_LOCK_WAIT") or 10)) as got:
+        if not got:
+            return 1, "capacity: the lock stayed busy: nothing was started; run it again"
+        refresh(rows, t)
+        e, refusal = pick(which)
+        if e is None:
+            return 2, refusal
+        name, story, flight = e.get("name", ""), e.get("story", ""), e.get("flight")
+        found, leased = chains(rows, t, cfg=cfg), leases()
+        room = None  # why it has no slot, when it had to have one
+        if not (flight or e.get("continuation") or e.get("over_cap")):
+            work = prompt_kind(e["prompt"]) if os.path.isfile(e.get("prompt") or "") else e.get("work") or ""
+            room = "claude agents did not answer" if found is None else \
+                full(cfg, found, e["tree"], story, *weigh(cfg, work, set(e.get("needs", []))))
+        write_json(state_dir() / "queue" / f"{e['id']}.json",
+                   {**{k: v for k, v in e.items() if k != "id" and (k != "retry" or flight)}, "first": True, "over_cap": True})
+        log("start", t, id=e["id"], name=name, story=story, by=runner(me))
+        if room:
+            log("over-cap", t, id=e["id"], name=name, story=story, tree=e["tree"], why=room, chains=holders(found, leased))
+        said = f"id={e['id']} {name}"
+        if flight:
+            pid, alive = flight.get("pid"), pid_alive(flight.get("pid"))
+            since = flight.get("at") or next((ev["t"] for ev in reversed(events())
+                                              if ev["event"] == "dequeue" and ev.get("id") == e["id"]), None)
+            code, msg = 0 if alive else QUEUED, (f"{said} launching{' since ' + clock(since) if since else ''}, "
+                                                 f"flowkit-spawn pid {pid} ({'alive' if alive else 'gone'})")
+        elif load_held():
+            code, msg = QUEUED, f"{said} waits for the launch hold ({claude_dir() / 'load-hold'}): starts first when it lifts"
+        elif e.get("waits"):
+            code, msg = QUEUED, f"{said} waits for its target ({e.get('why', '')}): starts first once it exists"
+        else:
+            line = in_line(entries())
+            mine = next(x for x in line if x["id"] == e["id"])
+            ahead = [x for x in line[:line.index(mine)] if (x.get("retry") or 0) <= t]
+            pid, _, needs = turn(mine, t, cfg, found, set(leased), {n for x in ahead for n in x.get("needs", [])}, False)
+            if pid is not None:
+                used = slots(cfg, found)
+                code, msg = 0, (f"started {said}{' over the cap' if room else ''} · slots {'?' if used is None else used['used']}"
+                                f"/{cfg['slots']} · flowkit-spawn pid {pid}")
+            else:
+                parts = []
+                for n in sorted(needs):
+                    lease, x = leased.get(n), next((x for x in ahead if n in x.get("needs", [])), None)
+                    if lease:
+                        parts.append(f"{n}, held by {lease.get('name') or lease['session']} since {clock(lease.get('taken', 0))}")
+                    elif x:
+                        parts.append(f"{n}, wanted first by {x.get('name', '')} (id={x['id']})")
+                when = forecast(cfg, found, entries(), [], t)[("queue", e["id"])]["start"] or t + cfg["slice_minutes"] * 60
+                code, msg = QUEUED, (f"{said} waits for {'; '.join(parts)}: starts first when "
+                                     f"{'it frees' if len(parts) == 1 else 'they free'}, ~{clock(when)}")
+        write_status(rows, t)
+    return code, msg
+
+
+def drop(rows, which, me, t=None):
+    """`drop <id|name>`: a waiting entry leaves the queue, under the lock and refused without it, or
+    for an entry in flight. Its test-queue tie goes, status.json is written, `drop` is logged, and
+    the story file gets `> dropped <name> · <time> · by <who>`. (exit code, message)."""
+    t = now() if t is None else t
+    with lock(float(os.environ.get("FLOWKIT_CAPACITY_LOCK_WAIT") or 10)) as got:
+        if not got:
+            return 1, "capacity: the lock stayed busy: nothing was dropped; run it again"
+        refresh(rows, t)
+        e, refusal = pick(which)
+        if e is None:
+            return 2, refusal
+        name, story = e.get("name", ""), e.get("story", "")
+        if e.get("flight"):
+            return 1, f"id={e['id']} {name} is launching (flowkit-spawn pid {e['flight'].get('pid')}): not dropped"
+        (state_dir() / "queue" / f"{e['id']}.json").unlink(missing_ok=True)
+        if name in ties():
+            tie_launch(name, None)
+        log("drop", t, id=e["id"], name=name, story=story, by=runner(me))
+        story_note(story, f"> dropped {name} · {time.strftime('%Y-%m-%d %H:%M', time.localtime(t))} · by {runner(me)}")
+        write_status(rows, t)
+    return 0, f"dropped id={e['id']} {name}{' (' + story + ')' if story else ''}"
 
 
 def tests_path(story):
@@ -2187,6 +2321,10 @@ def main(argv=None):
     p.add_argument("--why", default="", help="with --waits: the line that says so")
     p = sub.add_parser("drain", help="launch every queued launch that can start now")
     p.add_argument("--closed", action="append", default=[], help="a session whose close is being recorded")
+    p = sub.add_parser("start", help="launch a queued launch now, over the cap and first in line (exit 11 while it still waits)")
+    p.add_argument("which", metavar="ID|NAME", help="its queue id, or the name of the one queued launch so named")
+    p = sub.add_parser("drop", help="take a waiting launch out of the queue")
+    p.add_argument("which", metavar="ID|NAME", help="its queue id, or the name of the one queued launch so named")
     p = sub.add_parser("waves", help="plan a batch: each item's wave, start and ready times, and the plan line")
     p.add_argument("items", nargs="+", metavar="NAME=TREE[:SLICES[:NEEDS[:KIND]]]")
     p.add_argument("--story", default="", help="the story whose test queue the plan line counts (and --write fills)")
@@ -2286,6 +2424,10 @@ def main(argv=None):
         for e in drain(rows, ending=set(args.closed)):
             print(f"launched #{e['id']} {e.get('name', '')} (flowkit-spawn pid {e['pid']})")
         return 0
+    if args.cmd in ("start", "drop"):
+        code, msg = (start if args.cmd == "start" else drop)(rows, args.which, self_session(rows))
+        print(msg, file=sys.stdout if code in (0, QUEUED) else sys.stderr)
+        return code
     if args.cmd == "gate":
         code, msg = gate(rows, args.pid, args.tree, args.story, args.name, args.prompt, args.argv,
                          {} if args.from_watch else self_session(rows), args.over_cap, args.dry_run, held=args.held,

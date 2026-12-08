@@ -98,6 +98,8 @@ export default {
       "by": "coordinator",
       "continuation": false,
       "why": "slots 2/3",
+      "first": false,
+      "over_cap": false,
       "eta": 1786703100.0
     }
   ],
