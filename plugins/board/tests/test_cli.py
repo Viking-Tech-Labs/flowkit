@@ -621,6 +621,11 @@ class ToDoCheck(unittest.TestCase):
         limited = self.run_json("digest")
         self.assertEqual((len(limited["steps"]), limited["steps"][-1]["n"]), (150, 150))
         self.assertEqual([s["why"] for s in limited["skipped"]], ["limit"] * 17)
+        # a name inside a path or a link is a folder's, not the session's
+        (self.claude / "stories" / "paths.md").write_text("## paths-s1 · 2026-12-05 09:00\nNext: none\n\nFOR ME\n"
+                                                          "1. Run it in /Users/me/shop-s3, see https://gitlab.com/g/shop-fix-1/-/issues.\n", encoding="utf-8")
+        (inside,) = self.run_json("digest", "paths|paths-s1|run it in /users/me/shop-s3, see https://gitlab.com/g/shop-fix-1/-/issues.")["steps"]
+        self.assertEqual(inside["sessions"], [])
         self.assertEqual(json.loads((self.claude / "flowkit" / "board-ticks.json").read_text()),
                          {"version": 1, "ticks": {BY_HAND: True}}, "the digest writes nothing")
         self.assertFalse((self.tmp / "args").exists(), "and starts no session")

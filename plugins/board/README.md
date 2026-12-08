@@ -453,7 +453,7 @@ A step's `sessions` are the sessions its text names: a name a story file, `claud
 open watch knows (a section's, a `Next:` line's, a `> discarded` line's, a story's reporter's, a
 `> launched` line's of a story with no close yet, a live session's or an open watch's), with a `-`
 or a digit in it, that stands in the text with no letter, digit,
-`_` or `-` on either side; never a story's own name, nor one with a `!` (a request: `app!12` is in
+`_`, `-` or `/` on either side (so no part of a path or of a link); never a story's own name, nor one with a `!` (a request: `app!12` is in
 `requests`). Each is `name`, `state` and `at`, the first of these that holds:
 
 | `state` | Means | `at` |

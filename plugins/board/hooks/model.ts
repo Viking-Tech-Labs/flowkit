@@ -1444,7 +1444,8 @@ const textOf = (digest: Omit<Digest, 'text'>): string => {
 export const digestOf = (exported: Exported, stories: readonly Story[], keys?: readonly string[]): Digest => {
   const known = knownOf(stories, exported)
   const names = [...known.keys()].sort((a, b) => b.length - a.length).map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-  const NAMES = names.length === 0 ? null : new RegExp(`(?<![A-Za-z0-9_-])(?:${names.join('|')})(?![A-Za-z0-9_-])`, 'g')
+  // a name with a `/` beside it is part of a path or of a link: a folder's, not the session's
+  const NAMES = names.length === 0 ? null : new RegExp(`(?<![A-Za-z0-9_/-])(?:${names.join('|')})(?![A-Za-z0-9_/-])`, 'g')
   const asked = keys === undefined ? undefined : new Set(keys)
   const isOpen = (step: ExportedStep): boolean => (step as { ticked?: boolean }).ticked !== true && (asked === undefined || asked.has(step.key))
   const past = exported.stories.flatMap(c => c.steps.filter(isOpen)).slice(CHECK_MAX)
