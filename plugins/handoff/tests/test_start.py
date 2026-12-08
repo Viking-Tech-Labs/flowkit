@@ -386,6 +386,14 @@ class Session(Case):
         self.golden("session-queued.json", answer)
         self.assertRegex(err, r"QUEUED #1, ~\d\d:\d\d · id=1 · busy: simulator is held by other-s2")
         self.assertEqual(self.started(), [])
+        # the same launch again: flowkit-spawn passes the gate's refusal through, and makes no second entry
+        code, answer, err = self.start(*args, self.prompt("Needs: simulator\n"))
+        self.assertEqual((code, answer["result"], answer["refused"], answer["queue"]), (19, "refused", "queued", None), err)
+        self.assertRegex(answer["text"], r"^already queued as id=1 \(#1, ~\d\d:\d\d\): flowkit-capacity start 1 launches it now$")
+        queue = self.tmp / ".claude" / "capacity" / "queue"
+        self.assertEqual(sorted(p.name for p in queue.glob("*.json")), ["1.json"])
+        self.assertTrue(Path(json.loads((queue / "1.json").read_text())["prompt"]).is_file(), "the queued launch keeps its prompt")
+        self.assertEqual(self.started(), [])
 
     @unittest.skipUnless(shutil.which("tmux"), "needs tmux")
     def test_with_tmux_a_start_needs_a_place_and_waits_for_a_server_or_says_so(self):

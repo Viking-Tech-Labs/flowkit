@@ -3731,7 +3731,8 @@ nothing to say); what flowkit-spawn prints goes to stderr with the lines about t
             listed), story (new, discard: no such story), session (new --take: no running session
             answers),
             and flowkit-spawn's: driver, outside, nowhere, running, coordinator, busy, dirty,
-            untrusted, start, exited, lock, unstarted, server, restore, held, failed, interrupted
+            untrusted, start, exited, lock, unstarted, server, restore, held, queued, failed,
+            interrupted
   text      the sentence that goes with a refusal or a queued launch, for a person
   kind, model, effort (null: your own defaults), rung (where the rung came from: a file, a
             command, or `the close of <session>` for next), confirm
@@ -3776,6 +3777,8 @@ Exit codes are flowkit-spawn's, and six of its own (12, 13, 14, 16, 17 and 18):
   16  no session of that name waits (next, discard)
   17  tmux is not started from inside a Claude Code session
   18  new --take: no running session answers to the word, or more than one does
+  19  flowkit-spawn's: the launch waits in the queue already (refused `queued`); `text` names its
+      id and the `flowkit-capacity start <id>` that launches it now
 """
 START_KEYS = ("result", "exit", "refused", "text", "kind", "model", "effort", "rung", "confirm", "name", "story", "workspace",
               "role", "repo", "driver", "session", "reporter", "queue", "plan")  # the answer's keys, in the order printed

@@ -1334,7 +1334,8 @@ class Handoff(unittest.TestCase):
                                 capture_output=True, text=True, env=env)
         self.assertEqual((single.returncode, single.stdout, single.stderr),
                          (1, "", "not started: behind a launch of adhoc; launch it again\n"))
-        dry = subprocess.run([launch[0], "--dry-run", "--force", *launch[1:]], capture_output=True, text=True, env=env)
+        dry = subprocess.run([launch[0], "--dry-run", "--force", *launch[1:5], "s3", *launch[6:]],  # s2 is queued: refused as such
+                             capture_output=True, text=True, env=env)
         self.assertEqual((dry.returncode, dry.stderr), (0, ""))
         self.assertFalse(self.calls.exists(), "nothing was started without the lock")
 
