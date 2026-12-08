@@ -1803,8 +1803,8 @@ def restart_check(rows, me, t=None):
 
 
 def restart_lines(data):
-    """restart-check's text: the verdict line, then each wait (the soonest first), step and note,
-    once each."""
+    """restart-check's text: the verdict line, its waits without their own times and the latest
+    time once at its end, then each wait (the soonest first), step and note, once each."""
     reasons = [x for row in data["sessions"] for x in row["reasons"]] + data["notes"]
     order = sorted((x for x in reasons if x["kind"] == "wait"), key=lambda x: x["until"] or 0)
     order += [x for x in reasons if x["kind"] == "step"] + [x for x in reasons if x["kind"] == "note"]
@@ -1817,7 +1817,8 @@ def restart_lines(data):
     elif data["verdict"] == "safe":
         head = "Restart: safe now"
     else:
-        head = f"Restart: after {'; '.join(why for kind, why in said if kind != 'note')}, about {clock(data['until'])}"
+        waits = (re.sub(r",? about \d\d:\d\d", "", why) if kind == "wait" else why for kind, why in said if kind != "note")
+        head = f"Restart: after {'; '.join(waits)}, about {clock(data['until'])}"
     return [head, *(f"{kind} · {why}" for kind, why in said)]
 
 

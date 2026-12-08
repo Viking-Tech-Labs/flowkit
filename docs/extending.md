@@ -95,7 +95,7 @@ and go on only on exit 0:
 | Exit | First line | Means |
 |---|---|---|
 | 0 | `Restart: safe now` | nothing to wait for, nothing to do first |
-| 20 | `Restart: after <the waits and steps>, about HH:MM` | wait for what it names; the time is the latest wait's |
+| 20 | `Restart: after <the waits and steps>, about HH:MM` | wait for what it names; each wait comes without its own time, and the time is the latest wait's |
 | 21 | `Restart: unknown (claude agents did not answer)` | the sessions are not known: ask again |
 
 A crash exits 1 and a usage error 2, as with any command. `--json` prints one object, with the

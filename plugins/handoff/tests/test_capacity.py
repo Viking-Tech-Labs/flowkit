@@ -2291,9 +2291,9 @@ class Capacity(unittest.TestCase):
                          [(None, None), ("main:@1.%2", sid("d"))])
         lines = capacity.restart_lines(data)
         self.assertEqual(lines[0], (
-            f"Restart: after late-s1's launch, about {c(T + 600)}: not started yet, and a reboot loses it; side-1 finishes its "
-            f"turn, about {c(T + 600)}; demo-s2 closes about {c(T + 2400)}; demo-fix-1's launch: its slice closes about "
-            f"{c(T + 2700)}; {nxt}; release your test hold (backend): flowkit-capacity release --for me, about {c(T + 2700)}"))
+            f"Restart: after late-s1's launch: not started yet, and a reboot loses it; side-1 finishes its turn; demo-s2 closes; "
+            f"demo-fix-1's launch: its slice closes; {nxt}; release your test hold (backend): flowkit-capacity release --for me, "
+            f"about {c(T + 2700)}"), "each time once: the latest, at its end")
         self.assertEqual(lines[1:6], [f"wait · late-s1's launch, about {c(T + 600)}: not started yet, and a reboot loses it",
                                       f"wait · side-1 finishes its turn, about {c(T + 600)}", f"wait · demo-s2 closes about {c(T + 2400)}",
                                       f"wait · demo-fix-1's launch: its slice closes about {c(T + 2700)}", f"step · {nxt}"])
@@ -2350,7 +2350,7 @@ class Capacity(unittest.TestCase):
             out, text = self.cli("restart-check", "--json", at=T), self.cli("restart-check", at=T)
         self.assertEqual((out.returncode, text.returncode), (capacity.RESTART_AFTER, capacity.RESTART_AFTER), out.stderr)
         self.assertEqual(json.loads(out.stdout), json.loads(GOLDEN.read_text()))
-        self.assertTrue(text.stdout.startswith("Restart: after late-s1's launch, about 03:30: "), text.stdout)
+        self.assertTrue(text.stdout.startswith("Restart: after late-s1's launch: not started yet, "), text.stdout)
 
     def test_restart_check_writes_nothing(self):
         self.restart_machine()

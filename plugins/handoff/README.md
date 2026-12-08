@@ -1382,7 +1382,7 @@ so is the session that asks. Its first line is the verdict:
 | Exit | First line | Means |
 |---|---|---|
 | 0 | `Restart: safe now` | nothing to wait for, nothing to do first |
-| 20 | `Restart: after <the waits and steps>, about HH:MM` | the time is the latest wait's |
+| 20 | `Restart: after <the waits and steps>, about HH:MM` | each wait without its own time; the time is the latest wait's |
 | 21 | `Restart: unknown (claude agents did not answer)` | the sessions are not known; the lines that need none follow |
 
 Then one line for each finding, each once: `wait · …` (it ends first), `step · …` (yours to do
