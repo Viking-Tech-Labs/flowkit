@@ -67,7 +67,7 @@ Write them with `flowkit-away away|awake|back [--by <name>]`, which also tells t
 sessions; a file written raw (`date '+%Y-%m-%d %H:%M' > ~/.claude/away`) works too, in effect at
 once, and removing a file clears its flag. `flowkit-away waiting` lists the sessions that wait on
 you, a line each. What your own setup adds beside the flag goes into `away_cmd=` and `back_cmd=`
-of `handoff.conf`, lines only you write: `away` runs the first when it sets the flag, `back` the
+of `handoff.conf` (new in 0.30.0), lines only you write: `away` runs the first when it sets the flag, `back` the
 second each time it runs, so `/handoff:away`, `flowkit-away` and an app that calls it all run them;
 each says `<key>: ran` or `<key>: failed (<why>); …`, and a failure never stops the flag. Full
 text: the `handoff` README, "The flag files and `flowkit-away`: the seam".
@@ -241,7 +241,8 @@ flowkit-session read <session> --above <n>      the rows that scrolled off it (n
 flowkit-session key <session> --hex <bytes>     one key by a terminal's bytes for it (new in 0.26.0, not yet stable)
 flowkit-session turns <session> --after <ms> [--json] [--earlier]
                                                 its turns since a time (new in 0.26.0, not yet stable);
-                                                --earlier: those of its name's sessions before it too
+                                                --earlier (new in 0.30.0): those of its name's sessions
+                                                before it too
 ```
 
 `<session>` is a session id, a name as `claude agents` lists it, or a process id (digits alone).
@@ -506,14 +507,16 @@ older than T: a turn whose prompt lies further back is given from there, its `id
 `text` `null`. `turns` is `[]` for a session with no transcript. Exit 0 either way, 2 without
 `--after` in digits, 3 without a session.
 
-`--earlier` (not yet stable) adds a coordinator's day across a restart: the turns since the same
-time of the sessions that went by the same name before this one (a transcript is named by its last
-`agent-name` line, else its first `custom-title`), oldest first, each that has a turn since then
-and whose first line is older than this session's, but one the sessions file has filed under
-another workspace than this one. `--json` then adds `earlier`, a list of `{"session", "turns"}`
-(`[]` for none), its turns as above, the last one's `stopped` where it never ended; without
-`--earlier` the object is as it was. The lines put `== <session id>, earlier` over each of those
-sessions and `== <session id>` over this one's, when there is any.
+`--earlier` (new in 0.30.0, not yet stable) adds a coordinator's day across a restart: the turns
+since the same time of the sessions that went by the same name before this one (a transcript is
+named by its last `agent-name` line, else its first `custom-title`), oldest first, each that has a
+turn since then and whose first line is older than this session's, but not one the sessions file
+has filed under another workspace than this one. `--json` then adds `earlier`, a list of
+`{"session", "turns"}` (`[]` for none), its turns as above, the last one's `stopped` where it never
+ended; without `--earlier` the object is as it was. The lines put `== <session id>, earlier` over
+each of those sessions and `== <session id>` over this one's, when there is an earlier one. Every
+transcript written since `<ms>` is searched for its name (a day of ninety transcripts, 580 MB, in
+under a second), so ask when a day is opened, not at every poll, and not from a time far back.
 
 `plugins/handoff/tests/fixtures/turns/` holds a made-up `transcript.jsonl` with one of each line
 `turns` reads or leaves out, and `turns.json`, what `turns --after 1796403660000 --json` prints

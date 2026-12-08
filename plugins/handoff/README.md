@@ -170,13 +170,16 @@ file is UTF-8: `handoff.py conf` writes it so and reads it so, whatever the loca
 | `rung_cmd` | empty | A shell command that prints the rung `flowkit-launch` starts a session at (see "Starting a session by hand"). Yours to write: `handoff.py conf` refuses it. |
 | `account_cmd` | empty | A shell command that prints the login a session in a folder gets, for `rung_cmd` (the same section). Yours to write as well. |
 | `tmux_cmd` | empty | A shell command that brings your tmux up when no server runs, your restore where you have one: what `flowkit-start tmux` runs, and all it runs (see "Starting from a program"). Yours to write as well. |
+| `away_cmd` | empty | A shell command of your own that `away` runs when it sets the away flag, whichever way it is called (see "The flag files and `flowkit-away`: the seam"). Yours to write as well. New in 0.30.0. |
+| `back_cmd` | empty | A shell command of your own that `back` runs every time, right after it cleared the flags (the same section). Yours to write as well. New in 0.30.0. |
 | `coord_compact` | empty | A percent: the share of the context window at which a coordinator started with `flowkit-launch coord` compacts itself. Empty leaves it to Claude Code. |
 | `coord_orders` | `~/.config/flowkit/coordinator.md` | A file added to the end of the system prompt of a coordinator started with `flowkit-launch coord`, when it is there. |
 
-Four of the keys are run as a command: `notify` by the tick, `rung_cmd` and `account_cmd` by
-`flowkit-launch` when you type it, `tmux_cmd` by `flowkit-start tmux`. A session cannot set the last three: `handoff.py conf`, which the
-skills write this file with, refuses those keys and any value with a line break in it, so those three
-lines get into the file by your own edit only. `/handoff:setup` lists all four as they are set
+Six of the keys are run as a command: `notify` by the tick, `rung_cmd` and `account_cmd` by
+`flowkit-launch` when you type it, `tmux_cmd` by `flowkit-start tmux`, `away_cmd` and `back_cmd` by
+`away` and `back`. A session cannot set the last five: `handoff.py conf`, which the
+skills write this file with, refuses those keys and any value with a line break in it, so those five
+lines get into the file by your own edit only. `/handoff:setup` lists all six as they are set
 (`handoff.py conf --commands`). A session that may write any file can still write this one: that
 list, and the first line of every launch, are where a line you did not write shows.
 
@@ -399,8 +402,8 @@ them.
   back: `last call <name>`, or `no last call <name>: <why>`. A draft is what you typed or pasted:
   the dim text Claude Code draws in an empty box (its prompt suggestion, a new session's `Try …`)
   is none, here and wherever flowkit types into a pane (new in 0.10.2). A coordinator that got none
-  is tried again once it is idle, by the process `away` starts, every ten seconds or so until the
-  flag takes effect, and then no more; from then on `away-status` (and the `away:` line of
+  is tried again once it is idle (new in 0.30.0), by the process `away` starts, every ten seconds
+  or so until the flag takes effect, and then no more; from then on `away-status` (and the `away:` line of
   `handoff.py state`) names each coordinator that never got it, with the last reason, as
   `(no last call <name>: <why>; …)`.
 - **Then no session asks you anything.** A PreToolUse hook on AskUserQuestion (`hooks/hooks.json`)
@@ -554,7 +557,7 @@ written raw still works (`date '+%Y-%m-%d %H:%M' > ~/.claude/away`: in effect at
 removing a file clears its flag. The flag is the record and the nudge a courtesy: a session the
 nudge could not reach still reads the flag at its next question.
 
-**A command of yours at away and at back.** What your own setup adds beside the flag (a power
+**A command of yours at away and at back** (new in 0.30.0). What your own setup adds beside the flag (a power
 setting, a hold of your own) goes into two lines of `handoff.conf`, `away_cmd=<command>` and
 `back_cmd=<command>`, so it runs whichever way the flag is set or cleared: `/handoff:away` and
 `/handoff:back`, `flowkit-away` from a shell function, an app that calls it. `away` runs
@@ -823,7 +826,7 @@ a line at or after a time (epoch milliseconds), each whole from its prompt, for 
 draws the session as a chat: its prompts (and who sent each), each tool step in one line, its runs
 of text, how each turn ended and its reply, every one with its time, read from its transcript.
 `docs/extending.md` has the keys; `tests/fixtures/turns/` a transcript and what `turns` prints for
-it. With `--earlier` the sessions that went by the same name before it come too, oldest first, each
+it. With `--earlier` (new in 0.30.0) the sessions that went by the same name before it come too, oldest first, each
 with its turns since that time (`earlier` in the JSON): a coordinator started anew at noon still
 has its morning.
 
@@ -1059,7 +1062,7 @@ requests hear nothing, and without the status line the hook stays silent.
   it (else in any section), and one that asks again a step the board shows ticked under the very
   name of this close, which the board would hide as done. It reads the steps and their keys as
   the board does, both held to `tests/fixtures/for-me.json`. A Final report and a watch's section
-  are not checked. New in 0.28.0. It refuses as well a FOR ME line that holds "(auto)": a call the
+  are not checked. New in 0.28.0. It refuses as well, new in 0.30.0, a FOR ME line that holds "(auto)": a call the
   session took alone is no step for you, and the close lists every such call in one line of its
   DONE, `Decided alone: …`, where you find them all and overturn one. A look
   or a try you meet anyway by using what was built is no step either, unless something waits on
