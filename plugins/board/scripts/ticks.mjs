@@ -148,9 +148,11 @@ try {
       if (verb === 'tick') next[key] = true
       else delete next[key]
     }
-    // apply's changes, in their order, each with what became of it; a drop is a tick, marked.
+    // apply's changes, in their order, each with what became of it; a drop is a tick, marked. A key
+    // unticked here and ticked after is ticked anew: its time is this call's, and a drop marks that tick.
     const titles = isApply ? { ...titlesOf(text) } : {}
     const dropped = new Set()
+    const unticked = new Set()
     const results = changes.map(c => {
       const step = steps.get(c.key)
       const done = (result, why = null) => ({ key: c.key, do: c.do, result, why })
@@ -165,6 +167,8 @@ try {
       } else if (c.do === 'untick') {
         if (next[c.key] !== true) return done('already')
         delete next[c.key]
+        dropped.delete(c.key)
+        unticked.add(c.key)
       } else if (c.do === 'title') {
         if (titles[c.key]?.title === c.title.trim()) return done('already')
         titles[c.key] = { title: c.title.trim(), at: Date.now() }
@@ -183,7 +187,7 @@ try {
     const now = Date.now()
     const at = {}
     for (const key of Object.keys(next)) {
-      if (ticks[key] !== true && carried?.includes(key) !== true) at[key] = now
+      if ((ticks[key] !== true || unticked.has(key)) && carried?.includes(key) !== true) at[key] = now
       else if (Number.isFinite(was[key])) at[key] = was[key]
     }
     const isTimed = Object.hasOwn(before, 'at') || Object.keys(at).length > 0
