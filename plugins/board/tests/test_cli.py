@@ -689,8 +689,10 @@ class ToDoCheck(unittest.TestCase):
             if (Path(runtime()) / name).exists():
                 (alone / name).symlink_to(Path(runtime()) / name)
         self.env["PATH"] = f"{self.tmp / 'bin'}:{alone}:/usr/bin:/bin"
-        out = self.run_json("check", code=1)
-        self.assertEqual((out["error"], out["session"]), ("claude", None))
+        # the command looks in two folders beside PATH too: with a claude there, this case would start it
+        if not shutil.which("claude", path=f"{self.env['PATH']}:/opt/homebrew/bin:/usr/local/bin"):
+            out = self.run_json("check", code=1)
+            self.assertEqual((out["error"], out["session"]), ("claude", None))
         (self.claude / "flowkit" / "board-ticks.json").write_text('{"version": 2, "ticks": []}')
         self.assertEqual(self.run_json("check", code=1)["error"], "ticks")
         out = self.board("digest")
