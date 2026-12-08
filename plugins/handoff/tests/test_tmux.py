@@ -527,6 +527,24 @@ class Closer(Labels):
         self.rows[-1]["startedAt"] = (time.time() - 30 * 60) * 1000
         self.assertEqual(self.closes(), [])
 
+    def test_the_newest_final_report_counts_though_its_heading_has_no_time(self):
+        """A traced tab that stayed open: a session started between two final reports recorded its
+        close under its name, not its id, and the newer report's heading gave a date alone. The
+        closer read the older report's time, took the session for one started after it with no
+        close, and kept the tab for good."""
+        day, midnight = 24 * 3600, time.mktime(time.strptime(time.strftime("%Y-%m-%d"), "%Y-%m-%d"))
+        self.note("# st", "Next: spawned s2", f"## Final report · {time.strftime('%Y-%m-%d %H:%M', time.localtime(time.time() - 2 * day))}")
+        self.session(2, status="idle", idle_for=20 * 60, closed=True)
+        self.session(1, status="idle", idle_for=20 * 60, name="st-report")
+        for n, started in ((3, time.time() - 1.5 * day), (4, midnight + 120)):
+            self.session(n, status="idle", idle_for=20 * 60, name=f"s{n}")
+            self.rows[-1]["startedAt"] = started * 1000
+            self.note(f"## s{n} · 2026-11-24 00:2x", f"Session: s{n} · Repo: /Users/me/repo", "Next: none")
+        self.note(f"## Final report · {time.strftime('%Y-%m-%d')} (asked early)")
+        self.assertEqual(self.closes(), [], "s4 started on the newest report's date, after its start: it needs its own close")
+        self.rows.pop(), self.pane_list.pop()
+        self.assertEqual(self.closes(), ["%2", "%3", "%1"], "s3 started before it: the newest report covers it")
+
     def test_a_complete_story_rings_its_reporter_until_the_report_is_in(self):
         self.note("# st", "Next: spawned s2")
         self.session(2, status="idle", idle_for=10 * 60, closed=True)
@@ -626,6 +644,12 @@ class Closer(Labels):
         with contextlib.redirect_stdout(io.StringIO()):
             self.ft.waiting()
         self.assertEqual([a for a in self.writes if a[0] == "kill-pane"], [])
+
+    def test_the_close_stops_the_background_work_nothing_waits_on(self):
+        """The other traced tab: a wait loop that hit its Bash timeout went on in the background and
+        kept its session busy after the close, and with it the story's tab, for 39 hours."""
+        skill = (BIN.parent.parent / "skills" / "close" / "SKILL.md").read_text()
+        self.assertIn("Stop with TaskStop the background work this session started", " ".join(skill.split()))
 
     def test_watching_working_and_held_tabs_stay(self):
         self.finished()
@@ -757,6 +781,61 @@ class PaneCloser(Closer):
             self.ft.closable()
         self.assertEqual(out.getvalue(), "would close work:w.1 %1 s1 (successor s2 runs)\n")
         self.assertEqual((self.killed, [a for a in self.writes if a[0] == "kill-pane"]), ([], []))
+
+    def test_a_queued_successor_counts_once_it_runs(self):
+        self.slice_done(nxt="s2")
+        self.note("Next: queued s3 (#1, ~14:10)")
+        self.assertEqual(self.closes(), [], "queued, not yet running")
+        self.successor(3)
+        self.assertEqual(self.closes(), ["%1"])
+
+    def test_the_last_close_of_a_session_names_its_successors(self):
+        sid = self.slice_done(nxt="s2")
+        self.note("## s1 · 2026-11-13 11:00", f"Session: {sid} · Repo: /repo", "Next: started s3")
+        self.successor(2)
+        self.assertEqual(self.closes(), [], "s2 was the first close's successor")
+        self.successor(3)
+        self.assertEqual(self.closes(), ["%1"])
+
+    def test_a_pane_that_would_not_go_leaves_the_story_close_its_turn(self):
+        """close_panes said a pane went when it had found one, so a session that would not stop
+        kept every story from closing, tick after tick."""
+        self.slice_done(nxt="s2")
+        self.successor(2)
+        self.ft.terminate = lambda pid: self.killed.append(pid) or pid != 1001
+        self.window("@2", "done")
+        self.shell(5)
+        (self.tmp / "stories" / "done.md").write_text("# done\nNext: none\n")
+        old = time.time() - 600
+        os.utime(self.tmp / "stories" / "done.md", (old, old))
+        found = self.ft.placed(self.rows, self.ft.panes())
+        self.assertFalse(self.ft.close_panes(self.rows, found, {}))
+        self.assertEqual(self.closes(), ["%5"], "the other story goes in the same tick")
+        self.assertEqual(self.killed, [1001, 1001])
+
+    def test_closable_why_names_what_keeps_each_idle_pane(self):
+        self.slice_done(nxt="s2")
+        self.successor(2)
+        self.session(9, status="idle", idle_for=60, name="st-report")
+        self.window("@2", "adhoc")
+        self.session(3, status="idle", idle_for=60 * 60, name="one-off")
+        self.window("@3")
+        self.session(4, status="idle", name="mine")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.ft.main(["closable", "--why"])
+        self.assertEqual(out.getvalue().splitlines(), [
+            "work:w.1 %1 s1 · pane: would close (successor s2 runs) · story: s2 (%2) at work",
+            "work:w.9 %9 st-report · pane: the story's reporter · story: s2 (%2) at work",
+            "work:w.3 %3 one-off · pane: no story mark",
+            "work:w.4 %4 mine · pane: no story mark"])
+        self.assertEqual((self.killed, [a for a in self.writes if a[0] in ("kill-pane", "send-keys")]), ([], []))
+        self.rows[1]["status"] = "idle"
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.ft.closable(why=True)
+        self.assertIn("work:w.2 %2 s2 · pane: no close recorded · story: its reporter has written no final report since "
+                      "the last close\n", out.getvalue())
+        self.assertEqual([a for a in self.writes if a[0] in ("kill-pane", "send-keys")], [], "a dry run rings no reporter")
 
     def test_a_thread_of_a_remote_control_bridge_is_the_session_of_no_pane(self):
         """A Projects thread runs under `claude remote-control`, and that bridge in a pane: the

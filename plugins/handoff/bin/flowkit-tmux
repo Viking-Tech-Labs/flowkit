@@ -14,6 +14,8 @@
                               over to `flowkit-tick bar`, which prints the line and, where no
                               timer keeps the tick, runs it
   flowkit-tmux closable       dry run: the panes the tick would close, closing nothing
+  flowkit-tmux closable --why every idle Claude pane, with the first condition that keeps it open
+                              on each of the tick's ways to close it
   flowkit-tmux list [client]  numbered list of every session, waiting first; a number jumps there
   flowkit-tmux dialog         reads a pane's screen on stdin: prints the first line of the dialog
                               it ends on, exit 1 when it ends on none (flowkit-spawn asks)
@@ -46,8 +48,9 @@ STOPPED = ("error", "limit")  # the last turn ended on an API error, or on a usa
 STALL = 15 * 60
 SESSION_LINE = re.compile(r"^Session: ([0-9a-f-]{36})\b", re.M)  # a recorded close names its session
 HEADING = re.compile(r"^## (.+?) · \d{4}-\d\d-\d\d", re.M)  # a close section, or the reporter's final report
-FINAL = re.compile(r"^## Final report · (\d{4}-\d\d-\d\d \d\d:\d\d)", re.M)
+FINAL = re.compile(r"^## Final report · (\d{4}-\d\d-\d\d)(?: (\d\d:\d\d))?", re.M)  # the time may be missing
 PROMISED = re.compile(r"^Next: (?:spawned|started|watching) (.*)$", re.M)  # the sessions a close launched, the watches it registered
+QUEUED = re.compile(r"^Next: queued (.*)$", re.M)  # a successor the close left in the capacity queue
 COORDINATOR = re.compile(r"^Coordinator: (\S+)", re.M)  # a coordination board names its coordinator
 COORD_NAME = re.compile(r"(?:^|-)coord")  # coord-1, story-coord, story-coordinator
 SHELLS = {"zsh", "bash", "sh", "fish", "dash", "ksh", "tcsh"}
@@ -225,25 +228,28 @@ def watched():
     return out
 
 
-def story_complete(text):
-    """Every session a close launched, and every watch it registered, has a section of its own."""
+def missing(text):
+    """The sessions a close launched, and the watches it registered, that have no section of their
+    own: none once the story is complete."""
     have = set(HEADING.findall(text)) - {"Final report"}
     want = set()
     for rest in PROMISED.findall(text):
         want.update(n.strip() for n in re.split(r",\s*", re.sub(r"\s*\(.*$", "", rest)))
-    return want - {"", "none"} <= have
+    return want - {"", "none"} - have
 
 
 def story_reported(text):
     """When the reporter's final report was written, if it is newer than the last close (a story can
-    go on after one), else 0."""
+    go on after one), else 0: the newest report's time, never an older one's, and a heading with a
+    date and no time read at that date's start."""
     last = {}
     for m in HEADING.finditer(text):
         last[m.group(1) == "Final report"] = m.start()
     if last.get(True, -1) < last.get(False, -1):
         return 0
     try:
-        return time.mktime(time.strptime(FINAL.findall(text)[-1], "%Y-%m-%d %H:%M"))
+        day, at = FINAL.findall(text)[-1]
+        return time.mktime(time.strptime(f"{day} {at or '00:00'}", "%Y-%m-%d %H:%M"))
     except (IndexError, ValueError):
         return 0
 
@@ -362,13 +368,15 @@ def terminate(pid):
     return False
 
 
-def close_stories(pane_list, found, words):
+def close_stories(pane_list, found, words, why=None):
     """A story whose sessions are all finished goes as a whole, its reporter last. Only a story's
-    tabs are looked at; a tab the user holds keeps its story."""
+    tabs are looked at; a tab the user holds keeps its story. `why`, a dict, makes it a dry run
+    that rings and closes nothing: it gets each story's first condition that keeps it open, "" for
+    one that would go. True when a pane went."""
     now = time.time()
     rows = {p["id"]: r for p, r in found}
     arms = watched()
-    stories = {}
+    stories, kept, went = {}, {} if why is None else why, False
     for p in pane_list:
         if p.get("slug"):
             stories.setdefault(p["slug"], []).append(p)
@@ -377,36 +385,64 @@ def close_stories(pane_list, found, words):
         try:
             text, written = path.read_text(errors="replace"), path.stat().st_mtime
         except OSError:
+            kept[slug] = "no story file"
             continue
         if any(p.get("hold") for p in members):
+            kept[slug] = "a tab of it is held"
             continue
         if any(starting(p, now) for p in members):
+            kept[slug] = "a launch was typed into a pane of it under 2 minutes ago"
             continue  # a shell flowkit-spawn just typed a launch into, before claude agents lists it
-        if any(p["id"] not in rows and p["cmd"].lstrip("-") not in SHELLS for p in members):
+        other = next((p for p in members if p["id"] not in rows and p["cmd"].lstrip("-") not in SHELLS), None)
+        if other:
+            kept[slug] = f"{other['id']} runs {other['cmd'] or 'something'}" + \
+                (", a claude that claude agents does not list" if VERSION.match(other["cmd"]) else "")
             continue  # a pane runs something else, or a claude that claude agents does not list
         claudes = [(p, rows[p["id"]]) for p in members if p["id"] in rows]
-        if any(r.get("status") != "idle" or words.get(p["id"]) in STOPPED for p, r in claudes):
+        stirs = next(((p, r) for p, r in claudes if r.get("status") != "idle" or words.get(p["id"]) in STOPPED), None)
+        if stirs:
+            kept[slug] = f"{who(*stirs)} {busy(stirs[1], words.get(stirs[0]['id']))}"
             continue  # at work, waiting on the user, watching, in error or at a usage limit
         report = [p for p, r in claudes if (r.get("name") or "").endswith("-report")]
-        reported, complete = story_reported(text), story_complete(text)
-        if not (reported or not claudes or (complete and not report)):
-            if report and slug not in arms and (
-                    complete or all(untouched(r.get("sessionId") or "", now - BACKFILL) for _, r in claudes)):
+        reported, absent = story_reported(text), missing(text)
+        if not (reported or not claudes or (not absent and not report)):
+            if why is None and report and slug not in arms and (
+                    not absent or all(untouched(r.get("sessionId") or "", now - BACKFILL) for _, r in claudes)):
                 ring(report[0], rows[report[0]["id"]], now)  # never while a watch is open: its section rings the reporter itself
+            kept[slug] = "its reporter has written no final report since the last close" if report else \
+                f"no section yet for {', '.join(sorted(absent))}"
             continue
-        if now - written < GRACE or not all(untouched(r.get("sessionId") or "", now - QUIET) for _, r in claudes):
+        if now - written < GRACE:
+            kept[slug] = "its story file changed in the last 5 minutes"
             continue
-        if any(r.get("sessionId") not in closed(slug) and (r.get("startedAt") or now * 1000) / 1000 > reported + 60
-               for p, r in claudes if p not in report):
+        moved = next(((p, r) for p, r in claudes if not untouched(r.get("sessionId") or "", now - QUIET)), None)
+        if moved:
+            kept[slug] = f"{who(*moved)}: its transcript or a fork moved in the last 5 minutes"
+            continue
+        unclosed = next(((p, r) for p, r in claudes if p not in report and r.get("sessionId") not in closed(slug)
+                         and (r.get("startedAt") or now * 1000) / 1000 > reported + 60), None)
+        if unclosed:
+            kept[slug] = f"{who(*unclosed)} has no close recorded" + (", and started after the final report" if reported else "")
             continue  # a session needs its own close, unless it started before a final report that covers it
         fresh = {p["id"]: p for p in panes()}  # the list is a `claude agents` old: a launch may have landed since
         if any(starting(fresh.get(p["id"], p), now) or
                (p["id"] not in rows and fresh.get(p["id"], p)["cmd"].lstrip("-") not in SHELLS) for p in members):
+            kept[slug] = "a launch landed in a pane of it since the pane list"
             continue  # stamped, or no longer a bare shell, since the list
+        kept[slug] = ""
+        if why is not None:
+            continue
         for p in [p for p in members if p["id"] not in rows] + [p for p, _ in claudes if p not in report] + report:
             if p["id"] in rows and not terminate(int(rows[p["id"]]["pid"])):
                 break  # it would not go: the rest stay, the reporter with them
             ask(terminal().close, p["id"])
+            went = True
+    return went
+
+
+def who(p, r):
+    """A session as a line names it: its name and its pane."""
+    return f"{r.get('name') or r.get('sessionId') or '?'} ({p['id']})"
 
 
 def coordinators():
@@ -421,44 +457,76 @@ def coordinators():
 
 
 def successors(slug, sid):
-    """The sessions the close of sid launched and the watches it registered, from its section of
-    the story file."""
+    """The sessions the close of sid launched or queued and the watches it registered, from its
+    section of the story file; a session that closed more than once is read at its last close."""
     try:
         text = (CLAUDE / "stories" / f"{slug}.md").read_text(errors="replace")
     except OSError:
         return set()
-    for section in re.split(r"^(?=## )", text, flags=re.M):
+    for section in reversed(re.split(r"^(?=## )", text, flags=re.M)):
         if re.search(rf"^Session: {re.escape(sid)}\b", section, re.M):
             names = set()
-            for rest in PROMISED.findall(section):
+            for rest in PROMISED.findall(section) + QUEUED.findall(section):
                 names.update(n.strip() for n in re.split(r",\s*", re.sub(r"\s*\(.*$", "", rest)))
             return names - {"", "none"}
     return set()
 
 
-def finished_panes(rows, found, words):
+def finished_panes(rows, found, words, why=None):
     """Story panes whose slice is over: the close is recorded and a session it launched runs, or a
     watch it registered is open. Never the reporter, a coordinator, the adhoc tab (no story mark),
     a held tab, or a session at work, waiting on the user, in error, at a usage limit or touched
-    in the last 5 minutes."""
+    in the last 5 minutes. `why`, a dict, gets each pane's first condition that keeps it open, ""
+    for one that goes."""
     now = time.time()
     live = {r.get("name") for r in rows if r.get("pid")}  # a successor in the background has no pane
     arms = watched()
     coords = coordinators()
     out = []
     for p, r in found:
-        name, sid = r.get("name") or "", r.get("sessionId") or ""
-        if not p.get("slug") or p.get("hold") or starting(p, now) or not sid:
-            continue
-        if r.get("status") != "idle" or words.get(p["id"]) in STOPPED:
-            continue
-        if name.endswith("-report") or name in coords or COORD_NAME.search(name):
-            continue
-        if sid not in closed(p["slug"]) or not untouched(sid, now - QUIET):
-            continue
-        if (successors(p["slug"], sid) - {name}) & (live | arms.get(p["slug"], set())):
+        reason = pane_kept(p, r, words, now, live, arms, coords)
+        if why is not None:
+            why[p["id"]] = reason
+        if not reason:
             out.append((p, r))
     return out
+
+
+def pane_kept(p, r, words, now, live, arms, coords):
+    """finished_panes' first condition that keeps a slice's pane open, "" when none does."""
+    name, sid = r.get("name") or "", r.get("sessionId") or ""
+    if not p.get("slug"):
+        return "no story mark"
+    if p.get("hold"):
+        return "its tab is held"
+    if starting(p, now):
+        return "a launch was typed into it under 2 minutes ago"
+    if not sid:
+        return "no session id"
+    if r.get("status") != "idle" or words.get(p["id"]) in STOPPED:
+        return busy(r, words.get(p["id"]))
+    if name.endswith("-report"):
+        return "the story's reporter"
+    if name in coords or COORD_NAME.search(name):
+        return "a coordinator"
+    if sid not in closed(p["slug"]):
+        return "no close recorded"
+    if not untouched(sid, now - QUIET):
+        return "its transcript or a fork moved in the last 5 minutes"
+    names = successors(p["slug"], sid) - {name}
+    if not names & (live | arms.get(p["slug"], set())):
+        return f"no successor runs and no watch is open: {', '.join(sorted(names))}" if names else \
+            "its close names no successor"
+    return ""
+
+
+def busy(r, word):
+    """Why a session is not idle, or why it stopped, in words."""
+    if word in STOPPED:
+        return "stopped on an API error" if word == "error" else "stopped on a usage limit"
+    if word == "watching":
+        return "busy after its close: a watch or a background task still runs"
+    return {"busy": "at work", "waiting": "waits on you"}.get(r.get("status"), f"{r.get('status') or 'no'} status")
 
 
 def close_panes(rows, found, words):
@@ -466,6 +534,7 @@ def close_panes(rows, found, words):
     done = finished_panes(rows, found, words)
     if not done:
         return False
+    went = False
     fresh = {p["id"]: p for p in panes()}  # the list is a `claude agents` old
     for p, r in done:
         now_p = fresh.get(p["id"])
@@ -473,7 +542,8 @@ def close_panes(rows, found, words):
             continue
         if terminate(int(r["pid"])):
             ask(terminal().close, p["id"])
-    return True
+            went = True
+    return went
 
 
 def waiting():
@@ -601,8 +671,10 @@ def help_text():
         pause()
 
 
-def closable():
-    """A dry run of the pane close: prints the panes the tick would close, closes nothing."""
+def closable(why=False):
+    """A dry run of the pane close: prints the panes the tick would close, closes nothing. With
+    `why`, every idle Claude pane instead, with the first condition that keeps it open on each of
+    the tick's ways to close it: its slice's pane and its story's tabs."""
     pane_list = panes()
     rows = agents()
     if rows is None:
@@ -610,17 +682,43 @@ def closable():
         return
     found = placed(rows, pane_list)
     words = {p["id"]: tab_state(r, p.get("story")) if p.get("story") else "" for p, r in found}
-    done = finished_panes(rows, found, words)
-    arms = watched()
-    for p, r in done:
-        names = successors(p["slug"], r["sessionId"])
-        watch = sorted(names & arms.get(p["slug"], set()))
-        print(f"would close {p['sess']}:{p['wname']}.{p['pidx']} {p['id']} {r.get('name') or '?'}"
-              f" ({'watch ' + ', '.join(watch) + ' is open' if watch else 'successor ' + ', '.join(sorted(names)) + ' runs'})")
-    if not done:
-        print("nothing to close")
+    if why:
+        explain(rows, pane_list, found, words)
+    else:
+        done = finished_panes(rows, found, words)
+        for p, r in done:
+            print(f"would close {where(p)} {r.get('name') or '?'} ({promise(p, r)})")
+        if not done:
+            print("nothing to close")
     if setting("autoclose") != "on":
         print("autoclose is off in handoff.conf: the tick closes nothing")
+
+
+def where(p):
+    return f"{p['sess']}:{p['wname']}.{p['pidx']} {p['id']}"
+
+
+def promise(p, r):
+    """What lets a finished slice's pane go: the watch its close registered, or its successor."""
+    names = successors(p["slug"], r["sessionId"])
+    watch = sorted(names & watched().get(p["slug"], set()))
+    return f"watch {', '.join(watch)} is open" if watch else f"successor {', '.join(sorted(names))} runs"
+
+
+def explain(rows, pane_list, found, words):
+    """closable --why: one line per idle Claude pane, `pane:` for its slice's close and `story:`
+    for its story's, each the first condition that keeps it open or `would close`."""
+    by_pane, by_story = {}, {}
+    finished_panes(rows, found, words, by_pane)
+    close_stories(pane_list, found, words, by_story)
+    idle = [(p, r) for p, r in found if r.get("status") == "idle"]
+    for p, r in idle:
+        parts = [f"pane: {by_pane[p['id']] or 'would close (' + promise(p, r) + ')'}"]
+        if p.get("slug"):
+            parts.append(f"story: {by_story.get(p['slug']) or 'would close'}")
+        print(f"{where(p)} {r.get('name') or '?'} · " + " · ".join(parts))
+    if not idle:
+        print("no idle Claude pane")
 
 
 def main(argv):
@@ -630,7 +728,7 @@ def main(argv):
     elif cmd == "waiting":
         status_line()
     elif cmd == "closable":
-        closable()
+        closable("--why" in argv[1:])
     elif cmd == "list":
         list_sessions(argv[1] if len(argv) > 1 else "")
     elif cmd == "dialog":
