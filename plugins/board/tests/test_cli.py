@@ -638,6 +638,7 @@ class ToDoCheck(unittest.TestCase):
                             "1 Not sure: maybe\n"
                             "99 done: no such step\n"
                             "2 tick it\n"
+                            "2 keep and 5 more, as the facts show\n"  # a sentence that begins with a number: no answer
                             "Close: safe"))
         out = self.run_json("check")
         args = (self.tmp / "args").read_text().split("\0")[:-1]
@@ -661,7 +662,8 @@ class ToDoCheck(unittest.TestCase):
         self.assertEqual(out["unread"], [{"line": "7 done: shop-s3 closed", "why": "again"},
                                          {"line": "1 shorter: Tick this one, please, as soon as you can.", "why": "title"},
                                          {"line": "99 done: no such step", "why": "number"},
-                                         {"line": "2 tick it", "why": "word"}])
+                                         {"line": "2 tick it", "why": "word"},
+                                         {"line": "2 keep and 5 more, as the facts show", "why": "word"}])
         self.assertEqual(json.loads((self.claude / "flowkit" / "board-ticks.json").read_text()),
                          {"version": 1, "ticks": {BY_HAND: True}}, "the check writes nothing")
 
