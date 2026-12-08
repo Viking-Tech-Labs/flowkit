@@ -1240,7 +1240,7 @@ read high until the chains started that way reach their next slice.
 
 | Command | What it does |
 |---|---|
-| `flowkit-capacity status [--json]` | One line for the slots, then one per repo limit, chain, resource, queued launch (numbered in the order the drain takes them, with its `id=`, and `first` when `start` put it first) and open watch. |
+| `flowkit-capacity status [--json]` | One line for the slots, then one per repo limit, the restart hold while it is in effect (when, by whom, and that `restart-hold off` lifts it; not in the JSON), chain, resource, queued launch (numbered in the order the drain takes them, with its `id=`, and `first` when `start` put it first) and open watch. |
 | `flowkit-capacity take simulator,backend` | Leases the set to this session, or nothing if any of it is held; refused while the session holds something outside the set (release first: nobody waits for more while holding some). |
 | `flowkit-capacity release [names]` | Gives back what this session holds, all of it without names. |
 | `flowkit-capacity hold simulator --for me --minutes 60` | Your test hold: no slice takes it until the minutes run out or `release --for me`; run it again to renew. Run from a story's session, it records the story ("Slots by weight"). |
@@ -1413,7 +1413,7 @@ too, with why `restart hold`; the drain starts none, and `start` says it waits f
 file that outlives the reboot. The hold does not: once the machine has booted again it counts no
 more, the first tick removes it (logged `restart-hold` void) and the queue drains as before.
 `restart-hold off` lifts it by hand and drains the queue; `on` while a hold is in effect leaves it as
-it is. Both exit 0, and each change is logged as `restart-hold`. A `--single` launch never meets the
+it is, and `flowkit-capacity status` has a line for it until then. Both exit 0, and each change is logged as `restart-hold`. A `--single` launch never meets the
 gate, so the hold does not stop it.
 
 **Waves.** `waves` and every queued ETA replay the drain's rules forward in time: the running
