@@ -155,6 +155,8 @@ file is UTF-8: `handoff.py conf` writes it so and reads it so, whatever the loca
 | `reporter` | `off` | `on` starts a `<story>-report` session whenever a story's launch finds none running (in the background with that driver): it collects the story's closes and writes one final report, with one merged FOR ME list, when the story is done; the story's `Chain end:` line is the yardstick of its LEFT and of the report's first line. Each close rings it: `handoff.py record` types `closed <session>` into its pane, or wakes the background one with it. |
 | `permission_mode` | empty | The `--permission-mode` of spawned sessions; empty keeps your default. A chain that runs while you are away needs a mode that does not stop to ask. |
 | `autoclose` | `off` | `on` lets the tick close a finished story's tab on its own (see "The tmux kit"). `/handoff:setup` offers it. |
+| `autoclose_reply` | empty | A Python regular expression for the last line of a session's last reply: with `autoclose=on`, a story's or the adhoc tab's session whose reply ends on a line it matches whole closes once idle (see "The tmux kit"). Empty closes nothing that way. New and not yet stable. |
+| `autoclose_idle` | `30` | The minutes such a session must sit idle, and its terminal unused, before `autoclose_reply` closes it. New and not yet stable. |
 | `autoretry` | `off` | `on` lets a session an API error stopped carry on by itself while you are away (see "API errors"). `/handoff:setup` offers it. |
 | `limitresume` | `on` | `off` leaves a session that a usage limit stopped where it is; by default it is continued after the limit resets (see "Usage limits"). |
 | `chrome` | empty | `on` never passes `--no-chrome` to a spawned session. Empty passes it only while Claude Code's Chrome question has never been answered on this machine (see "Start-up prompts"). |
@@ -229,13 +231,33 @@ becomes the story's next tab and goes with the story. A reporter started in a wi
 
 With `autoclose=on` the tick also closes a finished slice's pane before the story ends, so a long
 chain's tab does not fill with idle sessions: once the slice's close is recorded in the story file
-and a session its `Next: started` line names is running (in a pane or in the background), or a
-watch its `Next: watching` line names is open. Never
+and a session its `Next: started` or `Next: queued` line names is running (in a pane or in the
+background), or a watch its `Next: watching` line names is open; a session that closed more than
+once is read at its last close. Never
 the reporter, a coordinator (a name on a `~/.claude/coordination/*.md` board's `Coordinator:` line,
 or one with `coord` at the start or after a `-`), a session in the adhoc tab or a window with no
 story mark, a held tab, or a session that is busy, waits on you, is in error or whose transcript
 moved in the last 5 minutes. `flowkit-tmux closable` is a dry run: it prints the panes the tick
 would close and closes nothing.
+
+New and not yet stable: with `autoclose_reply=` set too, a story's session or a one-off of the
+adhoc tab also goes by its last reply. That is the last text of a reply that ended its turn, from
+the process now running, with no prompt, interrupt or API error after it, and its last line must
+match the pattern whole: `^\**Close:\** safe\.?$` matches `Close: safe` and `**Close:** safe`, never
+`Close: safe once you've uploaded`. The session must also have sat idle `autoclose_idle` minutes
+(30 by default), its transcript and forks untouched, and the background work it started must all
+have ended: a Monitor, a Bash run in the background or moved there at its timeout, an async agent,
+a cron job, a wakeup. Never the reporter, a coordinator, a held tab, a pane a launch was just typed
+into, a session that waits on you or stopped on an error or a usage limit, the pane an attached
+tmux client shows when that client was used within `autoclose_idle`, a window of your own, a
+session whose transcript is not found, or anything while `~/.claude/awake` exists (a closed
+session cannot be taken up again from the phone); under an outside driver, nothing. Each such
+close writes one line to `~/.claude/flowkit/autoclosed.log`: when, the session's name and id,
+why, and `cd <folder> && claude --resume <id>` to take it up again, with `· its folder is gone`
+when that folder is no longer there. A story's session also gets `> autoclosed <name> · <time> ·
+<reason>` in the story file. `flowkit-tmux closable --why` lists every idle Claude pane with the
+first condition that keeps it open on each way the tick closes: `pane:` (its slice), `story:`
+(its story's tabs) and `reply:` (its last reply).
 
 ## The tick
 
