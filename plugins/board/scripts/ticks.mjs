@@ -1,12 +1,13 @@
-// flowkit-board tick, untick and carry: the one writer of flowkit/board-ticks.json, the FOR ME ticks
-// (README "The ticks' file"). A call takes the lock, reads the file, changes it, writes it whole and
-// prints it as it is after. Beside the ticks it keeps when each was set, and what the carry ticked.
+// flowkit-board tick, untick, carry and apply: the one writer of flowkit/board-ticks.json, the FOR ME
+// ticks (README "The ticks' file"). A call takes the lock, reads the file, changes it, writes it whole
+// and prints it as it is after. Beside the ticks it keeps when each was set, what the carry ticked, and
+// the drops and titles apply makes (README "The To Do Check").
 import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 
-import { TICKS_VERSION, carryOf, isCarryDue, isStoryFile, parseStory, ticksOf } from '../hooks/model.ts'
+import { TICKS_VERSION, carryOf, isCarryDue, isKey, isStoryFile, parseStory, sectionOf, stepsOf, ticksOf, titlesOf } from '../hooks/model.ts'
 
-const USAGE = `flowkit-board tick <key>... | untick <key>... | carry
+const USAGE = `flowkit-board tick <key>... | untick <key>... | carry | apply -
 
 Sets, or takes off, the tick of each FOR ME step named: a step's \`key\` in \`flowkit-board
 snapshot\`. With \`-\` as the only key they are read from stdin, as a JSON list. A tick keeps the
@@ -14,7 +15,14 @@ time it was set, in epoch milliseconds; an untick drops it. Prints the ticks' fi
 {"version": ${TICKS_VERSION}, "ticks": {"<key>": true}, "at": {"<key>": <ms>}, "carry": {"at": <ms>, "keys": [...]}}.
 carry, once per file: ticks what the newest final report's cut of the steps newly
 shows on a story that showed no open step before it, and keeps those keys in \`carry\`. The Pane
-runs it; a file a tick creates is born carried.`
+runs it; a file a tick creates is born carried.
+apply: the changes read from stdin as a JSON list, each {"key": "<key>", "do": "tick" | "drop" |
+"title" | "untick" | "untitle"}, a title's with "title": "<one line>", and any with "at": <the
+step's at as the check saw it>. Prints {"results": [{"key", "do", "result", "why"}], "file": ...}.`
+
+// What apply can be asked to do; the first three to a step the story files list now.
+const CHANGES = new Set(['tick', 'drop', 'title', 'untick', 'untitle'])
+const TO_STEP = new Set(['tick', 'drop', 'title'])
 
 // A writer holds the lock for milliseconds, so one this old was left by a writer that was killed.
 // Two waiters that take such a lock away in the same instant can both go on: one's change is then
@@ -31,9 +39,17 @@ if (named.length === 1 && named[0] === '-') {
     keys = undefined
   }
 }
-const isKey = key => typeof key === 'string' && key.split('|').length >= 3
 const isCarry = verb === 'carry' && named.length === 0
-if (!isCarry && ((verb !== 'tick' && verb !== 'untick') || !Array.isArray(keys) || keys.length === 0 || !keys.every(isKey))) {
+const isApply = verb === 'apply' && named.length === 1 && named[0] === '-'
+const isChange = c =>
+  c !== null &&
+  typeof c === 'object' &&
+  isKey(c.key) &&
+  CHANGES.has(c.do) &&
+  (c.do !== 'title' || typeof c.title === 'string') &&
+  (c.at === undefined || Number.isFinite(c.at))
+const changes = isApply ? keys : []
+if (isApply ? !Array.isArray(changes) || changes.length === 0 || !changes.every(isChange) : !isCarry && ((verb !== 'tick' && verb !== 'untick') || !Array.isArray(keys) || keys.length === 0 || !keys.every(isKey))) {
   console.error(USAGE)
   process.exit(2)
 }
@@ -52,8 +68,9 @@ const read = () => {
   }
 }
 
-// The story files a carry needs, as the snapshot reads them: read before the lock is taken, and only
-// while the file is still to be carried. None where their folder cannot be read: nothing is carried.
+// The story files a carry needs, and those an apply needs for a change to a step, as the snapshot reads
+// them: read before the lock is taken, and only while the file is still to be carried. None where their
+// folder cannot be read: nothing is carried, nothing applied.
 let stories
 let isDue = false
 try {
@@ -61,7 +78,7 @@ try {
 } catch {
   // the file cannot be read: the write below says so
 }
-if (isDue) {
+if (isDue || changes.some(c => TO_STEP.has(c.do))) {
   try {
     stories = readdirSync(`${root}/stories`)
       .filter(isStoryFile)
@@ -74,11 +91,22 @@ if (isDue) {
       })
   } catch (e) {
     if (e?.code !== 'ENOENT') {
-      console.error(`flowkit-board: ${root}/stories cannot be read: nothing is carried`)
+      console.error(`flowkit-board: ${root}/stories cannot be read: nothing is ${isApply ? 'applied' : 'carried'}`)
       process.exit(1)
     }
     stories = []
   }
+}
+// The steps an apply can change, by key: when their newest section was written, their text, and
+// whether that section is a watch's.
+const steps = new Map()
+for (const story of isApply ? (stories ?? []) : []) {
+  for (const step of stepsOf(story)) steps.set(step.key, { at: step.at, text: step.text, isWatch: sectionOf(story, step)?.watch !== undefined })
+}
+// A title is one line, shorter than its step's text.
+const isTitle = (title, text) => {
+  const line = title.trim()
+  return line !== '' && !/[\r\n\x85\p{Zl}\p{Zp}]/u.test(line) && line.length < text.length
 }
 
 const locked = work => {
@@ -113,13 +141,39 @@ try {
     const ticks = ticksOf(text)
     if (ticks === undefined) throw new Error(`${file} is no ticks file of version ${TICKS_VERSION}: it is left as it is`)
     // The carry, on a file still to be carried under the lock too (else another carry came first).
-    const carried = stories !== undefined && isCarryDue(text) ? carryOf(stories, ticks) : undefined
+    const carried = isCarry && stories !== undefined && isCarryDue(text) ? carryOf(stories, ticks) : undefined
     const next = { ...ticks }
     for (const key of carried ?? []) next[key] = true
-    for (const key of isCarry ? [] : keys) {
+    for (const key of isCarry || isApply ? [] : keys) {
       if (verb === 'tick') next[key] = true
       else delete next[key]
     }
+    // apply's changes, in their order, each with what became of it; a drop is a tick, marked.
+    const titles = isApply ? { ...titlesOf(text) } : {}
+    const dropped = new Set()
+    const results = changes.map(c => {
+      const step = steps.get(c.key)
+      const done = (result, why = null) => ({ key: c.key, do: c.do, result, why })
+      if (TO_STEP.has(c.do) && step === undefined) return done('gone')
+      if (TO_STEP.has(c.do) && c.at !== undefined && c.at !== step.at) return done('gone', 'again')
+      if (c.do === 'drop' && step.isWatch) return done('refused', 'watch')
+      if (c.do === 'title' && !isTitle(c.title, step.text)) return done('refused', 'title')
+      if (c.do === 'tick' || c.do === 'drop') {
+        if (next[c.key] === true) return done('already')
+        next[c.key] = true
+        if (c.do === 'drop') dropped.add(c.key)
+      } else if (c.do === 'untick') {
+        if (next[c.key] !== true) return done('already')
+        delete next[c.key]
+      } else if (c.do === 'title') {
+        if (titles[c.key]?.title === c.title.trim()) return done('already')
+        titles[c.key] = { title: c.title.trim(), at: Date.now() }
+      } else {
+        if (titles[c.key] === undefined) return done('already')
+        delete titles[c.key]
+      }
+      return done('applied')
+    })
     // When each tick still set was set: now for one set here, as before for the rest, none for a
     // tick of board 0.4.0 or older nor for a carried one. A time of a key no longer ticked goes,
     // and so does one that is no time: those releases copied the map along and kept the time of a
@@ -133,18 +187,38 @@ try {
       else if (Number.isFinite(was[key])) at[key] = was[key]
     }
     const isTimed = Object.hasOwn(before, 'at') || Object.keys(at).length > 0
-    const isChanged = Object.keys(next).length !== Object.keys(ticks).length || (isTimed && JSON.stringify(at) !== JSON.stringify(before.at))
+    // A drop is the time of the tick it marks: one whose key is not ticked at that time goes, the
+    // drop a release before kept of a key it unticked and ticked again too.
+    const kept = before.drops !== null && typeof before.drops === 'object' && !Array.isArray(before.drops) ? before.drops : {}
+    const drops = {}
+    for (const [key, ms] of Object.entries(kept)) if (next[key] === true && Number.isFinite(ms) && at[key] === ms) drops[key] = ms
+    for (const key of dropped) drops[key] = at[key]
+    const hasDrops = Object.hasOwn(before, 'drops') || Object.keys(drops).length > 0
+    const hasTitles = isApply && (Object.hasOwn(before, 'titles') || Object.keys(titles).length > 0)
+    const isChanged =
+      Object.keys(next).length !== Object.keys(ticks).length ||
+      (isTimed && JSON.stringify(at) !== JSON.stringify(before.at)) ||
+      (hasDrops && JSON.stringify(drops) !== JSON.stringify(before.drops)) ||
+      results.some(r => r.result === 'applied')
     // What a later release keeps beside the ticks stays. A carry keeps the keys it ticked; a file
     // this call creates had no ticks to carry and is born carried.
     const mark =
       carried !== undefined ? { carry: { at: now, keys: carried } } : text === undefined && isChanged ? { carry: { at: now, keys: [] } } : {}
-    const out = JSON.stringify({ ...before, version: TICKS_VERSION, ticks: next, ...(isTimed ? { at } : {}), ...mark })
+    const out = JSON.stringify({
+      ...before,
+      version: TICKS_VERSION,
+      ticks: next,
+      ...(isTimed ? { at } : {}),
+      ...(hasDrops ? { drops } : {}),
+      ...(hasTitles ? { titles } : {}),
+      ...mark,
+    })
     if (isChanged || carried !== undefined) {
       const fresh = `${file}.${process.pid}.tmp`
       writeFileSync(fresh, `${out}\n`)
       renameSync(fresh, file)
     }
-    return out
+    return isApply ? JSON.stringify({ results, file: JSON.parse(out) }) : out
   })
   console.log(after)
 } catch (e) {

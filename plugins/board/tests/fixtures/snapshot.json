@@ -89,7 +89,10 @@
           "watch": null,
           "later": [],
           "ticked": true,
-          "tickedAt": null
+          "tickedAt": null,
+          "dropped": false,
+          "title": null,
+          "titledAt": null
         }
       ],
       "links": [],
@@ -168,7 +171,10 @@
             "waits"
           ],
           "ticked": false,
-          "tickedAt": null
+          "tickedAt": null,
+          "dropped": false,
+          "title": "Merge !12 when green",
+          "titledAt": 1786699600000
         },
         {
           "key": "demo|demo-s1|say which of the two names stays.",
@@ -180,7 +186,10 @@
           "watch": null,
           "later": [],
           "ticked": true,
-          "tickedAt": 1786699500000
+          "tickedAt": 1786699500000,
+          "dropped": true,
+          "title": null,
+          "titledAt": null
         }
       ],
       "links": [
@@ -378,7 +387,10 @@
           "watch": null,
           "later": [],
           "ticked": true,
-          "tickedAt": null
+          "tickedAt": null,
+          "dropped": false,
+          "title": null,
+          "titledAt": null
         }
       ],
       "links": [],
@@ -411,7 +423,10 @@
           "watch": null,
           "later": [],
           "ticked": false,
-          "tickedAt": null
+          "tickedAt": null,
+          "dropped": false,
+          "title": null,
+          "titledAt": null
         },
         {
           "key": "reworked|Final report|tell the team.",
@@ -423,7 +438,10 @@
           "watch": null,
           "later": [],
           "ticked": false,
-          "tickedAt": null
+          "tickedAt": null,
+          "dropped": false,
+          "title": null,
+          "titledAt": null
         }
       ],
       "links": [],
