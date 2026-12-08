@@ -2012,7 +2012,8 @@ esac
 
     def test_a_coordinator_busy_at_the_last_call_gets_it_once_idle_until_the_flag_takes_effect(self):
         """Two fake coordinators busy at the last call: one goes idle before the flag takes effect and is
-        told then, once; the other goes idle after it and is not, and the away's own line names it."""
+        told then, once; the other goes idle after it, in the very pass the moment passes in, and is
+        not, and the away's own line names it."""
         state = lambda b, c: self.agents([{"name": "coord-b", "kind": "interactive", "pid": 101, "status": b},
                                           {"name": "coord-c", "kind": "interactive", "pid": 102, "status": c}])
         state("busy", "busy")
@@ -2042,9 +2043,19 @@ esac
                                                                            f"{self.flag.read_text().splitlines()[2][5:]})"])
         past = time.strftime("%Y-%m-%d %H:%M", time.localtime(time.time() - 60))  # the moment passes, the same flag
         text = self.flag.read_text().replace(stamp, past, 1)
-        record.write_text(json.dumps({**json.loads(record.read_text()), "flag": text}))
-        self.flag.write_text(text)
-        state("idle", "idle")  # coord-c is done after it
+        (self.tmp / "away.new").write_text(text)
+        (self.tmp / "last-call.new").write_text(json.dumps({**json.loads(record.read_text()), "flag": text}))
+        (self.tmp / "agents.new").write_text((self.tmp / "agents.json").read_text().replace("busy", "idle"))
+        late = self.tmp / "claude.new"  # while `claude agents` answers a pass, the moment passes and coord-c is done
+        late.write_text(f"#!/bin/sh\nmv {self.tmp / 'last-call.new'} {record} 2>/dev/null\n"
+                        f"mv {self.tmp / 'away.new'} {self.flag} 2>/dev/null\ncat {self.tmp / 'agents.new'}\n")
+        late.chmod(0o755)
+        os.replace(late, self.tmp / "bin" / "claude")
+        deadline = time.time() + 10
+        while time.time() < deadline and self.flag.read_text() != text:  # this pass, or the waiter's
+            self.handoff("away-nudge")
+        self.assertEqual(self.flag.read_text(), text)
+        state("idle", "idle")
         self.handoff("away-nudge")
         time.sleep(0.5)
         self.assertEqual(len(self.calls.read_text().splitlines()), 1, "no last call once the flag is in effect")
