@@ -700,7 +700,7 @@ class Capacity(unittest.TestCase):
             f"resource backend · free · stopped {time.strftime('%H:%M', time.localtime(t - 600))}",
             f"resource emulator · held for you until {until} (test hold)",
             f"resource simulator · held by demo-s2 (demo) since {hm} (take)",
-            f"queue #1 next-s1 (next) · slots 2/3 · needs simulator · queued {hm} by coordinator · "
+            f"queue #1 next-s1 (next) · id=7 · slots 2/3 · needs simulator · queued {hm} by coordinator · "
             f"~{time.strftime('%H:%M', time.localtime(t + 3000))}",
             f"watch app!12 (demo) · pending · sha 1111111 · armed {armed} · asked {asked}: pipeline running · {mr}/12",
             f"watch lib!10 (next) · waiting-base (lib!9) · sha 1111111 · armed {armed} · asked {asked}: pipeline running · {mr}/10",
@@ -1172,6 +1172,168 @@ class Capacity(unittest.TestCase):
             self.assertEqual(launched, ["demo-fix-1"], "before the older launch and the chain's next slice")
             self.assertEqual([name for name, _ in self.queue()], ["side-s1", "demo-s2"])
             self.assertEqual(capacity.drain(rows, ending={me["sessionId"]}), [], "one works in the checkout at a time")
+
+    # start, drop and the gate's guard: a queued launch started now, or taken out, by hand
+
+    def test_start_launches_a_queued_launch_over_a_full_machine_by_id_or_by_name(self):
+        app, rows, _ = self.full_machine()
+        for n in (1, 2):
+            self.assertEqual(capacity.gate(rows, str(4300 + n), self.repo(f"r{n}"), f"q{n}", f"q{n}-s1", "", [f"q{n}"], {})[0],
+                             capacity.QUEUED)
+        pids = [self.sleeper(), self.sleeper()]
+        me = {"sessionId": "f" * 8 + "-1111-1111-1111-" + "1" * 12, "name": "demo-coord"}
+        with mock.patch.object(capacity, "spawn", side_effect=lambda e: pids[0]) as spawned:
+            self.assertEqual(capacity.start(rows, "2", me),
+                             (0, f"started id=2 q2-s1 over the cap · slots 2/1 · flowkit-spawn pid {pids[0]}"))
+        self.assertEqual(spawned.call_args[0][0]["argv"], ["q2"])
+        kept = json.loads((self.claude / "capacity" / "queue" / "2.json").read_text())
+        self.assertEqual((kept["first"], kept["over_cap"], kept["flight"]["pid"]), (True, True, pids[0]))
+        self.assertEqual(self.queue(), [("q1-s1", "slots 1/1")], "the older one waits on")
+        start, over, dequeue = self.log_events()[2:]
+        self.assertEqual([e["event"] for e in (start, over, dequeue)], ["start", "over-cap", "dequeue"])
+        self.assertEqual((start["by"], over["why"], [c["name"] for c in over["chains"]], dequeue["id"]),
+                         (f"demo-coord ({me['sessionId']})", "slots 1/1", ["other-s1"], 2))
+        with mock.patch.object(capacity, "spawn", side_effect=lambda e: pids[1]):
+            self.assertEqual(capacity.start(rows, "q1-s1", {}),
+                             (0, f"started id=1 q1-s1 over the cap · slots 3/1 · flowkit-spawn pid {pids[1]}"))
+        self.assertEqual((self.queue(), self.log_events()[-3]["by"]), ([], "you"))
+
+    def test_start_with_a_held_need_goes_first_before_an_older_launch_and_a_continuations_hand_over(self):
+        app = self.devices()
+        tree = self.tmp / "wt-a"
+        git("-C", str(app), "worktree", "add", "-q", str(tree), "-b", "a")
+        a = "a" * 8 + "-1111-1111-1111-" + "1" * 12
+        self.story("sa", "> launched sa-s1\n")
+        rows = [self.row("sa-s1", a, tree)]
+        self.agents(rows)
+        self.assertEqual(capacity.take(rows, a, {"simulator"})[0], 0)
+        sim = self.prompt("Needs: simulator")
+        for n, story in ((1, "sy"), (2, "sx")):
+            code, msg = capacity.gate(rows, str(4400 + n), self.repo(story), story, f"{story}-s1", self.prompt("Needs: simulator"),
+                                      [story], {})
+            self.assertEqual(code, capacity.QUEUED, msg)
+        launched = []
+        with mock.patch.object(capacity, "spawn", side_effect=lambda e: launched.append(e["name"]) or self.sleeper()):
+            code, msg = capacity.start(rows, "sx-s1", {})
+            self.assertEqual(code, capacity.QUEUED)
+            self.assertRegex(msg, r"^id=2 sx-s1 waits for simulator, held by sa-s1 since \d\d:\d\d: starts first when it frees, ~\d\d:\d\d$")
+            self.assertEqual(launched, [], "it launches nothing while its need is held")
+            (entry,) = [e for e in capacity.entries() if e["id"] == 2]
+            self.assertEqual((entry["first"], entry["over_cap"], "retry" in entry), (True, True, False))
+            # sa-s1 closes with its next slice, which needs the simulator too: no hand-over past the started one
+            code, msg = capacity.gate(rows, "4403", tree, "sa", "sa-s2", sim, ["sa"], {"sessionId": a, "name": "sa-s1", "cwd": str(tree)})
+            self.assertEqual(code, capacity.QUEUED)
+            self.assertIn("simulator goes to a launch put first", msg)
+            self.assertEqual(self.held(), {}, "the closer gave the simulator back")
+            capacity.drain(rows, ending={a})
+        self.assertEqual(launched, ["sx-s1"], "before the older sy-s1 and before the chain's next slice")
+        self.assertEqual([name for name, _ in self.queue()], ["sy-s1", "sa-s2"])
+
+    def test_start_says_what_it_waits_for_under_a_load_hold_and_for_its_place(self):
+        app, rows, _ = self.full_machine()
+        self.assertEqual(capacity.gate(rows, "4301", self.repo("r1"), "q1", "q1-s1", "", ["q1"], {})[0], capacity.QUEUED)
+        why = "no tmux server 'main' runs: start tmux"
+        self.assertEqual(capacity.gate([], "4302", self.repo("r2"), "q2", "q2-s1", "", ["q2"], {}, forced=why, waits="server")[0],
+                         capacity.QUEUED)
+        hold = self.claude / "load-hold"
+        hold.write_text("free memory 9%\n")
+        with mock.patch.object(capacity, "spawn") as spawned:
+            self.assertEqual(capacity.start(rows, "1", {}),
+                             (capacity.QUEUED, f"id=1 q1-s1 waits for the launch hold ({hold}): starts first when it lifts"))
+            hold.unlink()
+            self.assertEqual(capacity.start(rows, "q2-s1", {}),
+                             (capacity.QUEUED, f"id=2 q2-s1 waits for its target ({why}): starts first once it exists"))
+            spawned.assert_not_called()
+        self.assertEqual([(e["first"], e["over_cap"], "retry" in e) for e in capacity.entries()], [(True, True, False)] * 2,
+                         "both go first, over the cap, at the next drain")
+        with mock.patch.object(capacity, "spawn", side_effect=lambda e: self.sleeper()):
+            self.assertEqual([e["name"] for e in capacity.drain(rows)], ["q1-s1", "q2-s1"])
+
+    def test_start_of_a_launch_in_flight_marks_its_entry_so_a_requeue_keeps_it_first(self):
+        app = self.repo("app")
+        self.story("demo", "")
+        self.assertEqual(capacity.gate(None, "4242", app, "demo", "demo-s1", "", ["demo"], {})[0], capacity.QUEUED)
+        pid, t = self.sleeper(), float(int(time.time()))
+        with mock.patch.object(capacity, "spawn", side_effect=lambda e: pid) as spawned:
+            self.assertEqual(len(capacity.drain([], t=t)), 1)
+            self.assertEqual(capacity.start([], "1", {}, t=t + 60),
+                             (0, f"id=1 demo-s1 launching since {capacity.clock(t)}, flowkit-spawn pid {pid} (alive)"))
+            self.assertEqual(spawned.call_count, 1, "nothing launches twice")
+        kept = json.loads((self.claude / "capacity" / "queue" / "1.json").read_text())
+        self.assertEqual((kept["first"], kept["over_cap"], kept["flight"]["pid"], kept["retry"]), (True, True, pid, t + capacity.DAY))
+        capacity.launched([], pid, t=t + 90)  # it ended with no session
+        (entry,) = capacity.entries()
+        self.assertEqual((entry["first"], entry["over_cap"], entry["tries"]), (True, True, 1), "the requeue keeps the marks")
+
+    def test_start_and_drop_refuse_without_the_lock(self):
+        self.full_machine()
+        self.assertEqual(capacity.gate(None, "4301", self.repo("r1"), "q1", "q1-s1", "", ["q1"], {})[0], capacity.QUEUED)
+        with mock.patch.dict(os.environ, {"FLOWKIT_CAPACITY_LOCK_WAIT": "0.3"}), capacity.lock():
+            start, drop = self.cli("start", "1"), self.cli("drop", "1")
+        self.assertEqual((start.returncode, start.stdout, start.stderr),
+                         (1, "", "capacity: the lock stayed busy: nothing was started; run it again\n"))
+        self.assertEqual((drop.returncode, drop.stderr), (1, "capacity: the lock stayed busy: nothing was dropped; run it again\n"))
+        self.assertEqual(([e.get("first") for e in capacity.entries()], self.log_events()[-1]["event"]), ([None], "queue"))
+
+    def test_start_and_drop_name_one_queued_launch(self):
+        app, rows, _ = self.full_machine()
+        self.assertEqual(capacity.gate(rows, "4301", self.repo("r1"), "q", "q-s1", "", ["a"], {})[0], capacity.QUEUED)
+        self.assertEqual(capacity.gate(rows, "4302", self.repo("r2"), "q", "q-s1", "", ["b"], {}, forced="its line never ran")[0],
+                         capacity.QUEUED)
+        listed = "queued now: id=1 q-s1, id=2 q-s1"
+        for which, why in (("q-s1", "2 queued launches are named q-s1"), ("9", "no queued launch has id 9"),
+                           ("nobody", "no queued launch is named nobody")):
+            for run in (capacity.start, capacity.drop):
+                self.assertEqual(run(rows, which, {}), (2, f"{why}; {listed}"), (which, run))
+        r = self.cli("start", "9")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (2, "", f"no queued launch has id 9; {listed}\n"))
+        self.assertEqual(len(capacity.entries()), 2)
+        self.assertEqual([e["event"] for e in self.log_events()], ["queue", "queue"], "a refusal logs nothing")
+
+    def test_the_forecast_takes_a_watchs_launch_then_one_put_first_then_the_oldest(self):
+        a, b, c = (self.repo(n) for n in "abc")
+        waiting = [{"id": 1, "tree": str(a), "needs": ["simulator"], "left": 0},
+                   {"id": 2, "tree": str(b), "needs": ["simulator"], "left": 0, "first": True, "over_cap": True},
+                   {"id": 3, "tree": str(c), "needs": ["simulator"], "left": 0, "watch": "c!1", "over_cap": True}]
+        self.assertEqual(self.plan([], [], [], waiting=waiting), [(100, 150, 3), (50, 100, 2), (0, 50, 1)])
+
+    def test_the_status_numbers_the_queue_in_drain_order_with_its_ids(self):
+        t = float(int(time.time()))
+        queue = self.claude / "capacity" / "queue"
+        queue.mkdir(parents=True)
+        for n, more in ((1, {}), (2, {"first": True, "over_cap": True}), (3, {"watch": "lib!9", "by": "watch", "over_cap": True})):
+            (queue / f"{n}.json").write_text(json.dumps({
+                "name": f"q{n}-s1", "story": f"q{n}", "tree": str(self.tmp), "prompt": "", "argv": [], "needs": [], "left": 0,
+                "continuation": False, "queued": t, "by": "user", "why": "slots 3/3", "eta": t, **more}))
+        data = capacity.status([], t)
+        self.assertEqual([(q["id"], q["first"], q["over_cap"]) for q in data["queue"]], [(1, False, False), (2, True, True), (3, False, True)])
+        self.assertEqual([line.split(" · slots")[0] for line in capacity.status_lines(data) if line.startswith("queue ")],
+                         ["queue #1 q3-s1 (q3) · id=3", "queue #2 q2-s1 (q2) · id=2 · first", "queue #3 q1-s1 (q1) · id=1"])
+
+    def test_drop_takes_a_waiting_launch_out_and_refuses_one_in_flight(self):
+        app, rows, _ = self.full_machine()
+        for n in (1, 2):
+            self.story(f"q{n}", "")
+            self.assertEqual(capacity.gate(rows, str(4300 + n), self.repo(f"r{n}"), f"q{n}", f"q{n}-s1", "", [f"q{n}"], {})[0],
+                             capacity.QUEUED)
+        self.assertEqual(self.cli("testq", "q1", "set", "build", "--state", "queued", "--launch", "q1-s1").returncode, 0)
+        t = float(int(time.time()))
+        self.assertEqual(capacity.drop(rows, "1", {"sessionId": "c" * 36, "name": "two words"}, t=t), (0, "dropped id=1 q1-s1 (q1)"))
+        self.assertEqual((self.queue_files(), capacity.ties()), (["2.json"], {}), "its tie goes with it")
+        self.assertEqual(self.log_events()[-1], {"t": t, "event": "drop", "id": 1, "name": "q1-s1", "story": "q1",
+                                                 "by": f"a session ({'c' * 36})"})
+        self.assertEqual((self.claude / "stories" / "q1.md").read_text(),
+                         f"> dropped q1-s1 · {time.strftime('%Y-%m-%d %H:%M', time.localtime(t))} · by a session ({'c' * 36})\n")
+        self.assertEqual([q["id"] for q in json.loads((self.claude / "capacity" / "status.json").read_text())["queue"]], [2])
+        pid = self.sleeper()
+        with mock.patch.object(capacity, "spawn", side_effect=lambda e: pid):
+            self.assertEqual(capacity.start(rows, "2", {})[0], 0)
+        self.assertEqual(capacity.drop(rows, "q2-s1", {}), (1, f"id=2 q2-s1 is launching (flowkit-spawn pid {pid}): not dropped"))
+        self.assertEqual(self.queue_files(), ["2.json"])
+        status = self.claude / "capacity" / "status.json"
+        status.write_text(json.dumps({**json.loads(status.read_text()), "queue": [{"id": 1, "name": "q1-s1"}]}))  # an older snapshot
+        capacity.status(rows)
+        self.assertNotIn("gone", [e["event"] for e in self.log_events()], "a dropped launch did not leave by hand")
 
     def test_an_empty_queue_drains_in_one_read(self):
         self.agents([], "hang")
