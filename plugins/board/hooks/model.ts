@@ -1577,7 +1577,8 @@ export const answersOf = (result: string, steps: readonly DigestStep[]) => {
   const twice = new Map<number, Word>()
   const unread: Unread[] = []
   for (const raw of result.split(/\r\n|\r|\n/)) {
-    const line = raw.trim()
+    // a control character is no part of what a program shows of the answer: a title, a why, a line
+    const line = raw.replace(/\p{Cc}+/gu, ' ').trim()
     const numbered = NUMBERED.exec(line)
     if (numbered === null) continue
     const n = Number(numbered[1])

@@ -103,10 +103,10 @@ const steps = new Map()
 for (const story of isApply ? (stories ?? []) : []) {
   for (const step of stepsOf(story)) steps.set(step.key, { at: step.at, text: step.text, isWatch: sectionOf(story, step)?.watch !== undefined })
 }
-// A title is one line, shorter than its step's text.
+// A title is one line with no control character in it, shorter than its step's text.
 const isTitle = (title, text) => {
   const line = title.trim()
-  return line !== '' && !/[\r\n\x85\p{Zl}\p{Zp}]/u.test(line) && line.length < text.length
+  return line !== '' && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(line) && line.length < text.length
 }
 
 const locked = work => {
