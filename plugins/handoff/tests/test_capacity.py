@@ -2303,7 +2303,7 @@ class Capacity(unittest.TestCase):
         late = next(s for s in capacity.restart_check(rows, {"sessionId": sid("0")}, t=T)["sessions"] if s["name"] == "late-s1")
         self.assertIn("asleep in the load hold, and a reboot loses it", late["reasons"][0]["why"])
 
-    def test_restart_check_reads_a_reply_past_a_compaction(self):
+    def test_restart_check_reads_a_reply_past_a_compaction_and_a_workflow_as_background_work(self):
         app, rows = self.restart_machine()
         transcript = self.claude / "projects" / "-repo" / f"{sid('b')}.jsonl"
         summary = {"type": "user", "timestamp": stamped(T - 300), "isCompactSummary": True, "isVisibleInTranscriptOnly": True,
@@ -2315,6 +2315,12 @@ class Capacity(unittest.TestCase):
         quiet = next(s for s in capacity.restart_check(rows, {"sessionId": sid("0")}, t=T)["sessions"] if s["name"] == "quiet-1")
         self.assertEqual([(x["kind"], x["why"]) for x in quiet["reasons"]],
                          [("note", "quiet-1: 1 Monitor stop; the restore tells it to re-arm them")], "its turn has ended: no wait")
+        lines = [tool_use(T - 500, "Workflow", "t9"), tool_result(T - 500, "t9", status="async_launched", taskId="w9",
+                                                                  taskType="local_workflow"), ended_turn(T - 400)]
+        transcript.write_text("".join(json.dumps(line) + "\n" for line in lines))
+        quiet = next(s for s in capacity.restart_check(rows, {"sessionId": sid("0")}, t=T)["sessions"] if s["name"] == "quiet-1")
+        self.assertEqual([(x["kind"], x["why"]) for x in quiet["reasons"]],
+                         [("note", "quiet-1: 1 workflow stop; the restore tells it to re-arm them")])
 
     def test_restart_check_is_safe_on_an_idle_machine_leaves_its_caller_out_and_is_unknown_without_agents(self):
         self.restart_env()
