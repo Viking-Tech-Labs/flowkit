@@ -27,15 +27,17 @@ the words of its warnings.
 | [A launch driver](#a-launch-driver) | run sessions in another multiplexer or terminal than tmux | experimental |
 | [The answer channel](#the-answer-channel) | show a session's question outside its terminal, and answer it | experimental, not yet stable |
 
-No key of `~/.config/flowkit/handoff.conf` hooks a command of yours into one of these moments, and
+No key of `~/.config/flowkit/handoff.conf` hooks a command of yours into a session's moments, and
 none will: what runs when a session stops, closes or is launched goes in your own hook or shell
-function, which calls the commands below, so there is one place to look when something ran. Four
+function, which calls the commands below, so there is one place to look when something ran. Six
 keys of that file are run as a command, each at a moment of its own: `notify`, when the tick has a
 reminder that nothing else carried, `rung_cmd` and `account_cmd`, only when you type
 `flowkit-launch` ([below](#flowkit-launch-a-session-at-its-kinds-rung)) or a program of yours calls
-`flowkit-start` for a coordinator or a session ([below](#flowkit-start-a-start-by-a-program)), and
-`tmux_cmd`, only when a program of yours calls `flowkit-start tmux` and no tmux server runs.
-`/handoff:setup` lists the four as they are set, and `handoff.py conf` never writes the last three.
+`flowkit-start` for a coordinator or a session ([below](#flowkit-start-a-start-by-a-program)),
+`tmux_cmd`, only when a program of yours calls `flowkit-start tmux` and no tmux server runs, and
+`away_cmd` and `back_cmd`, when `away` sets the away flag and when `back` clears the flags,
+whichever way either is called ([below](#the-flag-files)). `/handoff:setup` lists the six as they
+are set, and `handoff.py conf` never writes the last five.
 
 ## Where the commands are
 
@@ -64,7 +66,11 @@ is there and young enough is the flag; reading them is always safe.
 Write them with `flowkit-away away|awake|back [--by <name>]`, which also tells the running
 sessions; a file written raw (`date '+%Y-%m-%d %H:%M' > ~/.claude/away`) works too, in effect at
 once, and removing a file clears its flag. `flowkit-away waiting` lists the sessions that wait on
-you, a line each. Full text: the `handoff` README, "The flag files and `flowkit-away`: the seam".
+you, a line each. What your own setup adds beside the flag goes into `away_cmd=` and `back_cmd=`
+of `handoff.conf`, lines only you write: `away` runs the first when it sets the flag, `back` the
+second each time it runs, so `/handoff:away`, `flowkit-away` and an app that calls it all run them;
+each says `<key>: ran` or `<key>: failed (<why>); …`, and a failure never stops the flag. Full
+text: the `handoff` README, "The flag files and `flowkit-away`: the seam".
 
 ## The away log
 
