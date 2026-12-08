@@ -68,7 +68,8 @@ sessions keep asking you, over Remote Control.
 `/handoff:back` clears the flag and lists every session waiting on you right now, or says nobody
 is; whenever the night gate (`permission_gate=on`) denied permission prompts while you were away,
 it lists those first. What the sessions decided alone is marked "(auto)" in the closes in the
-story files and in the pick-up blocks, for you to review. `/board` (or `/forme`) shows the FOR ME
+story files (one line of each close's DONE, `Decided alone: …`) and in the pick-up blocks, for
+you to review. `/board` (or `/forme`) shows the FOR ME
 steps the night left.
 
 ## 7. The test queue

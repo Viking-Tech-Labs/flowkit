@@ -34,8 +34,9 @@ session should do and goes into its Today section verbatim.
 **Unattended** applies with `overnight`, when `handoff.py state` reports `away: since …`, or when
 the AskUserQuestion tool is not available to you (a headless run). Decide by those three facts,
 never by guessing whether the user is watching. Unattended, never end on a question: take the
-recommended option at every fork, mark it "(auto)" in the decision log and in the close, and
-never reopen an "(auto)" item the user already reviewed. The close must exist even if the run
+recommended option at every fork, mark it "(auto)" in the decision log and in the close's
+"Decided alone: …" line of DONE (never as a FOR ME step), and never reopen an "(auto)" item the
+user already reviewed. The close must exist even if the run
 failed: a failed run with a clear OPEN is a good handoff, a silent one is not. Unattended, run
 `handoff.py restamp` before step 9: the away flag counts for 12 hours from when it took effect, and the
 re-stamp (no nudge, no usage line) keeps a chain longer than that unattended until the user
@@ -117,9 +118,12 @@ other session still uses them, and ends with what is ready for the user to try i
      where they apply: how it was verified, the pipeline result, links to the change request
      and the story or ticket, changes outside the repo, anything left running. A story that
      spans sessions opens with one line: code left · shipped · safe to close this session:
-     yes/no.
+     yes/no. Every call this session took alone ("(auto)") goes into one line, `Decided alone:
+     …`, so the user finds them in one place and can overturn one.
    - `FOR ME`: numbered, only steps that need the user's hands. A step that unblocks more work
-     names what follows it. "Nothing" when nothing needs them. A step an earlier close of the
+     names what follows it. A call taken alone ("(auto)"), and a look or try the user meets
+     anyway by using what was built, are no steps, unless something waits on it; then it is a
+     step and names what follows. "Nothing" when nothing needs them. A step an earlier close of the
      story still holds (in the FOR ME of the story file's newest Final report or a section after
      it, else of any section, and not ticked on the board) is not written again, in the same
      words or in others (the same request asked again, a launch line given before): name it
@@ -127,7 +131,8 @@ other session still uses them, and ends with what is ready for the user to try i
      says it. A step that changed is written new.
      `handoff.py record` (step 10) refuses a FOR ME line that repeats such a step word for word,
      and one that asks again, under the name of the close that listed it, a step the board shows
-     ticked (it would stay hidden: reword it); fix the close and record it again.
+     ticked (it would stay hidden: reword it), and one that holds "(auto)"; fix the close and
+     record it again.
    - **A text for the user is a file.** Every text this session drafted for the user to send or
      paste (a chat reply, an e-mail, a review comment) is saved, before the close blocks, with
      `handoff.py save-text <story> <name>`, the text alone on stdin, ready to paste: no heading,

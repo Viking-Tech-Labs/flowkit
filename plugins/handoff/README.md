@@ -1037,7 +1037,12 @@ requests hear nothing, and without the status line the hook stays silent.
   it (else in any section), and one that asks again a step the board shows ticked under the very
   name of this close, which the board would hide as done. It reads the steps and their keys as
   the board does, both held to `tests/fixtures/for-me.json`. A Final report and a watch's section
-  are not checked. New in 0.28.0.
+  are not checked. New in 0.28.0. It refuses as well a FOR ME line that holds "(auto)": a call the
+  session took alone is no step for you, and the close lists every such call in one line of its
+  DONE, `Decided alone: …`, where you find them all and overturn one. A look
+  or a try you meet anyway by using what was built is no step either, unless something waits on
+  it; then it is a step and names what follows. A Final report, a watch's section and the story
+  files written before are read as they are.
 - **A text for you to send or paste** (a chat reply, an e-mail, a review comment), whenever the
   session drafted one: a file beside the story file, `~/.claude/stories/<slug>.<name>.md` (`<name>`
   a short word such as `reply`), holding the text alone, ready to paste, and the FOR ME step that
@@ -1051,7 +1056,8 @@ requests hear nothing, and without the status line the hook stays silent.
   dotted name in that folder, so the file is never read as a story. New in 0.27.0.
 
 Unattended (`overnight`, the away flag set, or a headless run without the question tool) the close
-never asks: it takes the recommended option at every fork and marks it "(auto)".
+never asks: it takes the recommended option at every fork, marks it "(auto)" and lists it under
+`Decided alone: …` in its DONE.
 
 ## Where a chain ends
 
