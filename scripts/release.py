@@ -8,11 +8,14 @@ A release refuses a dirty tree, a branch behind its upstream, a `main` it cannot
 tag of the plugin's current version that never reached `origin`, red tests (scripts/test.sh) and
 tests that leave changes; then it bumps `version` in plugins/<plugin>/.claude-plugin/plugin.json
 alone, commits that file, tags `<plugin>-v<version>`, fast-forwards `main` to the branch, pushes
-`main` and the tag to `origin` together, and runs `claude plugin marketplace update` and
-`claude plugin update <plugin>@<marketplace>`. A bump, commit, tag, fast-forward or push that fails
-puts the file, the branch, `main` and the tag back as they were, so the same command can run
-again. Every step is printed as it runs; `--dry-run` prints them and changes nothing (it neither
-fetches nor runs the tests).
+`main` and the tag to `origin` together, runs the check `git config flowkit.releaseCheck` names, if
+any, and runs `claude plugin marketplace update` and `claude plugin update <plugin>@<marketplace>`.
+A bump, commit, tag, fast-forward or push that fails puts the file, the branch, `main` and the tag
+back as they were, so the same command can run again. The check comes after the push, so it reports
+and never undoes: its last line of output is printed as `[8] check: <line>` and again on the
+`released` line, as it is when the command exits 0, as `finding: <line>` when it exits 1 and as
+`not checked: <line>` on any other exit. Every step is printed as it runs; `--dry-run` prints them
+and changes nothing (it neither fetches nor runs the tests or the check).
 
 `tags` lists every version a plugin.json ever carried on `main` with no tag, and every tag that
 is here and not on `origin` or the other way round; `--create` tags each untagged version at the
@@ -29,6 +32,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 MAIN = "main"
 REMOTE = "origin"
+CHECK = "flowkit.releaseCheck"
 VERSION_LINE = re.compile(r'("version"\s*:\s*")(\d+)\.(\d+)\.(\d+)(")')
 
 
@@ -119,6 +123,26 @@ def put_back(path, text, branch, head, main, tag):
     return left
 
 
+def public_check(dry_run):
+    """[8]: run the command `git config flowkit.releaseCheck` names and say its last line of output:
+    as it is on exit 0, as a finding on 1, as not checked on any other exit. The release is pushed
+    already, so what it says changes nothing. Returns those words, "" when nothing ran."""
+    command = git("config", "--get", CHECK, check=False)
+    if not command:
+        print(f"[8] check: none, git config {CHECK} is not set")
+        return ""
+    if dry_run:
+        print(f"[8] check: would run {command}")
+        return ""
+    done = subprocess.run(command, shell=True, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          text=True, errors="replace")
+    line = next((out.strip() for out in reversed(done.stdout.splitlines()) if out.strip()), "")
+    line = line or f"no output, exit {done.returncode}"
+    said = line if done.returncode == 0 else f"{'finding' if done.returncode == 1 else 'not checked'}: {line}"
+    print(f"[8] check: {said}")
+    return said
+
+
 def release(plugin, step, dry_run):
     path = plugin_json(plugin)
     print(f"[1] checks: clean tree, branch not behind its upstream, {MAIN} can fast-forward")
@@ -181,14 +205,15 @@ def release(plugin, step, dry_run):
         print(back, file=sys.stderr)
         raise
 
+    said = public_check(dry_run)
     marketplace = json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text())["name"]
-    for number, cmd in (("8", ["claude", "plugin", "marketplace", "update", marketplace]),
-                        ("9", ["claude", "plugin", "update", f"{plugin}@{marketplace}"])):
+    for number, cmd in (("9", ["claude", "plugin", "marketplace", "update", marketplace]),
+                        ("10", ["claude", "plugin", "update", f"{plugin}@{marketplace}"])):
         print(f"[{number}] this machine: {' '.join(cmd)}")
         if not dry_run and subprocess.run(cmd, stdin=subprocess.DEVNULL).returncode != 0:
             raise Refused(f"{' '.join(cmd)} failed; {tag} is pushed, run it again by hand")
 
-    print(f"{'would release' if dry_run else 'released'} {tag}"
+    print(f"{'would release' if dry_run else 'released'} {tag}" + (f"; check: {said}" if said else "")
           + ("" if dry_run else "; sessions already running keep the old version until they restart"))
 
 
