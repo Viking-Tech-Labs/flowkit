@@ -219,6 +219,12 @@ other session still uses them, and ends with what is ready for the user to try i
         again by hand). Nothing is held for it meanwhile. DONE gets one line: the session's
         name, `queued #<n>, starts ~<HH:MM>`, and why. Step 10 writes `Next: queued <name>`.
         Never relaunch a queued launch, and never with `--over-cap` unless the user says "over cap".
+      - exit 19, stderr `already queued as id=<id> (#<n>, ~<HH:MM>): flowkit-capacity start <id>
+        launches it now`: the launch waits in the queue already (an earlier try queued it), and
+        the gate made no second one; it starts by itself, as exit 11's does. DONE gets one line:
+        the session's name, `queued as id=<id>, starts ~<HH:MM>`. Step 10 writes `Next: queued
+        <name>`. Run `flowkit-capacity start <id>` (over the cap, first in line) only when the
+        user says so.
       - exit 3 (not inside tmux), 4 (a session of that name runs, or another launch is starting it), 6 (uncommitted changes),
         7 (driver not available), 8 (the folder was never trusted: FOR ME is to run `claude` in
         the repo once and accept the prompt, then the launch line) or 9 (`claude --bg` failed,

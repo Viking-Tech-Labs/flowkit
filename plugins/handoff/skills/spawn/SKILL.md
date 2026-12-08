@@ -77,6 +77,9 @@ file:
    story held its turn for a minute, or the line typed for it never ran and was taken back): say
    so with the time and the why, and never launch it again. A one-off (`single`) is not queued in
    the last two cases: exit 1, `not started: …; launch it again`, and you launch it once more.
+   Exit 19, `already queued as id=<id> (#<n>, ~<HH:MM>): flowkit-capacity start <id> launches it
+   now`: that launch waits in the queue already, so none was added; say so, and run
+   `flowkit-capacity start <id>` only when the user wants it now.
    Exit 8 (background, a folder never trusted): the user runs `claude` there once and
    accepts the prompt, then you launch again. Exit 4 (that name runs, or another launch is
    starting it) or 6 (uncommitted changes):
