@@ -485,7 +485,7 @@ happened:
 | `count` | how many steps the session was given |
 | `proposals` | in the order of their numbers, one per step the session proposes something for: `n`, `key`, `story`, `text`, `at` (the step's, to hand to `apply`), `answer` (`done`, `outdated`, `shorter` or `unsure`), `do` (what `apply` would do: `tick`, `drop`, `title`, or `null` for nothing), `title` (for `shorter`, else `null`) and `why` (the session's words, else `null`) |
 | `kept` | the numbers it answered `keep` |
-| `unanswered` | the numbers it said nothing about |
+| `unanswered` | the numbers it gave no answer that was read: nothing, or only lines in `unread` |
 | `unread` | its lines that begin with a number and answer nothing, each `line` and `why`: `number` (no step has that number), `again` (a second answer for a number), `word` (none of the five answers, or one with other words after it than a why or a title behind a `:`, a dash or a full stop), `title` (`shorter` without a title shorter than the step's text) |
 | `skipped` | as the digest's |
 | `session` | `null` when none was started (no open step), else `model` and `effort` as started, and `id`, `costUsd` and `ms` as the session said them (each `null` where it did not) |
