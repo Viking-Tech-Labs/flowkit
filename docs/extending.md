@@ -104,12 +104,13 @@ per event, each starting with `> `:
 | `> discarded <name> · <time> · by <who>` | `flowkit-start discard` ended a start the last close left for you ([below](#flowkit-start-a-start-by-a-program)): the board lists it no more. New in 0.26.0, and not yet stable: `flowkit-watch drop` writes one under the section of a watch it drops that would have started that session (`by <who>: its watch <arm> dropped`) |
 | `> workspace <session> · <time> · <name>` | a launch found no workspace named in the file and wrote the one it belongs to ([Workspaces](#workspaces)); the last such line is the story's workspace |
 | `> dropped <name> · <time> · by <who>` | `flowkit-capacity drop` took a queued launch of the story out of the queue: nothing starts it. `<who>` as on a `> launched` line |
+| `> autoclosed <name> · <time> · <reason>` | the tick closed a session of the story by its last reply (`autoclose_reply=` in `handoff.conf`, the `handoff` README's "The tmux kit"); `~/.claude/flowkit/autoclosed.log` has the line that takes it up again |
 
 Stable: the file's place, the section heading, the `Next:` line of a close, and for each line above
-but `> discarded` and `> dropped` its first word and that a name follows it. The text after that is
-for people and may be reworded, but for the `· by <who>` that ends a `> launched` line, which is
-data, new and not yet stable. `> discarded` and `> dropped` are new and not yet stable, as the
-commands that write them.
+but `> discarded`, `> dropped` and `> autoclosed` its first word and that a name follows it. The
+text after that is for people and may be reworded, but for the `· by <who>` that ends a
+`> launched` line, which is data, new and not yet stable. `> discarded`, `> dropped` and
+`> autoclosed` are new and not yet stable, as what writes them.
 New, and not yet stable: a close's `Next: pending <name>` with the `Prompt:` line under it is also
 kept as data, which `flowkit-start waiting` prints ([below](#flowkit-start-a-start-by-a-program)),
 and so is a watch's section that leaves its start to you the same way.

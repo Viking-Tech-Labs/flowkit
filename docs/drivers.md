@@ -117,7 +117,7 @@ listed place at every tick, once a minute.
 | `type` | ringing a story's reporter at a close, continuing a session after an API error or a usage limit, the away line, `report now` | no line reaches a session |
 | `screen` | the Remote Control link in a launch's `SPAWNED` line; naming the start-up prompt a launch is parked at; checking that the prompt box is free before a line is typed into it; the screen kept with a usage-limit stop | the link reads `pending`, a parked launch is reported without its prompt's first line, and a line is typed without a look at the prompt box (it can land in an open dialog or behind a half-typed draft) |
 | `label` | the state beside each session | nothing beside a session says working, waiting or idle |
-| `close` | `autoclose=on`: a finished slice's place, and a finished story's places | they stay until you close them |
+| `close` | `autoclose=on`: a finished slice's place, and a finished story's places; never one by its last reply (`autoclose_reply=`), since no request says which place you look at | they stay until you close them |
 | `pick` | `flowkit-tmux list`: a number jumps to that session | the list shows the sessions and cannot jump |
 
 Everything else is flowkit's own and the same for every driver: the story file, the capacity gate
