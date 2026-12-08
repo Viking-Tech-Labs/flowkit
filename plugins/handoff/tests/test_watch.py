@@ -137,8 +137,10 @@ class Watch(unittest.TestCase):
         self.assertEqual((out.returncode, out.stderr), (0, ""))
 
     def arm(self, name="repo!12"):
-        path = self.dir / f"{name}.json"
-        return json.loads(path.read_text()) if path.exists() else None
+        try:  # the watch may delete it between a look and the read
+            return json.loads((self.dir / f"{name}.json").read_text())
+        except FileNotFoundError:
+            return None
 
     def story(self):
         path = self.claude / "stories" / "st.md"
