@@ -239,8 +239,9 @@ flowkit-session last <session> [--json]         the last text it wrote (new, not
 flowkit-session watch <session>                 its screen as frames, while it is read (new in 0.26.0, not yet stable)
 flowkit-session read <session> --above <n>      the rows that scrolled off it (new in 0.26.0, not yet stable)
 flowkit-session key <session> --hex <bytes>     one key by a terminal's bytes for it (new in 0.26.0, not yet stable)
-flowkit-session turns <session> --after <ms> [--json]
-                                                its turns since a time (new in 0.26.0, not yet stable)
+flowkit-session turns <session> --after <ms> [--json] [--earlier]
+                                                its turns since a time (new in 0.26.0, not yet stable);
+                                                --earlier: those of its name's sessions before it too
 ```
 
 `<session>` is a session id, a name as `claude agents` lists it, or a process id (digits alone).
@@ -504,6 +505,15 @@ megabyte is read first, and further back, 64 MB at most, while the first prompt 
 older than T: a turn whose prompt lies further back is given from there, its `id`, `from` and
 `text` `null`. `turns` is `[]` for a session with no transcript. Exit 0 either way, 2 without
 `--after` in digits, 3 without a session.
+
+`--earlier` (not yet stable) adds a coordinator's day across a restart: the turns since the same
+time of the sessions that went by the same name before this one (a transcript is named by its last
+`agent-name` line, else its first `custom-title`), oldest first, each that has a turn since then
+and whose first line is older than this session's, but one the sessions file has filed under
+another workspace than this one. `--json` then adds `earlier`, a list of `{"session", "turns"}`
+(`[]` for none), its turns as above, the last one's `stopped` where it never ended; without
+`--earlier` the object is as it was. The lines put `== <session id>, earlier` over each of those
+sessions and `== <session id>` over this one's, when there is any.
 
 `plugins/handoff/tests/fixtures/turns/` holds a made-up `transcript.jsonl` with one of each line
 `turns` reads or leaves out, and `turns.json`, what `turns --after 1796403660000 --json` prints

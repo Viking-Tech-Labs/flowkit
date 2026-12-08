@@ -731,8 +731,9 @@ flowkit-session last <session> [--json]         the last text it wrote
 flowkit-session watch <session>                 its screen as frames, while it is read
 flowkit-session read <session> --above <n>      the rows that scrolled off it
 flowkit-session key <session> --hex <bytes>     one key by a terminal's bytes for it
-flowkit-session turns <session> --after <ms> [--json]
-                                                its turns since a time
+flowkit-session turns <session> --after <ms> [--json] [--earlier]
+                                                its turns since a time; --earlier: those of the
+                                                sessions of its name before it too
 flowkit-session claim <session> --by <name> [--for <minutes>] [--wait <seconds>]
 flowkit-session release <session> --by <name>
 ```
@@ -819,7 +820,9 @@ a line at or after a time (epoch milliseconds), each whole from its prompt, for 
 draws the session as a chat: its prompts (and who sent each), each tool step in one line, its runs
 of text, how each turn ended and its reply, every one with its time, read from its transcript.
 `docs/extending.md` has the keys; `tests/fixtures/turns/` a transcript and what `turns` prints for
-it.
+it. With `--earlier` the sessions that went by the same name before it come too, oldest first, each
+with its turns since that time (`earlier` in the JSON): a coordinator started anew at noon still
+has its morning.
 
 [`docs/extending.md`](../../docs/extending.md) lists every place where something of yours meets
 flowkit (the flag files, the launch hold, the story file's lines, the sessions file, these

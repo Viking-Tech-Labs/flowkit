@@ -3894,6 +3894,74 @@ esac
         self.assertEqual([(t["id"], t["from"], t["text"], [i["kind"] for i in t["items"]]) for t in turns],
                          [(None, None, None, ["text"])], "its prompt lies further back than the bound")
 
+    def test_session_turns_earlier_gives_a_coordinator_s_day_across_its_restart(self):
+        """Two transcripts of one coordinator's name on one day: --earlier gives the turns of the session
+        it was before its restart; the call without it answers as it did."""
+        self.retry_setup()
+        live = self.tmp / "claude" / "sessions" / f"{self.pid}.json"
+        live.write_text(json.dumps({**json.loads(live.read_text()), "name": "demo-coord"}))
+        folder = self.tmp / "claude" / "projects" / "-Users-me-repo"
+        folder.mkdir(parents=True)
+        sid = lambda n: f"0a1b2c3d-0000-4000-8000-00000000000{n}"
+
+        def transcript(session, named, *turns):
+            lines = [named] if named else []
+            for n, (at, prompt, reply) in enumerate(turns):
+                base = {"sessionId": session, "isSidechain": False}
+                lines += [{**base, "type": "user", "uuid": f"{session[-1]}-{n}-u", "timestamp": f"2026-12-{at}:00.000Z",
+                           "message": {"role": "user", "content": prompt}, "origin": {"kind": "human"}, "promptSource": "typed"},
+                          {**base, "type": "assistant", "uuid": f"{session[-1]}-{n}-a", "timestamp": f"2026-12-{at}:05.000Z",
+                           "message": {"role": "assistant", "content": [{"type": "text", "text": reply}]}},
+                          {**base, "type": "system", "uuid": f"{session[-1]}-{n}-s", "timestamp": f"2026-12-{at}:06.000Z",
+                           "subtype": "turn_duration", "durationMs": 1000}]
+            (folder / f"{session}.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
+
+        agent = lambda name: {"type": "agent-name", "agentName": name}
+        transcript(sid(1), agent("demo-coord"), ("04T08:00", "Plan the day.", "Three slices today."),
+                   ("04T09:15", "Start the first.", "It runs."))
+        transcript(sid(2), {"type": "custom-title", "customTitle": "demo-coord"}, ("04T10:30", "Where are we?", "Two left."))
+        transcript(sid(3), agent("demo-coord"), ("03T20:00", "Good night.", "Good night."))  # the day before
+        transcript(sid(4), agent("billing-s2"), ("04T09:00", "Import the export.", "Imported."))  # another name
+        transcript(sid(5), agent("demo-coord"), ("04T11:00", "Report.", "Done."))  # filed under another workspace
+        transcript(sid(6), agent("demo-coord"), ("04T13:00", "Later.", "Later."))  # began after it
+        transcript(self.SID, agent("demo-coord"), ("04T12:30", "Carry on.", "Slice two runs."))
+        state = self.tmp / "claude" / "flowkit" / "sessions.json"
+        state.parent.mkdir(parents=True, exist_ok=True)
+        state.write_text(json.dumps({"sessions": {self.SID: {"workspace": "demo", "role": "coordinator", "pid": self.pid},
+                                                  sid(5): {"workspace": "shop", "role": ""},
+                                                  sid(1): {"workspace": "demo", "role": ""}},  # its role went to the next
+                                     "places": {}}))
+        after = "1796342400000"  # 2026-12-04 00:00 UTC
+        plain = json.loads(self.reach("turns", "demo-coord", "--after", after, "--json").stdout)
+        self.assertEqual(sorted(plain), ["after", "session", "turns"], "asked as today, answered as today")
+        self.assertEqual([t["text"] for t in plain["turns"]], ["Carry on."])
+        out = self.reach("turns", "demo-coord", "--after", after, "--json", "--earlier")
+        self.assertEqual((out.returncode, out.stderr), (0, ""))
+        shown = json.loads(out.stdout)
+        self.assertEqual({k: v for k, v in shown.items() if k != "earlier"}, plain)
+        self.assertEqual([(e["session"], [(t["from"], t["text"], t["state"], t["reply"]) for t in e["turns"]])
+                          for e in shown["earlier"]],
+                         [(sid(1), [("you", "Plan the day.", "done", "Three slices today."),
+                                    ("you", "Start the first.", "done", "It runs.")]),
+                          (sid(2), [("you", "Where are we?", "done", "Two left.")])])
+        self.assertEqual(shown["earlier"][0]["turns"][0]["at"], 1796371200000)
+        later = json.loads(self.reach("turns", "demo-coord", "--after", "1796378400000", "--json", "--earlier").stdout)
+        self.assertEqual([e["session"] for e in later["earlier"]], [sid(2)], "since 10:00: the first one has no line since")
+        self.env["TZ"] = "UTC"
+        lines = self.reach("turns", "demo-coord", "--after", after, "--earlier").stdout.splitlines()
+        self.assertEqual(lines, [f"== {sid(1)}, earlier", "08:00 you: Plan the day.", "08:00 Three slices today.",
+                                 "08:00 done", "09:15 you: Start the first.", "09:15 It runs.", "09:15 done",
+                                 f"== {sid(2)}, earlier", "10:30 you: Where are we?", "10:30 Two left.", "10:30 done",
+                                 f"== {self.SID}", "12:30 you: Carry on.", "12:30 Slice two runs.", "12:30 done"])
+        self.assertEqual(self.reach("turns", "demo-coord", "--after", after).stdout.splitlines(),
+                         ["12:30 you: Carry on.", "12:30 Slice two runs.", "12:30 done"])
+        for name in (sid(1), sid(2)):
+            (folder / f"{name}.jsonl").unlink()
+        alone = json.loads(self.reach("turns", "demo-coord", "--after", after, "--json", "--earlier").stdout)
+        self.assertEqual(alone["earlier"], [])
+        self.assertEqual(self.reach("turns", "demo-coord", "--after", after, "--earlier").stdout.splitlines()[0],
+                         "12:30 you: Carry on.", "with none before it, the lines are as they were")
+
     def test_the_docs_examples_of_key_pick_last_and_a_text_of_several_lines_run_as_written(self):
         """Each example of docs/extending.md, as it stands there, in a world that has the two sessions
         and the pane the examples name."""
