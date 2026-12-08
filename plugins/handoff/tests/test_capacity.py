@@ -2371,6 +2371,10 @@ class Capacity(unittest.TestCase):
         self.assertEqual(capacity.hold_restart(rows, True, {}, t=T), (0, "restart hold set: every launch waits in the queue until "
                                                                      "the restart; `flowkit-capacity restart-hold off` lifts it"))
         self.assertEqual(json.loads(hold.read_text()), {"at": T, "by": "you"})
+        self.assertEqual(capacity.status_lines(capacity.status(rows, T))[1],
+                         f"restart hold · set {time.strftime('%Y-%m-%d %H:%M', time.localtime(T))} by you · every launch waits "
+                         "in the queue until the restart · flowkit-capacity restart-hold off lifts it")
+        self.assertNotIn("hold", json.loads((self.claude / "capacity" / "status.json").read_text()), "status.json is as it was")
         self.assertEqual(capacity.hold_restart(rows, True, me, t=T + 30)[1],
                          f"restart hold already set at {capacity.clock(T)} by you: every launch waits in the queue until the restart")
         code, msg = capacity.gate(rows, "4402", app, "demo", "demo-s2", "", ["next"], me, t=T + 60)  # the slice closes with spawn
@@ -2396,6 +2400,7 @@ class Capacity(unittest.TestCase):
             self.assertEqual(capacity.hold_restart(rows, False, {}, t=T + 180), (0, "restart hold lifted: the queue drains again"))
             self.assertEqual(spawned.call_args_list[0][0][0]["name"], "demo-fix-1", "the watch's launch first")
         self.assertEqual((hold.exists(), capacity.hold_restart(rows, False, {}, t=T + 200)), (False, (0, "no restart hold was set")))
+        self.assertFalse([line for line in capacity.status_lines(capacity.status(rows, T + 200)) if line.startswith("restart hold")])
         self.assertEqual([(e["state"], e["by"]) for e in self.log_events() if e["event"] == "restart-hold"], [("on", "you"), ("off", "you")])
 
     def test_the_restart_hold_is_void_after_a_new_boot_and_the_first_drain_removes_it(self):

@@ -813,9 +813,10 @@ def clock(t):
 
 
 def status_lines(data):
-    """One line for the slots, then one per repo limit, chain, resource, queued launch (numbered in
-    the drain's order, with its id) and watch. A free resource the minute pass stopped, or could not
-    stop, says so (from its stamp: status.json does not carry it)."""
+    """One line for the slots, then one per repo limit, the restart hold while it is in effect,
+    chain, resource, queued launch (numbered in the drain's order, with its id) and watch. A free
+    resource the minute pass stopped, or could not stop, says so, and the hold's line is read from
+    its file, as the stop stamps are: status.json carries neither."""
     left = {n: f" · stopped {clock(m['at'])}" if m.get("state") == "stopped" else
             f" · stop failed ({code_text(m.get('code'))}) {clock(m['at'])}"
             for n, m in stamps().items() if m.get("state") in ("stopped", "failed")}
@@ -824,6 +825,11 @@ def status_lines(data):
     else:
         lines = [f"slots {data['used']}/{data['slots']}"]
     lines += [f"repo {r['path']} · {r['used']}/{r['slots']}" for r in data["repos"]]
+    hold = restart_hold()
+    if hold:
+        lines.append(f"restart hold · set {time.strftime('%Y-%m-%d %H:%M', time.localtime(hold['at']))}"
+                     f"{' by ' + hold['by'] if hold['by'] else ''} · every launch waits in the queue until the restart · "
+                     f"flowkit-capacity restart-hold off lifts it")
     for c in data["chains"]:
         counts = f" · {c['kind']} {c['weight']}" if c["kind"] else ""
         if c["state"] == "hold":
