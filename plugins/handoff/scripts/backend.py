@@ -940,6 +940,10 @@ class Backend:
     def close(self, place):
         return False
 
+    def looked_at(self):
+        """{place: when the user last used a view of it}, or None where the backend cannot tell."""
+        return None
+
     def pick(self, place, client=""):
         return False
 
@@ -1202,6 +1206,16 @@ class Tmux(Backend):
 
     def close(self, place):
         return tmux("kill-pane", "-t", self.pane(place)).returncode == 0
+
+    def looked_at(self):
+        """{pane: when the user last pressed a key or clicked in a client that shows it, epoch
+        seconds}: the active pane of each attached client's tab."""
+        seen = {}
+        for line in tmux("list-clients", "-F", f"#{{pane_id}}{SEP}#{{client_activity}}").stdout.splitlines():
+            pane, _, at = line.partition(SEP)
+            if at.isdigit():
+                seen[pane] = max(seen.get(pane, 0), int(at))
+        return seen
 
     def pick(self, place, client=""):
         return tmux("switch-client", *(["-c", client] if client else []), "-t", self.pane(place)).returncode == 0
