@@ -1,0 +1,178 @@
+{
+  "version": 1,
+  "at": 1796700000.0,
+  "verdict": "after",
+  "until": 1796702700.0,
+  "hold": null,
+  "sessions": [
+    {
+      "name": "asker",
+      "sessionId": "aaaaaaaa-2222-2222-2222-222222222222",
+      "pane": "main:@3.%4",
+      "kind": "one-off",
+      "reasons": [
+        {
+          "kind": "note",
+          "why": "asker waits on you: its open prompt is lost; answer it first if it matters",
+          "until": null
+        }
+      ]
+    },
+    {
+      "name": "bg-1",
+      "sessionId": "99999999-2222-2222-2222-222222222222",
+      "pane": null,
+      "kind": "one-off",
+      "reasons": [
+        {
+          "kind": "note",
+          "why": "bg-1 runs in the background, in no pane: after the restart, cd /Users/me/repo && claude --bg --resume 99999999-2222-2222-2222-222222222222",
+          "until": null
+        }
+      ]
+    },
+    {
+      "name": "demo-coord",
+      "sessionId": "cccccccc-2222-2222-2222-222222222222",
+      "pane": "main:@4.%5",
+      "kind": "coordinator",
+      "reasons": [
+        {
+          "kind": "note",
+          "why": "demo-coord is cut off mid-turn; the restore tells it to carry on",
+          "until": null
+        }
+      ]
+    },
+    {
+      "name": "demo-fix-1",
+      "sessionId": null,
+      "pane": null,
+      "kind": "launch",
+      "reasons": [
+        {
+          "kind": "wait",
+          "why": "demo-fix-1's launch: its slice closes about 04:05",
+          "until": 1796702700.0
+        },
+        {
+          "kind": "step",
+          "why": "a slice's close starts the next one: hold launches first (flowkit-capacity restart-hold on)",
+          "until": null
+        }
+      ]
+    },
+    {
+      "name": "demo-report",
+      "sessionId": "ffffffff-2222-2222-2222-222222222222",
+      "pane": null,
+      "kind": "reporter",
+      "reasons": [
+        {
+          "kind": "note",
+          "why": "demo-report is cut off mid-turn; the restore tells it to carry on",
+          "until": null
+        }
+      ]
+    },
+    {
+      "name": "demo-s2",
+      "sessionId": "dddddddd-2222-2222-2222-222222222222",
+      "pane": "main:@1.%2",
+      "kind": "slice",
+      "reasons": [
+        {
+          "kind": "wait",
+          "why": "demo-s2 closes about 04:00",
+          "until": 1796702400.0
+        },
+        {
+          "kind": "step",
+          "why": "a slice's close starts the next one: hold launches first (flowkit-capacity restart-hold on)",
+          "until": null
+        },
+        {
+          "kind": "note",
+          "why": "demo-s2: 1 background command stop; the restore tells it to re-arm them",
+          "until": null
+        },
+        {
+          "kind": "note",
+          "why": "simulator (held by demo-s2) stops: what runs on it does not come back",
+          "until": null
+        }
+      ]
+    },
+    {
+      "name": "idle-1",
+      "sessionId": "77777777-2222-2222-2222-222222222222",
+      "pane": "main:@6.%7",
+      "kind": "one-off",
+      "reasons": []
+    },
+    {
+      "name": "late-s1",
+      "sessionId": null,
+      "pane": null,
+      "kind": "launch",
+      "reasons": [
+        {
+          "kind": "wait",
+          "why": "late-s1's launch, about 03:30: not started yet, and a reboot loses it",
+          "until": 1796700600.0
+        }
+      ]
+    },
+    {
+      "name": "loose-1",
+      "sessionId": "88888888-2222-2222-2222-222222222222",
+      "pane": null,
+      "kind": "one-off",
+      "reasons": [
+        {
+          "kind": "note",
+          "why": "loose-1 is in no tmux pane: not in the tmux restore",
+          "until": null
+        }
+      ]
+    },
+    {
+      "name": "quiet-1",
+      "sessionId": "bbbbbbbb-2222-2222-2222-222222222222",
+      "pane": "main:@5.%6",
+      "kind": "one-off",
+      "reasons": [
+        {
+          "kind": "note",
+          "why": "quiet-1: 1 Monitor stop; the restore tells it to re-arm them",
+          "until": null
+        }
+      ]
+    },
+    {
+      "name": "side-1",
+      "sessionId": "eeeeeeee-2222-2222-2222-222222222222",
+      "pane": "main:@2.%3",
+      "kind": "one-off",
+      "reasons": [
+        {
+          "kind": "wait",
+          "why": "side-1 finishes its turn, about 03:30",
+          "until": 1796700600.0
+        }
+      ]
+    }
+  ],
+  "notes": [
+    {
+      "kind": "step",
+      "why": "release your test hold (backend): flowkit-capacity release --for me",
+      "until": null
+    },
+    {
+      "kind": "note",
+      "why": "1 watch open, 2 launches queued: they go on after login once the tick runs and, with driver=tmux, a tmux server is up",
+      "until": null
+    }
+  ]
+}
