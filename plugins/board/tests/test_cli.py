@@ -681,6 +681,13 @@ class ToDoCheck(unittest.TestCase):
             self.assertTrue(out["text"], answer)
         self.assertEqual((out["count"], out["session"]["model"]), (7, "sonnet"))
         (self.tmp / "bin" / "claude").unlink()
+        # npm installs a claude beside node (CI does): the runtime alone, in a folder of its own
+        alone = self.tmp / "runtime"
+        alone.mkdir()
+        for name in ("bun", "node"):
+            if (Path(runtime()) / name).exists():
+                (alone / name).symlink_to(Path(runtime()) / name)
+        self.env["PATH"] = f"{self.tmp / 'bin'}:{alone}:/usr/bin:/bin"
         out = self.run_json("check", code=1)
         self.assertEqual((out["error"], out["session"]), ("claude", None))
         (self.claude / "flowkit" / "board-ticks.json").write_text('{"version": 2, "ticks": []}')
