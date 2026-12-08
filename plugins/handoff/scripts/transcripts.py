@@ -2,7 +2,7 @@
 close in bin/flowkit-tmux: the last line of its newest real reply, and the background work it started
 that has not ended. Only the lines written since the process's start are read, from the
 transcript's end back, and what was found is kept in a JSON file by the transcript's path, size,
-mtime and that start, so an idle session's transcript is read once.
+mtime and that start, and the reader's version, so an idle session's transcript is read once.
 
 Background work starts with a tool's result: a Monitor's `taskId`, a Bash's `backgroundTaskId` (run
 in the background, or moved there at its timeout), an async Agent's `agentId`, a CronCreate's job
@@ -21,6 +21,7 @@ from pathlib import Path
 
 CHUNK = 1 << 20  # bytes read from the end at first, doubled until the lines reach back past the start
 KEEP = 24 * 3600  # seconds an entry of the cache outlives its last read
+READER = 2  # what reply() and background() read: an entry of the cache another version wrote is read again
 WAKEUP = (60, 3600)  # the seconds a ScheduleWakeup's delay is held to
 INTERRUPTED = "[Request interrupted by user"
 WAITS_ON_ITS_OWN = "is waiting on its own background work"  # an agent's interim notice
@@ -74,11 +75,12 @@ def reply(rows):
     """The text of the newest real reply: the last text of an assistant message that ended its turn,
     with no line after it that a user, another session, a coordinator, a task, a schedule or a
     command typed (any user line but a tool's result, and a prompt queued while a turn ran), no
-    interrupt and no synthetic line (an API error, a usage limit); "" when there is none."""
+    interrupt and no synthetic line (an API error, a usage limit); "" when there is none. A
+    compaction's summary is no line typed: the reply before it stands."""
     text = last = ""
     for row in rows:
         kind = row.get("type")
-        if row.get("isSidechain"):
+        if row.get("isSidechain") or row.get("isCompactSummary"):
             continue
         if kind == "assistant":
             message = row.get("message") if isinstance(row.get("message"), dict) else {}
@@ -92,7 +94,7 @@ def reply(rows):
                     last = ""
             text = last if message.get("stop_reason") == "end_turn" else ""
         elif kind == "user" and not any(b.get("type") == "tool_result" for b in blocks(row)):
-            text = last = ""  # a prompt of anyone, an interrupt, a /command's lines, a summary
+            text = last = ""  # a prompt of anyone, an interrupt, a /command's lines
         elif kind == "attachment" and (row.get("attachment") or {}).get("type") == "queued_command":
             text = last = ""
     return text
@@ -190,7 +192,7 @@ def open_work(work, now):
 
 def look(path, start, cache):
     """{"line": the last line of the newest real reply, "work": background()} of the transcript at `path`
-    since `start`, kept in the JSON file `cache` by path, size, mtime and start; None where the
+    since `start`, kept in the JSON file `cache` by path, size, mtime, start and READER; None where the
     transcript cannot be read."""
     try:
         stat = os.stat(path)
@@ -203,11 +205,12 @@ def look(path, start, cache):
     except (OSError, ValueError):
         known = {}
     hit = known.get(key)
-    if isinstance(hit, dict) and [hit.get("size"), hit.get("mtime"), hit.get("start")] == [stat.st_size, stat.st_mtime, start]:
+    if isinstance(hit, dict) and [hit.get("size"), hit.get("mtime"), hit.get("start"), hit.get("reader")] == [
+            stat.st_size, stat.st_mtime, start, READER]:
         return hit
     rows = since(path, start)
     now = time.time()
-    found = {"size": stat.st_size, "mtime": stat.st_mtime, "start": start, "read": now, "line": last_line(reply(rows)),
+    found = {"size": stat.st_size, "mtime": stat.st_mtime, "start": start, "reader": READER, "read": now, "line": last_line(reply(rows)),
              "work": background(rows)}
     known = {k: v for k, v in known.items() if isinstance(v, dict) and now - (v.get("read") or 0) < KEEP}
     known[key] = found

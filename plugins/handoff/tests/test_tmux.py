@@ -102,6 +102,16 @@ def agent(ago, task):
                 isAsync=True, status="async_launched", agentId=task, description="TEXT", outputFile=f"/Users/me/repo/tasks/{task}.output")]
 
 
+def compacted(ago):
+    """An auto-compaction: its boundary, its summary (a user line no one typed) and a file it re-reads."""
+    return [{"type": "system", "subtype": "compact_boundary", "content": "Conversation compacted", "timestamp": at(ago),
+             "isSidechain": False, "compactMetadata": {"trigger": "auto", "preTokens": 1000}},
+            asked(ago, "This session is being continued from a previous conversation that ran out of context. TEXT",
+                  isVisibleInTranscriptOnly=True, isCompactSummary=True),
+            {"type": "attachment", "timestamp": at(ago), "isSidechain": False,
+             "attachment": {"type": "compact_file_reference", "filename": "/Users/me/repo/TEXT.md", "displayPath": "TEXT.md"}}]
+
+
 def cron(ago, job, recurring=True, fires=3600):
     return [used(ago, "CronCreate", f"toolu_{job}", cron="47 */2 * * *", prompt="TEXT", recurring=recurring),
             got(ago, f"toolu_{job}", f"Scheduled {'recurring job' if recurring else 'one-shot task'} {job} (TEXT).", id=job,
@@ -1083,6 +1093,13 @@ class Replies(Labels):
             self.talk(1, asked(3000), said(2900), *after, said(2400, "TEXT\nClose: safe"))
             self.assertEqual(self.closes(), ["%1"], after[-1])
 
+    def test_a_compaction_after_the_reply_leaves_it_standing(self):
+        self.talk(1, asked(3000), said(2900), *compacted(2800))
+        self.assertEqual(self.closes(), ["%1"], "no one typed the summary")
+        self.setUp()
+        self.talk(1, asked(3000), said(2900), *compacted(2800), asked(2700))
+        self.assertEqual(self.closes(), [], "a prompt after it still does")
+
     def test_background_work_keeps_its_session_until_it_ends(self):
         event = 'Monitor event: "TEXT"'
         wakeup = [used(3000, "ScheduleWakeup", "toolu_w1", delaySeconds=3600, prompt="TEXT", reason="TEXT"), got(3000, "toolu_w1")]
@@ -1181,6 +1198,11 @@ class Transcripts(unittest.TestCase):
         self.assertEqual(self.tx.look(self.path, start - 60, cache)["line"], "")
         self.assertEqual(len(read), 3)
         self.assertIsNone(self.tx.look(self.tmp / "gone.jsonl", start, cache))
+        known = json.loads(cache.read_text())
+        known[str(self.path)]["reader"] = self.tx.READER - 1
+        cache.write_text(json.dumps(known))
+        self.tx.look(self.path, start - 60, cache)
+        self.assertEqual(len(read), 4, "an entry another version of the reader wrote is read again")
 
 if __name__ == "__main__":
     unittest.main()
