@@ -9,7 +9,9 @@ session started by hand carries its title, spaces and all; without a name, `away
 flag then says `unknown`), and relay its lines: the first is the flag (`away: from
 <time>`, when it takes effect), the second how much of the plan's usage is left, the rest the last
 call: one line per coordinator (`last call <name>`, or `no last call <name>: <why>`: busy,
-waiting, a draft in its prompt box, not in a tmux pane). A flag already set stays as it is, and
+waiting, a draft in its prompt box, not in a tmux pane), and last, when `away_cmd=` of
+`handoff.conf` is set, how the user's own command ran (`away_cmd: ran`, or `away_cmd: failed
+(<why>); the away flag is set all the same`). A flag already set stays as it is, and
 the first line says who set it.
 
 Then tell the user, plainly and in this order:

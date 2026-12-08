@@ -4,7 +4,8 @@ running when the user goes away.
 
   flowkit-away away|awake|back [--by <name>]         set the away flag, set the awake flag, clear
                                                      both: the handoff plugin's `handoff.py away`,
-                                                     `awake` and `back`, by `shell` unless named
+                                                     `awake` and `back`, by `shell` unless named,
+                                                     away_cmd and back_cmd of handoff.conf included
   flowkit-away nudge [--dry-run] [--only <name>]...  every session parked on a question gets the
                                                      away line; the others waiting are listed
   flowkit-away waiting                               one line per session waiting on the user

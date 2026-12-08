@@ -2056,6 +2056,58 @@ esac
         self.assertFalse(self.flag.exists() or awake.exists())
         self.assertEqual(self.handoff("back").stdout.splitlines(), ["away: off", "nobody waits on you"])
 
+    def test_away_cmd_and_back_cmd_run_at_away_and_at_back_whichever_way_in(self):
+        """The user's own command beside the flag: run by `handoff.py away` and `back`, which the skills
+        run, and so by `flowkit-away`, which a shell function and an app run; one that fails is said
+        and stops no flag; without the key nothing runs and nothing is said."""
+        self.env["XDG_CONFIG_HOME"] = str(self.tmp)
+        conf, log = self.tmp / "flowkit" / "handoff.conf", self.tmp / "own.log"
+        conf.parent.mkdir()
+        self.usage_answer()
+        out = self.handoff("away", "--by", "coord-a")
+        self.assertEqual((out.returncode, [x for x in out.stdout.splitlines() if "_cmd" in x]), (0, []), "no key set")
+        self.assertEqual(self.handoff("back", "--by", "coord-a").stdout.splitlines(), ["away: off", "nobody waits on you"])
+        conf.write_text(f'away_cmd=echo "away in $(pwd -P)" >> {log}\nback_cmd=echo back >> {log}\n')
+        home = os.path.realpath(self.tmp / "home")
+        for way in (lambda *a: self.handoff(*a, "--by", "coord-a"), lambda *a: self.away(*a, "--by", "Flowkit")):
+            log.unlink(missing_ok=True)
+            out = way("away")
+            self.assertEqual((out.returncode, out.stdout.splitlines()[-1]), (0, "away_cmd: ran"))
+            self.assertEqual(log.read_text(), f"away in {home}\n", "through the shell, from the home folder")
+            again = way("away")
+            self.assertNotIn("away_cmd", again.stdout, "a flag already set runs nothing again")
+            back = way("back")
+            self.assertEqual((back.returncode, back.stdout.splitlines()), (0, ["away: off", "back_cmd: ran", "nobody waits on you"]))
+            self.assertEqual(log.read_text(), f"away in {home}\nback\n")
+        self.assertEqual(self.handoff("back").stdout.splitlines(), ["away: off", "back_cmd: ran", "nobody waits on you"],
+                         "every back runs it, a flag there or not")
+        conf.write_text("away_cmd=echo first >&2; echo no hold here >&2; exit 3\nback_cmd=exit 4\n")
+        out = self.away("away")
+        self.assertEqual((out.returncode, out.stdout.splitlines()[-1]),
+                         (0, "away_cmd: failed (exit 3: no hold here); the away flag is set all the same"))
+        self.assertTrue(self.flag.is_file())
+        back = self.away("back")
+        self.assertEqual((back.returncode, back.stdout.splitlines()[:2]),
+                         (0, ["away: off", "back_cmd: failed (exit 4); both flags are cleared all the same"]))
+        self.assertFalse(self.flag.exists())
+        conf.write_text("away_cmd=sleep 29.5 &\n")  # a process of its own left behind: away does not wait for it
+        started = time.time()
+        out = self.handoff("away")
+        subprocess.run(["pkill", "-f", "sleep 29.5"])
+        self.assertEqual(out.stdout.splitlines()[-1], "away_cmd: ran")
+        self.assertLess(time.time() - started, 20)
+        conf.write_text(f"away_cmd=echo x >> {log}\nback_cmd=echo y >> {log}\n")
+        for key in ("away_cmd", "back_cmd"):
+            refused = self.handoff("conf", key, "true")
+            self.assertEqual(refused.returncode, 1)
+            self.assertIn(f"{key} is run as a command", refused.stderr)
+            self.assertIn("only the user writes that line, by hand", refused.stderr)
+        self.assertEqual(self.handoff("conf", "--commands").stdout.splitlines(), [
+            f"runs a command: away_cmd=echo x >> {log} (away runs it when it sets the away flag: /handoff:away, "
+            "flowkit-away away, an app that calls it; written by hand, `handoff.py conf` refuses it)",
+            f"runs a command: back_cmd=echo y >> {log} (back runs it: /handoff:back, flowkit-away back, an app that calls "
+            "it; written by hand, `handoff.py conf` refuses it)"])
+
     def test_back_prints_what_the_night_gate_denied_and_starts_the_list_again(self):
         log, conf = self.tmp / "claude" / "flowkit" / "away.jsonl", self.tmp / "flowkit" / "handoff.conf"
         self.env["XDG_CONFIG_HOME"] = str(self.tmp)

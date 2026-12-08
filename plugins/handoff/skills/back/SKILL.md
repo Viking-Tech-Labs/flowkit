@@ -5,7 +5,9 @@ description: Clear the away flag, so sessions ask the user again instead of deci
 
 Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/handoff.py" self` for this session's name, then
 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/handoff.py" back --by "<name>"` (the name in quotes;
-without a name, `back` alone), and relay its lines: the flag is off, then, where the night gate
+without a name, `back` alone), and relay its lines: the flag is off, and when `back_cmd=` of
+`handoff.conf` is set, how the user's own command ran (`back_cmd: ran`, or `back_cmd: failed
+(<why>); …`), then, where the night gate
 denied permission prompts while they were away, `denied while away:` and a line per prompt (when,
 which session, where, what it wanted, and whether that denial stopped the session), as they are:
 those steps were left out, and a stopped session waits for them to carry on. Then one line per

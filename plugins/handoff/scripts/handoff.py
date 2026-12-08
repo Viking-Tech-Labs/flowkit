@@ -28,9 +28,10 @@ saved prompts and story files. The skills call this with plain arguments; nothin
                                                  value or your own words, write it into the header
   handoff.py wake <slug> <name>                  ring a busy background reporter once it is idle (5 min)
   handoff.py wake --id <session id> <text>       resume a background session with <text> once it is idle
-  handoff.py conf <key> <value>                  set a key of ~/.config/flowkit/handoff.conf; never one of
-                                                 the two a launch runs as a command (rung_cmd, account_cmd):
-                                                 those lines are the user's own to write
+  handoff.py conf <key> <value>                  set a key of ~/.config/flowkit/handoff.conf; never one that
+                                                 is run as a command but notify (rung_cmd, account_cmd,
+                                                 tmux_cmd, away_cmd, back_cmd): those lines are the user's
+                                                 own to write
   handoff.py conf --commands                     the keys of handoff.conf that are run as a command, as
                                                  they are set, one line each, or `runs a command: none`
   handoff.py launch [--dry-run] [--workspace <name>] <kind> [<repo>] [<claude arguments>…]
@@ -42,14 +43,15 @@ saved prompts and story files. The skills call this with plain arguments; nothin
   handoff.py settings diff|install <key=json>…   values for the user's settings.json (a.b nests)
   handoff.py away [--by <session>]               the ~/.claude/away flag: in effect 5 minutes from now (its
                                                  first line), for 12 hours; names who set it and when; a
-                                                 last call is typed into every idle coordinator now, and
-                                                 `away-nudge --wait` starts; a flag already set stays as it is
+                                                 last call is typed into every idle coordinator now,
+                                                 `away-nudge --wait` starts and away_cmd= of handoff.conf
+                                                 runs; a flag already set stays as it is
   handoff.py awake [--by <session>]              the ~/.claude/awake flag, for 12 hours: out but reachable
                                                  from a phone, so the computer stays up between turns and
                                                  questions still reach the user; an away flag is cleared
-  handoff.py back [--by <session>]               clear both flags, print the permission prompts the night gate
-                                                 denied since the last `back`, then list the sessions waiting
-                                                 on the user
+  handoff.py back [--by <session>]               clear both flags, run back_cmd= of handoff.conf, print the
+                                                 permission prompts the night gate denied since the last
+                                                 `back`, then list the sessions waiting on the user
   handoff.py away-status                         away: since <stamp> (in effect), from <stamp> (set, not
                                                  yet in effect) or off
   handoff.py away-nudge [--wait]                 once the flag is in effect, nudge the sessions parked on a
@@ -256,8 +258,11 @@ COMMANDS = {  # the keys of handoff.conf whose value is run as a command, and wh
     "rung_cmd": "flowkit-launch runs it when you type it, flowkit-start when a program calls it",
     "account_cmd": "flowkit-launch runs it when you type it, flowkit-start when a program calls it",
     "tmux_cmd": "flowkit-start tmux runs it when a program calls it and no tmux server runs",
+    "away_cmd": "away runs it when it sets the away flag: /handoff:away, flowkit-away away, an app that calls it",
+    "back_cmd": "back runs it: /handoff:back, flowkit-away back, an app that calls it",
 }
-BY_HAND = ("rung_cmd", "account_cmd", "tmux_cmd")  # of those, the lines only the user writes: `conf` refuses them
+BY_HAND = ("rung_cmd", "account_cmd", "tmux_cmd", "away_cmd", "back_cmd")  # of those, the lines only the user writes: `conf` refuses them
+OWN_WAIT = 30  # seconds away_cmd and back_cmd have each
 KINDS = {"planning": "planning", "plan": "planning", "investigation": "investigation", "invest": "investigation",
          "implementation": "implementation", "impl": "implementation", "review": "review", "docs": "docs",
          "config": "config", "coord": "coord", "coordinator": "coord"}  # what flowkit-launch takes: a ladder's kinds
@@ -410,6 +415,7 @@ def away(by):
         last_call(by, stamp)
         subprocess.Popen([sys.executable, __file__, "away-nudge", "--wait"], start_new_session=True,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        own_command("away_cmd", "the away flag is set all the same")
     elif flag["at"] <= time.time():
         reach("nudge")
 
@@ -451,12 +457,43 @@ def back(by):
         print("awake: off")
     except OSError:
         pass
+    own_command("back_cmd", "both flags are cleared all the same")
     away_list(by)
     try:
         sys.stdout.flush()
     except OSError:
         pass  # nobody reads this: the sessions that wait are looked at all the same
     reach("waiting")
+
+
+def own_command(key, kept):
+    """The user's command at away or at back: a key of handoff.conf (away_cmd, back_cmd) run through
+    the shell from the home folder, OWN_WAIT seconds at most, its output not shown. One line says
+    `<key>: ran`, or `<key>: failed (<why>); <kept>`: a command that fails changes nothing of the
+    flags. Without the key nothing is run and nothing is said."""
+    command = setting(key, "")
+    if not command:
+        return
+    with tempfile.TemporaryFile("w+", errors="replace") as err:
+        try:  # waited for by its process, not its output: a command that leaves a process of its own behind is done
+            proc = subprocess.Popen(command, shell=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err,
+                                    cwd=str(HOME))
+            try:
+                code = proc.wait(timeout=OWN_WAIT)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+                code = None
+        except OSError as e:
+            print(f"{key}: failed ({e}); {kept}")
+            return
+        err.seek(0)
+        said = (err.read().strip().splitlines() or [""])[-1].strip()
+    if code == 0:
+        print(f"{key}: ran")
+    else:
+        why = f"it took more than {OWN_WAIT} seconds" if code is None else f"exit {code}" + (f": {said}" if said else "")
+        print(f"{key}: failed ({why}); {kept}")
 
 
 def last_call(by, stamp):

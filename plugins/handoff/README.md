@@ -546,10 +546,21 @@ flowkit-away waiting
 `handoff` by itself, so nothing of yours names a version or a path into the plugin cache. A flag
 written raw still works (`date '+%Y-%m-%d %H:%M' > ~/.claude/away`: in effect at once, set by
 `unknown`, no last call and no nudge; the same line into `~/.claude/awake` for the other), and
-removing a file clears its flag. `handoff.conf` holds no command to run at `away` or `back`: what
-your own setup adds to them (a power setting, a hold of your own) goes in the shell function that
-calls `flowkit-away`. The flag is the record and the nudge a courtesy: a session the nudge could
-not reach still reads the flag at its next question.
+removing a file clears its flag. The flag is the record and the nudge a courtesy: a session the
+nudge could not reach still reads the flag at its next question.
+
+**A command of yours at away and at back.** What your own setup adds beside the flag (a power
+setting, a hold of your own) goes into two lines of `handoff.conf`, `away_cmd=<command>` and
+`back_cmd=<command>`, so it runs whichever way the flag is set or cleared: `/handoff:away` and
+`/handoff:back`, `flowkit-away` from a shell function, an app that calls it. `away` runs
+`away_cmd` when it sets the flag, after the last call; `back` runs `back_cmd` every time, right
+after it cleared the flags. Each runs through the shell from your home folder, for 30 seconds at
+most, its output not shown, and leaves one line: `away_cmd: ran`, or `away_cmd: failed (<why>);
+the away flag is set all the same` (`back_cmd`: `both flags are cleared all the same`). A command
+that fails never stops the flag, and the exit code stays 0. `away` on a flag already set runs no
+`away_cmd`, and a flag that ends another way (`awake`, `idle_release`, its 12 hours, the file
+removed) runs no `back_cmd`. Both lines are yours to write: `handoff.py conf` refuses them, as it
+does `tmux_cmd`, and `handoff.py conf --commands` lists them as they are set.
 
 `/handoff:away` (and so `/handoff:close overnight`) also prints how much of your plan is left, so
 you see before you leave whether the night fits:
