@@ -242,16 +242,16 @@ would close and closes nothing.
 
 New and not yet stable: with `autoclose_reply=` set too, a story's session or a one-off of the
 adhoc tab also goes by its last reply. That is the last text of a reply that ended its turn, from
-the process now running, with no prompt, interrupt or API error after it, and its last line must
-match the pattern whole: `^\**Close:\** safe\.?$` matches `Close: safe` and `**Close:** safe`, never
-`Close: safe once you've uploaded`. The session must also have sat idle `autoclose_idle` minutes
-(30 by default), its transcript and forks untouched, and the background work it started must all
-have ended: a Monitor, a Bash run in the background or moved there at its timeout, an async agent,
-a cron job, a wakeup. Never the reporter, a coordinator, a held tab, a pane a launch was just typed
-into, a session that waits on you or stopped on an error or a usage limit, the pane an attached
-tmux client shows when that client was used within `autoclose_idle`, a window of your own, a
-session whose transcript is not found, or anything while `~/.claude/awake` exists (a closed
-session cannot be taken up again from the phone); under an outside driver, nothing. Each such
+the process now running, with no prompt, interrupt or API error after it (a compaction's summary is
+none of them), and its last line must match the pattern whole: `^\**Close:\** safe\.?$` matches
+`Close: safe` and `**Close:** safe`, never `Close: safe once you've uploaded`. The session must also
+have sat idle `autoclose_idle` minutes (30 by default), its transcript and forks untouched, and the
+background work it started must all have ended: a Monitor, a Bash run in the background or moved
+there at its timeout, an async agent, a cron job, a wakeup. Never the reporter, a coordinator, a held
+tab, a pane a launch was just typed into, a session that waits on you or stopped on an error or a usage limit, the
+pane an attached tmux client shows when that client was used within `autoclose_idle`, a window of
+your own, a session whose transcript is not found, or anything while `~/.claude/awake` exists (a
+closed session cannot be taken up again from the phone); under an outside driver, nothing. Each such
 close writes one line to `~/.claude/flowkit/autoclosed.log`: when, the session's name and id,
 why, and `cd <folder> && claude --resume <id>` to take it up again, with `· its folder is gone`
 when that folder is no longer there. A story's session also gets `> autoclosed <name> · <time> ·
