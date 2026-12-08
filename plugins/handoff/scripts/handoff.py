@@ -269,6 +269,7 @@ COMMANDS = {  # the keys of handoff.conf whose value is run as a command, and wh
 }
 BY_HAND = ("rung_cmd", "account_cmd", "tmux_cmd", "away_cmd", "back_cmd")  # of those, the lines only the user writes: `conf` refuses them
 OWN_WAIT = 30  # seconds away_cmd and back_cmd have each
+OWN_MARK = "FLOWKIT_OWN_COMMAND"  # set for away_cmd and back_cmd, the key that runs: an away or back started under it runs neither
 KINDS = {"planning": "planning", "plan": "planning", "investigation": "investigation", "invest": "investigation",
          "implementation": "implementation", "impl": "implementation", "review": "review", "docs": "docs",
          "config": "config", "coord": "coord", "coordinator": "coord"}  # what flowkit-launch takes: a ladder's kinds
@@ -478,14 +479,19 @@ def own_command(key, kept):
     """The user's command at away or at back: a key of handoff.conf (away_cmd, back_cmd) run through
     the shell from the home folder, OWN_WAIT seconds at most, its output not shown. One line says
     `<key>: ran`, or `<key>: failed (<why>); <kept>`: a command that fails changes nothing of the
-    flags. Without the key nothing is run and nothing is said."""
+    flags. Without the key nothing is run and nothing is said. A command that itself calls `away` or
+    `back` (a routine of the user's own that ends in `flowkit-away back`) starts no second one:
+    every `back` runs back_cmd, so each would start the next without end."""
     command = setting(key, "")
     if not command:
+        return
+    if os.environ.get(OWN_MARK):
+        print(f"{key}: not run (called from {os.environ[OWN_MARK]})")
         return
     with tempfile.TemporaryFile("w+", errors="replace") as err:
         try:  # waited for by its process, not its output: a command that leaves a process of its own behind is done
             proc = subprocess.Popen(command, shell=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err,
-                                    cwd=str(HOME))
+                                    cwd=str(HOME), env={**os.environ, OWN_MARK: key})
             try:
                 code = proc.wait(timeout=OWN_WAIT)
             except subprocess.TimeoutExpired:
