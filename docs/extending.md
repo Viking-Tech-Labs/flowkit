@@ -22,7 +22,7 @@ the words of its warnings.
 | [`flowkit-launch`](#flowkit-launch-a-session-at-its-kinds-rung) | start a session by hand at the rung your own ladder gives its kind | stable |
 | [`flowkit-start`](#flowkit-start-a-start-by-a-program) | start a coordinator, a session, a session that waits for your start or tmux from a program with no terminal, read the workspace list, what waits and the coordinators that run outside a workspace, make a workspace and end a start that waits, as JSON | new, not yet stable |
 | [Workspaces](#workspaces) | group stories and sessions by line of work, and say which group a launch joins | new, not yet stable |
-| [The board's JSON](#the-boards-json) | get the stories, their states and what waits for you as data, and tick a FOR ME step | stable, versioned; its newest keys and verbs not yet |
+| [The board's JSON](#the-boards-json) | get the stories, their states and what waits for you as data, tick a FOR ME step, and have its open steps checked by one session | stable, versioned; its newest keys and verbs not yet |
 | [A launch driver](#a-launch-driver) | run sessions in another multiplexer or terminal than tmux | experimental |
 | [The answer channel](#the-answer-channel) | show a session's question outside its terminal, and answer it | experimental, not yet stable |
 
@@ -1233,11 +1233,15 @@ until a release's notes say they stay, and while they do `version` does not coun
   minute pass stopped (its `stop` line), `{"state": "stopped" | "failed", "at": <ms>, "code":
   <words, or null>}`, until a lease or a session's command on it; else null. It is what flowkit did,
   not a look at the device.
+- `dropped`, `title` and `titledAt` on a FOR ME step (new in board 0.9.0, not yet stable), beside
+  `ticked` and like it only when the ticks' file is one the board reads: whether its tick is a drop
+  (taken off the list as outdated, not done; it is ticked too), the short title `flowkit-board apply`
+  keeps over its text (the text stays as it is), else null, and when that title was set, else null.
 
 One whole export is `plugins/board/tests/fixtures/snapshot.json`, which the board's tests assert:
 build your reader's tests from it.
 
-Three more verbs, new and not yet stable too (the `board` README has each in full):
+More verbs, new and not yet stable too (the `board` README has each in full):
 
 - `flowkit-board tick <key>...` and `untick <key>...` set a FOR ME step's tick and take it off
   (and, new in board 0.6.0, `carry` runs the carry above, once),
@@ -1249,9 +1253,30 @@ Three more verbs, new and not yet stable too (the `board` README has each in ful
   export does. For one release the plugin also keeps its earlier copy of the ticks and brings the
   two together at a session's start and at the Pane's refresh, for the sessions that still run the
   release before.
+  New in board 0.9.0, and not yet stable: beside them, `drops` (`{"<key>": <epoch ms>}`: the ticked
+  keys whose tick is a drop, each with the time of the tick it marks; a drop counts only while `at`
+  holds that time for its key, since `board` 0.8.0 and older keep the map when they untick) and
+  `titles` (`{"<key>": {"title": "<one line>", "at": <epoch ms>}}`), which `apply` writes, and
+  `untick` takes a drop off with its tick.
+- `flowkit-board digest`, `check` and `apply` (new in board 0.9.0) are the To Do Check. `digest` prints
+  the open FOR ME steps (every step that is not ticked, or those of the keys given) numbered, each with
+  what happened since it was written: its story's state and the sections after it, the state of each
+  request it names as the watches last saw it, and the state of each session it names; and the same in
+  words. `check` hands that to one Claude Code session (`claude -p`, Sonnet at effort high, safe mode,
+  no tools, nothing saved), which answers each number `keep`, `done`, `outdated`, `shorter` with a
+  title, or `unsure`, and prints the proposals by key, each with the `do` `apply` takes for it, and the
+  numbers it kept, left unanswered or named wrongly; a failure has its word in `error`. Nothing is
+  written. A watch's line is never dropped, and a watch's alarm never proposed for removal. `apply`
+  takes the changes a person keeps, `tick`, `drop`, `title` and the way back, `untick` and `untitle`,
+  on stdin as a JSON list, each with the step's `at` as the check saw it, makes them under the ticks'
+  file's lock and reports each one: `applied`, `already`, `gone` (the step as the check saw it is not
+  there now: its story's file changed since, and nothing is made for it) or `refused` (a drop of a
+  watch's line, which is only ticked, or a title that is no one shorter line). Nothing starts a check
+  by itself.
 - `flowkit-board version [--json]` prints the plugin's version, the snapshot's and the ticks'
   file's, and the runtime it found (`bun`, `node` or none). It answers without a runtime: that is
-  how a caller learns one is missing.
+  how a caller learns one is missing. New in board 0.9.0: `check`, the version of the To Do Check's
+  JSON, which a board without its verbs does not give.
 
 ## A launch driver
 

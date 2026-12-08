@@ -256,6 +256,13 @@ and so is every line of a watch that has no request (a branch's, a command's): n
 Each line a watch writes is a case of `handoff`'s `tests/fixtures/watch-lines.json`, which the
 board's tests read too: hold a reader of your own to it.
 
+Beside `ticked` and `tickedAt`, and like them only when the ticks' file is one this version reads, a
+step says (new in 0.9.0, and not yet stable) what `flowkit-board apply` ("The To Do Check", below)
+kept of it: `dropped`, true when its tick is a drop, the step taken off the list as outdated rather
+than done (it is `ticked` too, so a reader that knows only `ticked` hides it as before); `title`, a
+short line kept over its text, else `null`: the text stays as it is, for a reader to show a click
+away; and `titledAt`, when that title was set, else `null`.
+
 A session: `id`, `name`, `state` (`working`, `needs-you`, `idle` or `ended`), `isReporter`, and,
 left out when not known, `detail` (what it waits for, or how it ended), `ctx` (context used,
 percent), `cost` (dollars), `startedAt` (epoch milliseconds) and `repo` (its folder's name). New,
@@ -369,6 +376,23 @@ Each prints the file as it is after and exits 0. It exits 2 for anything that is
 keys, and 1, with a line on stderr and the file as it was, when the file is not one this version
 reads (another `version`, another shape) or its lock stays held for five seconds.
 
+New in 0.9.0, and not yet stable: two more keys beside the ticks, which `flowkit-board apply`
+writes ("The To Do Check", below), and `version` stays 1:
+
+```json
+{"version": 1, "ticks": {"my-story|my-story-s2|merge the branch.": true}, "at": {"my-story|my-story-s2|merge the branch.": 1786699500000},
+ "drops": {"my-story|my-story-s2|merge the branch.": 1786699500000},
+ "titles": {"my-story|my-story-s3|look at the export screen on the simulator, then say which of the two names stays.": {"title": "Pick the export screen's name", "at": 1786699600000}}}
+```
+
+`drops` holds the ticked keys whose tick is a drop, outdated rather than done, each with the time of
+the tick it marks. A drop counts only while its key's time in `at` is that time: `board` 0.8.0 and
+older keep the map when they untick, and a key they untick and tick again gets a time of its own, a
+tick that is no drop. Read it so, as the snapshot's `dropped` does. An untick takes the drop off with
+the tick, and every write drops a drop that no longer counts. `titles` holds a short title over a
+step's text, whether the step is ticked or not, with when it was set; `apply` sets and takes it off,
+and every other write keeps it as it is.
+
 **The carry** (new in 0.6.0, and not yet stable). The cut ("What a card says") shows the list
 of a story's newest final report where the board showed every close's steps before, when a section
 came after that report: items nobody could tick before. Once per file, `flowkit-board carry` ticks
@@ -392,14 +416,134 @@ made on either side holds on both. The release after reads the file alone. Where
 on the session's `PATH`), a tick is kept in the store and reaches the file at the first refresh
 that can run it. The ticks of a story whose file is gone are dropped at a refresh.
 
+### `flowkit-board digest`, `check` and `apply`: the To Do Check
+
+New in 0.9.0, and not yet stable. A check of the open FOR ME steps by one cheap session, for a
+program that offers it behind a button (or for you in a shell): flowkit numbers the steps with what
+happened since each was written, a Claude Code session on Sonnet reads that and answers by number,
+and nothing changes until the proposals you keep are passed to `apply`, which reports each step it
+no longer finds. Nothing starts a check by itself.
+
+```sh
+flowkit-board digest [<key>... | -]                          # the numbered digest; writes nothing
+flowkit-board check [<key>... | -]                           # the digest, one session's answer, its proposals; writes nothing
+echo '[{"key": "<key>", "do": "tick"}]' | flowkit-board apply -   # the changes you keep, each with its result
+```
+
+**Which steps.** Without keys, every open step: each step of the snapshot that is not ticked (a
+file not carried yet counted as the carry will leave it). With keys, as arguments or with `-` as a
+JSON list on stdin, those of them that are open steps now, in the snapshot's order; every other one
+is in `skipped`, with `why` `gone` (no step has that key now) or `ticked`. One check numbers 150 steps
+at most: the open steps past them are in `skipped` too, `why` `limit`. A ticks' file of another
+version or shape is exit 1, since what is open is not known, and so is a stories folder that cannot
+be read; `digest` then prints nothing on stdout and a line on stderr.
+
+**The digest** is one JSON object:
+
+| Field | Holds |
+|---|---|
+| `version` | `1`; raised when a field here is renamed or dropped |
+| `at` | when it was taken, epoch milliseconds |
+| `steps` | the open steps, numbered from 1 in the snapshot's order (story by story, newest first within one): `n`, `key`, `story`, `text`, `from`, `at`, `title` (the one `apply` kept, else `null`), `requests`, `watch` and `later` as in the snapshot, and `sessions`, below |
+| `stories` | one per story that has a step there: `story`, `workspace`, `state`, `why` and `closes` as in the snapshot, `since`: the sections of its file after the oldest of its steps' sections, oldest first, the newest eight of them, each `name`, `at`, `final` (a final report), `next` (its `Next:` text, at most 80 characters, else `null`) and `watch` (the words of a watch's `Watch:` line, else `null`), and `earlier`: how many older ones `since` leaves out |
+| `skipped` | the keys asked for that are no open step now, and the open steps past the 150, each `key` and `why` |
+| `text` | what the check's session reads: the same, in words, with the time it was taken |
+
+A step's `sessions` are the sessions its text names: a name a story file, `claude agents` or an
+open watch knows (a section's, a `Next:` line's, a `> discarded` line's, a story's reporter's, a
+`> launched` line's of a story with no close yet, a live session's or an open watch's), with a `-`
+or a digit in it, that stands in the text with no letter, digit,
+`_` or `-` on either side; never a story's own name, nor one with a `!` (a request: `app!12` is in
+`requests`). Each is `name`, `state` and `at`, the first of these that holds:
+
+| `state` | Means | `at` |
+|---|---|---|
+| `working`, `needs-you` | a session of that name runs, as `claude agents` lists it | its start, or `null` |
+| `closed` | it wrote a close: a section of its name that is no watch's | its newest close |
+| `idle`, `ended` | a session of that name sits at its prompt, or ended, and wrote no close | its start, or `null` |
+| `watching` | an open watch of that name | when it was armed |
+| `watch-ended` | a watch of that name wrote its section | its newest section |
+| `pending` | its story's last close leaves its start to you (`Next: pending`) | that close |
+| `discarded` | a `> discarded` line ended that start | `null` |
+| `named` | none of these: a story file only names it | `null` |
+
+**The check** builds the same digest and, when it has a step, starts one Claude Code session on it:
+`claude -p --safe-mode --model sonnet --effort high --tools ""`, with no MCP server, no skill and
+nothing saved, for five minutes at most. Safe mode leaves out your CLAUDE.md, hooks and plugins, so
+nothing of yours runs and nothing of yours is told about it; it needs a Claude Code that knows
+`--safe-mode`. The session reads the digest and nothing else, and answers each number on a line of
+its own: `<n> keep`, `<n> done: <why>`, `<n> outdated: <why>`, `<n> shorter: <a title>` or `<n>
+unsure: <why>`. Its answer names numbers only: flowkit maps each back to its step's key, so an
+answer can name no step the digest did not number, and a step's text, whatever it says, cannot
+make the session write anything. The check prints one JSON object, every key there whatever
+happened:
+
+| Field | Holds |
+|---|---|
+| `version`, `at` | as the digest's |
+| `count` | how many steps the session was given |
+| `proposals` | in the order of their numbers, one per step the session proposes something for: `n`, `key`, `story`, `text`, `at` (the step's, to hand to `apply`), `answer` (`done`, `outdated`, `shorter` or `unsure`), `do` (what `apply` would do: `tick`, `drop`, `title`, or `null` for nothing), `title` (for `shorter`, else `null`) and `why` (the session's words, else `null`) |
+| `kept` | the numbers it answered `keep` |
+| `unanswered` | the numbers it said nothing about |
+| `unread` | its lines that begin with a number and answer nothing, each `line` and `why`: `number` (no step has that number), `again` (a second answer for a number), `word` (none of the five answers), `title` (`shorter` without a title shorter than the step's text) |
+| `skipped` | as the digest's |
+| `session` | `null` when none was started (no open step), else `model` and `effort` as started, and `id`, `costUsd` and `ms` as the session said them (each `null` where it did not) |
+| `error` | `null`, or one word for why the check failed: `claude` (no `claude` on `PATH`), `old` (it does not know a flag the check passes), `timeout`, `failed` (the session failed: not logged in, a refusal, an error), `answer` (it printed no answer, or one that names none of the steps), `ticks` (a ticks' file of another version or shape), `stories` (a stories folder that cannot be read). Take a word you do not know as a failure with its `text` |
+| `text` | `null`, or the sentence that goes with `error`, for a person |
+
+A line that begins with no number is passed over, and so are the answer's words around the lines.
+`done already` is read as `done`, and `not sure` as `unsure`. A number answered twice in other words
+is `unsure`, its `why` saying both. `do` is what `apply` takes for the proposal: `done` is a `tick`,
+`outdated` a `drop`, `shorter` a `title`, and `unsure` nothing (`null`): it asks for your look, and a
+program offers no change for it or lets you pick one. A line of a watch is never dropped, only ticked:
+its `outdated` keeps its word and has `do` `tick`. And an alarm of a watch (the snapshot's
+`watch.alarm`: it stands whatever becomes of its request, and can be the only one) is never proposed
+for removal: its `done` and `outdated` are `unsure`, the `why` saying what the session answered. The
+session's instructions are `CHECK_PROMPT` in `hooks/model.ts`: their words may change in any release.
+
+It exits 0 when the session answered, whatever it answered, and when there was nothing to check; 1,
+with `error`, when it did not; 2 for a wrong call, printing nothing on stdout. On exit 1 the lists
+are empty, but for an answer that names none of the steps: `unanswered` and `unread` say what it
+was. A check stopped by a signal stops its session too and prints nothing. A run costs one turn of
+one session on Sonnet.
+
+**Apply** takes a JSON list on stdin, one change each, `{"key": "<a step's key>", "do": "<what>"}`:
+`tick` (done), `drop` (outdated: the step is ticked and its tick marked a drop), `title` (with
+`"title": "<one line>"`, kept over the step's text, which stays as it is; it replaces a title kept
+before, so the way back to that one is `title` with it, from the snapshot), and the way back:
+`untick` (the tick goes, and a drop with it) and `untitle`. A change to a step may carry `"at"`, the
+step's `at` as the check saw it: a program hands on the proposal's, so that a step a newer section
+lists again under the same name (a second final report, a session that closed twice) is not changed. It reads the story files as they are
+now, takes the ticks' file's lock once, makes each change in the order given, writes the file once
+and prints `{"results": [...], "file": <the ticks' file as it is after>}`, a result per change in
+the same order: `key`, `do`, `result` and `why`:
+
+| `result` | Means |
+|---|---|
+| `applied` | made |
+| `already` | nothing to make: ticked already (a drop is a tick), not ticked, the same title, no title |
+| `gone` | the step as the check saw it is not there now, so nothing is made: no step has that key (a close after the check listed it again under its own name, or reworded it, a final report cut the list, its story's file is gone), or, `why` `again`, a newer section lists it under the same name, its `at` not the one given |
+| `refused` | not made; `why` says why: `watch`, a drop of a watch's line (tick it); `title`, a title that is empty, more than one line, or no shorter than the step's text |
+
+`why` is `null` but for `refused` and that `gone`. `untick` and `untitle` need no step: they put
+back what the file holds for that key, whether a step has it now or not, and a list of them alone
+reads no story file. A file `apply` creates is born carried, as one a tick creates. It exits 0 with
+the results, whatever each was; 1 when the ticks' file is of another version or shape, when its lock
+stays held for five seconds, and when the stories folder cannot be read for a change to a step; 2 for
+anything that is not a list of such changes. On 1 and 2 it writes nothing and prints nothing on
+stdout, and a line on stderr.
+
 ### `flowkit-board version`
 
-New, and not yet stable. It prints the plugin's version, the versions of the snapshot and of the
-ticks' file, and the runtime it found, a line each; with `--json`:
+New, and not yet stable. It prints the plugin's version, the versions of the snapshot, of the
+ticks' file and of the To Do Check's JSON, and the runtime it found, a line each; with `--json`:
 
 ```json
-{"board": "0.2.0", "snapshot": {"version": 1}, "ticks": {"version": 1}, "runtime": "bun", "needs": "bun, or Node 22.18 or newer"}
+{"board": "0.9.0", "snapshot": {"version": 1}, "ticks": {"version": 1}, "check": {"version": 1}, "runtime": "bun", "needs": "bun, or Node 22.18 or newer"}
 ```
+
+`check` (new in 0.9.0) is the version of the digest's and the check's JSON ("The To Do Check"); a
+board that has neither verb gives no `check`, which is how a program learns whether to offer it.
 
 `runtime` is `bun`, `node` or `null`. This is the one verb that needs no runtime: with neither on
 `PATH` it still answers, exit 0, with `"runtime": null`, and `needs` says what the other verbs
