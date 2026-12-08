@@ -52,13 +52,17 @@ saved prompts and story files. The skills call this with plain arguments; nothin
   handoff.py back [--by <session>]               clear both flags, run back_cmd= of handoff.conf, print the
                                                  permission prompts the night gate denied since the last
                                                  `back`, then list the sessions waiting on the user
-  handoff.py away-status                         away: since <stamp> (in effect), from <stamp> (set, not
-                                                 yet in effect) or off
-  handoff.py away-nudge [--wait]                 once the flag is in effect, nudge the sessions parked on a
-                                                 question (bin/flowkit-away), once per flag; one the user
-                                                 typed to in the last 5 minutes is left for a later pass.
-                                                 --wait, what `away` starts: from the minute the flag takes
-                                                 effect, then once a minute while a session was left
+  handoff.py away-status                         away: since <stamp> (in effect; then who never got the last
+                                                 call, `(no last call <name>: <why>; …)`), from <stamp>
+                                                 (set, not yet in effect) or off
+  handoff.py away-nudge [--wait]                 before the flag is in effect, the last call once more to
+                                                 each coordinator that got none and is idle now; once it
+                                                 is, nudge the sessions parked on a question
+                                                 (bin/flowkit-away), once per flag; one the user typed to
+                                                 in the last 5 minutes is left for a later pass. --wait,
+                                                 what `away` starts: the last call again every ten seconds
+                                                 or so until the flag takes effect, the nudge from then,
+                                                 then once a minute while a session was left
   handoff.py restamp                             an unattended close: the flag's 12 hours start again
                                                  while it exists (no nudge, no usage), so a chain
                                                  longer than that stays unattended
@@ -148,6 +152,7 @@ AWAY_DELAY = 5  # minutes from `away` to the flag taking effect: the coordinator
 AWAY_NUDGED = CLAUDE / "flowkit" / "away-nudged"  # the flag the nudge ran for, nobody left for a later pass
 AWAY_CLEARED = CLAUDE / "flowkit" / "away-cleared"  # who cleared the flag last, when, and which flag it was
 AWAY_LOG = CLAUDE / "flowkit" / "away.jsonl"  # the away log: a line per permission prompt the night gate denied, and per `back`
+LAST_CALL = CLAUDE / "flowkit" / "last-call.json"  # the flag the last call was for, and who has not got it yet, with why
 GATE_KEY = "permission_gate"  # the handoff.conf key that turns the night gate on
 GATE_WAIT = 3  # seconds the gate waits before it denies, so that a hook of the user's own decides first (permission_gate_wait=)
 GATE_STOP = 3  # the denial of one session in one absence from which the denial also stops the session
@@ -388,7 +393,9 @@ def away_status():
     if not flag:
         return "away: off"
     if flag["at"] <= time.time():
-        return f"away: since {flag['stamp']}"
+        none = last_call_record(flag["text"]).get("none") or {}
+        return f"away: since {flag['stamp']}" + (
+            f" (no last call {'; '.join(f'{name}: {why}' for name, why in none.items())})" if none else "")
     return f"away: from {flag['stamp']} (set by {flag['by']} at {flag['set']})"
 
 
@@ -499,7 +506,8 @@ def own_command(key, kept):
 def last_call(by, stamp):
     """`away`'s last call: one line typed into every idle coordinator in a tmux pane (a name on a
     coordination board's `Coordinator:` line, or with `coord` at its start or after a `-`), only into
-    a free prompt box; never into a reporter, the setter, or a session that is busy or waits."""
+    a free prompt box; never into a reporter, the setter, or a session that is busy or waits. Who got
+    none is kept (LAST_CALL) for the waiter to try again until the flag takes effect."""
     try:
         rows = [r for r in backend.agents() if isinstance(r, dict)]
     except (OSError, subprocess.TimeoutExpired, ValueError):
@@ -511,17 +519,78 @@ def last_call(by, stamp):
             boards.update(m.strip("`") for m in COORDINATOR.findall(path.read_text(errors="replace")))
         except OSError:
             pass
-    text = (f"last call: the user goes away at {stamp[-5:]}. Ask now anything you need from them; from then on "
-            'questions are denied and you take the recommended option, marked "(auto)".')
+    none = {}
     for row in rows:
         name = str(row.get("name") or "")
         if label(name) == by or name.endswith("-report") or not (name in boards or COORD_NAME.search(name)):
             continue
         if backend.mode(row) != "idle":
-            print(f"no last call {name}: {backend.mode(row)}")
+            none[name] = backend.mode(row)
+            print(f"no last call {name}: {none[name]}")
             continue
-        pane, why = type_into(row, text)
+        pane, why = type_into(row, last_call_text(stamp))
+        if why:
+            none[name] = why
         print(f"no last call {name}: {why}" if why else f"last call {name} (tmux {pane})")
+    try:
+        last_call_write({"flag": AWAY.read_text(), "stamp": stamp, "none": none})
+    except OSError:
+        pass  # nobody is tried again: the lines above said who got none
+
+
+def last_call_text(stamp):
+    return (f"last call: the user goes away at {stamp[-5:]}. Ask now anything you need from them; from then on "
+            'questions are denied and you take the recommended option, marked "(auto)".')
+
+
+def last_call_record(text):
+    """The last call's record of the flag whose text this is, {} for another flag's or none."""
+    try:
+        record = json.loads(LAST_CALL.read_text())
+    except (OSError, ValueError):
+        return {}
+    return record if isinstance(record, dict) and record.get("flag") == text and isinstance(record.get("none"), dict) else {}
+
+
+def last_call_write(record):
+    LAST_CALL.parent.mkdir(parents=True, exist_ok=True)
+    fresh = LAST_CALL.with_suffix(f".{os.getpid()}.tmp")
+    fresh.write_text(json.dumps(record))
+    os.replace(fresh, LAST_CALL)  # whole, so a reader never takes half of it
+
+
+def last_call_again(text):
+    """The last call once more, before the flag takes effect, for each coordinator that got none and
+    is idle now: one typed leaves the record, one that is not keeps why. One pass at a time; True
+    while somebody is left."""
+    with LAST_CALL.with_suffix(".lock").open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return True  # another pass is at it
+        record = last_call_record(text)
+        none = record.get("none") or {}
+        if not none:
+            return False
+        try:
+            rows = {str(r.get("name") or ""): r for r in backend.agents() if isinstance(r, dict)}
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            return True
+        for name in list(none):
+            row = rows.get(name)
+            if row is None:
+                none[name] = "no longer runs"
+            elif backend.mode(row) != "idle":
+                none[name] = backend.mode(row)
+            else:
+                why = type_into(row, last_call_text(record["stamp"]))[1]
+                if why:
+                    none[name] = why
+                else:
+                    del none[name]
+        if last_call_record(text):  # still this flag's: an away meanwhile wrote its own
+            last_call_write(record)
+        return bool(none)
 
 
 def nudge_pass():
@@ -578,9 +647,10 @@ def away_nudge(wait=False):
             return
         flag = away_flag()
         ahead = flag["at"] - time.time() if flag else 0
+        left = ahead > 0 and last_call_again(text)  # a coordinator that got no last call, idle now
         if (ahead <= 0 and nudge_round(text, flag)) or not wait:
             return
-        time.sleep(min(ahead, unit / 2) if ahead > 0 else unit)
+        time.sleep(min(ahead, unit / (6 if left else 2)) if ahead > 0 else unit)
 
 
 def mark_file(sid):

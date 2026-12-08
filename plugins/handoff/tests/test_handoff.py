@@ -2010,6 +2010,53 @@ esac
         self.handoff("away", "--by", "coord-b")
         self.assertEqual(len(self.calls.read_text().splitlines()), 2, "a flag already set rings nobody again")
 
+    def test_a_coordinator_busy_at_the_last_call_gets_it_once_idle_until_the_flag_takes_effect(self):
+        """Two fake coordinators busy at the last call: one goes idle before the flag takes effect and is
+        told then, once; the other goes idle after it and is not, and the away's own line names it."""
+        state = lambda b, c: self.agents([{"name": "coord-b", "kind": "interactive", "pid": 101, "status": b},
+                                          {"name": "coord-c", "kind": "interactive", "pid": 102, "status": c}])
+        state("busy", "busy")
+        stub = self.tmp / "bin" / "tmux"
+        stub.write_text("#!/bin/sh\ncase \"$1\" in\nlist-panes) printf '%s\\n' '101 %1 0' '102 %2 0';;\n"
+                        "capture-pane) printf '│ > \\033[2mreport now\\033[0m\\n';;\n"
+                        f"*) echo tmux \"$@\" >> {self.calls};; esac\n")
+        stub.chmod(0o755)
+        self.usage_answer()
+        record = self.tmp / "claude" / "flowkit" / "last-call.json"
+        none = lambda: json.loads(record.read_text())["none"]
+        out = self.handoff("away", "--by", "coord-a").stdout.splitlines()
+        self.assertEqual(out[2:], ["no last call coord-b: busy", "no last call coord-c: busy"])
+        self.assertEqual(none(), {"coord-b": "busy", "coord-c": "busy"})
+        stamp = self.flag.read_text().splitlines()[0]
+        state("idle", "busy")  # coord-b is done before the flag takes effect
+        deadline = time.time() + 10
+        while time.time() < deadline and "coord-b" in none():  # this pass, or the waiter `away` started
+            self.handoff("away-nudge")
+        typed = self.calls.read_text().splitlines()
+        self.assertEqual([t.split(" -l -- ")[0] for t in typed], ["tmux send-keys -t %1"])
+        self.assertTrue(typed[0].split(" -l -- ")[1].startswith(f"last call: the user goes away at {stamp[-5:]}. Ask now"))
+        self.assertEqual(none(), {"coord-c": "busy"})
+        self.handoff("away-nudge")
+        self.assertEqual(len(self.calls.read_text().splitlines()), 1, "told once")
+        self.assertEqual(self.handoff("away-status").stdout.splitlines(), [f"away: from {stamp} (set by coord-a at "
+                                                                           f"{self.flag.read_text().splitlines()[2][5:]})"])
+        past = time.strftime("%Y-%m-%d %H:%M", time.localtime(time.time() - 60))  # the moment passes, the same flag
+        text = self.flag.read_text().replace(stamp, past, 1)
+        record.write_text(json.dumps({**json.loads(record.read_text()), "flag": text}))
+        self.flag.write_text(text)
+        state("idle", "idle")  # coord-c is done after it
+        self.handoff("away-nudge")
+        time.sleep(0.5)
+        self.assertEqual(len(self.calls.read_text().splitlines()), 1, "no last call once the flag is in effect")
+        self.assertEqual(self.handoff("away-status").stdout, f"away: since {past} (no last call coord-c: busy)\n")
+        repo = self.tmp / "repo"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        self.assertIn(f"away: since {past} (no last call coord-c: busy)\n",
+                      self.handoff("state", str(self.tmp / "data"), str(repo)).stdout, "a close reads the same line")
+        self.handoff("back")
+        self.assertEqual(self.handoff("away-status").stdout, "away: off\n")
+
     def test_a_session_title_with_spaces_sets_and_clears_the_flag(self):
         self.agents([{"name": "coord planning", "kind": "interactive", "pid": 101, "status": "idle"}])
         self.panes("101 %1 0")

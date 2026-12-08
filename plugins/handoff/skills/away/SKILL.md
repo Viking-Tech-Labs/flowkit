@@ -18,7 +18,9 @@ Then tell the user, plainly and in this order:
 
 - **Five minutes of last call.** The flag takes effect at the time on its first line. Until then
   questions still go through: every idle coordinator was just told the user is leaving and to ask
-  now what it needs, so answer what comes up before going.
+  now what it needs, so answer what comes up before going. A coordinator that got none (busy,
+  waiting, a draft) is told once it is idle, until that time; after it, `handoff.py away-status`
+  names each one that never got it.
 - **Then no session asks them anything:** the plugin's hook denies every question while the flag
   is in effect, and the session takes the recommended option, marked "(auto)" for them to review.
   A session they typed to (or whose question they answered) in the last five minutes may still
