@@ -7,5 +7,6 @@
 #   flowkit-capacity drain                              launch what the queue holds that can start now
 #   flowkit-capacity start <id|name>                    launch a queued launch now, over the cap and first in line
 #   flowkit-capacity drop <id|name>                     take a waiting launch out of the queue
+#   flowkit-capacity restart-hold on|off                queue every launch until the next restart, or launch again
 #   flowkit-capacity idle                               stop a resource with a `stop` line left free for its minutes
 exec python3 "$(dirname "$0")/../scripts/capacity.py" "$@"

@@ -1144,7 +1144,9 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
     counted. creator: who launched it, as flowkit-spawn writes it on the story's `> launched` line,
     kept in a queue entry for the launch the drain starts (spawn()). A launch whose story and name,
     or whose prompt file, a waiting entry has is refused, exit ALREADY, naming the entry and how
-    `start` launches it now; a watch's launch and a forced one are not."""
+    `start` launches it now; a watch's launch and a forced one are not. While the restart hold is in
+    effect (restart_hold) every launch is queued, a continuation and a watch's launch too, with why
+    `restart hold` (a forced one keeps its own)."""
     t = now() if t is None else t
     cfg = load_config()
     tree = toplevel(tree)
@@ -1180,8 +1182,8 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
             start = forecast(cfg, found, waiting, [], t)[("queue", twin["id"])]["start"] or twin.get("eta") or t
             return ALREADY, (f"already queued as id={twin['id']} (#{in_line(waiting).index(twin) + 1}, ~{clock(start)}): "
                              f"flowkit-capacity start {twin['id']} launches it now")
-        why = forced or None
-        if not cont and not forced:
+        why = forced or ("restart hold" if restart_hold() else None)
+        if not cont and not why:
             room = "claude agents did not answer" if found is None else full(cfg, found, tree, story, *weigh(cfg, work, needs))
             if room is None and any(not e.get("continuation") for e in waiting):
                 room = "behind the queue"
@@ -1407,8 +1409,8 @@ def turn(e, t, cfg, found, held, wanted, slot_wait, gap=None):
 def drain(rows, t=None, ending=()):
     """Under the lock, in line (a watch's launches, then those `start` put first, then the oldest
     first): launches every queued entry whose slot (a continuation needs none) and needs are free
-    (turn), unless a load hold is set. An entry never passes an earlier one that waits for a slot,
-    or for a resource it needs too. Its marker and leases are written for the
+    (turn), unless a load hold or the restart hold is set. An entry never passes an earlier one
+    that waits for a slot, or for a resource it needs too. Its marker and leases are written for the
     new flowkit-spawn's pid before the lock goes, so the next gate counts them, and its entry stays
     in the queue in flight under that pid (entries) until `launched` has the session's name: a
     launcher that ends any other way leaves it to be queued again. ending: session
@@ -1417,7 +1419,7 @@ def drain(rows, t=None, ending=()):
     if not queued():
         return []
     gap = drain_gap(t)
-    if load_held():
+    if load_held() or restart_hold():
         return []
     cfg = load_config()
     started = []
@@ -1464,11 +1466,11 @@ def start(rows, which, me, t=None):
     """`start <id|name>`: a queued launch goes now, over the cap and first in line. Under the lock,
     refused without it, the entry gets `over_cap` and `first` and loses its retry wait, and it
     launches at once when the drain's own step would (turn): none of its needs held, or wanted by
-    an entry ahead of it in line (a watch's launch). When a held need, a load hold or a `waits`
-    stands in the way it launches nothing and says what it waits for and when, exit QUEUED: it
-    starts first once that is gone. An entry already in flight gets the two marks in its file, so a
-    requeue keeps them, and says since when it launches. Logged as `start`, and as `over-cap` with
-    the chains counted when it had no slot. (exit code, message)."""
+    an entry ahead of it in line (a watch's launch). When a held need, the restart hold, a load hold
+    or a `waits` stands in the way it launches nothing and says what it waits for and when, exit
+    QUEUED: it starts first once that is gone. An entry already in flight gets the two marks in its
+    file, so a requeue keeps them, and says since when it launches. Logged as `start`, and as
+    `over-cap` with the chains counted when it had no slot. (exit code, message)."""
     t = now() if t is None else t
     cfg = load_config()
     with lock(float(os.environ.get("FLOWKIT_CAPACITY_LOCK_WAIT") or 10)) as got:
@@ -1497,6 +1499,9 @@ def start(rows, which, me, t=None):
                                               if ev["event"] == "dequeue" and ev.get("id") == e["id"]), None)
             code, msg = 0 if alive else QUEUED, (f"{said} launching{' since ' + clock(since) if since else ''}, "
                                                  f"flowkit-spawn pid {pid} ({'alive' if alive else 'gone'})")
+        elif restart_hold():
+            code, msg = QUEUED, (f"{said} waits for the restart hold: starts first after the restart, or once "
+                                 f"`flowkit-capacity restart-hold off` lifts it")
         elif load_held():
             code, msg = QUEUED, f"{said} waits for the launch hold ({claude_dir() / 'load-hold'}): starts first when it lifts"
         elif e.get("waits"):
@@ -1547,6 +1552,80 @@ def drop(rows, which, me, t=None):
         story_note(story, f"> dropped {name} · {time.strftime('%Y-%m-%d %H:%M', time.localtime(t))} · by {runner(me)}")
         write_status(rows, t)
     return 0, f"dropped id={e['id']} {name}{' (' + story + ')' if story else ''}"
+
+
+def booted():
+    """When this machine last booted, in epoch seconds: `sysctl -n kern.boottime` (macOS), else
+    /proc/stat's `btime` (Linux); None when neither answers. FLOWKIT_CAPACITY_BOOT stands in for it
+    in tests."""
+    if os.environ.get("FLOWKIT_CAPACITY_BOOT"):
+        return float(os.environ["FLOWKIT_CAPACITY_BOOT"])
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        out = subprocess.run(["sysctl", "-n", "kern.boottime"], capture_output=True, text=True, timeout=5).stdout
+        if m := re.search(r"\bsec = (\d+)", out):
+            return float(m.group(1))
+    with contextlib.suppress(OSError, ValueError, IndexError):
+        for line in Path("/proc/stat").read_text().splitlines():
+            if line.startswith("btime "):
+                return float(line.split()[1])
+    return None
+
+
+def restart_hold():
+    """The restart hold, {at, by}, while capacity/restart-hold is set and younger than the last boot
+    (with the boot unknown it holds); None without one, and for one set before the last boot, which
+    is void: the first drain after that boot removes it (void_hold). A file that does not parse
+    counts from its own time."""
+    path = state_dir() / "restart-hold"
+    try:
+        at, text = path.stat().st_mtime, path.read_text(errors="replace")
+    except OSError:
+        return None
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = None
+    data = data if isinstance(data, dict) else {}
+    at = data["at"] if isinstance(data.get("at"), (int, float)) else at
+    boot = booted()
+    return None if boot is not None and at < boot else {"at": at, "by": str(data.get("by") or "")}
+
+
+def void_hold(t):
+    """The drain's first step, which the tick runs: a restart hold set before the last boot is
+    removed, under the lock (left for the next tick without it), and logged as `restart-hold` void."""
+    path = state_dir() / "restart-hold"
+    if not path.exists() or restart_hold():
+        return
+    with lock(1) as got:
+        if got and path.exists() and not restart_hold():
+            path.unlink(missing_ok=True)
+            log("restart-hold", t, state="void", boot=booted())
+
+
+def hold_restart(rows, on, me, t=None):
+    """`restart-hold on|off`: (exit code, message). on writes capacity/restart-hold with the time and
+    who set it, unless one is in effect, which stays as it is; off removes it and drains the queue.
+    Each change is logged as `restart-hold`. While it is in effect the gate queues every launch, and
+    the drain and `start` launch none, until it is removed or a reboot voids it."""
+    t = now() if t is None else t
+    path = state_dir() / "restart-hold"
+    with lock():
+        held = restart_hold()
+        if on and held:
+            return 0, (f"restart hold already set at {clock(held['at'])}{' by ' + held['by'] if held['by'] else ''}: "
+                       f"every launch waits in the queue until the restart")
+        if on:
+            write_json(path, {"at": t, "by": runner(me)})
+            log("restart-hold", t, state="on", by=runner(me))
+            return 0, ("restart hold set: every launch waits in the queue until the restart; "
+                       "`flowkit-capacity restart-hold off` lifts it")
+        if not path.exists():
+            return 0, "no restart hold was set"
+        path.unlink(missing_ok=True)
+        log("restart-hold", t, state="off", by=runner(me))
+    drain(rows, t)
+    return 0, "restart hold lifted: the queue drains again" if held else "restart hold removed: it was set before the last boot"
 
 
 def tests_path(story):
@@ -2335,6 +2414,8 @@ def main(argv=None):
     p.add_argument("which", metavar="ID|NAME", help="its queue id, or the name of the one queued launch so named")
     p = sub.add_parser("drop", help="take a waiting launch out of the queue")
     p.add_argument("which", metavar="ID|NAME", help="its queue id, or the name of the one queued launch so named")
+    p = sub.add_parser("restart-hold", help="on: queue every launch until the next restart; off: launch again")
+    p.add_argument("state", choices=["on", "off"])
     p = sub.add_parser("waves", help="plan a batch: each item's wave, start and ready times, and the plan line")
     p.add_argument("items", nargs="+", metavar="NAME=TREE[:SLICES[:NEEDS[:KIND]]]")
     p.add_argument("--story", default="", help="the story whose test queue the plan line counts (and --write fills)")
@@ -2420,12 +2501,18 @@ def main(argv=None):
         print(limit(args.repo, args.delta, args.hours, now()))
         return 0
 
-    if args.cmd == "drain" and not queued():
-        return 0  # an empty queue costs one directory read: no snapshot, no lock
+    if args.cmd == "drain":
+        void_hold(now())  # the tick's drain after a reboot removes a restart hold set before it
+        if not queued():
+            return 0  # an empty queue costs one directory read: no snapshot, no lock
     if args.cmd == "idle" and not idle_pending(load_config()):
         return 0  # no `stop` line, or nothing leased and no clock running: no snapshot, no lock
     rows = snapshot()  # before the lock, never under it
     see(rows)
+    if args.cmd == "restart-hold":
+        code, msg = hold_restart(rows, args.state == "on", self_session(rows))
+        print(msg)
+        return code
     if args.cmd == "idle":
         for line in idle(rows):
             print(line)

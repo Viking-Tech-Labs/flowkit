@@ -3,7 +3,8 @@
 
   flowkit-tick [--timer]  one pass now. Each job runs on its own, so one that fails, or whose
                           program is missing, stops no other:
-                            - drains the capacity queue (`capacity.py drain`);
+                            - drains the capacity queue (`capacity.py drain`), which also
+                              removes a restart hold set before the last boot;
                             - stops a resource left free for its minutes (`capacity.py idle`);
                             - starts again the watch poller that went (`watch.py run`);
                             - starts again the waiter of a session stopped on a usage limit;
@@ -85,13 +86,15 @@ def plugin_root():
 
 def drain():
     """The capacity queue drains on the tick too, so a slot freed by a session that died or sat
-    idle starts the next queued launch. An empty queue costs one directory read; else
-    `capacity.py drain` runs detached, at most every FLOWKIT_CAPACITY_POLL (15) seconds."""
+    idle starts the next queued launch. An empty queue costs one directory read; else, or while a
+    restart hold is set (the drain removes one from before the last boot), `capacity.py drain` runs
+    detached, at most every FLOWKIT_CAPACITY_POLL (15) seconds."""
     state = CLAUDE / "capacity"
     try:
-        if not any(e.name.endswith(".json") for e in os.scandir(state / "queue")):
-            return
+        waiting = any(e.name.endswith(".json") for e in os.scandir(state / "queue"))
     except OSError:
+        waiting = False
+    if not waiting and not (state / "restart-hold").exists():
         return
     try:
         if time.time() - (state / ".tick").stat().st_mtime < float(os.environ.get("FLOWKIT_CAPACITY_POLL") or 15):
