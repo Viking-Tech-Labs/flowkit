@@ -379,7 +379,8 @@ for 12 hours from then, and every unattended close re-stamps it with `handoff.py
 exists (the file's time moves, the text stays), so a chain that runs longer than that stays
 unattended until `/handoff:back`. A flag written raw, its stamp alone on one line, still works: it
 is in effect from its stamp, set by `unknown`. Running `away` while a flag is set leaves it as it
-is. `handoff.py away-status` prints `away: since <stamp>` (in effect), `away: from <stamp> (set by
+is. `handoff.py away-status` prints `away: since <stamp>` (in effect, followed by `(no last call
+<name>: <why>; …)` when a coordinator never got the last call), `away: from <stamp> (set by
 <name> at <time>)` (not yet) or `away: off`. Whatever asks whether you can still be asked means in
 effect: the question gate, the closes' "unattended", the coordinators' "ask nothing" and the
 reminders' silence. What only needs to know that the night has begun counts the flag from the
@@ -397,7 +398,11 @@ them.
   session that set the flag, or a session that is busy or waits. One line per coordinator comes
   back: `last call <name>`, or `no last call <name>: <why>`. A draft is what you typed or pasted:
   the dim text Claude Code draws in an empty box (its prompt suggestion, a new session's `Try …`)
-  is none, here and wherever flowkit types into a pane (new in 0.10.2).
+  is none, here and wherever flowkit types into a pane (new in 0.10.2). A coordinator that got none
+  is tried again once it is idle, by the process `away` starts, every ten seconds or so until the
+  flag takes effect, and then no more; from then on `away-status` (and the `away:` line of
+  `handoff.py state`) names each coordinator that never got it, with the last reason, as
+  `(no last call <name>: <why>; …)`.
 - **Then no session asks you anything.** A PreToolUse hook on AskUserQuestion (`hooks/hooks.json`)
   denies the question while the flag is in effect, with a reason the session acts on: take the
   recommended option, mark it "(auto)" in its decision log and its close, carry on, never end a
