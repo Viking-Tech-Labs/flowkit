@@ -32,6 +32,7 @@ STOP_TIMEOUT = 60  # seconds a stop command gets before its process group is kil
 STOP_TRIES = 5  # failed stops in one free spell, a pass apart, before the user is told
 QUEUED = 11  # the gate's exit code when a launch is queued, which flowkit-spawn exits with
 LOST = 12  # launched's exit code when a drained launch's entry is gone from the queue and nothing queued it again
+ALREADY = 19  # the gate's exit code for a launch that waits in the queue already, which flowkit-spawn exits with
 RETRY = 5 * 60  # a drained launch that ended with no session is tried again this long after
 RETRY_TRIES = 6  # failed tries of one queued launch before it leaves the queue and the user is told
 HOLD_STALE = 2 * 3600  # a load hold this old is ignored, as flowkit-spawn ignores it
@@ -1141,7 +1142,9 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
     tried once, for RETRY on. waits: what a forced launch waits for that was never tried (where it
     goes is not there and may not be made yet): queued the same, the word in its entry, no try
     counted. creator: who launched it, as flowkit-spawn writes it on the story's `> launched` line,
-    kept in a queue entry for the launch the drain starts (spawn())."""
+    kept in a queue entry for the launch the drain starts (spawn()). A launch whose story and name,
+    or whose prompt file, a waiting entry has is refused, exit ALREADY, naming the entry and how
+    `start` launches it now; a watch's launch and a forced one are not."""
     t = now() if t is None else t
     cfg = load_config()
     tree = toplevel(tree)
@@ -1170,6 +1173,13 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
         found = chains(rows, t, cfg=cfg)
         waiting = entries()
         leased = leases()
+        twin = None if watch or forced else next((
+            e for e in in_line(waiting) if (e.get("story"), e.get("name")) == (story, name)
+            or prompt and e.get("prompt") and os.path.realpath(e["prompt"]) == os.path.realpath(prompt)), None)
+        if twin:
+            start = forecast(cfg, found, waiting, [], t)[("queue", twin["id"])]["start"] or twin.get("eta") or t
+            return ALREADY, (f"already queued as id={twin['id']} (#{in_line(waiting).index(twin) + 1}, ~{clock(start)}): "
+                             f"flowkit-capacity start {twin['id']} launches it now")
         why = forced or None
         if not cont and not forced:
             room = "claude agents did not answer" if found is None else full(cfg, found, tree, story, *weigh(cfg, work, needs))
@@ -2299,7 +2309,7 @@ def main(argv=None):
     p.add_argument("names", nargs="+")
     p.add_argument("--for", dest="for_", choices=[ME], required=True)
     p.add_argument("--minutes", type=int, default=60)
-    p = sub.add_parser("gate", help="flowkit-spawn's gate: launch, or queue (exit 11)")
+    p = sub.add_parser("gate", help="flowkit-spawn's gate: launch, queue (exit 11), or refuse a launch queued already (exit 19)")
     p.add_argument("--pid", required=True, help="the flowkit-spawn pid the launch holds for")
     p.add_argument("--tree", required=True)
     p.add_argument("--story", required=True)

@@ -854,7 +854,7 @@ class Capacity(unittest.TestCase):
         code, msg = capacity.gate(rows, "4243", self.repo("lib"), "side", "side-s1", "", [], {})
         self.assertEqual((code, self.queue()[1]), (capacity.QUEUED, ("side-s1", "slots 1/1")))
         self.assertIn("QUEUED #2,", msg)
-        code, msg = capacity.gate(rows, "4244", app, "demo", "demo-s1", prompt, [], {}, dry=True)
+        code, msg = capacity.gate(rows, "4244", app, "demo", "demo-s2", self.prompt("Needs: simulator"), [], {}, dry=True)
         self.assertEqual(code, 0)
         self.assertIn("QUEUED #3, ", msg)
         self.assertIn("(dry run: nothing queued)", msg)
@@ -908,7 +908,7 @@ class Capacity(unittest.TestCase):
         self.assertEqual(code, capacity.QUEUED)
         self.assertIn("busy: backend is held by sb-s1", msg)
         self.assertEqual(self.held(), {"backend": b}, "the closer gave back what it held: no hold-and-wait")
-        code, msg = capacity.gate(rows, "5002", tree_b, "sb", "sb-s2", both, ["b"], me_b)
+        code, msg = capacity.gate(rows, "5002", tree_b, "sb", "sb-s2", self.prompt("Needs: simulator, backend"), ["b"], me_b)
         self.assertEqual(code, capacity.QUEUED)
         self.assertIn("simulator wanted by an earlier launch", msg)
         self.assertEqual(self.held(), {}, "nobody holds anything while waiting")
@@ -1289,6 +1289,23 @@ class Capacity(unittest.TestCase):
         self.assertEqual((r.returncode, r.stdout, r.stderr), (2, "", f"no queued launch has id 9; {listed}\n"))
         self.assertEqual(len(capacity.entries()), 2)
         self.assertEqual([e["event"] for e in self.log_events()], ["queue", "queue"], "a refusal logs nothing")
+
+    def test_the_gate_refuses_a_launch_queued_already_but_a_watchs_and_a_forced_one(self):
+        app, rows, _ = self.full_machine()
+        prompt = self.prompt("Needs: simulator")
+        self.assertEqual(capacity.gate(rows, "4301", app, "demo", "demo-s1", prompt, ["a"], {})[0], capacity.QUEUED)
+        said = r"^already queued as id=1 \(#1, ~\d\d:\d\d\): flowkit-capacity start 1 launches it now$"
+        for args, more in (((app, "demo", "demo-s1", self.prompt("Needs: simulator")), {}),  # its story and name
+                           ((self.repo("lib"), "side", "side-s1", prompt), {}),  # its prompt file, under another name
+                           ((app, "demo", "demo-s1", ""), {"dry": True})):
+            code, msg = capacity.gate(rows, "4302", *args, [], {}, **more)
+            self.assertEqual(code, capacity.ALREADY, args)
+            self.assertRegex(msg, said)
+        self.assertEqual((len(capacity.entries()), [e["event"] for e in self.log_events()]), (1, ["queue"]), "nothing queued, nothing logged")
+        pid = str(self.sleeper())
+        self.assertEqual(capacity.gate(rows, pid, app, "demo", "demo-s1", "", [], {}, watch="app!12"), (0, "watch launch"))
+        code, msg = capacity.gate(rows, "4303", app, "demo", "demo-s1", prompt, ["b"], {}, forced="its line never ran")
+        self.assertEqual(code, capacity.QUEUED, msg)
 
     def test_the_forecast_takes_a_watchs_launch_then_one_put_first_then_the_oldest(self):
         a, b, c = (self.repo(n) for n in "abc")

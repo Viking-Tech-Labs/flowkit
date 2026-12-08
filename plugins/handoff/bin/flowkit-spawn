@@ -90,7 +90,10 @@
 #       tmux session it goes to is not there and may not be made yet (no server runs, or one that
 #       started under two minutes ago and has not said its restore is over: no try is spent on
 #       that wait); its one line: QUEUED #<n>, ~<HH:MM> · id=<id> · <why>. A one-off (--single)
-#       is not queued in the last three cases: exit 1 · 15 with --no-wait: a launch hold is set
+#       is not queued in the last three cases: exit 1 · 15 with --no-wait: a launch hold is set ·
+#       19 already queued: the gate found the launch waiting in the queue (its story and name, or its
+#       prompt file) and makes no second one; its one line: already queued as id=<id> (#<n>,
+#       ~<HH:MM>): flowkit-capacity start <id> launches it now
 # SPAWNED says the launch is real: in tmux its typed line ran (the line first removes a token
 # file, and starts nothing without it), or a process sits under the pane's shell, or Claude Code
 # lists the session; in the background `claude --bg` printed its id; an outside driver still
@@ -114,7 +117,7 @@
 #   refused   why not, one word, when refused: usage, workspace (not listed), driver, outside or
 #             nowhere (no place to launch in), running, coordinator (the workspace has one: `session`
 #             says which), busy, dirty, untrusted, start, exited, lock, unstarted, server, restore,
-#             held, failed, interrupted
+#             held, queued (exit 19: it waits in the queue already), failed, interrupted
 #   text      the sentence that goes with a refusal or a queued launch, for a person
 #   model, effort (as they were passed), name, story (null for a one-off), workspace, role, repo, driver
 #   session   what was started: name, id (Claude Code's session id, null while it lists none),
@@ -704,6 +707,8 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         verdict, code = asked_gate.stdout.rstrip("\n"), asked_gate.returncode
         if code == 11:
             return queued(verdict)
+        if code == 19:  # it waits in the queue already: a second launch of it is never made
+            fail(19, verdict, "queued")
         if code:
             say(f"capacity gate failed (exit {code}); launching without it")
         elif dry:
