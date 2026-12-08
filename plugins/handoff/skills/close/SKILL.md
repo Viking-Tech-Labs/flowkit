@@ -54,7 +54,9 @@ other session still uses them, and ends with what is ready for the user to try i
 2. **Land what is landable.** Validation green and uncommitted changes: run validation once more
    if nothing proves it green since the last edit, then commit in the repo's style, one commit
    per logical change. Never push. Validation red: do not commit; say why under OPEN. Do not
-   start new work here.
+   start new work here. Stop with TaskStop the background work this session started that
+   nothing waits on any more, a Bash moved to the background at its timeout among it: a task
+   left running keeps the session busy, and no tick closes its tab. DONE names what stays.
 3. **Docs sweep** (skipped with `quick`). Every doc this session touched or made stale: the plan
    doc gets a dated subsection with the decisions taken (each "(auto)" where taken unattended);
    statements that no longer match the code are fixed in the same commit. A docs commit may come
