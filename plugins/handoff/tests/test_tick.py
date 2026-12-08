@@ -81,6 +81,16 @@ class Jobs(Tick):
                 self.tk.tick()
             self.assertEqual(popen.call_count, 2)
 
+    def test_the_tick_drains_while_a_restart_hold_is_set_so_one_from_before_a_boot_goes(self):
+        with mock.patch.object(self.tk.subprocess, "Popen") as popen:
+            (self.tmp / "capacity").mkdir()
+            self.tk.tick()
+            self.assertEqual(popen.call_count, 0)
+            (self.tmp / "capacity" / "restart-hold").write_text('{"at": 1, "by": "you"}\n')
+            self.tk.tick()
+            self.assertEqual(popen.call_args[0][0][1:], [str(PLUGIN / "scripts" / "capacity.py"), "drain"],
+                             "with no queue at all: the drain removes a hold the last boot made void")
+
     def test_the_tick_runs_the_minute_pass_while_a_stop_line_exists(self):
         conf = self.tmp / "capacity.conf"
         with mock.patch.object(self.tk.subprocess, "Popen") as popen:

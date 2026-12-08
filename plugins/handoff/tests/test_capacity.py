@@ -42,6 +42,9 @@ def git(*args):
     subprocess.run(["git", *args], check=True, capture_output=True)
 
 
+T = 1796700000.0  # the restart hold's clock in its tests; the boot is a day before
+
+
 class Capacity(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(os.path.realpath(tempfile.mkdtemp()))
@@ -2147,6 +2150,70 @@ class Capacity(unittest.TestCase):
         self.assertEqual(self.cli("note", "collision", "two installs").stdout.strip(), "noted collision: two installs")
         self.assertEqual(self.log_events()[-1], {"t": self.log_events()[-1]["t"], "event": "note", "kind": "collision",
                                                  "text": "two installs"})
+
+    # the restart hold
+
+    def restart_env(self):
+        """The restart hold's stand-in: the boot a day before T, so that no test reads this machine's."""
+        patch = mock.patch.dict(os.environ, {"FLOWKIT_CAPACITY_BOOT": str(T - 86400)})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_the_restart_hold_queues_a_continuation_and_a_watchs_launch_and_launches_nothing(self):
+        self.restart_env()
+        app, rows, me = self.one_checkout()
+        hold = self.claude / "capacity" / "restart-hold"
+        self.assertEqual(capacity.hold_restart(rows, True, {}, t=T), (0, "restart hold set: every launch waits in the queue until "
+                                                                     "the restart; `flowkit-capacity restart-hold off` lifts it"))
+        self.assertEqual(json.loads(hold.read_text()), {"at": T, "by": "you"})
+        self.assertEqual(capacity.hold_restart(rows, True, me, t=T + 30)[1],
+                         f"restart hold already set at {capacity.clock(T)} by you: every launch waits in the queue until the restart")
+        code, msg = capacity.gate(rows, "4402", app, "demo", "demo-s2", "", ["next"], me, t=T + 60)  # the slice closes with spawn
+        self.assertEqual(code, capacity.QUEUED)
+        self.assertRegex(msg, r"^QUEUED #1, ~\d\d:\d\d · id=1 · restart hold$")
+        code, msg = capacity.gate(rows, "4403", app, "demo", "demo-fix-1", "", ["fix"], {}, watch="app!12", t=T + 60)
+        self.assertEqual((code, msg.rpartition(" · ")[2]), (capacity.QUEUED, "restart hold"))
+        self.assertEqual([(e["name"], e["continuation"], e.get("watch")) for e in capacity.entries()],
+                         [("demo-s2", True, None), ("demo-fix-1", False, "app!12")])
+        code, msg = capacity.gate(rows, "4404", self.repo("lib"), "side", "side-s1", "", [], {}, dry=True, t=T + 60)
+        self.assertRegex(msg, r"^QUEUED #3, ~\d\d:\d\d · restart hold \(dry run: nothing queued\)$")
+        with mock.patch.object(capacity, "spawn") as spawned:
+            self.assertEqual(capacity.drain(rows, t=T + 120), [])
+            self.assertEqual(capacity.start(rows, "demo-fix-1", {}, t=T + 120),
+                             (capacity.QUEUED, "id=2 demo-fix-1 waits for the restart hold: starts first after the restart, or "
+                                               "once `flowkit-capacity restart-hold off` lifts it"))
+            spawned.assert_not_called()
+        with mock.patch.object(capacity, "spawn", side_effect=lambda e: self.sleeper()) as spawned:
+            self.assertEqual(capacity.hold_restart(rows, False, {}, t=T + 180), (0, "restart hold lifted: the queue drains again"))
+            self.assertEqual(spawned.call_args_list[0][0][0]["name"], "demo-fix-1", "the watch's launch first")
+        self.assertEqual((hold.exists(), capacity.hold_restart(rows, False, {}, t=T + 200)), (False, (0, "no restart hold was set")))
+        self.assertEqual([(e["state"], e["by"]) for e in self.log_events() if e["event"] == "restart-hold"], [("on", "you"), ("off", "you")])
+
+    def test_the_restart_hold_is_void_after_a_new_boot_and_the_first_drain_removes_it(self):
+        self.restart_env()
+        app, rows, me = self.one_checkout()
+        hold = self.claude / "capacity" / "restart-hold"
+        out = self.cli("restart-hold", "on", at=T)
+        self.assertEqual((out.returncode, json.loads(hold.read_text())["at"]), (0, T), out.stderr)
+        self.assertEqual(capacity.gate(rows, "4402", app, "demo", "demo-s2", "", ["next"], me, t=T + 60)[0], capacity.QUEUED)
+        with mock.patch.object(capacity, "booted", return_value=None):
+            self.assertEqual(capacity.restart_hold()["at"], T, "with the boot unknown it holds")
+        with mock.patch.dict(os.environ, {"FLOWKIT_CAPACITY_BOOT": str(T + 300)}):  # the machine restarted
+            self.assertIsNone(capacity.restart_hold())
+            self.assertEqual(capacity.gate(rows, str(self.sleeper()), self.repo("lib"), "side", "side-s1", "", [], {}, t=T + 400),
+                             (0, "new chain"))
+            capacity.void_hold(T + 400)
+            self.assertFalse(hold.exists())
+            hold.write_text("not json")  # counts from its own time
+            os.utime(hold, (T, T))
+            self.assertEqual(capacity.drop(rows, "1", {}, t=T + 410)[0], 0)
+            out = self.cli("drain", at=T + 420)  # the tick's, on an empty queue
+            self.assertEqual((out.returncode, hold.exists()), (0, False), out.stderr)
+        self.assertEqual([(e["state"], e.get("boot")) for e in self.log_events() if e["event"] == "restart-hold"],
+                         [("on", None), ("void", T + 300), ("void", T + 300)])
+        with mock.patch.dict(os.environ, {"FLOWKIT_CAPACITY_BOOT": ""}), mock.patch.object(
+                capacity.subprocess, "run", return_value=mock.Mock(stdout="{ sec = 1796568594, usec = 234222 } Sun Dec  6 16:49:54 2026\n")):
+            self.assertEqual(capacity.booted(), 1796568594.0, "macOS's sysctl kern.boottime")
 
 
 if __name__ == "__main__":
