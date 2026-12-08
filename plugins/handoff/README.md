@@ -1246,6 +1246,8 @@ read high until the chains started that way reach their next slice.
 | `flowkit-capacity drain` | Launches what the queue holds that can start now (it also runs on its own, see below). |
 | `flowkit-capacity start <id\|name>` | Launches a queued launch now, over the cap and first in line (behind a watch's launches only): its id, from the `QUEUED` line, the story file or `status`, or its name when one queued launch alone has it. While a resource it needs is held or wanted by a launch ahead of it, a launch hold is set, or it waits for its tmux server (`waits`), it launches nothing, says what it waits for and when, and exits 11: it starts first once that is gone. One the drain is starting says since when. Logged as `start`, and as `over-cap` with the chains counted when it had no slot. |
 | `flowkit-capacity drop <id\|name>` | Takes a waiting launch out of the queue: its test-queue tie goes, `drop` is logged and the story file gets `> dropped <name> · <time> · by <who>`. One the drain is starting is refused. Both commands refuse when the lock stays busy (exit 1), and exit 2, listing the ids queued now, for an id or a name that names no queued launch, or a name more than one has. |
+| `flowkit-capacity restart-check [--json]` | Whether this machine can restart now: `Restart: safe now` (exit 0), `Restart: after …, about HH:MM` (exit 20) or `Restart: unknown (claude agents did not answer)` (exit 21), then a line for each thing to wait for, to do first or that a restart costs. Writes nothing. See "Before a restart" below. |
+| `flowkit-capacity restart-hold on\|off` | on: every launch waits in the queue until the machine has booted again; off: launches go on, and the queue drains. Exit 0. See "Before a restart" below. |
 | `flowkit-capacity idle` | The minute pass: stops a resource with a `stop` line that sat free for its minutes (the tick runs it, see "A free resource is stopped"). |
 | `flowkit-capacity waves a=/Users/me/app:2:simulator b=/Users/me/lib [--story s --write]` | Plans a batch (`NAME=TREE[:SLICES[:NEEDS[:KIND]]]`, needs joined by `+`, in launch order; `b=/Users/me/lib:1::review` names a kind and no need): each item's wave, start and ready times, and one plan line. See "Waves" below. |
 | `flowkit-capacity testq <story> [set\|drop <item>] [--state …] [--eta HH:MM] [--mr …] [--device …] [--gate …] [--launch name]` | The story's test queue, `<story>.tests.md`, one line at a time under the lock, each change logged as `test`. The file goes once its last line does. `--gate` sets what the item waits for before it merges ("The test queue's fields" below). `--launch` ties a line to a queued launch: its drain sets it `running` with its ready time. |
@@ -1320,6 +1322,8 @@ after the refusals and before anything is typed:
   flowkit-capacity start <n> launches it now`, and `flowkit-spawn` exits 19 with that line
   (`--json`: refused `queued`). A watch's launch and one the gate let through that then could not
   start are not refused.
+- While the restart hold is set ("Before a restart" below) every launch is queued, a chain's own
+  next slice and a watch's launch too, with why `restart hold`.
 - A launch a watch makes (`flowkit-spawn --from-watch <watch>`: a red pipeline's fix slice, an
   on-green prompt) is never the calling session's own next slice. It never waits for a slot, since
   its story's slot went back when the last slice closed (logged `over-cap`); it waits for its
@@ -1334,14 +1338,15 @@ after the refusals and before anything is typed:
 
 **The queue drains itself.** `capacity.py drain` launches, under the lock and in line (a
 watch's launches, then those `start` put first, then the oldest first),
-every queued launch whose slot and needs are free, unless a load hold is set, as a detached
-`flowkit-spawn --from-queue <id>` with the arguments it was queued with (where it was to launch
-included, as `--target`; output in `capacity/launched/<id>.log`). It runs on every recorded close
-(`handoff.py record`, which counts the closing session as gone though it is still busy), every
-release, every launch that ends, and the tick (`flowkit-tick`, detached, at
+every queued launch whose slot and needs are free, unless a load hold or the restart hold is set,
+as a detached `flowkit-spawn --from-queue <id>` with the arguments it was queued with (where it was
+to launch included, as `--target`; output in `capacity/launched/<id>.log`). It runs on every
+recorded close (`handoff.py record`, which counts the closing session as gone though it is still
+busy), every release, every launch that ends, and the tick (`flowkit-tick`, detached, at
 most every `FLOWKIT_CAPACITY_POLL` seconds, 15 by default). An empty queue costs one directory
-read. With the background driver, no timer and no tmux there is no tick: the queue drains on those
-events only.
+read, unless a restart hold is set: then the tick's drain runs to remove it once the machine has
+booted again. With the background driver, no timer and no tmux there is no tick: the queue drains
+on those events only.
 
 **A queued launch that fails is queued again.** A drained `flowkit-spawn` that ends with no session
 (a refusal such as uncommitted changes in the tree, a tmux window it could not open, a process
@@ -1367,6 +1372,48 @@ that finds the entry gone from the queue, with nothing to put back, writes `> la
 <time> · <why>` into the story file: that one is yours to launch by hand. A launch the gate let
 through that then could not start joins the queue too (see "The gate"), and a drained launch
 refused because a session of its name runs already counts as launched, no longer as a failed try.
+
+**Before a restart.** `flowkit-capacity restart-check` says whether this machine can restart now,
+and writes nothing: no status.json, no log line, no cache. What is over (a dead `launching/` marker,
+an in-flight entry whose `flowkit-spawn` is gone, a lease that ended) is left out as it is read, and
+so is the session that asks. Its first line is the verdict:
+
+| Exit | First line | Means |
+|---|---|---|
+| 0 | `Restart: safe now` | nothing to wait for, nothing to do first |
+| 20 | `Restart: after <the waits and steps>, about HH:MM` | the time is the latest wait's |
+| 21 | `Restart: unknown (claude agents did not answer)` | the sessions are not known; the lines that need none follow |
+
+Then one line for each finding, each once: `wait · …` (it ends first), `step · …` (yours to do
+first) or `note · …` (what the restart costs):
+
+| Finding | Line |
+|---|---|
+| a story's slice busy | wait: `<name> closes about HH:MM`, its latest start plus its repo's median slice (`slice_minutes` until the log has three), now + 10 minutes once that is past; without the restart hold also the step `a slice's close starts the next one: hold launches first (flowkit-capacity restart-hold on)` |
+| another session busy | wait: `<name> finishes its turn, about HH:MM`, now + 10 minutes |
+| a launch on its way | wait: `<name>'s launch: its slice closes about HH:MM`; a `flowkit-spawn` with no marker yet (asleep in the load hold, a one-off): `<name>'s launch, about HH:MM: …, and a reboot loses it` |
+| your test hold | step: `release your test hold (<resources>): flowkit-capacity release --for me` |
+| a session waiting on you | note: `<name> waits on you: its open prompt is lost; answer it first if it matters` |
+| a coordinator or a reporter busy | note: `<name> is cut off mid-turn; the restore tells it to carry on` |
+| a resource a session holds | note: `<resource> (held by <name>) stops: what runs on it does not come back` |
+| background work open | note: `<name>: 2 Monitors, 1 cron stop; …`: what the session started since its process started and has not ended (Monitors, background commands and agents, crons, wakeups), read from its transcript. A session busy with such work alone, its last turn ended, waits for nothing else |
+| a session in no pane | note: an interactive one is not in the tmux restore; a background one says how to take it up again, `cd <folder> && claude --bg --resume <id>`. Reporters are left out |
+| open watches, queued launches | note: they go on after login, once the tick runs and, with `driver=tmux`, a tmux server is up |
+
+`--json` prints the same as data, new and not yet stable (`docs/extending.md`, "Before a
+restart").
+
+A running chain never sits still: every close starts the next slice. `flowkit-capacity
+restart-hold on` makes every launch wait for the restart. While `~/.claude/capacity/restart-hold`
+(the time and who set it) is younger than the last boot (`sysctl kern.boottime` on macOS,
+`/proc/stat` on Linux), the gate queues every launch, a chain's next slice and a watch's launch
+too, with why `restart hold`; the drain starts none, and `start` says it waits for the hold. So
+"after" ends once the slices running now have closed, and their successors wait in the queue, a
+file that outlives the reboot. The hold does not: once the machine has booted again it counts no
+more, the first tick removes it (logged `restart-hold` void) and the queue drains as before.
+`restart-hold off` lifts it by hand and drains the queue; `on` while a hold is in effect leaves it as
+it is. Both exit 0, and each change is logged as `restart-hold`. A `--single` launch never meets the
+gate, so the hold does not stop it.
 
 **Waves.** `waves` and every queued ETA replay the drain's rules forward in time: the running
 chains end after their current slice and the `Left:` count of their latest launch, the queue goes
