@@ -378,6 +378,13 @@ class TmuxBackend(Case):
         (self.tmp / "clients").write_text("1700000000\n1700000300\n\n")
         self.assertEqual(self.t.last_input(), 1700000300)
 
+    def test_looked_at_is_the_pane_each_attached_client_shows(self):
+        self.assertEqual(self.t.looked_at(), {}, "no client attached")
+        (self.tmp / "clients").write_text(f"%3{SEP}1700000000\n%3{SEP}1700000300\n%5{SEP}1700000100\n%6{SEP}\n")
+        self.assertEqual(self.t.looked_at(), {"%3": 1700000300, "%5": 1700000100})
+        self.assertEqual(self.calls()[-1], f"tmux list-clients -F #{{pane_id}}{SEP}#{{client_activity}}")
+        self.assertIsNone(self.b.Backend().looked_at(), "a backend that cannot tell")
+
 
     def test_places_lists_every_pane_with_what_tmux_keeps_for_it(self):
         row = ["900", "%1", "work", "@1", "1", "my-story", "2", "2.1.328", "my-story", "my-story", "1", "1700000000", "", ""]
@@ -533,7 +540,7 @@ class Both(Case):
     def test_the_two_backends_answer_the_same_requests(self):
         requests = sorted(name for name, value in vars(self.b.Backend).items() if inspect.isfunction(value))
         self.assertEqual(requests, ["above", "absent", "available", "beside", "bottom", "close", "draft", "escape", "here", "key",
-                                    "label", "last_input", "locate", "open", "parked", "pick", "place", "places", "plan", "raw",
+                                    "label", "last_input", "locate", "looked_at", "open", "parked", "pick", "place", "places", "plan", "raw",
                                     "screen", "shot", "story", "target", "type"])
         for backend in (self.b.TMUX, self.b.BACKGROUND, self.b.REMOTE):
             for name in requests:

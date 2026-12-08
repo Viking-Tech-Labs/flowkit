@@ -8,8 +8,9 @@
                               a claude pane left at a start-up prompt waits on you too, and is
                               listed in ~/.claude/flowkit/parked.json while it does;
                               with autoclose=on in handoff.conf it also closes a finished slice's
-                              pane once its successor runs or its watch is open, and finished
-                              story tabs
+                              pane once its successor runs or its watch is open, finished
+                              story tabs, and with autoclose_reply= a story's or the adhoc tab's
+                              idle session whose last reply ends on that line
   flowkit-tmux waiting        the status-bar job of a tmux.conf written before 0.14.0: hands
                               over to `flowkit-tick bar`, which prints the line and, where no
                               timer keeps the tick, runs it
@@ -32,6 +33,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -546,6 +548,123 @@ def close_panes(rows, found, words):
     return went
 
 
+def reply_pattern():
+    """autoclose_reply= of handoff.conf compiled; "" where it is unset, None where it is no pattern."""
+    text = setting("autoclose_reply")
+    if not text:
+        return ""
+    try:
+        return re.compile(text)
+    except re.error:
+        return None
+
+
+def reply_idle():
+    """autoclose_idle= of handoff.conf in seconds: whole minutes above 0, else the default 30."""
+    value = setting("autoclose_idle")
+    return (int(value) if value.isdigit() and int(value) > 0 else 30) * 60
+
+
+@functools.lru_cache(None)
+def transcripts():
+    """The plugin's scripts/transcripts.py, None where the plugin has none."""
+    path = plugin_root() / "scripts" / "transcripts.py"
+    if not path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("flowkit_transcripts", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def close_replied(rows, found, words, why=None):
+    """The reply line's close, with autoclose_reply= set: a story's or the adhoc tab's session goes
+    once its newest real reply ends on a line the pattern matches whole, and it has sat idle
+    autoclose_idle minutes with no background work open; replied_kept() says what keeps one.
+    `why`, a dict, makes it a dry run. True when a pane went."""
+    pattern = reply_pattern()
+    if not pattern:
+        return False
+    now, idle, coords = time.time(), reply_idle(), coordinators()
+    looked = ask(getattr(terminal(), "looked_at", lambda: None))
+    went = False
+    for p, r in found:
+        reason, said = replied_kept(p, r, words, pattern, idle, now, coords, looked)
+        if why is not None:
+            why[p["id"]] = reason
+        if reason or why is not None:
+            continue
+        fresh = {q["id"]: q for q in panes()}.get(p["id"])  # the list is a `claude agents` old
+        if not fresh or fresh["pid"] != p["pid"] or starting(fresh, time.time()):
+            continue
+        if terminate(int(r["pid"])):
+            ask(terminal().close, p["id"])
+            autoclosed(p, r, said, now)
+            went = True
+    return went
+
+
+def replied_kept(p, r, words, pattern, idle, now, coords, looked):
+    """close_replied's first condition that keeps a pane open ("" for none), and for one that goes,
+    what its log line says of it."""
+    name, sid = r.get("name") or "", r.get("sessionId") or ""
+    if not p.get("story"):
+        return "a window of your own", ""
+    if name.endswith("-report"):
+        return "the story's reporter", ""
+    if name in coords or COORD_NAME.search(name):
+        return "a coordinator", ""
+    if p.get("hold"):
+        return "its tab is held", ""
+    if starting(p, now):
+        return "a launch was typed into it under 2 minutes ago", ""
+    if (CLAUDE / "awake").exists():
+        return "~/.claude/awake is set: from the phone a closed session cannot be taken up again", ""
+    if not sid:
+        return "no session id", ""
+    if r.get("status") != "idle" or words.get(p["id"]) in STOPPED:
+        return busy(r, words.get(p["id"])), ""
+    if (CLAUDE / "flowkit" / "retry" / f"{sid}.json").exists():
+        return "stopped on an API error or a usage limit", ""
+    if looked is None:
+        return "the terminal does not say which pane you look at", ""
+    if now - looked.get(p["id"], 0) < idle:
+        return f"you used the terminal that shows it {int(now - looked[p['id']]) // 60} min ago", ""
+    if not untouched(sid, now - idle):
+        return f"idle under {idle // 60} min", ""
+    path, tx = next((CLAUDE / "projects").glob(f"*/{sid}.jsonl"), None), transcripts()
+    seen = tx.look(path, (r.get("startedAt") or 0) / 1000, CLAUDE / "flowkit" / "transcripts.json") if path and tx else None
+    if not seen:
+        return "no transcript found", ""
+    work = tx.open_work(seen["work"], now)
+    if work:
+        return "background work open: " + ", ".join(f"{kind} {task}" for kind, task, _, _ in work), ""
+    line = seen["line"]
+    if not line:
+        return "no reply since it started, or a prompt, an interrupt or an error after its last", ""
+    if not pattern.fullmatch(line):
+        return f"its last reply ends on: {line[:60]}", ""
+    return "", f"its last reply ended on {line}, idle {int(now - seen['mtime']) // 60} min"
+
+
+def autoclosed(p, r, said, now):
+    """One line in ~/.claude/flowkit/autoclosed.log for a close by the reply line, with the command
+    that takes the session up again, and `> autoclosed` in the story file of a story's session."""
+    at = time.strftime("%Y-%m-%d %H:%M", time.localtime(now))
+    name, sid, cwd = r.get("name") or "?", r.get("sessionId") or "", r.get("cwd") or ""
+    gone = "" if cwd and os.path.isdir(cwd) else " · its folder is gone"
+    try:
+        log = CLAUDE / "flowkit" / "autoclosed.log"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with open(log, "a") as f:
+            f.write(f"{at} · {name} · {sid} · {said} · cd {shlex.quote(cwd or '.')} && claude --resume {sid}{gone}\n")
+        if p.get("slug"):
+            with open(CLAUDE / "stories" / f"{p['slug']}.md", "a") as f:
+                f.write(f"> autoclosed {name} · {at} · {said}\n")
+    except OSError:
+        pass
+
+
 def waiting():
     pane_list = panes()
     found, rows = [], []
@@ -576,8 +695,9 @@ def waiting():
         if p.get("slug") in arms and tab.get(p["wid"], "done") == "done":
             tab[p["wid"]] = "watching"
     ask(terminal().label, want, {wid: (count.get(wid, 0), tab.get(wid, "")) for wid in {*count, *tab}})
-    if setting("autoclose") == "on" and not close_panes(rows, found, words):
-        close_stories(pane_list, found, words)
+    if setting("autoclose") == "on" and not close_panes(rows, found, words) and \
+            not close_stories(pane_list, found, words):
+        close_replied(rows, found, words)
     total = sum(count.values())
     if total:
         print(f"#[reverse] ⚑ {total} need{'s' if total == 1 else ''} you #[noreverse] ", end="")
@@ -674,7 +794,8 @@ def help_text():
 def closable(why=False):
     """A dry run of the pane close: prints the panes the tick would close, closes nothing. With
     `why`, every idle Claude pane instead, with the first condition that keeps it open on each of
-    the tick's ways to close it: its slice's pane and its story's tabs."""
+    the tick's ways to close it: its slice's pane, its story's tabs, and with autoclose_reply set
+    its reply line."""
     pane_list = panes()
     rows = agents()
     if rows is None:
@@ -706,16 +827,24 @@ def promise(p, r):
 
 
 def explain(rows, pane_list, found, words):
-    """closable --why: one line per idle Claude pane, `pane:` for its slice's close and `story:`
-    for its story's, each the first condition that keeps it open or `would close`."""
-    by_pane, by_story = {}, {}
+    """closable --why: one line per idle Claude pane, `pane:` for its slice's close, `story:` for
+    its story's, `reply:` for the reply line's, each the first condition that keeps it open or
+    `would close`."""
+    by_pane, by_story, by_reply = {}, {}, {}
     finished_panes(rows, found, words, by_pane)
     close_stories(pane_list, found, words, by_story)
+    pattern = reply_pattern()
+    if pattern:
+        close_replied(rows, found, words, by_reply)
+    elif pattern is None:
+        print(f"autoclose_reply is no pattern Python reads: {setting('autoclose_reply')}")
     idle = [(p, r) for p, r in found if r.get("status") == "idle"]
     for p, r in idle:
         parts = [f"pane: {by_pane[p['id']] or 'would close (' + promise(p, r) + ')'}"]
         if p.get("slug"):
             parts.append(f"story: {by_story.get(p['slug']) or 'would close'}")
+        if pattern:
+            parts.append(f"reply: {by_reply.get(p['id']) or 'would close'}")
         print(f"{where(p)} {r.get('name') or '?'} · " + " · ".join(parts))
     if not idle:
         print("no idle Claude pane")
