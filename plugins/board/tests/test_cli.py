@@ -645,7 +645,8 @@ class ToDoCheck(unittest.TestCase):
                                      "--disable-slash-commands", "--no-session-persistence", "--output-format", "json"])
         self.assertEqual(args[13], "--system-prompt")
         self.assertIn("<n> shorter: <a title of at most 60 characters>", args[14])
-        self.assertEqual((self.tmp / "read").read_text(), self.run_json("digest")["text"], "it reads the digest's text")
+        self.assertEqual((self.tmp / "read").read_text().split("\n", 1)[1], self.run_json("digest")["text"].split("\n", 1)[1],
+                         "it reads the digest's text (below its first line, which holds the minute)")
         self.assertEqual({k: out[k] for k in ("version", "count", "kept", "unanswered", "skipped", "error", "text")},
                          {"version": 1, "count": 7, "kept": [], "unanswered": [2], "skipped": [], "error": None, "text": None})
         self.assertEqual(out["session"], {"model": "sonnet", "effort": "high", "id": "c0ffee", "costUsd": 0.03, "ms": 4200})
