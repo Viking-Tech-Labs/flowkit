@@ -1245,7 +1245,7 @@ More verbs, new and not yet stable too (the `board` README has each in full):
 
 - `flowkit-board tick <key>...` and `untick <key>...` set a FOR ME step's tick and take it off
   (and, new in board 0.6.0, `carry` runs the carry above, once),
-  by the step's `key` in the snapshot. They are the one writer of the ticks' file,
+  by the step's `key` in the snapshot. With `apply` below, they are the one writer of the ticks' file,
   `~/.claude/flowkit/board-ticks.json` (`{"version": 1, "ticks": {"<key>": true}}`), under a lock: read
   the file as you like, and write it through them. New in board 0.5.0, and not yet stable: beside `ticks`, `at`
   holds when each tick was set (`{"<key>": <epoch ms>}`). `board` 0.4.0 and older write no time
