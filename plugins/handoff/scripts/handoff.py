@@ -562,8 +562,9 @@ def last_call_write(record):
 
 def last_call_again(text):
     """The last call once more, before the flag takes effect, for each coordinator that got none and
-    is idle now: one typed leaves the record, one that is not keeps why. One pass at a time; True
-    while somebody is left."""
+    is idle now: one typed leaves the record, one that is not keeps why. The flag is looked at again
+    before each line is typed: `claude agents` can take seconds, and from the moment the flag takes
+    effect nobody is told to ask. One pass at a time; True while somebody is left."""
     with LAST_CALL.with_suffix(".lock").open("w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -584,6 +585,9 @@ def last_call_again(text):
             elif backend.mode(row) != "idle":
                 none[name] = backend.mode(row)
             else:
+                flag = away_flag()
+                if not flag or flag["text"] != text or flag["at"] <= time.time():
+                    break  # in effect, or another flag, since this pass began: the record keeps who is left
                 why = type_into(row, last_call_text(record["stamp"]))[1]
                 if why:
                     none[name] = why
