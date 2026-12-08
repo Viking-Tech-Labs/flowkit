@@ -562,7 +562,10 @@ setting, a hold of your own) goes into two lines of `handoff.conf`, `away_cmd=<c
 after it cleared the flags. Each runs through the shell from your home folder, for 30 seconds at
 most, its output not shown, and leaves one line: `away_cmd: ran`, or `away_cmd: failed (<why>);
 the away flag is set all the same` (`back_cmd`: `both flags are cleared all the same`). A command
-that fails never stops the flag, and the exit code stays 0. `away` on a flag already set runs no
+that fails never stops the flag, and the exit code stays 0. A command that itself calls `away` or
+`back` (a routine of your own that ends in `flowkit-away back`) starts no second one: it runs with
+`FLOWKIT_OWN_COMMAND` set, under which neither key is run (`back_cmd: not run (called from
+back_cmd)`). `away` on a flag already set runs no
 `away_cmd`, and a flag that ends another way (`awake`, `idle_release`, its 12 hours, the file
 removed) runs no `back_cmd`. Both lines are yours to write: `handoff.py conf` refuses them, as it
 does `tmux_cmd`, and `handoff.py conf --commands` lists them as they are set.

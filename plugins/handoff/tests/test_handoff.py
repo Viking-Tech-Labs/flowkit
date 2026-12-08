@@ -2139,6 +2139,11 @@ esac
             self.assertEqual(log.read_text(), f"away in {home}\nback\n")
         self.assertEqual(self.handoff("back").stdout.splitlines(), ["away: off", "back_cmd: ran", "nobody waits on you"],
                          "every back runs it, a flag there or not")
+        conf.write_text(f"back_cmd=python3 {HANDOFF} back > {log}\n")  # a routine of the user's own that calls back
+        self.assertEqual(self.handoff("back").stdout.splitlines(), ["away: off", "back_cmd: ran", "nobody waits on you"])
+        self.assertEqual(log.read_text().splitlines(),
+                         ["away: off", "back_cmd: not run (called from back_cmd)", "nobody waits on you"],
+                         "the back it calls runs it no second time")
         conf.write_text("away_cmd=echo first >&2; echo no hold here >&2; exit 3\nback_cmd=exit 4\n")
         out = self.away("away")
         self.assertEqual((out.returncode, out.stdout.splitlines()[-1]),
