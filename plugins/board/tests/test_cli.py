@@ -749,6 +749,12 @@ class ToDoCheck(unittest.TestCase):
         (self.claude / "stories").chmod(0o755)
         self.assertEqual({k: steps()[k] for k in (MERGE, LOOK, START)},
                          {MERGE: (True, False, None), LOOK: (False, False, None), START: (False, False, None)})
+        # several changes to one key: a tick after an untick is a new tick, and a drop marks that one
+        self.assertEqual(results([{"key": BY_HAND, "do": "untick"}, {"key": BY_HAND, "do": "drop"},
+                                  {"key": LOOK, "do": "drop"}, {"key": LOOK, "do": "untick"}, {"key": LOOK, "do": "tick"}]),
+                         [("applied", None)] * 5)
+        file = json.loads(ticks.read_text())
+        self.assertEqual((file["drops"], sorted(file["ticks"])), ({BY_HAND: file["at"][BY_HAND]}, sorted([BY_HAND, LOOK, MERGE])))
         before = ticks.read_text()
         for stdin in ("", "[]", "{}", json.dumps([{"key": MERGE, "do": "keep"}]), json.dumps([{"key": MERGE}]),
                       json.dumps([{"key": "no bars", "do": "tick"}]), json.dumps([{"key": MERGE, "do": "title"}]),
