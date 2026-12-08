@@ -15,6 +15,7 @@ the words of its warnings.
 |---|---|---|
 | [The flag files](#the-flag-files) | tell every session that you are away, or out but reachable | stable |
 | [The launch hold](#the-launch-hold) | make every launch wait while the machine is short of something | stable |
+| [Before a restart](#before-a-restart-restart-check-and-the-restart-hold) | ask whether this machine can restart now, as text or JSON, and make every launch wait until it has | new, not yet stable |
 | [The story file's lines](#the-story-files-lines) | read what happened in a story, and add a line of your own | stable |
 | [The sessions file](#the-sessions-file) | read where each session runs and which story it is filed under | stable to read, never to write |
 | [`flowkit-session`](#flowkit-session-a-session-from-outside) | find a session, read its screen, watch it as frames, type a line into it, press a key, turn the terminal to it, read its last text | stable; `watch`, `key`, `pick`, `last`, `read --above` and a text of several lines not yet |
@@ -83,6 +84,48 @@ While `~/.claude/load-hold` exists, `flowkit-spawn` waits before anything else, 
 backup that must not be disturbed) and removes it; a hold longer than two hours rewrites the time,
 since an older one is taken for stale and ignored. The launch says `> held <name> · <time> ·
 <reason>` in the story file. Full text: the `handoff` README, "Starting the next session: spawn".
+
+## Before a restart: `restart-check` and the restart hold
+
+New, and not yet stable: both commands, their lines, their exit codes and the JSON.
+`flowkit-capacity restart-check` reads whether this machine can restart now and writes nothing, so
+a program of yours (a script that restarts the machine at night, an update tool) can run it first
+and go on only on exit 0:
+
+| Exit | First line | Means |
+|---|---|---|
+| 0 | `Restart: safe now` | nothing to wait for, nothing to do first |
+| 20 | `Restart: after <the waits and steps>, about HH:MM` | wait for what it names; the time is the latest wait's |
+| 21 | `Restart: unknown (claude agents did not answer)` | the sessions are not known: ask again |
+
+A crash exits 1 and a usage error 2, as with any command. `--json` prints one object, with the
+same exit code:
+
+```json
+{"version": 1, "at": 1796700000.0, "verdict": "after", "until": 1796702400.0, "hold": null,
+ "sessions": [{"name": "demo-s2", "sessionId": "dddddddd-2222-2222-2222-222222222222",
+               "pane": "main:@1.%2", "kind": "slice",
+               "reasons": [{"kind": "wait", "why": "demo-s2 closes about 04:00", "until": 1796702400.0}]}],
+ "notes": [{"kind": "note", "why": "1 watch open: they go on after login …", "until": null}]}
+```
+
+`verdict` is `safe`, `after` or `unknown`; `until` is the latest wait's time in epoch seconds with
+`after`, else null; `hold` is the restart hold in effect (`at`, `by`) or null. `sessions` has a
+row for every live session `claude agents` lists but the one asking, and one for each launch on
+its way, sorted by name. A row's `kind` is `slice` (a story's session), `one-off`, `coordinator`,
+`reporter` or `launch` (with a null `sessionId`); `pane` is the tmux pane Claude Code recorded for
+the session, null for none; `reasons` may be empty. A reason's `kind` is `wait` (with `until`),
+`step` (yours to do first, no `until`) or `note` (what the restart costs: never in the verdict);
+`why` is for people and may be reworded. `notes` holds the reasons of no session: your test hold,
+the restart hold, open watches and queued launches. Pass over a key or a `kind` you do not know.
+
+`flowkit-capacity restart-hold on|off` (exit 0; 2 for another word) writes or removes
+`~/.claude/capacity/restart-hold` (under `$CLAUDE_CONFIG_DIR` when that is set), JSON with `at`
+(epoch seconds) and `by`. While it is younger than the last boot, the gate queues every launch,
+a chain's next slice and a watch's launch too, with why `restart hold`; the drain starts none and
+`flowkit-capacity start` exits 11. Once the machine has booted again it counts no more, and the
+first tick removes it. Read the file to know that a restart is planned; write it only through the
+command. Full text: the `handoff` README, "Before a restart".
 
 ## The story file's lines
 
