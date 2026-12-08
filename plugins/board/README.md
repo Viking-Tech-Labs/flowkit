@@ -444,6 +444,7 @@ be read; `digest` then prints nothing on stdout and a line on stderr.
 |---|---|
 | `version` | `1`; raised when a field here is renamed or dropped |
 | `at` | when it was taken, epoch milliseconds |
+| `isAgentsKnown` | as the snapshot's: `false` when `claude agents` gave no list. A story's `state` and `why` and a session's `state` are then read from the story files and the watches alone, so a session at work reads `closed` or `named`; `text` says so, and the session is told to rest no `done` or `outdated` on them |
 | `steps` | the open steps, numbered from 1 in the snapshot's order (story by story, newest first within one): `n`, `key`, `story`, `text`, `from`, `at`, `title` (the one `apply` kept, else `null`), `requests`, `watch` and `later` as in the snapshot, and `sessions`, below |
 | `stories` | one per story that has a step there: `story`, `workspace`, `state`, `why` and `closes` as in the snapshot, `since`: the sections of its file after the oldest of its steps' sections, oldest first, the newest eight of them, each `name`, `at`, `final` (a final report), `next` (its `Next:` text, at most 80 characters, else `null`) and `watch` (the words of a watch's `Watch:` line, else `null`), and `earlier`: how many older ones `since` leaves out |
 | `skipped` | the keys asked for that are no open step now, and the open steps past the 150, each `key` and `why` |
@@ -480,7 +481,7 @@ happened:
 
 | Field | Holds |
 |---|---|
-| `version`, `at` | as the digest's |
+| `version`, `at`, `isAgentsKnown` | as the digest's |
 | `count` | how many steps the session was given |
 | `proposals` | in the order of their numbers, one per step the session proposes something for: `n`, `key`, `story`, `text`, `at` (the step's, to hand to `apply`), `answer` (`done`, `outdated`, `shorter` or `unsure`), `do` (what `apply` would do: `tick`, `drop`, `title`, or `null` for nothing), `title` (for `shorter`, else `null`) and `why` (the session's words, else `null`) |
 | `kept` | the numbers it answered `keep` |

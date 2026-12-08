@@ -581,7 +581,7 @@ class ToDoCheck(unittest.TestCase):
         self.world()
         self.fake(self.said(""))
         digest = self.run_json("digest")
-        self.assertEqual((digest["version"], digest["skipped"]), (1, []))
+        self.assertEqual((digest["version"], digest["isAgentsKnown"], digest["skipped"]), (1, True, []))
         self.assertEqual([(s["n"], s["key"]) for s in digest["steps"]],
                          [(1, TICK), (2, LATER), (3, ALARM), (4, NOTICE), (5, LOOK), (6, MERGE), (7, START)],
                          "needs you first, as the board orders them; the ticked one is not open")
@@ -626,6 +626,11 @@ class ToDoCheck(unittest.TestCase):
                                                           "1. Run it in /Users/me/shop-s3, see https://gitlab.com/g/shop-fix-1/-/issues.\n", encoding="utf-8")
         (inside,) = self.run_json("digest", "paths|paths-s1|run it in /users/me/shop-s3, see https://gitlab.com/g/shop-fix-1/-/issues.")["steps"]
         self.assertEqual(inside["sessions"], [])
+        # claude agents gives no list: the digest says that a state may be older than it reads
+        self.stub("exit 1")
+        blind = self.run_json("digest", NOTICE)
+        self.assertEqual((blind["isAgentsKnown"], blind["steps"][0]["sessions"]), (False, [{"name": "shop-fix-1", "state": "named", "at": None}]))
+        self.assertIn("\nWhich sessions run now is not known", blind["text"])
         self.assertEqual(json.loads((self.claude / "flowkit" / "board-ticks.json").read_text()),
                          {"version": 1, "ticks": {BY_HAND: True}}, "the digest writes nothing")
         self.assertFalse((self.tmp / "args").exists(), "and starts no session")
@@ -653,8 +658,9 @@ class ToDoCheck(unittest.TestCase):
         self.assertIn("<n> shorter: <a title of at most 60 characters>", args[14])
         self.assertEqual((self.tmp / "read").read_text().split("\n", 1)[1], self.run_json("digest")["text"].split("\n", 1)[1],
                          "it reads the digest's text (below its first line, which holds the minute)")
-        self.assertEqual({k: out[k] for k in ("version", "count", "kept", "unanswered", "skipped", "error", "text")},
-                         {"version": 1, "count": 7, "kept": [], "unanswered": [2], "skipped": [], "error": None, "text": None})
+        self.assertEqual({k: out[k] for k in ("version", "isAgentsKnown", "count", "kept", "unanswered", "skipped", "error", "text")},
+                         {"version": 1, "isAgentsKnown": True, "count": 7, "kept": [], "unanswered": [2], "skipped": [], "error": None,
+                          "text": None})
         self.assertEqual(out["session"], {"model": "sonnet", "effort": "high", "id": "c0ffee", "costUsd": 0.03, "ms": 4200})
         self.assertEqual([(p["n"], p["key"], p["answer"], p["do"], p["title"], p["why"]) for p in out["proposals"]], [
             (1, TICK, "unsure", None, None, "maybe"),

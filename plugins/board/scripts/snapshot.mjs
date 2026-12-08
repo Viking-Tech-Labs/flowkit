@@ -223,6 +223,7 @@ const check = async () => {
   const answer = {
     version: CHECK_VERSION,
     at: digest?.at ?? now,
+    isAgentsKnown: exported.isAgentsKnown,
     count: digest?.steps.length ?? 0,
     proposals: [],
     kept: [],
