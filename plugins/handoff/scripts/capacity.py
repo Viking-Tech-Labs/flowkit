@@ -39,7 +39,8 @@ RESTART_UNKNOWN = 21  # restart-check's exit code when `claude agents` did not a
 RESTART_VERSION = 1  # restart-check --json's schema
 NEXT_SLICE = "a slice's close starts the next one: hold launches first (flowkit-capacity restart-hold on)"
 WORK = {"monitor": ("Monitor", "Monitors"), "bash": ("background command", "background commands"),
-        "agent": ("background agent", "background agents"), "cron": ("cron", "crons"), "wakeup": ("wakeup", "wakeups")}
+        "agent": ("background agent", "background agents"), "workflow": ("workflow", "workflows"), "cron": ("cron", "crons"),
+        "wakeup": ("wakeup", "wakeups")}
 RETRY = 5 * 60  # a drained launch that ended with no session is tried again this long after
 RETRY_TRIES = 6  # failed tries of one queued launch before it leaves the queue and the user is told
 HOLD_STALE = 2 * 3600  # a load hold this old is ignored, as flowkit-spawn ignores it

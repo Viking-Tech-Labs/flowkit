@@ -102,6 +102,26 @@ def agent(ago, task):
                 isAsync=True, status="async_launched", agentId=task, description="TEXT", outputFile=f"/Users/me/repo/tasks/{task}.output")]
 
 
+def forked(ago, task, background=True):
+    """A skill forked into the background, or with background False one that ran in the foreground."""
+    done = {"success": True, "commandName": "TEXT", "status": "forked", "agentId": task,
+            **({"background": True, "result": "Running in the background as @TEXT"} if background else {"result": "TEXT"})}
+    return [used(ago, "Skill", f"toolu_{task}", skill="TEXT", args="TEXT"), got(ago, f"toolu_{task}", "TEXT", **done)]
+
+
+def resumed(ago, task):
+    """A SendMessage that takes an ended agent up again."""
+    done = {"success": True, "message": "Resuming agent TEXT", "resumedAgentId": task, "revivedAgentId": task}
+    return [used(ago, "SendMessage", f"toolu_{task}", to=task, message="TEXT"), got(ago, f"toolu_{task}", json.dumps(done), **done)]
+
+
+def workflow(ago, task):
+    done = {"status": "async_launched", "taskId": task, "taskType": "local_workflow", "workflowName": "TEXT", "runId": "wf_TEXT",
+            "summary": "TEXT"}
+    return [used(ago, "Workflow", f"toolu_{task}", scriptPath="TEXT"),
+            got(ago, f"toolu_{task}", f"Workflow launched in background. Task ID: {task}\nSummary: TEXT", **done)]
+
+
 def compacted(ago):
     """An auto-compaction: its boundary, its summary (a user line no one typed) and a file it re-reads."""
     return [{"type": "system", "subtype": "compact_boundary", "content": "Conversation compacted", "timestamp": at(ago),
@@ -1121,6 +1141,14 @@ class Replies(Labels):
                 (agent(3000, "a1"), [notified(2800, "a1", "completed", 'Agent "TEXT" is waiting on its own background work',
                                               how="queued")], False),
                 (agent(3000, "a1"), [notified(2800, "a1", "completed", 'Agent "TEXT" finished')], True),
+                (forked(3000, "a2"), [], False),
+                (forked(3000, "a2"), [notified(2800, "a2", "completed", 'Agent "TEXT" finished', how="queue")], True),
+                (forked(3000, "a2", background=False), [], True),
+                (resumed(3000, "a3"), [], False),
+                (resumed(3000, "a3"), [notified(2800, "a3", "completed", 'Agent "TEXT" finished', how="queue")], True),
+                (workflow(3000, "w1"), [], False),
+                (workflow(3000, "w1"), [notified(2800, "w1", "completed", 'Workflow "TEXT" completed', how="queue")], True),
+                (workflow(3000, "w1"), stopped(2800, "w1"), True),
                 (cron(3000, "c1"), [], False),
                 (cron(3000, "c1"), stopped(2800, "c1", "CronDelete"), True),
                 (cron(3000, "c1", recurring=False, fires=600), [], False),

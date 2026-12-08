@@ -247,8 +247,9 @@ none of them), and its last line must match the pattern whole: `^\**Close:\** sa
 `Close: safe` and `**Close:** safe`, never `Close: safe once you've uploaded`. The session must also
 have sat idle `autoclose_idle` minutes (30 by default), its transcript and forks untouched, and the
 background work it started must all have ended: a Monitor, a Bash run in the background or moved
-there at its timeout, an async agent, a cron job, a wakeup. Never the reporter, a coordinator, a held
-tab, a pane a launch was just typed into, a session that waits on you or stopped on an error or a usage limit, the
+there at its timeout, an async agent, a skill forked into the background, an agent a message took up
+again, a workflow, a cron job, a wakeup. Never the reporter, a coordinator, a held tab, a pane a
+launch was just typed into, a session that waits on you or stopped on an error or a usage limit, the
 pane an attached tmux client shows when that client was used within `autoclose_idle`, a window of
 your own, a session whose transcript is not found, or anything while `~/.claude/awake` exists (a
 closed session cannot be taken up again from the phone); under an outside driver, nothing. Each such
@@ -1396,7 +1397,7 @@ first) or `note · …` (what the restart costs):
 | a session waiting on you | note: `<name> waits on you: its open prompt is lost; answer it first if it matters` |
 | a coordinator or a reporter busy | note: `<name> is cut off mid-turn; the restore tells it to carry on` |
 | a resource a session holds | note: `<resource> (held by <name>) stops: what runs on it does not come back` |
-| background work open | note: `<name>: 2 Monitors, 1 cron stop; …`: what the session started since its process started and has not ended (Monitors, background commands and agents, crons, wakeups), read from its transcript. A session busy with such work alone, its last turn ended, waits for nothing else |
+| background work open | note: `<name>: 2 Monitors, 1 cron stop; …`: what the session started since its process started and has not ended (Monitors, background commands and agents, forked skills, agents a message took up again, workflows, crons, wakeups), read from its transcript. A session busy with such work alone, its last turn ended, waits for nothing else |
 | a session in no pane | note: an interactive one is not in the tmux restore; a background one says how to take it up again, `cd <folder> && claude --bg --resume <id>`. Reporters are left out |
 | open watches, queued launches | note: they go on after login, once the tick runs and, with `driver=tmux`, a tmux server is up |
 

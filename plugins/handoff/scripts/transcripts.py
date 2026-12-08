@@ -5,12 +5,14 @@ transcript's end back, and what was found is kept in a JSON file by the transcri
 mtime and that start, and the reader's version, so an idle session's transcript is read once.
 
 Background work starts with a tool's result: a Monitor's `taskId`, a Bash's `backgroundTaskId` (run
-in the background, or moved there at its timeout), an async Agent's `agentId`, a CronCreate's job
-`id`, a ScheduleWakeup. It ends with a task notification that carries a `<status>` (completed,
-failed, killed, stopped; Claude Code writes it as a user line, a queued command, or a queue
-operation alone), a Monitor's expiry notice, a TaskStop or CronDelete result naming it. A one-shot
-cron and a wakeup end when their time passes; a recurring cron does not. An agent that waits on
-its own background work notifies `completed` and may go on: that notice ends nothing.
+in the background, or moved there at its timeout), an async Agent's `agentId`, a Skill forked into
+the background and its `agentId`, a SendMessage that takes an ended agent up again and its
+`resumedAgentId`, a Workflow's `taskId`, a CronCreate's job `id`, a ScheduleWakeup. It ends with a
+task notification that carries a `<status>` (completed, failed, killed, stopped; Claude Code writes
+it as a user line, a queued command, or a queue operation alone), a Monitor's expiry notice, a
+TaskStop or CronDelete result naming it. A one-shot cron and a wakeup end when their time passes; a
+recurring cron does not. An agent that waits on its own background work notifies `completed` and
+may go on: that notice ends nothing.
 """
 import json
 import os
@@ -167,6 +169,12 @@ def background(rows):
             work[got["backgroundTaskId"]] = ["bash", got["backgroundTaskId"], at, None]
         elif name in ("Agent", "Task") and got.get("isAsync") and got.get("agentId"):
             work[got["agentId"]] = ["agent", got["agentId"], at, None]
+        elif name == "Skill" and got.get("status") == "forked" and got.get("background") and got.get("agentId"):
+            work[got["agentId"]] = ["agent", got["agentId"], at, None]
+        elif name == "SendMessage" and got.get("resumedAgentId"):
+            work[got["resumedAgentId"]] = ["agent", got["resumedAgentId"], at, None]
+        elif name == "Workflow" and got.get("taskId"):
+            work[got["taskId"]] = ["workflow", got["taskId"], at, None]
         elif name == "CronCreate" and got.get("id"):
             fires = got.get("nextFireAt")
             once = not got.get("recurring") and isinstance(fires, (int, float))
