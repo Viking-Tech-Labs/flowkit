@@ -130,6 +130,7 @@ import fcntl
 import importlib.util
 import json
 import math
+import mmap
 import os
 import plistlib
 import re
@@ -2004,7 +2005,7 @@ SESSION = """flowkit-session: a Claude Code session from outside it, for a hook 
   flowkit-session key <session> --hex <bytes>
   flowkit-session pick <session>
   flowkit-session last <session> [--json]
-  flowkit-session turns <session> --after <ms> [--json]
+  flowkit-session turns <session> --after <ms> [--json] [--earlier]
   flowkit-session tag <session> [--workspace <name>] [--role <word>]
   flowkit-session claim <session> --by <name> [--for <minutes>] [--wait <seconds>]
   flowkit-session release <session> --by <name>
@@ -2166,7 +2167,7 @@ nothing for a session that has written none; --json prints one object, `session`
 `text` (null then). The transcript's last megabyte is read first, and further back only while that
 holds no text. Exit 0 either way; 3 without a session.
 """,
-    "turns": """flowkit-session turns <session> --after <ms> [--json]
+    "turns": """flowkit-session turns <session> --after <ms> [--json] [--earlier]
 
 The session's turns that have a line at or after <ms> (epoch milliseconds), each whole from its
 prompt, read from its transcript: its prompt, each tool step in one line, its runs of text, and
@@ -2175,6 +2176,12 @@ its reply once the turn ended, each with its time. Prints a line each (`HH:MM yo
 `after` and `turns`, docs/extending.md has its keys. Nothing (`turns` []) for a session with no
 transcript or no line since <ms>. Exit 0 either way; 2 without --after in digits; 3 without a
 session.
+
+--earlier adds the turns since <ms> of the sessions that went by the same name before this one
+(a coordinator started anew the same day), oldest first, each that has any: in the JSON
+`earlier`, a list of {`session`, `turns`}; in the lines `== <session id>, earlier` over each one's
+lines and `== <session id>` over this session's. One filed under another workspace in the
+sessions file is not counted.
 """,
     "tag": """flowkit-session tag <session> [--workspace <name>] [--role <word>]
 
@@ -2586,6 +2593,65 @@ def session_turns(row, after):
     return shown
 
 
+def transcript_named(path):
+    """A transcript's name, as capacity's reader names one (its last agent-name line, else its first
+    custom-title, else ""), and the time of its first line that has one (epoch ms, or None). Found
+    by a search of the file's bytes, not a read of each line: a day's transcripts run to hundreds
+    of megabytes."""
+    def lines(mm, word, back=False):  # the lines that hold the word, parsed, from the start or the end
+        at = mm.rfind(word) if back else mm.find(word)
+        while at >= 0:
+            start, end = mm.rfind(b"\n", 0, at) + 1, mm.find(b"\n", at)
+            end = len(mm) if end < 0 else end
+            try:
+                e = json.loads(mm[start:end])
+            except ValueError:
+                e = None
+            if isinstance(e, dict):
+                yield e
+            at = mm.rfind(word, 0, start) if back else mm.find(word, end)
+    said = lambda e, kind, key: e.get("type") == kind and isinstance(e.get(key), str) and e[key]
+    try:
+        with open(path, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+            name = next((e["agentName"] for e in lines(mm, b'"agent-name"', True) if said(e, "agent-name", "agentName")), "") \
+                or next((e["customTitle"] for e in lines(mm, b'"custom-title"') if said(e, "custom-title", "customTitle")), "")
+            first = next((at for at in map(turn_time, lines(mm, b'"timestamp"')) if at is not None), None)
+    except (OSError, ValueError):  # an empty file cannot be mapped
+        return "", None
+    return name, first
+
+
+def earlier_turns(row, after):
+    """`turns --earlier`: the sessions that went by this one's name before it (a coordinator started
+    anew the same day), each with its turns at or after `after` (session_turns), oldest first:
+    [{"session", "turns"}]. A transcript counts when its name is this session's, its first line is
+    older than this session's first, and it has a line since `after`; not when the sessions file
+    has the two filed under two workspaces."""
+    name, sid = str(row.get("name") or ""), row["sessionId"]
+    if not name:
+        return []
+    filed = backend.kept()["sessions"]
+    space = lambda s: (filed[s].get("workspace") or backend.DEFAULT) if s in filed else None
+    own = next(CLAUDE.glob(f"projects/*/{sid}.jsonl"), None) if SAFE.match(sid) else None
+    start = transcript_named(own)[1] if own else None
+    found = []
+    for path in CLAUDE.glob("projects/*/*.jsonl"):
+        other = path.stem
+        try:
+            if other == sid or not SAFE.match(other) or path.stat().st_mtime * 1000 < after:
+                continue
+        except OSError:
+            continue
+        named, first = transcript_named(path)
+        if named != name or first is None or (start is not None and first >= start) \
+                or None not in (space(sid), space(other)) and space(sid) != space(other):
+            continue
+        turns = session_turns({"sessionId": other, "pid": None}, after)
+        if turns:
+            found.append((first, other, {"session": other, "turns": turns}))
+    return [entry for *_, entry in sorted(found, key=lambda f: f[:2])]
+
+
 def turns_text(turns):
     """`turns` without --json: a line per prompt, step and run of text, each with its time; a text's
     further lines indented under it."""
@@ -2617,7 +2683,7 @@ def session_cmd(argv):
     takes = {"locate": {"--json": 0}, "read": {"--rows": 1, "--box": 0, "--above": 1, "--place": 1},
              "watch": {"--place": 1}, "type": {"--how": 1, "--place": 1},
              "key": {"--place": 1, "--hex": 1}, "pick": {"--place": 1}, "last": {"--json": 0},
-             "turns": {"--json": 0, "--after": 1},
+             "turns": {"--json": 0, "--after": 1, "--earlier": 0},
              "tag": {"--workspace": 1, "--role": 1}, "claim": {"--by": 1, "--for": 1, "--wait": 1},
              "release": {"--by": 1}}[verb]
     opts, words, wrong = {}, [], False
@@ -2697,7 +2763,15 @@ def session_cmd(argv):
             if verb == "turns":
                 after = int(opts["--after"])
                 turns = session_turns(row, after)
-                text = json.dumps({"session": row["sessionId"], "after": after, "turns": turns}) if "--json" in opts else turns_text(turns)
+                earlier = earlier_turns(row, after) if "--earlier" in opts else []
+                if "--json" in opts:
+                    text = json.dumps({"session": row["sessionId"], "after": after, "turns": turns,
+                                       **({"earlier": earlier} if "--earlier" in opts else {})})
+                elif earlier:
+                    text = "\n".join([f"== {e['session']}, earlier\n{turns_text(e['turns'])}" for e in earlier]
+                                     + [f"== {row['sessionId']}"] + ([turns_text(turns)] if turns else []))
+                else:
+                    text = turns_text(turns)
                 print(text.encode("utf-8", "replace").decode("utf-8"), end="\n" if text else "")  # half of a character pair is not printable
                 return 0
             at, found = session_place(row)
