@@ -666,6 +666,9 @@ class ToDoCheck(unittest.TestCase):
                                          {"line": "2 keep and 5 more, as the facts show", "why": "word"}])
         self.assertEqual(json.loads((self.claude / "flowkit" / "board-ticks.json").read_text()),
                          {"version": 1, "ticks": {BY_HAND: True}}, "the check writes nothing")
+        self.fake(self.said("**6 done.**\n**5 shorter:** Pick the name\n"))
+        self.assertEqual([(p["n"], p["do"], p["title"], p["why"]) for p in self.run_json("check")["proposals"]],
+                         [(5, "title", "Pick the name", None), (6, "tick", None, None)], "bold wherever it closes is no part of a title or a why")
 
     def test_a_check_that_fails_says_why_in_a_word_and_one_with_nothing_open_starts_no_session(self):
         self.world({"version": 1, "ticks": {k: True for k in (ALARM, NOTICE, LOOK, MERGE, START, TICK, LATER, BY_HAND)}})
