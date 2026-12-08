@@ -21,8 +21,10 @@ saved prompts and story files. The skills call this with plain arguments; nothin
                                                  or names a <slug>.<name>.md that is not there (save-text);
                                                  and, where the board's ticks file is, when a FOR ME line
                                                  repeats a step of an earlier close that is not ticked, or
-                                                 asks a ticked one again under its close's name (a Final
-                                                 report and a watch's section are not checked)
+                                                 asks a ticked one again under its close's name; and when
+                                                 a FOR ME line holds "(auto)", a call taken alone, which
+                                                 goes into DONE's "Decided alone: …" (a Final report and a
+                                                 watch's section are not checked)
   handoff.py chain-end <story> [<value|words>]   the story file's `Chain end:` line (what the chain's last
                                                  slice leaves behind): print it, or none; with a chain_end=
                                                  value or your own words, write it into the header
