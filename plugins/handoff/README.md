@@ -1392,7 +1392,8 @@ after the refusals and before anything is typed:
 watch's launches, then those `start` put first, then the oldest first),
 every queued launch whose slot and needs are free, unless a load hold or the restart hold is set,
 as a detached `flowkit-spawn --from-queue <id>` with the arguments it was queued with (where it was
-to launch included, as `--target`; output in `capacity/launched/<id>.log`). It runs on every
+to launch included, as `--target`; output in `capacity/launched/<id>.log`), and who launched it and
+what its task is for (`--about`), which its entry keeps for the story's lines. It runs on every
 recorded close (`handoff.py record`, which counts the closing session as gone though it is still
 busy), every release, every launch that ends, and the tick (`flowkit-tick`, detached, at
 most every `FLOWKIT_CAPACITY_POLL` seconds, 15 by default). An empty queue costs one directory
@@ -1970,7 +1971,8 @@ flowkit-start discard <name>                      a start that waits, ended by h
 ```
 
 `coord` and `session` take `--repo <folder>` (else the workspace's first folder), `--dry-run` and
-`--confirm <model>/<effort>`, and `session` a `--name <name>`. The rung is found as
+`--confirm <model>/<effort>`, and `session` a `--name <name>` and (new in 0.31.0, not yet stable)
+`--about <line>`, what the task is for, which `flowkit-spawn --about` writes. The rung is found as
 `flowkit-launch` finds it, and the start is `flowkit-spawn`'s: the workspace's tmux session or the
 background driver, the dirty-tree refusal, the capacity gate and its queue, unchanged; a launch
 hold is a refusal here (exit 15) where a session's launch waits. A coordinator gets what
@@ -2024,8 +2026,18 @@ with `--take <session>` makes a session that runs already the coordinator, start
 dry run come first, so a refused call writes nothing.
 
 `flowkit-spawn --json` prints the same object for a session's own launch, with its `SPAWNED`,
-`REPORTER` and `QUEUED` lines on stderr; `--coord`, `--compact <percent>`, `--orders <file>` and
-`--no-wait` are what `flowkit-start` passes it.
+`REPORTER` and `QUEUED` lines on stderr; `--coord`, `--compact <percent>`, `--orders <file>`,
+`--no-wait` and `--about <line>` are what `flowkit-start` passes it.
+
+`flowkit-spawn --about <line>` (new in 0.31.0, not yet stable) says what a task is for, a reminder
+for whoever comes back to it after a while: `> about <name> · <time> · <line>` in the story's file,
+after the launch's `> launched` line, while the file has no such line of a launch yet, so the
+task's first launch that says it writes it, once. The line is made one line (white space and
+control characters one space) of at most 200 characters, cut with `…`; a queued launch keeps it
+until it starts; a one-off writes none; an empty one is refused (exit 2). The To Do Check writes
+one for a task without, `> about to-do-check · …`, which a launch's line comes before (the board
+README's "The To Do Check"; [`docs/extending.md`](../../docs/extending.md), "The story file's
+lines").
 
 ## Workspaces
 
