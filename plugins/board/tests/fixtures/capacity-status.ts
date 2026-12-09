@@ -6,6 +6,16 @@ export default {
   "agents": "known",
   "slots": 3,
   "used": 2,
+  "caps": [
+    {
+      "kind": "test",
+      "cap": 1,
+      "used": 1,
+      "chains": [
+        "demo"
+      ]
+    }
+  ],
   "repos": [
     {
       "path": "/Users/me/app",
@@ -35,7 +45,10 @@ export default {
       "pid": null,
       "state": "running",
       "kind": "",
-      "weight": 1
+      "weight": 1,
+      "kinds": [
+        "test"
+      ]
     },
     {
       "tree": "/Users/me/lib",
@@ -45,7 +58,8 @@ export default {
       "state": "launching",
       "pid": "4242",
       "kind": "",
-      "weight": 1
+      "weight": 1,
+      "kinds": []
     }
   ],
   "resources": [

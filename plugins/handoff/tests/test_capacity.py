@@ -189,7 +189,7 @@ class Capacity(unittest.TestCase):
     def test_init_with_no_answers_writes_the_defaults(self):
         self.assertEqual(self.cli("init").returncode, 0)
         self.assertIn("\nslots = 3\n", self.conf.read_text())
-        self.assertEqual(capacity.load_config(), {**capacity.DEFAULTS, "weights": {}, "unmarked": "", "repos": {},
+        self.assertEqual(capacity.load_config(), {**capacity.DEFAULTS, "weights": {}, "caps": {}, "unmarked": "", "repos": {},
                                                   "stops": {}})
 
     def test_machine_keys_only(self):
@@ -693,7 +693,8 @@ class Capacity(unittest.TestCase):
 
     def test_status_and_status_json(self):
         app = self.devices()
-        self.conf.write_text(self.conf.read_text() + "resource backend = the local stack\nstop backend = true\nslots = 1\n")
+        self.conf.write_text("weight test = 1\ncap test = 1\n" + self.conf.read_text() +
+                             "resource backend = the local stack\nstop backend = true\nslots = 1\nkind simulator = test\n")
         tree = self.tmp / "app-wt"
         git("-C", str(app), "worktree", "add", "-q", str(tree), "-b", "s2")
         lib = self.repo("lib")
@@ -730,6 +731,7 @@ class Capacity(unittest.TestCase):
         mr = "https://gitlab.com/g/p/-/merge_requests"
         self.assertEqual(r.stdout.splitlines(), [
             "slots 2/3",
+            "cap test 1/1 · demo",  # it holds the simulator: a test, though its weight's kind is unmarked (a tie at 1)
             f"repo {app} · 1/1",
             f"chain demo · running · {tree} · demo-s2 (busy), demo-review (idle)",
             f"chain side · launching · {lib} · flowkit-spawn pid {os.getpid()}",
@@ -748,6 +750,8 @@ class Capacity(unittest.TestCase):
         self.assertEqual(data["version"], capacity.STATUS_VERSION)
         self.assertEqual((data["agents"], data["used"], data["slots"]), ("known", 2, 3))
         self.assertEqual([(c["story"], c["state"]) for c in data["chains"]], [("demo", "running"), ("side", "launching")])
+        self.assertEqual((data["caps"], [c["kinds"] for c in data["chains"]]),
+                         ([{"kind": "test", "cap": 1, "used": 1, "chains": ["demo"]}], [["test"], []]))
         self.assertEqual({r["name"]: r["session"] for r in data["resources"]}, {"simulator": s2, "emulator": "me", "backend": None})
         self.assertEqual({r["name"]: r["stop"] for r in data["resources"]},
                          {"backend": {"state": "stopped", "at": t - 600, "code": None}, "emulator": None, "simulator": None},
@@ -765,8 +769,10 @@ class Capacity(unittest.TestCase):
         self.agents([], "fail")
         r = self.cli("status", at=t)
         self.assertTrue(r.stdout.startswith("slots ?/3 · claude agents did not answer"))
+        self.assertEqual(r.stdout.splitlines()[1], "cap test ?/1")
         data = json.loads((self.claude / "capacity" / "status.json").read_text())
         self.assertEqual((data["agents"], data["used"], data["chains"]), ("unknown", None, []))
+        self.assertEqual(data["caps"], [{"kind": "test", "cap": 1, "used": None, "chains": []}])
         self.assertEqual(len(data["resources"]), 3)
 
     def test_status_json_says_a_free_resource_was_stopped_until_a_lease_or_a_use(self):
@@ -2024,6 +2030,128 @@ class Capacity(unittest.TestCase):
             f"b · wave 2 · start ~{hm(50)} · ready ~{hm(100)} · 1 slice · needs simulator",
             f"c · wave 3 · start ~{hm(100)} · ready ~{hm(150)} · 1 slice · shed",
             f"Plan: 0 of 3 now (-) · 1 queued (b ~{hm(50)}) · 2 shed (a, c ~{hm(100)}) · slots 1/4"])
+
+    def capped_tests(self, cap=2):
+        """slots = 10, light 1, implementation 2 and a test 2 as well (a tie: an implementation that
+        holds a device counts as an implementation), at most `cap` tests at once; app has three
+        devices, each a test, and a port that implies no kind."""
+        app = self.repo("app")
+        self.conf.write_text(f"slots = 10\nweight light = 1\nweight implementation = 2\nweight test = 2\ncap test = {cap}\n"
+                             f"unmarked = implementation\n[{app}]\nresource simulator = s\nresource emulator = e\n"
+                             "resource phone = p\nresource port = a dev server\nkind simulator = test\n"
+                             "kind emulator = test\nkind phone = test\n")
+        return app
+
+    def test_a_cap_line_names_a_kind_with_a_weight(self):
+        app = self.capped_tests()
+        cfg = capacity.load_config(self.conf)
+        self.assertEqual(cfg["caps"], {"test": 2})
+        self.assertEqual((capacity.weigh(cfg, "implementation", {"simulator"}), capacity.kinds_of(cfg, "implementation", {"simulator"})),
+                         (("implementation", 2), ["implementation", "test"]), "the cap sees every kind, the weight the heaviest")
+        # a bad line is skipped with one stderr line each; a weight line may come after its cap
+        self.conf.write_text(f"cap Test = 0\ncap test = lots\ncap odd = -1\ncap ghost = 1\nweight test = 2\n[{app}]\ncap test = 3\n")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            cfg = capacity.load_config(self.conf)
+        self.assertEqual(cfg["caps"], {"test": 0})
+        self.assertEqual(len(err.getvalue().splitlines()), 4, err.getvalue())
+        self.assertIn("capacity.conf:4: no weight line for kind ghost", err.getvalue())
+
+    def test_the_gate_holds_a_test_past_the_cap_and_the_rest_passes_it(self):
+        self.capped_tests()
+        rows = []
+        self.assertEqual(self.launch(rows, "a", "Kind: implementation\nNeeds: simulator"), (0, "new chain"))
+        self.assertEqual(self.launch(rows, "b", "Kind: test"), (0, "new chain"))
+        code, msg = self.launch(rows, "c", "Kind: light\nNeeds: emulator")
+        self.assertEqual(code, capacity.QUEUED)
+        self.assertRegex(msg, r" · id=1 · cap test 2/2 \(a, b\)$")
+        self.assertEqual(self.launch(rows, "d", "Kind: light"), (0, "new chain"), "it passes a launch that waits for its cap")
+        self.assertEqual([(c["story"], c["kind"], c["kinds"]) for c in capacity.chains(rows)], [
+            ("a", "implementation", ["implementation", "test"]), ("b", "test", ["test"]), ("d", "light", ["light"])])
+        self.assertEqual(capacity.status_lines(capacity.status(rows))[:2], ["slots 5/10", "cap test 2/2 · a, b"])
+        launched = []
+        with mock.patch.object(capacity, "spawn", side_effect=lambda e: launched.append(e["name"]) or self.sleeper()):
+            self.assertEqual(capacity.drain(rows), [])
+            del rows[1]  # b's session is gone
+            capacity.drain(rows)
+        self.assertEqual(launched, ["c-s1"])
+        self.assertEqual(self.held()["emulator"], f"launch:{capacity.markers()[0]['pid']}")
+
+    def test_a_chains_next_slice_waits_for_the_cap_unless_its_chain_is_a_test(self):
+        self.capped_tests(cap=1)
+        rows = []
+        self.launch(rows, "t", "Kind: test")
+        self.launch(rows, "i", "Kind: implementation")
+        t_me, i_me = ({"sessionId": r["sessionId"], "name": r["name"], "cwd": r["cwd"]} for r in rows)
+        self.assertEqual(capacity.take(rows, i_me["sessionId"], {"port"})[0], 0)
+        code, msg = capacity.gate(rows, str(self.sleeper()), i_me["cwd"], "i", "i-s2", self.prompt("Kind: test\nNeeds: port"),
+                                  [], i_me)
+        self.assertEqual(code, capacity.QUEUED)
+        self.assertRegex(msg, r" · cap test 1/1 \(t\)$")
+        self.assertEqual((self.held(), capacity.entries()[0]["continuation"]), ({}, True),
+                         "its closer gave the port back, as when a device is busy")
+        self.assertEqual(capacity.gate(rows, str(self.sleeper()), t_me["cwd"], "t", "t-s2", self.prompt("Kind: test"), [], t_me,
+                                       dry=True), (0, "continuation"), "a test's next slice takes its place")
+        launched = []
+        with mock.patch.object(capacity, "spawn", side_effect=lambda e: launched.append(e["name"]) or self.sleeper()):
+            self.assertEqual(capacity.drain(rows), [])
+            del rows[0]  # t's chain has ended
+            capacity.drain(rows)
+        self.assertEqual(launched, ["i-s2"])
+
+    def test_take_is_refused_at_the_cap_and_your_hold_counts_but_is_never_refused(self):
+        self.capped_tests()
+        rows = []
+        for story in "abc":
+            self.launch(rows, story, "Kind: implementation")
+        a, b, c = (r["sessionId"] for r in rows)
+        self.assertEqual(capacity.take(rows, a, {"simulator"})[0], 0)
+        self.assertEqual(capacity.hold(rows, {"emulator"}, 30)[0], 0)  # from your shell: a test of its own
+        self.assertEqual(capacity.take(rows, b, {"phone"}), (1, "cap test 2/2 (a, yours): take it again once one of them is done"))
+        self.assertNotIn("phone", self.held())
+        self.assertEqual(capacity.take(rows, a, {"simulator", "phone"})[0], 0, "a test that takes more is still one test")
+        capacity.release(rows, a)
+        self.assertEqual(capacity.take(rows, b, {"phone"})[0], 0)
+        self.assertEqual(capacity.take(rows, c, {"simulator"})[0], 1)
+        capacity.release(rows, capacity.ME)
+        self.assertEqual(capacity.take(rows, c, {"simulator"})[0], 0)
+        self.assertEqual(capacity.hold(rows, {"emulator"}, 30)[0], 0, "your hold is never refused")
+        self.assertEqual(capacity.status_lines(capacity.status(rows))[1], "cap test 3/2 · b, c, yours")
+        # a hold placed from a story's session is one test with that story's chain, as it is one weight
+        capacity.release(rows, capacity.ME)
+        capacity.hold(rows, {"emulator"}, 30, story="c")
+        self.assertEqual(capacity.status_lines(capacity.status(rows))[1], "cap test 2/2 · b, yours")
+        c_me = {"sessionId": c, "name": "c-s1", "cwd": rows[2]["cwd"]}
+        self.assertEqual(capacity.gate(rows, "4242", c_me["cwd"], "c", "c-s2", self.prompt("Kind: test"), [], c_me, dry=True),
+                         (0, "continuation"), "it follows the test your hold is counted with")
+        code, msg = capacity.gate(rows, "4242", self.repo("e"), "e", "e-s1", self.prompt("Kind: test"), [], {}, dry=True)
+        self.assertIn(" · cap test 2/2 (b, yours) (dry run", msg)
+
+    def test_start_and_a_watchs_launch_go_over_a_kinds_cap(self):
+        self.capped_tests(cap=1)
+        rows = []
+        self.launch(rows, "a", "Kind: test")
+        self.assertEqual(self.launch(rows, "b", "Kind: test")[0], capacity.QUEUED)
+        with mock.patch.object(capacity, "spawn", side_effect=lambda e: self.sleeper()):
+            code, msg = capacity.start(rows, "1", {})
+        self.assertEqual(code, 0)
+        self.assertRegex(msg, r"^started id=1 b-s1 over the cap · slots 4/10 · flowkit-spawn pid \d+$")
+        self.assertEqual(capacity.gate(rows, str(self.sleeper()), self.repo("w"), "w", "w-fix", self.prompt("Kind: test"), [], {},
+                                       watch="w!1"), (0, "watch launch"))
+        self.assertEqual([e["why"] for e in self.log_events() if e["event"] == "over-cap"],
+                         ["cap test 1/1 (a)", "cap test 2/1 (a, b)"])
+
+    def test_waves_count_a_kinds_cap(self):
+        self.capped_tests(cap=1)
+        rows = []
+        self.launch(rows, "a", "Kind: test")  # its slice is planned to end 50 minutes after its start
+        (t,) = [e["t"] for e in self.log_events() if e["event"] == "launch"]
+        x, y = self.repo("x"), self.repo("y")
+        hm = lambda m: time.strftime("%H:%M", time.localtime(t + m * self.M))  # noqa: E731
+        self.assertEqual(capacity.waves(rows, [f"x={x}:1::test", f"y={y}:1::light"], t=t), [
+            f"x · wave 2 · start ~{hm(50)} · ready ~{hm(100)} · 1 slice · shed",
+            f"y · wave 1 · now · ready ~{hm(50)} · 1 slice · shed",  # it passes x, which waits for its cap
+            f"Plan: 0 of 2 now (-) · 2 shed (x ~{hm(50)}, y) · slots 3/10 · cap test 1/1"])
 
     def write_log(self, *events):
         path = self.claude / "capacity" / "log.jsonl"
