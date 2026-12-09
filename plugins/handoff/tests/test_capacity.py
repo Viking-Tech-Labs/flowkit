@@ -2085,6 +2085,19 @@ class Capacity(unittest.TestCase):
         self.assertEqual(launched, ["c-s1"])
         self.assertEqual(self.held()["emulator"], f"launch:{capacity.markers()[0]['pid']}")
 
+    def test_a_launch_that_waits_for_its_cap_wants_no_resource(self):
+        app = self.capped_tests(cap=1)
+        self.conf.write_text(self.conf.read_text() + "checkouts = 1\n")
+        rows = []
+        self.assertEqual(self.launch(rows, "t", "Kind: test"), (0, "new chain"))
+        code, msg = self.launch(rows, "a", "Kind: test", tree=app)
+        self.assertEqual(code, capacity.QUEUED)
+        self.assertRegex(msg, r" · id=1 · cap test 1/1 \(t\)$")
+        self.assertEqual(self.launch(rows, "b", "Kind: light", tree=app), (0, "new chain"),
+                         "app's one checkout is not wanted by a launch that waits for its cap")
+        self.assertEqual(self.launch(rows, "c", "Kind: light"), (0, "new chain"), "nor is it behind the queue")
+        self.assertEqual(self.held()["app-checkout"], rows[1]["sessionId"])
+
     def test_a_chains_next_slice_waits_for_the_cap_unless_its_chain_is_a_test(self):
         self.capped_tests(cap=1)
         rows = []
