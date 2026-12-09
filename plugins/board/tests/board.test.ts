@@ -998,6 +998,19 @@ test('a session nothing shows yet is starting for ten minutes, as on its card, a
   expect(windowsOf('drained', texts.drained, NOW).map(w => [w.at, w.startedAt])).toEqual([[NOW - 5 * HOUR, NOW - MIN]])
 })
 
+test('a session a close left pending is the user\'s only until it runs', () => {
+  const texts = {
+    left: `# left\n${handOver('00000010', 'left-s1', 5)}${close('left-s1', 4 * HOUR, 'pending left-s2')}`,
+    begun: `# begun\n${handOver('00000011', 'begun-s1', 5)}${close('begun-s1', 4 * HOUR, 'pending begun-s2')}> launched begun-s2 · ${stamp(HOUR)} · by you\n`,
+  }
+  const run: Agent = { kind: 'interactive', status: 'busy', name: 'begun-s2', sessionId: 'begun-s2-id', startedAt: NOW - HOUR }
+  expect(handedExport({}, texts, [run]).map(h => [h.id, h.state])).toEqual([
+    ['00000010', 'needs-you'],
+    ['00000011', 'working'],
+    ['bbbbbbb1', 'sent'],
+  ])
+})
+
 test('a hand-over is in the export for 7 days from its at, and its outputs are the texts saved in a window', () => {
   const outputs = new Map([['done', [
     { name: 'reply', path: '/me/.claude/stories/done.reply.md', at: NOW - 4 * HOUR },
