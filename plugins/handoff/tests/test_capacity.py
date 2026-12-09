@@ -190,7 +190,7 @@ class Capacity(unittest.TestCase):
         self.assertEqual(self.cli("init").returncode, 0)
         self.assertIn("\nslots = 3\n", self.conf.read_text())
         self.assertEqual(capacity.load_config(), {**capacity.DEFAULTS, "weights": {}, "caps": {}, "unmarked": "", "repos": {},
-                                                  "stops": {}})
+                                                  "stops": {}, "priority": []})
 
     def test_machine_keys_only(self):
         self.conf.write_text("slots = 5   # more\nslice_minutes = 40\ncoordinator_growth = 250k\n")
@@ -1377,6 +1377,40 @@ class Capacity(unittest.TestCase):
             "queue #4 q3-s1 (q3) · id=3", "queue #5 q2-s1 (q2) · id=2", "queue #6 q6-s1 (q6) · id=6"])
         self.assertEqual(capacity.group(capacity.load_config(), capacity.entries()[1], t + 120 * 60 - 1), "queue",
                          "2 joins priority at 120 minutes, not before")
+
+    def test_a_priority_line_puts_the_launches_into_repos_under_its_folder_first(self):
+        for folder in ("work", "work2", "side", "home"):
+            (self.tmp / folder).mkdir()
+        app, beside, side, home = (self.repo(n) for n in ("work/app", "work2/x", "side/y", "home/z"))
+        tree = self.tmp / "app-wt"
+        git("-C", str(app), "worktree", "add", "-q", "--detach", str(tree))
+        self.conf.write_text(f"slots = 1\npriority = {self.tmp}/work\npriority = ~/side/  # a second folder\n[{home}]\n"
+                             f"priority = {self.tmp}/home\n")
+        home_dir = mock.patch.dict(os.environ, {"HOME": str(self.tmp)})
+        home_dir.start()
+        self.addCleanup(home_dir.stop)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            cfg = capacity.load_config()
+        self.assertEqual(cfg["priority"], [str(self.tmp / "work"), str(self.tmp / "side")])
+        self.assertEqual(err.getvalue(), "capacity.conf:5: a priority line belongs above the first [<repo path>] section\n")
+        self.assertEqual([capacity.prioritized(cfg, str(t)) for t in (app, tree, beside, side, home)], [True, True, False, True, False],
+                         "a worktree of a repo under one is too; work2 lies beside work, not under it")
+        # a full machine queues all four; those under a folder go first, whoever launched them
+        self.conf.write_text(f"slots = 1\npriority = {self.tmp}/work\npriority = ~/side/\n")
+        other = self.repo("other")
+        self.story("other", "> launched other-s1\n")
+        rows = [self.row("other-s1", "0" * 8 + "-1111-1111-1111-" + "1" * 12, other, pid=os.getpid())]
+        coordinator = {"sessionId": "c" * 8 + "-1111-1111-1111-" + "1" * 12, "name": "work-coord"}
+        said = [capacity.gate(rows, str(self.sleeper()), str(t), n, f"{n}-s1", "", [n], me)[1].split(",")[0]
+                for t, n, me in ((home, "z", {}), (beside, "x", {}), (app, "app", coordinator), (side, "y", {}))]
+        self.assertEqual(said, ["QUEUED #1", "QUEUED #2", "QUEUED #1", "QUEUED #2"])
+        self.assertEqual([(e["name"], e["by"]) for e in capacity.in_line(capacity.entries(), cfg, capacity.now())],
+                         [("app-s1", "coordinator"), ("y-s1", "user"), ("z-s1", "user"), ("x-s1", "user")])
+        # with no priority line, launch order, as before
+        self.conf.write_text("slots = 1\n")
+        self.assertEqual([e["name"] for e in capacity.in_line(capacity.entries(), capacity.load_config(), capacity.now())],
+                         ["z-s1", "x-s1", "app-s1", "y-s1"])
 
     def test_the_forecast_lets_a_launch_of_the_rest_join_priority_at_the_wait_limit(self):
         f1, a, b = (self.repo(n) for n in ("f1", "a", "b"))

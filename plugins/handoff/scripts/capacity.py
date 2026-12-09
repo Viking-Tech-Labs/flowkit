@@ -82,6 +82,7 @@ STOP = re.compile(r"^stop\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*=\s*(.+)$")  # the co
 WEIGHT = re.compile(r"^weight\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*=\s*(\S+)$")  # the slots a chain of a kind counts
 CAP = re.compile(r"^cap\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*=\s*(\S+)$")  # the most chains of a kind at once
 GROUPS = ("watch", "first", "priority", "queue")  # the parts of the queue's line, in the order the drain takes them
+PRIORITY = re.compile(r"^priority\s*=\s*(.+)$")  # a folder whose launches wait among the priority ones
 UNMARKED = re.compile(r"^unmarked\s*=\s*([A-Za-z0-9][A-Za-z0-9._-]*)$")  # the kind a session with no `Kind:` counts as
 IMPLIES = re.compile(r"^kind\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*=\s*([A-Za-z0-9][A-Za-z0-9._-]*)$")  # the kind a resource's holder counts as
 SINCE = re.compile(r"^(\d+(?:\.\d+)?)([dhm])$")  # report --since 7d, 36h, 90m
@@ -106,13 +107,13 @@ def number(text):
 
 
 def load_config(path=None):
-    """Machine keys, a `weight` per kind of work, a `cap` on how many chains of a kind run at once
-    and the kind an `unmarked` session counts as, and a
+    """Machine keys, a `weight` per kind of work, a `cap` on how many chains of a kind run at once,
+    the kind an `unmarked` session counts as and the folders whose launches are `priority`, and a
     `[<repo path>]` section per repo with its own `slots`, its resources, the kind each one's
     holder counts as and the command that stops one left free (`stops`, by name: names are
     machine-wide). A line that does not parse is skipped with one stderr line, so a typo never
     stops a launch."""
-    cfg = {**DEFAULTS, "weights": {}, "caps": {}, "unmarked": "", "repos": {}, "stops": {}}
+    cfg = {**DEFAULTS, "weights": {}, "caps": {}, "unmarked": "", "repos": {}, "stops": {}, "priority": []}
     try:
         lines = (path or config_path()).read_text().splitlines()
     except OSError:
@@ -166,6 +167,11 @@ def load_config(path=None):
                 print(f"capacity.conf:{n}: forge_hosts belongs above the first [<repo path>] section", file=sys.stderr)
             else:
                 cfg["forge_hosts"] = [host.lower() for host in re.split(r"[\s,]+", m.group(1)) if host]
+        elif m := PRIORITY.match(line):
+            if section is not None:
+                print(f"capacity.conf:{n}: a priority line belongs above the first [<repo path>] section", file=sys.stderr)
+            else:
+                cfg["priority"].append(os.path.realpath(os.path.expanduser(m.group(1).strip())))
         elif m := WEIGHT.match(line):
             if section is not None:
                 print(f"capacity.conf:{n}: a weight belongs above the first [<repo path>] section", file=sys.stderr)
@@ -1021,15 +1027,26 @@ def entries(flying=False):
     return sorted(out, key=lambda e: e["id"])
 
 
+def prioritized(cfg, tree):
+    """Whether a launch into tree is priority by its folder: tree, or its repository's main checkout,
+    is a folder a `priority` line names, or lies below one."""
+    folders = cfg.get("priority") or ()
+    places = {os.path.realpath(tree), repo_of(tree)} if folders and tree else set()
+    return any(p == f or p.startswith(f.rstrip(os.sep) + os.sep) for f in folders for p in places)
+
+
 def group(cfg, e, t):
     """The part of the line queued launch e waits in at t (GROUPS): `watch` (a watch's launch),
-    `first` (`start` put it first), `priority` (its own mark says so, or it has waited the wait
-    limit: waited) or `queue`, the rest."""
+    `first` (`start` put it first), `priority` (its own mark says so, else its folder: prioritized;
+    or it has waited the wait limit: waited) or `queue`, the rest."""
     if e.get("watch"):
         return "watch"
     if e.get("first"):
         return "first"
-    return "priority" if e.get("priority") or waited(cfg, e, t) else "queue"
+    mark = e.get("priority")
+    if (prioritized(cfg, e.get("tree") or "") if mark is None else mark) or waited(cfg, e, t):
+        return "priority"
+    return "queue"
 
 
 def in_line(waiting, cfg, t):
