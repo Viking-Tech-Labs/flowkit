@@ -1177,6 +1177,7 @@ coordinator_growth = 300k   # context tokens a coordinator may add per day
 stop_minutes = 20           # how long a resource with a `stop` line sits free before it is stopped
 glab = /Users/me/bin/glab   # optional: what the watch poller asks GitLab through about a request no watch looks at
 gh = /Users/me/bin/gh       # optional: the same for GitHub
+restore_check = /Users/me/bin/check-tmux-save   # optional: restart-check's word on tmux's save
 
 [/Users/me/app]             # a repo's main checkout; its worktrees inherit the section
 slots = 2                   # optional: at most 2 of the machine's slots for this repo
@@ -1205,6 +1206,8 @@ naming it in `Needs:`. A slice there may still take a device. `check = <command>
 watch runs for a merge request of this repository in place of asking GitLab (exit 0 green, 1 red,
 2 still running; see "Watches"). `glab =` and `gh =` (new in 0.31.0) name the CLI the watch poller
 asks a forge through about a request no watch looks at, above the first section (see "Watches").
+`restore_check =` (new in 0.31.0) is a command of yours that `restart-check` runs for tmux's save,
+above the first section; its value is taken whole, a `#` in it included (see "Before a restart").
 
 **Slots are counted, never leased.** A slot is a story with a live session in a working tree, read
 from `claude agents --json --all` and the story files each time it is asked, so a crashed or resumed
@@ -1295,7 +1298,7 @@ read high until the chains started that way reach their next slice.
 | `flowkit-capacity drain` | Launches what the queue holds that can start now (it also runs on its own, see below). |
 | `flowkit-capacity start <id\|name>` | Launches a queued launch now, over the cap and first in line (behind a watch's launches only): its id, from the `QUEUED` line, the story file or `status`, or its name when one queued launch alone has it. While a resource it needs is held or wanted by a launch ahead of it, a launch hold is set, or it waits for its tmux server (`waits`), it launches nothing, says what it waits for and when, and exits 11: it starts first once that is gone. One the drain is starting says since when. Logged as `start`, and as `over-cap` with the chains counted when it had no slot. |
 | `flowkit-capacity drop <id\|name>` | Takes a waiting launch out of the queue: its test-queue tie goes, `drop` is logged and the story file gets `> dropped <name> · <time> · by <who>`. One the drain is starting is refused. Both commands refuse when the lock stays busy (exit 1), and exit 2, listing the ids queued now, for an id or a name that names no queued launch, or a name more than one has. |
-| `flowkit-capacity restart-check [--json]` | Whether this machine can restart now: `Restart: safe now` (exit 0), `Restart: after …, about HH:MM` (exit 20) or `Restart: unknown (claude agents did not answer)` (exit 21), then a line for each thing to wait for, to do first or that a restart costs. Writes nothing. See "Before a restart" below. |
+| `flowkit-capacity restart-check [--json]` | Whether this machine can restart now: `Restart: safe now` (exit 0), `Restart: after …, about HH:MM` (exit 20) or `Restart: unknown (claude agents did not answer)` (exit 21), then a line for each thing to wait for, to do first or that a restart costs. Writes nothing but a restore check's answer. See "Before a restart" below. |
 | `flowkit-capacity restart-hold on\|off` | on: every launch waits in the queue until the machine has booted again; off: launches go on, and the queue drains. Exit 0. See "Before a restart" below. |
 | `flowkit-capacity idle` | The minute pass: stops a resource with a `stop` line that sat free for its minutes (the tick runs it, see "A free resource is stopped"). |
 | `flowkit-capacity waves a=/Users/me/app:2:simulator b=/Users/me/lib [--story s --write]` | Plans a batch (`NAME=TREE[:SLICES[:NEEDS[:KIND]]]`, needs joined by `+`, in launch order; `b=/Users/me/lib:1::review` names a kind and no need): each item's wave, start and ready times, and one plan line. See "Waves" below. |
@@ -1423,7 +1426,7 @@ through that then could not start joins the queue too (see "The gate"), and a dr
 refused because a session of its name runs already counts as launched, no longer as a failed try.
 
 **Before a restart.** `flowkit-capacity restart-check` says whether this machine can restart now,
-and writes nothing: no status.json, no log line, no cache. What is over (a dead `launching/` marker,
+and writes nothing: no status.json, no log line, no cache (but the answer of a restore check, below). What is over (a dead `launching/` marker,
 an in-flight entry whose `flowkit-spawn` is gone, a lease that ended) is left out as it is read, and
 so is the session that asks. Its first line is the verdict:
 
@@ -1448,6 +1451,15 @@ first) or `note · …` (what the restart costs):
 | background work open | note: `<name>: 2 Monitors, 1 cron stop; …`: what the session started since its process started and has not ended (Monitors, background commands and agents, forked skills, agents a message took up again, workflows, crons, wakeups), read from its transcript. A session busy with such work alone, its last turn ended, waits for nothing else |
 | a session in no pane | note: an interactive one is not in the tmux restore; a background one says how to take it up again, `cd <folder> && claude --bg --resume <id>`. Reporters are left out |
 | open watches, queued launches | note: they go on after login, once the tick runs and, with `driver=tmux`, a tmux server is up |
+| tmux's save (new in 0.31.0) | what `capacity.conf`'s `restore_check =` answers: exit 0, the save holds, each line it prints a note; exit 1, it does not, each line a step (`tmux's save does not hold (restore_check): save it first` when it prints none); anything else a step `the restore check failed: <why>` (its exit code and last stderr line, or `it did not answer in 10 s`). Without the key one note: `tmux's save is not checked: capacity.conf names no restore_check` |
+
+New in 0.31.0: the restore check runs from your home folder with `FLOWKIT_OWN_COMMAND=restore_check`
+in its environment, and a `restart-check` run under that variable runs none (a check of yours that
+asks `restart-check` itself gets the note `restore_check: not run (called from restore_check)`). Its
+whole process group goes after 10 seconds, and its answer is kept for a minute in
+`~/.claude/capacity/restore-check.json`, the one file `restart-check` writes, so a page that asks
+again and again runs it once a minute. In `--json` each of its reasons has `from: "restore"`, and all
+of them are machine-wide, in `notes`.
 
 `--json` prints the same as data, new and not yet stable (`docs/extending.md`, "Before a
 restart").

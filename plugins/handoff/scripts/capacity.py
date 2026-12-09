@@ -48,6 +48,11 @@ STATUS_VERSION = 3  # status.json's schema; the board reads it, plugins/board/te
 SPAN_MAX = 12 * 3600  # a slice span longer than this is a parked chain, not a slice: left out of the medians
 MIN_SPANS = 3  # a repo with fewer slice spans in the log than this is planned at slice_minutes
 OVERDUE = 10 * 60  # a running slice already past its median is given this long yet
+OWN_MARK = "FLOWKIT_OWN_COMMAND"  # set for a command of the user's that flowkit runs: restart-check under it runs no restore_check
+RESTORE_WAIT = 10  # seconds the restore check has before its process group goes
+RESTORE_KEEP = 60  # seconds its answer is kept: a page that asks restart-check again and again runs it once a minute
+RESTORE_LINES = 10  # the most lines of its output restart-check takes, each cut to RESTORE_WIDTH
+RESTORE_WIDTH = 200
 ITEM = re.compile(r"^(?P<name>[^=\s]+)=(?P<tree>.+?)(?::(?P<slices>\d+)(?::(?P<needs>[A-Za-z0-9._+,-]*)"
                   r"(?::(?P<kind>[A-Za-z0-9][A-Za-z0-9._-]*))?)?)?$")
 TO_TEST = re.compile(r"\bto test\b", re.I)  # a test-queue state that waits on the user's testing
@@ -69,6 +74,7 @@ RESOURCE = re.compile(r"^resource\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*=\s*(.*)$")
 SETTING = re.compile(r"^([a-z_]+)\s*=\s*(\S+)$")
 CHECK = re.compile(r"^check\s*=\s*(.+)$")  # a repo's own answer for the watches on its MRs (watch.py)
 FORGE_CLI = re.compile(r"^(glab|gh)\s*=\s*(.+)$")  # the CLI the watch poller asks a forge through about a request no watch looks at
+RESTORE = re.compile(r"^\s*restore_check\s*=\s*(\S.*?)\s*$")  # restart-check's command for tmux's save, read raw: its `#` stays
 AUDIT = re.compile(r"^audit\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*=\s*(.+)$")  # a resource's commands, for the audit hook
 STOP = re.compile(r"^stop\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*=\s*(.+)$")  # the command that stops a resource left free
 WEIGHT = re.compile(r"^weight\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*=\s*(\S+)$")  # the slots a chain of a kind counts
@@ -105,6 +111,12 @@ def load_config(path=None):
         return cfg
     section, unmarked = None, None
     for n, raw in enumerate(lines, 1):
+        if m := RESTORE.match(raw):  # a command, whose `#` is no comment
+            if section is not None:
+                print(f"capacity.conf:{n}: restore_check belongs above the first [<repo path>] section", file=sys.stderr)
+            else:
+                cfg["restore_check"] = m.group(1)
+            continue
         line = raw.split("#", 1)[0].strip()
         if not line:
             continue
@@ -1807,11 +1819,62 @@ def restart_check(rows, me, t=None):
                 f"{len(queue)} {'launch' if len(queue) == 1 else 'launches'} queued" if queue else ""]
         add(None, "note", f"{', '.join(filter(None, said))}: they go on after login once the tick runs and, with "
                           f"driver=tmux, a tmux server is up")
+    notes += restore_reasons(cfg.get("restore_check"), t)
     due = [x for row in found for x in row["reasons"] if x["kind"] != "note"] + [x for x in notes if x["kind"] != "note"]
     verdict = "unknown" if rows is None else "after" if due else "safe"
     return {"version": RESTART_VERSION, "at": t, "verdict": verdict,
             "until": max([x["until"] for x in due if x["until"]] or [t]) if verdict == "after" else None,
             "hold": hold, "sessions": sorted(found, key=lambda row: row["name"]), "notes": notes}
+
+
+def restore_reasons(command, t):
+    """What capacity.conf's restore_check says of tmux's save, as restart-check's reasons of nobody's,
+    each `from: "restore"`: exit 0, the save holds, and its lines are notes; exit 1, it does not, and its
+    lines (or one) are steps; anything else one step, that it failed. It runs with FLOWKIT_OWN_COMMAND
+    set, under which restart-check runs none (a check that asks restart-check itself), in a process group
+    of its own that goes after RESTORE_WAIT; its answer is kept in capacity/restore-check.json for
+    RESTORE_KEEP. Without the key one note says the save is not checked."""
+    said = lambda kind, why: {"kind": kind, "why": why, "until": None, "from": "restore"}
+    if not command:
+        return [said("note", "tmux's save is not checked: capacity.conf names no restore_check")]
+    if os.environ.get(OWN_MARK):
+        return [said("note", f"restore_check: not run (called from {os.environ[OWN_MARK]})")]
+    kept = state_dir() / "restore-check.json"
+    try:
+        answer = json.loads(kept.read_text())
+        if answer["command"] != command or not 0 <= t - answer["at"] < RESTORE_KEEP:
+            answer = None
+    except (OSError, ValueError, KeyError, TypeError):
+        answer = None
+    if answer is None:
+        answer = {"command": command, "at": t, "code": None, "lines": [], "why": ""}
+        try:
+            proc = subprocess.Popen(command, shell=True, start_new_session=True, cwd=str(Path.home()),
+                                    env={**os.environ, OWN_MARK: "restore_check"}, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
+            try:
+                out, err = proc.communicate(timeout=RESTORE_WAIT)
+                answer.update(code=proc.returncode, lines=out.splitlines(), why=(err.strip().splitlines() or [""])[-1])
+            except subprocess.TimeoutExpired:
+                with contextlib.suppress(OSError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+                proc.communicate()
+                answer["why"] = f"it did not answer in {RESTORE_WAIT} s"
+        except OSError as e:
+            answer["why"] = str(e)
+        answer["lines"] = [" ".join(line.split())[:RESTORE_WIDTH] for line in answer["lines"] if line.strip()][:RESTORE_LINES]
+        answer["why"] = " ".join(answer["why"].split())[:RESTORE_WIDTH]
+        with contextlib.suppress(OSError):
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            fresh = kept.with_name(f".restore-check.{os.getpid()}")
+            fresh.write_text(json.dumps(answer))
+            os.replace(fresh, kept)
+    if answer["code"] == 0:
+        return [said("note", line) for line in answer["lines"]]
+    if answer["code"] == 1:
+        return [said("step", line) for line in answer["lines"]] or [said("step", "tmux's save does not hold (restore_check): save it first")]
+    why = answer["why"] if answer["code"] is None else f"exit {answer['code']}" + (f": {answer['why']}" if answer["why"] else "")
+    return [said("step", f"the restore check failed: {why}")]
 
 
 def restart_lines(data):
