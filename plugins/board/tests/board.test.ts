@@ -31,6 +31,7 @@ import {
   parseTests,
   pendingOf,
   pruneTicks,
+  restartHoldOf,
   rolesOf,
   sessionLines,
   stepsOf,
@@ -763,6 +764,11 @@ test('the export carries the open watches and the capacity of status.json, each 
       { name: 'backend', session: null, holder: null, story: null, why: null, since: null, until: null, stop: { state: 'stopped', at: 1786699200000, code: null } },
     ],
     stalled: [],
+    restartHold: null,
+  })
+  expect(exportOf(stories(), snap(), { status: STATUS, restartHold: { at: 1786700000000, by: 'you' } }).capacity?.restartHold).toEqual({
+    at: 1786700000000,
+    by: 'you',
   })
   // a stop that failed keeps its code; a status.json of handoff 0.25.0 or older has no stop: null
   const failed = { ...(STATUS.resources[2] as CapacityStatus['resources'][number]), stop: { state: 'failed' as const, at: 1786699200, code: 'timeout' } }
@@ -978,6 +984,14 @@ test('a step names its requests, each once, with what the watches last saw of it
     [`${GL}/12`],
     [`${GL}/12`],
   ])
+})
+
+test('the restart hold is its file until the machine has booted since; one that does not parse counts from its own time', () => {
+  expect(restartHoldOf(undefined, undefined, 5000)).toBeNull()
+  expect(restartHoldOf('{"at": 10, "by": "you"}', 1, 5000)).toEqual({ at: 10000, by: 'you' })
+  expect(restartHoldOf('{"at": 10, "by": "you"}', 1, 20000)).toBeNull()
+  expect(restartHoldOf('{"at": 10, "by": "you"}', 1, undefined)).toEqual({ at: 10000, by: 'you' })
+  expect(restartHoldOf('nope', 30000, 20000)).toEqual({ at: 30000, by: '' })
 })
 
 test("a session's limit is the retry record of its live process, as handoff wrote it (limit-records)", () => {
