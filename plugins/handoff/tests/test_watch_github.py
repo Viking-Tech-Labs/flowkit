@@ -66,7 +66,8 @@ class GitHub(base.Launches):
                 + (" -F number=12" if number else ""))
 
     def last(self):
-        return self.story().split("## ")[-1]
+        """The newest section, its steps' three parts left out (base.bare)."""
+        return base.bare(self.story().split("## ")[-1])
 
     def test_add_reads_the_host_from_the_url_and_asks_nothing(self):
         out = self.watch("add", "--story", "st", "--mr", PR + "/files", at=T0)
