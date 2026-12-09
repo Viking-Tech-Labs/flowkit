@@ -769,9 +769,9 @@ test('the export carries the open watches and the capacity of status.json, each 
     slots: 3,
     used: 2,
     queue: [
-      { ...queued, id: 7, name: 'next-s1', story: 'next', needs: ['simulator'], why: 'slots 2/3', queuedAt: 1786700100000, eta: 1786703100000, waits: null },
+      { ...queued, id: 7, name: 'next-s1', story: 'next', needs: ['simulator'], why: 'slots 2/3', queuedAt: 1786700100000, eta: 1786703100000, waits: null, group: 'queue' },
       // a launch that waits for a tmux server: its why is the sentence to show
-      { ...queued, id: 8, name: 'w-s1', story: 'w', needs: [], why, queuedAt: 1786700200000, eta: null, waits: 'server' },
+      { ...queued, id: 8, name: 'w-s1', story: 'w', needs: [], why, queuedAt: 1786700200000, eta: null, waits: 'server', group: 'queue' },
     ],
     resources: [
       { name: 'emulator', session: 'me', holder: 'me', story: '', why: 'test hold', since: 1786700000000, until: 1786701800000, stop: null },
@@ -786,6 +786,16 @@ test('the export carries the open watches and the capacity of status.json, each 
     at: 1786700000000,
     by: 'you',
   })
+  // a launch's group; a status.json of handoff 0.33.0 or older has none: worked out from who queued it and `first`
+  const ungrouped = { ...first, group: undefined }
+  const groups = [{ ...first, group: 'priority' }, { ...ungrouped, by: 'watch' }, { ...ungrouped, first: true }, ungrouped, { ...first, group: 'later' }]
+  expect(exportOf(stories(), snap(), { status: { ...STATUS, queue: groups } }).capacity?.queue.map(q => q.group)).toEqual([
+    'priority',
+    'watch',
+    'first',
+    'queue',
+    'queue',
+  ])
   // a stop that failed keeps its code; a status.json of handoff 0.25.0 or older has no stop: null
   const failed = { ...(STATUS.resources[2] as CapacityStatus['resources'][number]), stop: { state: 'failed' as const, at: 1786699200, code: 'timeout' } }
   const unstamped = STATUS.resources.slice(0, 1).map(({ stop, ...r }) => r)

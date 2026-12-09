@@ -1138,8 +1138,8 @@ class Handoff(unittest.TestCase):
         prompt = self.tmp / "p.md"
         prompt.write_text("Repo: /r   Session: demo-s1\nNeeds: simulator\n\nToday: x\n")
         out = subprocess.run([str(SPAWN_BIN), "--tmux-socket", sock, "--tmux-session", "main", "--no-rc", "--repo", str(repo),
-                              "--name", "demo-s1", "--story", "demo", "--about", "Bill by usage", str(prompt)], capture_output=True,
-                             text=True, env=env)
+                              "--name", "demo-s1", "--story", "demo", "--about", "Bill by usage", "--priority", "on", str(prompt)],
+                             capture_output=True, text=True, env=env)
         self.assertEqual(out.returncode, 11, out.stderr)
         self.assertRegex(out.stdout, r"^QUEUED #1, ~\d\d:\d\d · id=1 · slots 1/1\n$")
         self.assertEqual(self.capacity_state()[:2], ({}, []), "a queued launch holds nothing")
@@ -1147,6 +1147,7 @@ class Handoff(unittest.TestCase):
         self.assertEqual(entry["argv"][entry["argv"].index("--target") + 1], f"{sock}/main")
         self.assertEqual((entry["creator"], "--creator" in entry["argv"]), ("you", False), "an older drainer's spawn knows no such option")
         self.assertEqual((entry["about"], "--about" in entry["argv"]), ("Bill by usage", False))
+        self.assertEqual((entry["priority"], "--priority" in entry["argv"]), (True, False), "the gate keeps it; the drain needs it not")
         self.assertNotIn("--tmux-socket", entry["argv"])
         self.assertEqual(list((fake).glob("live-*")), [], "nothing launched")
         close = f"## other-s1 · 2026-11-13 15:00\nSession: {sid}\n\nDONE\n- landed\n"

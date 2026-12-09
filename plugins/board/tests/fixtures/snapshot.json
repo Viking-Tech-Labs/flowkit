@@ -800,7 +800,8 @@
         "why": "slots 2/3",
         "queuedAt": 1786700100000,
         "eta": 1786703100000,
-        "waits": null
+        "waits": null,
+        "group": "queue"
       },
       {
         "id": 8,
@@ -812,7 +813,8 @@
         "why": "no tmux server 'default' runs: start tmux, and the launch goes to its session 'notes'",
         "queuedAt": 1786700200000,
         "eta": null,
-        "waits": "server"
+        "waits": "server",
+        "group": "queue"
       }
     ],
     "resources": [

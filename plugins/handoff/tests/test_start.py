@@ -1050,7 +1050,8 @@ class SpawnJson(Case):
     def test_a_coordinator_s_options_are_checked(self):
         for more, said in ((["--compact", "0"], "--compact takes a percent (1 to 100): '0'"),
                            (["--compact", "x"], "--compact takes a percent (1 to 100): 'x'"),
-                           (["--orders", str(self.tmp / "gone.md")], f"--orders names no file: '{self.tmp / 'gone.md'}'")):
+                           (["--orders", str(self.tmp / "gone.md")], f"--orders names no file: '{self.tmp / 'gone.md'}'"),
+                           (["--priority", "maybe"], "--priority takes on or off: 'maybe'")):
             code, answer, err = self.spawn("--coord", "--repo", str(self.shop), "--name", "coord", *more)
             self.assertEqual((code, answer["refused"], answer["text"]), (2, "usage", said))
         for name, fits in (("lead", False), ("coordinate", False), ("shop-coord", True), ("coord-2", True), ("shop-coordinator", True)):

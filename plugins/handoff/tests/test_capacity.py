@@ -739,7 +739,7 @@ class Capacity(unittest.TestCase):
             f"resource emulator · held for you until {until} (test hold)",
             f"resource simulator · held by demo-s2 (demo) since {hm} (take)",
             f"queue #1 next-s1 (next) · id=7 · slots 2/3 · needs simulator · queued {hm} by coordinator · "
-            f"~{time.strftime('%H:%M', time.localtime(t + 3000))}",
+            f"~{time.strftime('%H:%M', time.localtime(t + 3000))} · priority from {time.strftime('%H:%M', time.localtime(t + 7200))}",
             f"watch app!12 (demo) · pending · sha 1111111 · armed {armed} · asked {asked}: pipeline running · {mr}/12",
             f"watch lib!10 (next) · waiting-base (lib!9) · sha 1111111 · armed {armed} · asked {asked}: pipeline running · {mr}/10",
             f"watch lib!11 (next) · pending (merge) · armed {armed} · {mr}/11",
@@ -1373,8 +1373,11 @@ class Capacity(unittest.TestCase):
             (5, False, True, "watch"), (6, False, False, "queue")], "1 has waited 120 minutes: it joins priority")
         self.assertEqual([e["id"] for e in capacity.in_line(capacity.entries(), capacity.load_config(), t)], [5, 4, 1, 3, 2, 6])
         self.assertEqual([line.split(" · slots")[0] for line in capacity.status_lines(data) if line.startswith("queue ")], [
-            "queue #1 q5-s1 (q5) · id=5", "queue #2 q4-s1 (q4) · id=4 · first", "queue #3 q1-s1 (q1) · id=1",
-            "queue #4 q3-s1 (q3) · id=3", "queue #5 q2-s1 (q2) · id=2", "queue #6 q6-s1 (q6) · id=6"])
+            "queue watch #1 q5-s1 (q5) · id=5", "queue first #2 q4-s1 (q4) · id=4", "queue priority #3 q1-s1 (q1) · id=1",
+            "queue priority #4 q3-s1 (q3) · id=3", "queue #5 q2-s1 (q2) · id=2", "queue #6 q6-s1 (q6) · id=6"])
+        joins = time.strftime("%H:%M", time.localtime(t + 120 * 60))
+        self.assertEqual([line.rsplit(" · ", 1)[1] for line in capacity.status_lines(data) if line.startswith("queue #")],
+                         [f"priority from {joins}"] * 2, "a line of the rest says when it joins priority")
         self.assertEqual(capacity.group(capacity.load_config(), capacity.entries()[1], t + 120 * 60 - 1), "queue",
                          "2 joins priority at 120 minutes, not before")
 
@@ -1411,6 +1414,46 @@ class Capacity(unittest.TestCase):
         self.conf.write_text("slots = 1\n")
         self.assertEqual([e["name"] for e in capacity.in_line(capacity.entries(), capacity.load_config(), capacity.now())],
                          ["z-s1", "x-s1", "app-s1", "y-s1"])
+
+    def test_priority_puts_a_waiting_launch_among_the_priority_ones_or_the_rest(self):
+        _, rows, _ = self.full_machine()
+        for story in ("a", "b", "c"):
+            capacity.gate(rows, str(self.sleeper()), self.repo(story), story, f"{story}-s1", "", [story], {})
+        self.assertEqual(capacity.prioritize(rows, "3", True, {}), (0, "id=3 c-s1 (c) · priority on · queue priority #1"))
+        self.assertEqual(capacity.prioritize(rows, "b-s1", True, {}), (0, "id=2 b-s1 (b) · priority on · queue priority #1"),
+                         "by its name; the older of the two goes first")
+        code, msg = capacity.prioritize(rows, "c-s1", False, {})
+        self.assertEqual(code, 0)
+        self.assertRegex(msg, r"^id=3 c-s1 \(c\) · priority off · queue #3 · priority from \d\d:\d\d$")
+        self.assertEqual(capacity.prioritize(rows, "nobody", True, {}),
+                         (2, "no queued launch is named nobody; queued now: id=1 a-s1, id=2 b-s1, id=3 c-s1"))
+        self.assertEqual([(e["id"], e.get("priority")) for e in capacity.entries()], [(1, None), (2, True), (3, False)])
+        self.assertEqual([(e["id"], e["on"], e["by"]) for e in self.log_events() if e["event"] == "priority"],
+                         [(3, True, "you"), (2, True, "you"), (3, False, "you")])
+        self.assertEqual([line.split(" · ")[0] for line in capacity.status_lines(capacity.status(rows)) if line.startswith("queue ")],
+                         ["queue priority #1 b-s1 (b)", "queue #2 a-s1 (a)", "queue #3 c-s1 (c)"])
+        r = self.cli("priority", "a-s1", "on")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "id=1 a-s1 (a) · priority on · queue priority #1\n", ""))
+        self.assertEqual((self.cli("priority", "9", "on").returncode, self.cli("priority", "1", "maybe").returncode), (2, 2))
+
+    def test_a_launchs_priority_flag_wins_over_its_folder_and_a_second_launch_changes_nothing(self):
+        _, rows, _ = self.full_machine()
+        (self.tmp / "work").mkdir()
+        app = self.repo("work/app")
+        self.conf.write_text(f"priority = {self.tmp}/work\n" + self.conf.read_text())
+        brief = self.prompt("Repo: /r")
+        said = [capacity.gate(rows, str(self.sleeper()), str(t), n, f"{n}-s1", prompt, [n], {}, priority=mark)[1].split(",")[0]
+                for t, n, prompt, mark in ((self.repo("a"), "a", "", None), (app, "app", brief, False), (self.repo("b"), "b", "", True))]
+        self.assertEqual(said, ["QUEUED #1", "QUEUED #2", "QUEUED #1"], "app waits among the rest though its folder is priority")
+        self.assertEqual([(e["name"], e.get("priority")) for e in capacity.in_line(capacity.entries(), capacity.load_config(), capacity.now())],
+                         [("b-s1", True), ("a-s1", None), ("app-s1", False)])
+        code, msg = capacity.gate(rows, "4242", str(app), "app", "app-s1", brief, [], {}, priority=True)
+        self.assertEqual(code, capacity.ALREADY)
+        self.assertRegex(msg, r"^already queued as id=2 \(#3, ~\d\d:\d\d\): flowkit-capacity start 2 launches it now; "
+                              r"flowkit-capacity priority 2 on sets its group$")
+        self.assertRegex(capacity.gate(rows, "4242", str(app), "app", "app-s2", brief, [], {})[1],
+                         r"^already queued as id=2 \(#3, ~\d\d:\d\d\): flowkit-capacity start 2 launches it now$", "as before")
+        self.assertEqual(capacity.entries()[1].get("priority"), False, "a second launch changes nothing")
 
     def test_the_forecast_lets_a_launch_of_the_rest_join_priority_at_the_wait_limit(self):
         f1, a, b = (self.repo(n) for n in ("f1", "a", "b"))
