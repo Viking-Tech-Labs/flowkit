@@ -121,7 +121,13 @@ other session still uses them, and ends with what is ready for the user to try i
      yes/no. Every call this session took alone ("(auto)") goes into one line, `Decided alone:
      …`, so the user finds them in one place and can overturn one.
    - `FOR ME`: numbered, only steps that need the user's hands. A step that unblocks more work
-     names what follows it. A call taken alone ("(auto)"), and a look or try the user meets
+     names what follows it. Each step is its one line, what to do with a verb first and the person
+     or the request it is about, then three lines under it, each indented three spaces: `What
+     happened:` (what this session did or found that leaves it to the user), `Why you:` (why no
+     session can do it: a device, a console, a person, the user's word) and `What to do:` (the one
+     thing, in full, with its link or path); the board gives them as the step's parts (the
+     README's "A step in three parts"). A step that asks the user to send a person a text says so
+     in its one line, `(message to <Name>)`. A call taken alone ("(auto)"), and a look or try the user meets
      anyway by using what was built, are no steps, unless something waits on it; then it is a
      step and names what follows. "Nothing" when nothing needs them. A step an earlier close of the
      story still holds (in the FOR ME of the story file's newest Final report or a section after
