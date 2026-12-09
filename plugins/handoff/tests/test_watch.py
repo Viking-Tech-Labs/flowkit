@@ -1536,6 +1536,141 @@ class Timed(Launches):
 WATCH_LINES = PLUGIN / "tests" / "fixtures" / "watch-lines.json"
 
 
+class Forge(Watch):
+    """Decision 127: the poller asks the forge about each request an open FOR ME step writes out by URL
+    and no open watch looks at, and keeps what it hears, or why it could not ask, in requests.json."""
+
+    def steps(self, *texts, story="fs"):
+        path = self.claude / "stories" / f"{story}.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        items = "".join(f"{n}. {text}\n" for n, text in enumerate(texts, 1))
+        path.write_text(f"# {story}\n\n## {story}-s1 · 2026-12-07 09:00\nNext: none\n\nFOR ME\n{items}\n")
+
+    def asked(self, at, env=None):
+        out = self.watch("requests", at=at, env=env)
+        self.assertEqual((out.returncode, out.stderr), (0, ""))
+        return out.stdout
+
+    def file(self):
+        return json.loads((self.claude / "flowkit" / "requests.json").read_text())
+
+    def asks(self):
+        return [call.partition("|")[2] for call in self.calls()]
+
+    @staticmethod
+    def api(n, project="g%2Fp"):
+        return f"api --hostname gitlab.com projects/{project}/merge_requests/{n}"
+
+    def test_a_merged_a_closed_and_an_open_request_are_each_asked_again_as_it_needs(self):
+        mr = MR[:-2]
+        self.steps(f"Merge {MR} once green.", f"Review {mr}13 and {mr}14/diffs.", "Merge !15 by hand: no URL, never asked.")
+        self.says({"state": "merged"}, {"state": "closed"}, {"state": "opened"})
+        self.assertEqual(self.asked(T0), f"merged · {MR}\nclosed · {mr}13\nopen · {mr}14\n")
+        self.assertEqual(self.calls(), [f"{self.tmp}|{self.api(n)}" for n in (12, 13, 14)], "from the home folder, each once")
+        glab = str(self.tmp / "bin" / "glab")
+        self.assertEqual(self.file()["requests"], {
+            MR: {"state": "merged", "answered": T0, "asked": T0, "error": None, "tool": glab, "tries": 0},
+            f"{mr}13": {"state": "closed", "answered": T0, "asked": T0, "error": None, "tool": glab, "tries": 1},
+            f"{mr}14": {"state": "open", "answered": T0, "asked": T0, "error": None, "tool": glab, "tries": 0}})
+        self.assertEqual(self.file()["tools"], {"glab@gitlab.com": glab})
+        self.says({"state": "closed"}, {"state": "opened"})
+        written = (self.claude / "flowkit" / "requests.json").stat().st_mtime_ns
+        self.asked(T0 + 599)
+        self.assertEqual(len(self.calls()), 3, "nothing is due within ten minutes")
+        self.assertEqual((self.claude / "flowkit" / "requests.json").stat().st_mtime_ns, written, "and nothing is written")
+        self.asked(T0 + 600)
+        self.assertEqual(self.asks()[3:], [self.api(13), self.api(14)], "a merged request is never asked again")
+        self.says({"state": "opened"})
+        self.asked(T0 + 1200)
+        self.assertEqual(self.asks()[5:], [self.api(14)], "the open one every ten minutes; one closed twice in a row waits twenty")
+        self.says({"state": "closed"}, {"state": "opened"})
+        self.asked(T0 + 1800)
+        self.assertEqual(self.asks()[6:], [self.api(13), self.api(14)], "the one asked longest ago first")
+
+    def test_a_request_an_open_watch_looks_at_or_a_ticked_step_names_is_not_asked(self):
+        mr = MR[:-2]
+        self.add()
+        self.steps(f"Merge {MR}.", f"Merge {mr}16.", f"Merge {mr}17.")
+        (self.claude / "flowkit" / "board-ticks.json").write_text(json.dumps(
+            {"version": 1, "ticks": {f"fs|fs-s1|merge {mr}17.": True}}))
+        self.says({"state": "opened"})
+        self.assertEqual(self.asked(T0), f"not asked yet · {MR}\nopen · {mr}16\n")
+        self.assertEqual(self.asks(), [self.api(16)])
+
+    def test_a_forge_that_cannot_be_asked_is_said_never_open_and_asked_again_later_and_later(self):
+        self.steps(f"Merge {MR}.")
+        self.says({"state": "opened"}, "glab: 401 Unauthorized, token glpat-abcdefghijklmnop", last={"id": 5})
+        self.asked(T0)
+        glab = self.tmp / "bin" / "glab"
+        self.assertEqual(self.asked(T0 + 600), f"could not ask: {glab}: glab: 401 Unauthorized, token [redacted] · {MR}\n")
+        self.assertEqual(self.file()["requests"][MR], {"state": "open", "answered": T0, "asked": T0 + 600, "tool": str(glab),
+                                                       "error": f"{glab}: glab: 401 Unauthorized, token [redacted]", "tries": 1},
+                         "the last answer is kept beside it: the board reads it as unknown, never open")
+        for at, calls in ((1199, 2), (1200, 3), (2399, 3), (2400, 4), (4799, 4), (4800, 5), (8399, 5), (8400, 6)):
+            self.asked(T0 + at)
+            self.assertEqual(len(self.calls()), calls, f"at +{at} s: ten minutes, doubling, at most an hour")
+        self.assertEqual(self.file()["requests"][MR]["error"], f"{glab}: the answer names no state of a request",
+                         "an answer with no state is a failure too")
+        self.says({"state": "merged"})
+        self.asked(T0 + 8400 + 3600)
+        self.assertEqual({k: self.file()["requests"][MR][k] for k in ("state", "error", "tries")}, {"state": "merged", "error": None, "tries": 0})
+
+    def test_a_forge_that_does_not_answer_is_cut_off_with_the_children_of_its_cli(self):
+        self.steps(f"Merge {MR}.")
+        self.stub("glab", f"#!/bin/sh\nsleep 30 &\necho $! > {self.tmp / 'child'}\nwait\n")
+        began = time.monotonic()
+        said = self.asked(T0, env={"FLOWKIT_FORGE_WAIT": "1"})
+        self.assertLess(time.monotonic() - began, 10)
+        self.assertEqual(said, f"could not ask: {self.tmp / 'bin' / 'glab'}: no answer in 1 s · {MR}\n")
+        child = int((self.tmp / "child").read_text())
+
+        def gone():
+            try:
+                os.kill(child, 0)
+            except ProcessLookupError:
+                return True
+            return False
+        self.until(gone, "the CLI's child, which held its pipes")
+
+    def test_the_cli_is_the_conf_s_else_the_one_that_answered_on_that_host_else_the_path_s(self):
+        self.steps(f"Merge {MR}.")
+        good = self.tmp / "good" / "glab"
+        good.parent.mkdir()
+        good.write_text(GLAB.format(dir=self.answers))
+        good.chmod(0o755)
+        self.stub("glab", "#!/bin/sh\necho 'glab: 401 Unauthorized' >&2\nexit 1\n")
+        self.assertIn(f"{self.tmp / 'bin' / 'glab'}: glab: 401 Unauthorized", self.asked(T0))
+        conf = self.tmp / "xdg" / "flowkit" / "capacity.conf"
+        conf.parent.mkdir(parents=True)
+        conf.write_text(f"glab = {good}\n")
+        self.says({"state": "opened"})
+        self.assertEqual(self.asked(T0 + 600), f"open · {MR}\n")
+        self.assertEqual((self.file()["requests"][MR]["tool"], self.file()["tools"]), (str(good), {"glab@gitlab.com": str(good)}))
+        conf.write_text(f"[{self.repo}]\nglab = {good}\n")
+        self.says({"state": "merged"})
+        out = self.watch("requests", at=T0 + 1200)
+        self.assertEqual(out.stdout, f"merged · {MR}\n", "no conf: the one that last answered there, before the PATH's")
+        self.assertEqual(out.stderr, "capacity.conf:2: glab belongs above the first [<repo path>] section\n")
+
+    def test_with_no_watch_open_the_poller_makes_one_pass_and_ends(self):
+        (self.dir / "poller.pid").unlink()
+        self.steps(f"Merge {MR}.")
+        self.says({"state": "merged"})
+        out = self.watch("run", at=T0)
+        self.assertEqual((out.returncode, out.stdout), (0, ""))
+        self.assertEqual(self.file()["requests"][MR]["state"], "merged")
+        self.assertFalse((self.dir / "poller.pid").exists(), "it ends after the pass")
+
+    def test_the_urls_a_step_writes_out_are_the_board_s_own_cases(self):
+        spec = importlib.util.spec_from_file_location("flowkit_watch_forge", WATCH)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        cases = json.loads((PLUGIN / "tests" / "fixtures" / "request-urls.json").read_text(encoding="utf-8"))
+        self.assertGreater(len(cases), 5)
+        for case in cases:
+            self.assertEqual(module.forge_urls(case["text"]), case["urls"], case["case"])
+
+
 class Lines(Watch):
     """Every FOR ME line a watch's section can hold, and what the board reads in it: whether it stands
     whatever becomes of its request (an alarm), or a newer line about the request, or its merge, makes

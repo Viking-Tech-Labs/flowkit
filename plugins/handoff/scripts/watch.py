@@ -8,6 +8,7 @@
   flowkit-watch list [--json]
   flowkit-watch drop <name>
   flowkit-watch poll [<name>]   one pass, as the poller makes every minute
+  flowkit-watch requests        one pass over the requests no watch looks at (below), and what it knows of each
   flowkit-watch run             the poller: one per machine, gone when no watch is open
   flowkit-watch ensure          starts the poller when a watch is open and none runs
   flowkit-watch launch <name>   the detached wrapper of a launch the watch makes
@@ -31,6 +32,13 @@ is red waits for it (`waiting-base`). On green `--on-green-run` runs a command i
 `--on-green` starts a prompt (in --repo, as --on-green-name, default the prompt file's name). A
 command with `--at` sleeps until that time (`waiting-at`: no ask, no keep-awake, no deadline), and
 its six hours count from its first ask.
+
+The poller also asks GitLab or GitHub, about every ten minutes, about each request that an open FOR
+ME step of a story file writes out by URL and no open watch looks at (decision 127): through
+capacity.conf's `glab =` or `gh =`, else the CLI of the newest watch on that host, the one that last
+answered there, the one on the PATH. What it hears, or why it could not ask, goes to
+flowkit/requests.json, which the board reads. With no watch open it makes one such pass and ends;
+the tick starts it for one once that file is ten minutes old.
 
 State: ${CLAUDE_CONFIG_DIR:-~/.claude}/flowkit/watches/<name>.json (one arm), <name>.lock, and
 poller.pid, whose mtime is the poller's heartbeat (poller.kinds: the kinds of arm that poller
@@ -1608,6 +1616,222 @@ def back_to_default(arm, head):
     return f"back on {default}, {branch} " + ("deleted" if code == 0 else f"kept ({err})"), ""
 
 
+# ---- the requests no watch looks at: flowkit asks the forge ----
+
+FORGE_EVERY = 10 * 60  # seconds between two scans of the steps, and between two asks about a request seen open
+FORGE_MOST = 60 * 60  # a request closed, or not answered, is asked again after FORGE_EVERY, doubling up to this
+FORGE_WAIT = 15  # seconds one ask may take; its whole process group goes then
+FORGE_SAID = 160  # the characters kept of why an ask failed
+JS_S = "\t\n\v\f\r \xa0  -     　﻿"  # JavaScript's \s, inside a class
+# the board's REF (hooks/model.ts), of which a step's request URLs are the first part
+FORGE_REF = re.compile(rf"(https?://[^{JS_S})>\]`'\"]+/(?:merge_requests|pull)/[0-9]+)"
+                       rf"|\b(MR|PR|merge request|pull request)s?[{JS_S}]*[!#]?([0-9]+)\b"
+                       r"|(?<![\w.!#/-])([A-Za-z0-9][\w.-]*)?!([0-9]+)(?:#[0-9]+)?(?!\w)", re.I | re.A)
+FORGE_URL = re.compile(r"^https?://([^/\s]+)/(.+?)/(?:-/)?(merge_requests|pull)/([0-9]+)", re.I)  # the board's REQUEST
+FORGE_SECRET = re.compile(r"\b(?:gl[a-z]{2,5}-|gh[opusr]_|github_pat_)[A-Za-z0-9_-]{8,}|\bBearer\s+\S+", re.I)
+
+
+def _handoff():
+    """handoff.py, for its reader of the story files' FOR ME steps, which the board's tests hold it to."""
+    spec = importlib.util.spec_from_file_location("flowkit_handoff", HERE / "handoff.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def forge_file():
+    return cap.claude_dir() / "flowkit" / "requests.json"
+
+
+def forge_canonical(url):
+    """A request's URL as the board's canonical() writes it (`https`, the host in lower case, the path
+    up to the number, GitLab's with its `/-/`), None for none."""
+    m = FORGE_URL.match(url)
+    if not m:
+        return None
+    host, path, what, n = m.groups()
+    return f"https://{host.lower()}/{path}/{'pull' if what.lower() == 'pull' else '-/merge_requests'}/{n}"
+
+
+def forge_urls(text):
+    """The request URLs a step's text writes out, canonical, each once, in its order: the URLs among
+    what the board's refsOf reads. A name without its URL (`!12`, `PR 7`) is none."""
+    found = {}
+    for m in FORGE_REF.finditer(text):
+        url = m.group(1) and forge_canonical(m.group(1))
+        if url:
+            found[url] = None
+    return list(found)
+
+
+def forge_named():
+    """The request URLs that the open FOR ME steps write out, each once: the steps of every story file
+    (`<slug>.md`, a slug with no dot) as the board shows them, read by handoff.py's port of its
+    reader, less those whose key the ticks' file ticks (none where the board would read no ticks)."""
+    hand = _handoff()
+    ticked = hand.board_ticks() or set()
+    folder = cap.claude_dir() / "stories"
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return []
+    found = {}
+    for name in names:
+        if not name.endswith(".md") or "." in name[:-3]:
+            continue
+        try:
+            story = hand.story_read((folder / name).read_bytes())
+        except OSError:
+            continue
+        for step in hand.story_steps(name[:-3], story):
+            if step["key"] not in ticked:
+                found.update(dict.fromkeys(forge_urls(step["text"])))
+    return list(found)
+
+
+def forge_read():
+    try:
+        data = json.loads(forge_file().read_text())
+    except (OSError, ValueError):
+        data = None
+    if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("requests"), dict):
+        return {"version": 1, "at": None, "scanned": None, "tools": {}, "requests": {}}
+    data["tools"] = data["tools"] if isinstance(data.get("tools"), dict) else {}
+    return data
+
+
+def forge_words(text):
+    """Why an ask failed, as the file keeps it: one line, a token's shape replaced, FORGE_SAID long."""
+    return FORGE_SECRET.sub("[redacted]", " ".join(str(text).split()))[:FORGE_SAID]
+
+
+def forge_due(entry, t):
+    """Whether a request is asked in this pass: never once it merged; FORGE_EVERY after an answer of
+    open; after a closed answer or a failed ask FORGE_EVERY, doubling with each such in a row, at
+    most FORGE_MOST."""
+    if entry.get("state") == "merged":
+        return False
+    asked, tries = entry.get("asked"), entry.get("tries") or 0
+    if not isinstance(asked, (int, float)) or t < asked:
+        return True
+    return t - asked >= min(FORGE_EVERY * 2 ** max(tries - 1, 0), FORGE_MOST)
+
+
+def forge_tools(url, data):
+    """(the CLI's name, the host, the CLIs to try in order) for a request's forge: capacity.conf's
+    `glab =` or `gh =` alone where it is set; else the one of the newest open watch on that host, the
+    one that last answered there, the one on the PATH."""
+    m = FORGE_URL.match(url)
+    key, host = ("gh" if m.group(3).lower() == "pull" else "glab"), m.group(1).lower()
+    said = cap.load_config().get(key)
+    if said:
+        return key, host, [said]
+
+    def host_of(arm):
+        found = FORGE_URL.match(arm.get("url") or "")
+        return found and found.group(1).lower()
+    newest = sorted(arms(), key=lambda arm: arm.get("added") or 0, reverse=True)
+    tools = [arm[key] for arm in newest if arm.get(key) and host_of(arm) == host]
+    tools += [data["tools"].get(f"{key}@{host}") or "", shutil.which(key) or ""]
+    return key, host, [tool for tool in dict.fromkeys(tools) if tool]
+
+
+def forge_run(argv):
+    """Exit code (None when it did not run or did not answer in FORGE_WAIT), stdout and the last
+    stderr line, as sh(), in a process group of its own that goes whole when the time is up: a
+    wrapper's child that holds the pipes never keeps the poller waiting."""
+    wait = float(os.environ.get("FLOWKIT_FORGE_WAIT") or FORGE_WAIT)
+    try:
+        proc = subprocess.Popen(argv, cwd=str(Path.home()), env=scrubbed(), stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+    except OSError as e:
+        return None, "", str(e)
+    try:
+        out, err = proc.communicate(timeout=wait)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(OSError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        with contextlib.suppress(subprocess.TimeoutExpired, OSError, ValueError):
+            proc.communicate(timeout=2)
+        return None, "", f"no answer in {wait:g} s"
+    lines = err.strip().splitlines()
+    return proc.returncode, out, lines[-1] if lines else ""
+
+
+def forge_ask(url, tool):
+    """What the forge says of a request through `tool`: open (GitLab's opened and locked too), merged
+    or closed. Broken, with the tool and why, when it could not tell."""
+    host, path, what, n = FORGE_URL.match(url).groups()
+    hub = what.lower() == "pull"
+    api = f"repos/{path}/pulls/{n}" if hub else f"projects/{quote(path, safe='')}/merge_requests/{n}"
+    code, out, err = forge_run([tool, "api", "--hostname", host.lower(), api])
+    if code != 0:
+        raise Broken(f"{tool}: {err or (out.strip().splitlines() or [f'exit {code}'])[-1]}")
+    try:
+        found = json.loads(out)
+    except ValueError:
+        raise Broken(f"{tool}: the answer is not JSON") from None
+    state = found.get("state") if isinstance(found, dict) else None
+    if hub and isinstance(found, dict) and (found.get("merged") is True or found.get("merged_at")):
+        state = "merged"
+    state = {"opened": "open", "locked": "open"}.get(state, state)
+    if state not in ("open", "merged", "closed"):
+        raise Broken(f"{tool}: the answer names no state of a request")
+    return state
+
+
+def forge_pass(t, one=False, beat=None):
+    """Decision 127: flowkit asks the forge about each request that an open FOR ME step writes out by
+    URL and that no open watch looks at, so a request merged or closed with no watch reaches the
+    board. The steps are scanned once every FORGE_EVERY; a request is asked when forge_due says so,
+    `one` at most one of them (a pass of the poller's loop: a forge that hangs holds the watches up
+    by FORGE_WAIT at most). Each answer, or why the ask failed, goes to flowkit/requests.json, which
+    the board reads, written only when a scan or an ask changed it; a request no open step names any
+    more leaves it at the next scan."""
+    with locked(".requests"):
+        data = forge_read()
+        scanned = data.get("scanned")
+        if not isinstance(scanned, (int, float)) or not 0 <= t - scanned < FORGE_EVERY:
+            kept = data["requests"]
+            data["requests"] = {url: kept[url] if isinstance(kept.get(url), dict) else {} for url in forge_named()}
+            data["scanned"] = data["at"] = t
+            cap.write_json(forge_file(), data)
+        due = [url for url, entry in data["requests"].items() if forge_due(entry, t)]
+        if due:
+            covered = {forge_canonical(arm.get("url") or "") for arm in arms() if arm.get("kind") in REQUESTS}
+            due = sorted((url for url in due if url not in covered), key=lambda url: data["requests"][url].get("asked") or 0)
+        for url in due[:1] if one else due:
+            entry = data["requests"][url]
+            key, host, tools = forge_tools(url, data)
+            failed = ""
+            for tool in tools:
+                try:
+                    state = forge_ask(url, tool)
+                except Broken as e:
+                    failed = failed or forge_words(e)
+                    continue
+                entry.update(state=state, answered=t, asked=t, error=None, tool=tool,
+                             tries=(entry.get("tries") or 0) + 1 if state == "closed" else 0)
+                data["tools"][f"{key}@{host}"] = tool
+                break
+            else:
+                entry.update(asked=t, error=failed or f"no {key} to ask with: none in capacity.conf, a watch or the PATH",
+                             tool=tools[0] if tools else None, tries=(entry.get("tries") or 0) + 1)
+                entry.setdefault("state", None)
+                entry.setdefault("answered", None)
+            data["at"] = t
+            cap.write_json(forge_file(), data)
+            if beat:
+                beat()
+    return data
+
+
+def forge_listing(data):
+    for url, entry in data["requests"].items():
+        said = f"could not ask: {entry['error']}" if entry.get("error") else entry.get("state") or "not asked yet"
+        print(f"{said} · {url}")
+
+
 # ---- the poller ----
 
 def poller():
@@ -1703,6 +1927,16 @@ def run():
     awake = None
     every = float(os.environ.get("FLOWKIT_WATCH_POLL") or POLL)
     asked = {}
+
+    def beat():
+        with contextlib.suppress(OSError):
+            os.utime(pidfile())
+
+    def forging(beat, one=False):
+        try:
+            forge_pass(now(), one, beat)
+        except Exception as e:
+            print(f"requests: {type(e).__name__}: {e}", file=sys.stderr)
     try:
         while True:
             try:
@@ -1720,6 +1954,7 @@ def run():
                 awake.terminate()
                 awake = None
             if not gaps:
+                forging(beat)  # the requests no watch looks at: what is due of them, then the poller ends
                 pidfile().unlink(missing_ok=True)
                 if not arms() or not take():  # an add can land as the last watch goes
                     return
@@ -1731,8 +1966,8 @@ def run():
                         poll(name)
                     except Exception as e:
                         print(f"{name}: {type(e).__name__}: {e}", file=sys.stderr)
-                    with contextlib.suppress(OSError):
-                        os.utime(pidfile())
+                    beat()
+            forging(beat, one=True)
             time.sleep(min(every, 5))
     finally:
         if awake:
@@ -1760,6 +1995,7 @@ def main(argv=None):
     sub.add_parser("list").add_argument("--json", action="store_true")
     sub.add_parser("drop").add_argument("name")
     sub.add_parser("poll").add_argument("name", nargs="?")
+    sub.add_parser("requests")
     sub.add_parser("run")
     sub.add_parser("ensure")
     sub.add_parser("launch").add_argument("name")
@@ -1773,6 +2009,8 @@ def main(argv=None):
     elif args.cmd == "poll":
         for name in [args.name] if args.name else [arm["name"] for arm in arms()]:
             poll(name)
+    elif args.cmd == "requests":
+        forge_listing(forge_pass(now()))
     elif args.cmd == "run":
         run()
     elif args.cmd == "launch":
