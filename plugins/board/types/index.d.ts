@@ -63,6 +63,8 @@ export type CapacityStatus = {
     why: string
     eta: number | null
     waits?: string
+    // put first in the drain's order (`flowkit-capacity start`), which the export's queue does not carry
+    first?: boolean
   }[]
   watches: Watch[]
 }

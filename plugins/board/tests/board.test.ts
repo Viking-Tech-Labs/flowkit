@@ -23,6 +23,7 @@ import {
   exportOf,
   filedOf,
   formeLines,
+  handedOf,
   isCarryDue,
   isShown,
   isStoryFile,
@@ -46,6 +47,7 @@ import {
   usageLines,
   watchLines,
   watchesOf,
+  windowsOf,
   workspacesOf,
 } from '../hooks/model'
 import type { Agent, Story } from '../hooks/model'
@@ -622,6 +624,7 @@ test('the export for scripts names each card\'s sessions, the section of its new
     testQueues: [],
     workspaces: ['default'],
     needsYou: [],
+    handovers: [],
   })
 })
 
@@ -788,7 +791,7 @@ test('the export carries the open watches and the capacity of status.json, each 
   // no status.json, one of another version or of another shape: these two keys are not there, the rest is
   for (const status of [undefined, null, 'x', { ...STATUS, version: 2 }, { version: 3 }]) {
     const bare = exportOf(stories(), snap(), { status })
-    expect(Object.keys(bare).sort()).toEqual(['at', 'isAgentsKnown', 'isStoriesKnown', 'loose', 'needsYou', 'stories', 'testQueues', 'version', 'workspaces'])
+    expect(Object.keys(bare).sort()).toEqual(['at', 'handovers', 'isAgentsKnown', 'isStoriesKnown', 'loose', 'needsYou', 'stories', 'testQueues', 'version', 'workspaces'])
     expect(bare.stories).toEqual(out.stories)
   }
 })
@@ -854,6 +857,137 @@ test('a line told to a session and a stop are no part of a section, their links 
   const story = parseStory('a', text, 0)
   // a quoted line that only begins with the word is the section's own, its link too
   expect([story?.sections[0]?.links, story?.sections[0]?.forMe]).toEqual([['https://gitlab.com/g/p/-/merge_requests/13'], ['Merge it.']])
+})
+
+test('a hand-over line is no part of a section and takes no link; its window runs down to the next one', () => {
+  const text = [
+    '# h',
+    '## h-s1 · 2026-12-01 09:00',
+    'Next: none',
+    '',
+    'FOR ME',
+    '1. Merge it.',
+    '> handover 0123abcd · h-s2 · 2026-12-01 10:00',
+    '> launched h-s2 · 2026-12-01 10:00 · by you',
+    '## h-s2 · 2026-12-01 11:00',
+    'Next: watching app!7',
+    'MR: https://gitlab.com/g/p/-/merge_requests/7',
+    '> handover 4567cdef · into · 2026-12-01 12:00',
+    '> handover 89abcdef · into · 2026-12-01 12:00 · https://gitlab.com/g/p/-/merge_requests/8',
+    '',
+  ].join('\n')
+  const story = parseStory('h', text, 0)
+  // a line of another shape is the section's own, its link too
+  expect(story?.sections.map(s => [s.name, s.forMe, s.links])).toEqual([
+    ['h-s1', ['Merge it.'], []],
+    ['h-s2', [], ['https://gitlab.com/g/p/-/merge_requests/7', 'https://gitlab.com/g/p/-/merge_requests/8']],
+  ])
+  const at = (h: number): number => new Date(2026, 11, 1, h, 0).getTime()
+  expect(windowsOf('h', text, 0).map(w => ({ ...w, sections: w.sections.map(s => s.name) }))).toEqual([
+    { id: '0123abcd', story: 'h', how: 'launch', name: 'h-s2', at: at(10), until: at(12), sections: ['h-s2'], launched: [], discarded: [] },
+    { id: '4567cdef', story: 'h', how: 'into', name: null, at: at(12), until: null, sections: [], launched: [], discarded: [] },
+  ])
+  expect(windowsOf('h', '# h\n## h-s1 · 2026-12-01 09:00\nNext: none\n', 0)).toEqual([])
+  expect(handedOf('{"id":"0123abcd","at":1,"session":"s","name":"","text":"go"}\n{"id":"0123ABCD","at":1,"text":"x"}\n{"id":"4567cdef","at":1.5,"text":"x"}\nnot json\nnull\n')).toEqual([
+    { id: '0123abcd', at: 1, session: 's', name: null, workspace: null, text: 'go' },
+  ])
+})
+
+const MRS = 'https://gitlab.com/g/p/-/merge_requests'
+const handOver = (id: string, how: string, hAgo: number): string => `> handover ${id} · ${how} · ${stamp(hAgo * HOUR)}\n`
+// One story per state a target can be in, each the target of its own hand-over, and the export of them.
+const HANDED: Record<string, string> = {
+  queued: `# queued\n${handOver('aaaaaaa1', 'queued-s1', 5)}> queued queued-s1 · ${stamp(5 * HOUR)} · slots 3/3\n`,
+  working: `# working\n${handOver('aaaaaaa2', 'working-s1', 5)}> launched working-s1 · ${stamp(5 * HOUR)} · by you\n`,
+  ended: `# ended\n${handOver('aaaaaaa3', 'ended-s1', 5)}> launched ended-s1 · ${stamp(5 * HOUR)} · by you\n`,
+  asks: `# asks\n${handOver('aaaaaaa4', 'asks-s1', 5)}> launched asks-s1 · ${stamp(5 * HOUR)} · by you\n`,
+  step: `# step\n${handOver('aaaaaaa5', 'step-s1', 5)}${close('step-s1', 4 * HOUR, 'none', 'FOR ME\n1. Run the migration.\n')}`,
+  open: `# open\n${handOver('aaaaaaa6', 'open-s1', 5)}${close('open-s1', 4 * HOUR, 'none', `MR: ${MRS}/6\n`)}`,
+  merged: `# merged\n${handOver('aaaaaaa7', 'merged-s1', 5)}${close('merged-s1', 4 * HOUR, 'watching app!7', `MR: ${MRS}/7\n`)}`,
+  done: `# done\n${handOver('aaaaaaa8', 'done-s1', 5)}${close('done-s1', 4 * HOUR, 'none')}`,
+  other: `# other\n${handOver('aaaaaaa9', 'other-s1', 5)}${close('other-s1', 4 * HOUR, 'his word on the copy')}`,
+  into: `# into\n${close('into-s1', 6 * HOUR, 'started into-s2')}${handOver('aaaaaab1', 'into', 5)}`,
+}
+const handedExport = (beside: Parameters<typeof exportOf>[2] = {}, texts = HANDED, agents: Agent[] = []) => {
+  const all = Object.entries(texts).flatMap(([name, text]) => parseStory(name, text, NOW - HOUR, true) ?? [])
+  const run = (name: string, status: string): Agent => ({ kind: 'interactive', status, name, sessionId: `${name}-id`, startedAt: NOW - 5 * HOUR })
+  const live = [run('working-s1', 'busy'), run('asks-s1', 'waiting'), run('into-s2', 'idle'), ...agents]
+  const ids = Object.values(texts).flatMap(text => [...text.matchAll(/^> handover (\S+)/gm)].map(m => m[1] ?? ''))
+  const handed = [...new Set(ids), 'bbbbbbb1'].map((id, n) => ({ id, at: NOW - 6 * HOUR + n * MIN, session: 'c0', name: 'coord', workspace: 'default', text: `work ${id}` }))
+  const first = STATUS.queue[0] as CapacityStatus['queue'][number]
+  const status = {
+    ...STATUS,
+    queue: [{ ...first, id: 31, name: 'queued-s1', story: 'queued', by: 'coord (c0)', eta: 1786700200 }, { ...first, id: 32, by: 'watch' }],
+    watches: [{ ...(STATUS.watches[0] as CapacityStatus['watches'][number]), name: 'app!7', story: 'merged', phase: 'target', url: `${MRS}/7` }],
+  }
+  const windows = Object.entries(texts).flatMap(([name, text]) => windowsOf(name, text, NOW - HOUR))
+  return exportOf(all, buildSnapshot(all, live, new Map(), NOW), { status, handed, windows, ...beside }).handovers
+}
+
+test('each target\'s state is worked out from its window, and a hand-over with none is sent', () => {
+  const out = handedExport()
+  expect(out.map(h => [h.id, h.state])).toEqual([
+    ['aaaaaaa1', 'queued'],
+    ['aaaaaaa2', 'working'],
+    ['aaaaaaa3', 'ended'],
+    ['aaaaaaa4', 'needs-you'],
+    ['aaaaaaa5', 'needs-you'],
+    ['aaaaaaa6', 'open'],
+    ['aaaaaaa7', 'merged'],
+    ['aaaaaaa9', 'needs-you'],
+    ['aaaaaab1', 'working'],
+    ['bbbbbbb1', 'sent'],
+    ['aaaaaaa8', 'done'],
+  ])
+  // its launch waits second in the drain's order, behind a watch's launch
+  expect(out[0]).toEqual({
+    id: 'aaaaaaa1',
+    at: NOW - 6 * HOUR,
+    session: 'c0',
+    name: 'coord',
+    workspace: 'default',
+    text: 'work aaaaaaa1',
+    state: 'queued',
+    doneAt: null,
+    targets: [
+      { story: 'queued', at: NOW - 5 * HOUR, how: 'launch', name: 'queued-s1', state: 'queued', queuePlace: 2, eta: 1786700200000, requests: [], outputs: [], closedAt: null },
+    ],
+  })
+  expect(out.find(h => h.id === 'aaaaaaa6')?.targets[0]?.requests.map(r => [r.url, r.state])).toEqual([[`${MRS}/6`, 'unknown']])
+  expect(out.find(h => h.id === 'aaaaaaa7')?.targets[0]?.requests.map(r => [r.url, r.state, r.seenBy])).toEqual([[`${MRS}/7`, 'merged', 'app!7']])
+  expect(out.find(h => h.id === 'aaaaaab1')?.targets[0]).toMatchObject({ how: 'into', name: null, closedAt: null })
+  expect(out.find(h => h.id === 'aaaaaaa8')).toMatchObject({ state: 'done', doneAt: NOW - 4 * HOUR, targets: [{ closedAt: NOW - 4 * HOUR }] })
+  // the step ticked, its target is done; with no agents known, a launch nothing shows is not taken for ended
+  const key = stepsOf(parseStory('step', HANDED.step ?? '', NOW) as Story)[0]?.key ?? ''
+  expect(handedExport({ ticks: { [key]: true } }).find(h => h.id === 'aaaaaaa5')?.state).toBe('done')
+  const all = Object.entries(HANDED).flatMap(([name, text]) => parseStory(name, text, NOW - HOUR, true) ?? [])
+  const windows = Object.entries(HANDED).flatMap(([name, text]) => windowsOf(name, text, NOW - HOUR))
+  const handed = [{ id: 'aaaaaaa3', at: NOW - HOUR, session: null, name: null, workspace: 'nowhere', text: 'x' }]
+  expect(exportOf(all, buildSnapshot(all, undefined, new Map(), NOW), { handed, windows }).handovers.map(h => [h.state, h.workspace])).toEqual([['working', 'default']])
+})
+
+test('two targets show the least advanced, and a second hand-over\'s line ends the first\'s window', () => {
+  const texts = {
+    a: `# a\n${handOver('0000000a', 'a-s1', 5)}> launched a-s1 · ${stamp(5 * HOUR)} · by you\n${handOver('0000000b', 'a-s2', 4)}> launched a-s2 · ${stamp(4 * HOUR)} · by you\n${close('a-s1', 3 * HOUR, 'none')}`,
+    b: `# b\n${handOver('0000000a', 'b-s1', 5)}${close('b-s1', 2 * HOUR, 'started b-s2')}${close('b-s2', HOUR, 'none')}`,
+  }
+  const run = (name: string): Agent => ({ kind: 'interactive', status: 'busy', name, sessionId: `${name}-id`, startedAt: NOW - 4 * HOUR })
+  const out = handedExport({}, texts, [run('a-s2')])
+  expect(out.map(h => [h.id, h.state, h.targets.map(t => [t.story, t.name, t.state, t.closedAt])])).toEqual([
+    ['0000000a', 'ended', [['a', 'a-s1', 'ended', null], ['b', 'b-s1', 'done', NOW - HOUR]]],
+    ['0000000b', 'working', [['a', 'a-s2', 'working', NOW - 3 * HOUR]]],
+    ['bbbbbbb1', 'sent', []],
+  ])
+})
+
+test('a hand-over is in the export for 7 days from its at, and its outputs are the texts saved in a window', () => {
+  const outputs = new Map([['done', [
+    { name: 'reply', path: '/me/.claude/stories/done.reply.md', at: NOW - 4 * HOUR },
+    { name: 'older', path: '/me/.claude/stories/done.older.md', at: NOW - 6 * HOUR },
+  ]]])
+  const handed = [6, 8].map(days => ({ id: 'aaaaaaa8', at: NOW - days * DAY, session: 'c0', name: 'coord', workspace: 'default', text: `${days} days` }))
+  const out = handedExport({ handed, outputs })
+  expect(out.map(h => [h.text, h.targets[0]?.outputs.map(o => o.name)])).toEqual([['6 days', ['reply']]])
 })
 
 test('a session\'s closedAt is its close since it started, as handoff\'s tell reads it (fixtures/closed.ts)', () => {

@@ -90,6 +90,11 @@ const ABOUT = /^> about (\S+) · (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) · ([\s
 // `flowkit-session tell` typed to a session, and a turn `stop` ended. The told line is his free text: no
 // request link is taken from it, nor from the stop.
 const REACHED = /^> (?:told \S+ · \d{4}-\d{2}-\d{2} \d{2}:\d{2} · [\s\S]*|stopped \S+ · \d{4}-\d{2}-\d{2} \d{2}:\d{2})$/
+// "> handover <id> · <session>|into · <YYYY-MM-DD HH:MM>": where a hand-over of the user's went, as handoff writes it:
+// the launch flowkit-spawn made for it (its session's name), or `into` a task already running (`flowkit-session hand
+// --into`). No part of a section, and no request link is taken from it; its window (windowsOf) is the file from it
+// down to the next such line.
+const HANDOVER = /^> handover ([0-9a-f]{8}) · (into|[A-Za-z0-9][A-Za-z0-9._-]*) · (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/
 export const ABOUT_CHECK = 'to-do-check'
 export const ABOUT_MAX = 200
 // The first `> about` line of a launch, else the To Do Check's first; none where neither has a text.
@@ -193,7 +198,7 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
     const isUnderHead = isHead
     isHead = false
     // what the task is for (aboutOf): no part of a section, its links none of the section's
-    if (ABOUT.test(line) || REACHED.test(line)) continue
+    if (ABOUT.test(line) || REACHED.test(line) || HANDOVER.test(line)) continue
     // As handoff's backend.py reads it (story_workspace): the last such line, its last " · " field.
     if (line.startsWith('> workspace ')) workspace = line.includes(' · ') ? strip(line.slice(line.lastIndexOf(' · ') + 3)) : ''
     const begun = LAUNCHED.exec(line)
@@ -276,6 +281,72 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
     ...(about === undefined ? {} : { about }),
   }
 }
+
+// A hand-over's target in a story file: its `> handover` line's id, how (`launch`, with the launched session's
+// name, or `into`, with none) and time, and what the file says from that line down to the next `> handover` line
+// (`until`, that line's time; null for the last): its sections, the sessions its `> launched` lines name while no
+// section stands there, and those a `> discarded` line ended.
+export type Window = {
+  id: string
+  story: string
+  how: 'launch' | 'into'
+  name: string | null
+  at: number
+  until: number | null
+  sections: Section[]
+  launched: string[]
+  discarded: string[]
+}
+export const windowsOf = (story: string, text: string, mtimeMs: number): Window[] => {
+  if (!text.includes('> handover ')) return []
+  const lines = text.split('\n')
+  const marks = lines.flatMap((line, i) => {
+    const m = HANDOVER.exec(line)
+    return m === null ? [] : [{ i, m }]
+  })
+  const timeOf = (m: RegExpExecArray): number =>
+    new Date(Number(m[3]), Number(m[4]) - 1, Number(m[5]), Number(m[6]), Number(m[7])).getTime()
+  return marks.map(({ i, m }, k) => {
+    const next = marks[k + 1]
+    const part = parseStory(story, lines.slice(i + 1, next?.i ?? lines.length).join('\n'), mtimeMs, true)
+    const isInto = m[2] === 'into'
+    return {
+      id: m[1] ?? '',
+      story,
+      how: isInto ? ('into' as const) : ('launch' as const),
+      name: isInto ? null : (m[2] ?? null),
+      at: timeOf(m),
+      until: next === undefined ? null : timeOf(next.m),
+      sections: part?.sections ?? [],
+      launched: (part?.launched ?? []).map(l => l.name),
+      discarded: (part?.discarded ?? []).map(d => d.name),
+    }
+  })
+}
+
+// A line of handoff's flowkit/handovers.jsonl (`flowkit-session hand`): what the user handed a session, when (epoch
+// milliseconds), and that session's id, name and workspace. A line of another shape is passed over.
+export type Handed = { id: string; at: number; session: string | null; name: string | null; workspace: string | null; text: string }
+export const handedOf = (text: string | undefined): Handed[] =>
+  (text ?? '').split('\n').flatMap(line => {
+    try {
+      const r: unknown = JSON.parse(line)
+      if (typeof r !== 'object' || r === null) return []
+      const { id, at, session, name, workspace, text: said } = r as Record<string, unknown>
+      if (typeof id !== 'string' || !/^[0-9a-f]{8}$/.test(id) || typeof at !== 'number' || !Number.isInteger(at) || typeof said !== 'string') return []
+      const word = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null)
+      return [{ id, at, session: word(session), name: word(name), workspace: word(workspace), text: said }]
+    } catch {
+      return []
+    }
+  })
+// A text a session saved beside its story for the user (handoff's `save-text`, <story>.<name>.md), with the time of
+// its file's last change.
+export type Output = { name: string; path: string; at: number }
+// How far a hand-over's target has come, least first: the hand-over shows its least advanced target's.
+export const HAND_STATES = ['needs-you', 'ended', 'queued', 'working', 'open', 'merged', 'done'] as const
+export type HandState = (typeof HAND_STATES)[number]
+export const HANDOVER_DAYS = 7
 
 // The sessions a story's last close left for the user to start (`Next: pending`): those still left,
 // and those a `> discarded` line below that close ended. handoff's handoff.py (left_pending) reads
@@ -873,6 +944,9 @@ export type Beside = {
   drops?: Ticks
   titles?: Titles
   queues?: readonly { name: string; tests: readonly TestLine[] }[]
+  handed?: readonly Handed[]
+  windows?: readonly Window[]
+  outputs?: ReadonlyMap<string, readonly Output[]>
 }
 
 // One thing that waits for the user. `story`, `session` and `name` are null where there is none
@@ -1036,6 +1110,78 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
       }
     }
   }
+  // What the user handed a session, and where it went: each target's state worked out from its window, the
+  // hand-over's its least advanced target's, `sent` while it has none; for HANDOVER_DAYS from its `at`, open first.
+  const queue = gate.capacity?.queue ?? []
+  // a queued launch's place as capacity.py numbers it: a watch's launches, then those put first, then the oldest
+  const drain = gate.capacity === undefined ? [] : [...(beside.status as CapacityStatus).queue]
+    .sort((a, b) => Number(a.by !== 'watch') - Number(b.by !== 'watch') || Number(a.first !== true) - Number(b.first !== true))
+    .map(q => q.id)
+  const least = (states: readonly HandState[]): HandState =>
+    states.reduce((a, b) => (HAND_STATES.indexOf(b) < HAND_STATES.indexOf(a) ? b : a))
+  const targetOf = (w: Window) => {
+    const card = snap.cards.find(c => c.story === w.story)
+    // its story's sessions, and those of no story: one launched into a story that has a close is on no card
+    const chips = [...(card?.chips ?? []), ...snap.loose].filter(c => !c.isReporter)
+    const closed = new Set(w.sections.filter(s => !s.isFinal).map(s => s.name))
+    // what the window still owes: its launch, the sessions its closes started, queued or left for the user, and the
+    // watches they named, each until a section of its name stands in the window
+    const owed = new Map<string, Next['kind'] | 'launch'>()
+    for (const n of [...(w.name === null ? [] : [w.name]), ...w.launched]) owed.set(n, 'launch')
+    for (const s of w.sections) for (const n of s.next.names) owed.set(n, s.next.kind)
+    for (const n of [...owed.keys()]) if (closed.has(n) || (owed.get(n) === 'pending' && w.discarded.includes(n))) owed.delete(n)
+    const waits = (n: string) => queue.find(q => q.story === w.story && q.name === n)
+    const asking = (c: Chip): boolean => c.state === 'needs-you' || asked.some(q => q.session === c.id)
+    const stateOf = (named: readonly Chip[], n: string | null): HandState => {
+      if (named.some(asking)) return 'needs-you'
+      if (named.some(c => c.state === 'working' || c.state === 'idle')) return 'working'
+      if (n !== null && waits(n) !== undefined) return 'queued'
+      return snap.isAgentsKnown ? 'ended' : 'working'
+    }
+    const last = w.sections[w.sections.length - 1]
+    const states = [...owed].map(([n, kind]) =>
+      kind === 'pending' ? ('needs-you' as const) : kind === 'watching' ? ('open' as const) : stateOf(chips.filter(c => c.name === n), n),
+    )
+    if (last?.isFinal === true) states.splice(0, states.length, 'done')
+    else if (states.length === 0)
+      states.push(last === undefined ? stateOf((card?.chips ?? []).filter(c => !c.isReporter && c.state !== 'ended'), null) : last.next.kind === 'other' ? 'needs-you' : 'done')
+    const urls = [...new Set(w.sections.flatMap(s => s.links.map(canonical)).filter((u): u is string => u !== null))]
+    const requests = urls.map(url => request({ ref: url, number: Number(/(\d+)$/.exec(url)?.[1]), url }))
+    let state = least(states)
+    if (requests.length > 0 && (state === 'done' || state === 'open')) {
+      const isOpen = requests.some(r => r.state === 'open' || r.state === 'unknown')
+      state = isOpen ? 'open' : state === 'open' ? 'merged' : 'done'
+    }
+    const mine = new Set([...owed.keys(), ...closed])
+    const isStep = (card?.steps ?? []).some(s => beside.ticks?.[s.key] !== true && w.sections.some(x => x.name === s.from && x.at === s.at))
+    const isAsked = chips.some(c => (mine.has(c.name) || (w.how === 'into' && card?.chips.includes(c) === true)) && asking(c))
+    if (isStep || isAsked) state = 'needs-you'
+    const waiting = [...owed.keys()].map(waits).find(q => q !== undefined)
+    return {
+      story: w.story,
+      at: w.at,
+      how: w.how,
+      name: w.name,
+      state,
+      queuePlace: waiting === undefined ? null : drain.indexOf(waiting.id) + 1 || null,
+      eta: waiting?.eta ?? null,
+      requests,
+      outputs: (beside.outputs?.get(w.story) ?? []).filter(o => o.at >= w.at && (w.until === null || o.at < w.until)),
+      closedAt: last?.at ?? null,
+    }
+  }
+  const handovers = (beside.handed ?? [])
+    .filter(h => h.at >= snap.at - HANDOVER_DAYS * DAY)
+    .map(h => {
+      const targets = (beside.windows ?? [])
+        .filter(w => w.id === h.id)
+        .sort((a, b) => a.at - b.at || a.story.localeCompare(b.story))
+        .map(targetOf)
+      const state: HandState | 'sent' = targets.length === 0 ? 'sent' : least(targets.map(t => t.state))
+      const times = targets.flatMap(t => [t.closedAt ?? 0, ...t.requests.filter(r => r.state === 'merged').map(r => r.seenAt ?? 0)])
+      return { ...h, workspace: named(h.workspace ?? undefined), state, doneAt: state === 'done' ? Math.max(0, ...times) || null : null, targets }
+    })
+    .sort((a, b) => Number(a.state === 'done') - Number(b.state === 'done') || a.at - b.at)
   return {
     version: EXPORT_VERSION,
     at: snap.at,
@@ -1085,6 +1231,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
     }),
     workspaces: [...listed],
     needsYou,
+    handovers,
     ...gate,
     ...(gate.capacity === undefined ? {} : { capacity: { ...gate.capacity, restartHold: beside.restartHold ?? null } }),
   }
