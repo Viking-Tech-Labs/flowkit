@@ -797,8 +797,8 @@ New in 0.32.0, and not yet stable: `hand` is an app's Hand over. It types the te
 does, with `[hand-over <id>]` at its end, and records it in `~/.claude/flowkit/handovers.jsonl`;
 refused, it writes nothing. Where the work went is a `> handover <id> · <name> · <time>` line in
 each story's file: `flowkit-spawn --handover <id>` writes one for its launch (at its queueing for a
-queued one), and without the option the launching session's newest hand-over read since your
-newest prompt to it; `hand --into <story>` writes `into` for one sent into a task already running.
+queued one), and without the option the launching session's newest hand-over read in the turn it
+is in; `hand --into <story>` writes `into` for one sent into a task already running.
 The board's `handovers` works each target's state out from there; `docs/extending.md` has it all.
 
 New in 0.18.0: `claim` answers `flowkit continued it` only once `--wait` is over (5 seconds

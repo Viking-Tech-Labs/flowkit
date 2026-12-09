@@ -330,8 +330,9 @@ from its `at`, the open ones first, then the oldest first: `id`, `at`, `session`
 `workspace`, `text`, `state`, `doneAt` and `targets`. A target is a `> handover <id> · <name>|into ·
 <time>` line of a story file: `story`, `at`, `how` (`launch` or `into`), `name`, `state`,
 `queuePlace`, `eta`, `requests`, `outputs` (the texts saved beside the story meanwhile) and
-`closedAt`, its state worked out from the file below its line, down to the next such line; the
-hand-over shows its least advanced target's, `sent` while it has none. A `> handover` line is no
+`closedAt`, its state worked out from the file below its line, down to the next such line, and
+from the closes further down of the sessions it owes; the hand-over shows its least advanced
+target's, `sent` while it has none. A `> handover` line is no
 part of a section either. `docs/extending.md` ("The board's JSON") has each field in full.
 
 New, and not yet stable: a story that a launch started and no session has closed yet has an

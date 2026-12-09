@@ -296,13 +296,14 @@ without the id. It prints the id; refused as `type` is refused, it writes nothin
 file at the first hand-over 8 days after its `at`, which writes the file again whole through a
 temporary file. Where the work went is a `> handover` line in each story's file ([The story file's
 lines](#the-story-files-lines)): `flowkit-spawn --handover <id>` writes one for its launch, and
-without the option, the launching session's newest hand-over read since your newest prompt to it, in
-that prompt or in a line queued while it worked (a prompt of a task, of another session or of
-flowkit's own is passed over); `hand --into <story>` writes one for a hand-over sent into a task
-already running, the one `--handover` names, else the calling session's newest read the same way. A
-session that reads two hand-overs in one turn names each with `--handover`: the newest is all the
-fallback finds. The board works each target's state out from there (`handovers` in [The board's
-JSON](#the-boards-json)).
+without the option, the launching session's newest hand-over read in the turn it is in: in the
+prompt that began the turn, or in a line queued while it worked; `hand --into <story>` writes one
+for a hand-over sent into a task already running, the one `--handover` names, else the calling
+session's newest read the same way. What a session starts in a later turn, whatever began it (a
+task's notice, another session's message, a /command of yours), is not counted to a hand-over it
+read before: there it names the hand-over with `--handover`, as does a session that reads two in
+one turn, since the newest is all the fallback finds. The board works each target's state out from
+there (`handovers` in [The board's JSON](#the-boards-json)).
 
 `<session>` is a session id, a name as `claude agents` lists it, or a process id (digits alone).
 A hook gets the first as `session_id` on its standard input and the last as `$CLAUDE_PID`.
@@ -1438,14 +1439,19 @@ until a release's notes say they stay, and while they do `version` does not coun
   requests its window names, each the object a step's `requests` holds), `outputs` (the texts
   `handoff.py save-text` saved beside the story in its window: `name`, `path`, `at`) and `closedAt`
   (its window's newest close, `null` while none). A target's state comes from its window, the story
-  file from its `> handover` line down to the next one: `queued` (its launch waits), `working`,
-  `needs-you` (a question, a prompt, an unticked FOR ME step of the window, a close whose `Next:`
-  names no session's start), `open` (a request named and not merged, or a watch it waits for),
-  `merged`, `done` (a close whose `Next:` is none, or a final report, with no request open), `ended`
-  (its sessions gone with no close). A session a close of the window started, queued or left pending
-  takes the target with it until its own close stands in the window. The hand-over's `state` is its
-  least advanced target's, in this order: `needs-you`, `ended`, `queued`, `working`, `open`,
-  `merged`, `done`; `sent` while it has none.
+  file from its `> handover` line down to the next one, and from the closes below that of the
+  sessions it owes (a session that closes after a later hand-over's line still closes its own
+  target; a hand-over sent `into` a task takes that task's next close): `queued` (its launch
+  waits), `working`, `needs-you` (a question, a prompt, an unticked FOR ME step of the window, a
+  close whose `Next:` names no session's start), `open` (a request named and not merged, or a watch
+  it waits for), `merged` (a watch it waits for and a request of its window merged; one closed
+  without a merge is not), `done` (a close whose `Next:` is none, or a final report, with no
+  request open), `ended` (its sessions gone with no close; a session nothing shows yet counts as
+  `working` for ten minutes from its launch or from the close that started it, as on its card). A
+  session a close of the window started, queued or left pending takes the target with it until its
+  own close stands there; one left pending is `needs-you` only until it runs or waits in the queue.
+  The hand-over's `state` is its least advanced target's, in this order: `needs-you`, `ended`,
+  `queued`, `working`, `open`, `merged`, `done`; `sent` while it has none.
 - `dropped`, `title` and `titledAt` on a FOR ME step (new in board 0.9.0, not yet stable), beside
   `ticked` and like it only when the ticks' file is one the board reads: whether its tick is a drop
   (taken off the list as outdated, not done; it is ticked too), the short title `flowkit-board apply`
