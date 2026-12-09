@@ -1657,7 +1657,9 @@ class Capacity(unittest.TestCase):
             f"b · wave 1 · now · ready ~{hm(50)} · 1 slice · shed",
             f"c · wave 2 · start ~{hm(100)} · ready ~{hm(150)} · 1 slice · needs emulator, simulator",
             f"Plan: 1 of 3 now (a) · 1 queued (c ~{hm(100)}) · 1 shed (b) · slots 3/3 · 1 wait on your testing"])
-        self.assertEqual(capacity.read_tests("epic")[1][-1], ["c", "", "", "queued, wave 2, needs emulator, simulator", hm(150)])
+        day = lambda m: "Since: " + time.strftime("%Y-%m-%d %H:%M", time.localtime(self.T + m * self.M))
+        self.assertEqual(capacity.read_tests("epic")[1][-1],
+                         ["c", "", "", "queued, wave 2, needs emulator, simulator", hm(150), day(0)])
         self.assertEqual(capacity.ties(), {"c": {"story": "epic", "item": "c"}})
         self.assertIn(("waves", 3), [(e["event"], e.get("items")) for e in self.log_events()], "a batch, for the report")
         # the drain moves the line to running with its ready time
@@ -1666,7 +1668,7 @@ class Capacity(unittest.TestCase):
                              "continuation": False, "queued": self.T})
         with mock.patch.object(capacity, "spawn", side_effect=lambda e: self.sleeper()):
             capacity.drain([], t=self.T + 5 * self.M)
-        self.assertEqual(capacity.read_tests("epic")[1][-1][3:], ["running", hm(55)])
+        self.assertEqual(capacity.read_tests("epic")[1][-1][3:], ["running", hm(55), day(5)], "a new stage, a new Since")
         self.assertEqual(capacity.read_tests("epic")[1][0], ["Login", "!1", "sim", "ready to test", "", "on the release build"],
                          "a sixth field is a note, not the ETA, and a rewrite keeps it")
         self.assertEqual(capacity.ties(), {})
@@ -1680,8 +1682,8 @@ class Capacity(unittest.TestCase):
         _, lines = capacity.read_tests("epic")
         self.assertEqual(sorted(x[0] for x in lines), sorted(f"{w}-{n}" for w in "ab" for n in range(8)), "no write lost")
         self.assertEqual({x[4] for x in lines}, {"14:30"})
-        r = self.cli("testq", "epic", "set", "a-0", "--state", "ready to test", "--eta", "", "--mr", "!9")
-        self.assertEqual(r.stdout.strip(), "a-0 · !9 ·  · ready to test ·")
+        r = self.cli("testq", "epic", "set", "a-0", "--state", "ready to test", "--eta", "", "--mr", "!9", at=self.T)
+        self.assertEqual(r.stdout.strip(), f"a-0 · !9 ·  · ready to test ·  · Since: {time.strftime('%Y-%m-%d %H:%M', time.localtime(self.T))}")
         test = [e for e in self.log_events() if e["event"] == "test"]
         self.assertEqual(len(test), 17)
         self.assertEqual((test[-1]["before"], test[-1]["state"], test[-1]["eta"]), ("building", "ready to test", ""))
@@ -1691,11 +1693,31 @@ class Capacity(unittest.TestCase):
         self.assertFalse(capacity.tests_path("epic").exists(), "an empty queue deletes the file")
         self.assertEqual(self.cli("testq", "epic", "drop", "a-0").returncode, 1)
 
+    def test_testq_state_starts_with_a_stage_and_since_notes_each_change_of_it(self):
+        """Decision 152: a state's first word is one of the stages, Since: when it last changed (ready and
+        testing are one), and a line is yours by its stage and gate alone (146)."""
+        stamp = lambda t: "Since: " + time.strftime("%Y-%m-%d %H:%M", time.localtime(t))
+        link = "https://gitlab.com/g/p/-/merge_requests/9"
+        r = self.cli("testq", "epic", "set", "Login", "--state", "to test (you)")
+        self.assertEqual((r.returncode, r.stdout), (2, ""))
+        self.assertIn("starts with one of building, running, queued, ready, testing, fixing, passed, merged, dropped", r.stderr)
+        self.assertFalse(capacity.tests_path("epic").exists(), "nothing is written")
+        for n, state in enumerate(("building", "ready to test", "testing on the phone", "ready, again")):
+            self.assertEqual(self.cli("testq", "epic", "set", "Login", "--state", state, "--mr", link, at=self.T + n * 600).returncode, 0)
+        line = capacity.read_tests("epic")[1][0]
+        self.assertEqual(line, ["Login", link, "", "ready, again", "", stamp(self.T + 600)], "ready and testing are one stage")
+        self.assertTrue(capacity.is_yours(line))
+        self.cli("testq", "epic", "set", "Login", "--state", "fixing: the e2e job failed", at=self.T + 3000)
+        line = capacity.read_tests("epic")[1][0]
+        self.assertEqual((line[5:], capacity.is_yours(line)), ([stamp(self.T + 3000)], False))
+        self.assertEqual(self.cli("testq", "epic", "set", "Login", "--state", "").returncode, 2, "an empty state has no stage")
+
     def test_testq_eta_is_the_fifth_field_and_the_notes_stay(self):
         notes = "sim build 412 · dark mode too · see the story · after the release · ask before merging"
         path = capacity.tests_path("epic")
         path.write_text(f"# epic test queue\nLogin · !1 · sim · building · 14:30 · {notes}\nShort · !2\nJust a sentence\n")
-        r = self.cli("testq", "epic", "set", "Login", "--eta", "15:10", "--state", "ready to test")
+        r = self.cli("testq", "epic", "set", "Login", "--eta", "15:10", "--state", "ready to test", at=self.T)
+        notes += f" · Since: {time.strftime('%Y-%m-%d %H:%M', time.localtime(self.T))}"
         self.assertEqual(r.stdout.strip(), f"Login · !1 · sim · ready to test · 15:10 · {notes}")
         self.assertEqual(self.cli("testq", "epic", "set", "Login", "--eta", "").stdout.strip(),
                          f"Login · !1 · sim · ready to test ·  · {notes}", "a cleared ETA leaves its place, the notes stay sixth")
@@ -1723,19 +1745,20 @@ class Capacity(unittest.TestCase):
                          "one written in a field's place is lifted out of it")
         self.assertEqual(lines[3][:6], ["Fonts", "!10", "tested", "", "", "gate: merges on green"])
         # a write of another line leaves every line without a gate, and one whose gate is a note, as written
-        self.cli("testq", "epic", "set", "New", "--state", "building")
+        self.cli("testq", "epic", "set", "New", "--state", "building", at=self.T)
+        since = f"Since: {time.strftime('%Y-%m-%d %H:%M', time.localtime(self.T))}"
         self.assertEqual(path.read_text(), old.replace("Colours · !9 · Gate:", "Colours · !9 ·  ·  ·  · Gate:").replace(
             "Fonts · !10 · gate: merges on green · tested", "Fonts · !10 · tested ·  ·  · gate: merges on green")
-            + "New ·  ·  · building\n")
+            + f"New ·  ·  · building ·  · {since}\n")
         # --gate: free text, replaced where it stands, added last, removed by an empty one
         self.assertEqual(self.cli("testq", "epic", "set", "Vehicles", "--gate", "your look, then merges on green").stdout.strip(),
                          "Vehicles · !8 · emulator · building · 15:00 · on build 412 · Gate: your look, then merges on green · Gate: later")
         self.assertEqual(self.cli("testq", "epic", "set", "New", "--gate", "Gate: device test").stdout.strip(),
-                         "New ·  ·  · building ·  · Gate: device test")
+                         f"New ·  ·  · building ·  · {since} · Gate: device test")
         self.assertEqual(self.cli("testq", "epic", "set", "Receipts list", "--gate", "merges on green", "--eta", "").stdout.strip(),
                          "Receipts list · !7 · sim · ready to test ·  · held at the gate: his word · the Gate: is review"
                          " · Gate: merges on green")
-        self.assertEqual(self.cli("testq", "epic", "set", "New", "--gate", "").stdout.strip(), "New ·  ·  · building ·")
+        self.assertEqual(self.cli("testq", "epic", "set", "New", "--gate", "").stdout.strip(), f"New ·  ·  · building ·  · {since}")
         self.assertEqual([e.get("gate") for e in self.log_events() if e["event"] == "test"],
                          [None, "your look, then merges on green", "Gate: device test", "merges on green", ""])
 
@@ -1744,7 +1767,9 @@ class Capacity(unittest.TestCase):
         for case in json.loads((PLUGIN / "tests" / "fixtures" / "test-lines.json").read_text(encoding="utf-8")):
             capacity.tests_path("case").write_bytes(case["text"].encode("utf-8"))
             lines = [{"item": x[0], "mr": x[1], "device": x[2], "state": x[3], "eta": x[4], "notes": " · ".join(x[5:]),
-                      "gate": capacity.gate_of(x), "yours": capacity.is_yours(x)} for x in capacity.read_tests("case")[1]]
+                      "gate": capacity.gate_of(x), "yours": capacity.is_yours(x), "stage": capacity.stage_of(x[3]) or None,
+                      "since": capacity.since_of(x) and time.strftime("%Y-%m-%d %H:%M", time.localtime(capacity.since_of(x))),
+                      "afterMerge": capacity.after_merge(x)} for x in capacity.read_tests("case")[1]]
             self.assertEqual(lines, case["lines"], case["case"])
 
     def test_the_plan_line_leaves_out_what_merges_on_green(self):

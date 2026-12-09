@@ -14,7 +14,10 @@ export default [
         "eta": "14:30",
         "notes": "Gate: device test",
         "gate": "device test",
-        "yours": true
+        "yours": true,
+        "stage": "ready",
+        "since": null,
+        "afterMerge": false
       }
     ]
   },
@@ -30,7 +33,10 @@ export default [
         "eta": "",
         "notes": "Gate: merges on green once the pipeline is",
         "gate": "merges on green once the pipeline is",
-        "yours": false
+        "yours": false,
+        "stage": "ready",
+        "since": null,
+        "afterMerge": false
       }
     ]
   },
@@ -46,7 +52,10 @@ export default [
         "eta": "",
         "notes": "Gate: your look",
         "gate": "your look",
-        "yours": true
+        "yours": true,
+        "stage": "ready",
+        "since": null,
+        "afterMerge": false
       }
     ]
   },
@@ -62,7 +71,10 @@ export default [
         "eta": "",
         "notes": "Gate: device test, then merges on green",
         "gate": "device test, then merges on green",
-        "yours": true
+        "yours": true,
+        "stage": "ready",
+        "since": null,
+        "afterMerge": false
       }
     ]
   },
@@ -78,7 +90,10 @@ export default [
         "eta": "",
         "notes": "Gate: your device test",
         "gate": "your device test",
-        "yours": false
+        "yours": false,
+        "stage": "passed",
+        "since": null,
+        "afterMerge": false
       }
     ]
   },
@@ -94,7 +109,10 @@ export default [
         "eta": "15:00",
         "notes": "on build 412 · Gate: device test (Android) · Gate: later",
         "gate": "device test (Android)",
-        "yours": false
+        "yours": false,
+        "stage": "building",
+        "since": null,
+        "afterMerge": false
       }
     ]
   },
@@ -110,12 +128,15 @@ export default [
         "eta": "",
         "notes": "held at the gate: his word",
         "gate": "",
-        "yours": true
+        "yours": false,
+        "stage": null,
+        "since": null,
+        "afterMerge": false
       }
     ]
   },
   {
-    "case": "to test as a whole word only",
+    "case": "words that do not start with a stage wait on nobody, to test among them",
     "text": "Proto · !8 · sim · untested\nRoute · !9 · sim · waiting to test\n",
     "lines": [
       {
@@ -126,7 +147,10 @@ export default [
         "eta": "",
         "notes": "",
         "gate": "",
-        "yours": false
+        "yours": false,
+        "stage": null,
+        "since": null,
+        "afterMerge": false
       },
       {
         "item": "Route",
@@ -136,7 +160,10 @@ export default [
         "eta": "",
         "notes": "",
         "gate": "",
-        "yours": true
+        "yours": false,
+        "stage": null,
+        "since": null,
+        "afterMerge": false
       }
     ]
   },
@@ -152,7 +179,10 @@ export default [
         "eta": "ETA",
         "notes": "notes",
         "gate": "",
-        "yours": false
+        "yours": false,
+        "stage": null,
+        "since": null,
+        "afterMerge": false
       }
     ]
   },
@@ -168,7 +198,10 @@ export default [
         "eta": "16:00",
         "notes": "",
         "gate": "",
-        "yours": false
+        "yours": false,
+        "stage": null,
+        "since": null,
+        "afterMerge": false
       },
       {
         "item": "Just a sentence",
@@ -178,7 +211,10 @@ export default [
         "eta": "",
         "notes": "",
         "gate": "",
-        "yours": false
+        "yours": false,
+        "stage": null,
+        "since": null,
+        "afterMerge": false
       }
     ]
   },
@@ -194,7 +230,10 @@ export default [
         "eta": "",
         "notes": "",
         "gate": "",
-        "yours": true
+        "yours": true,
+        "stage": "ready",
+        "since": null,
+        "afterMerge": false
       },
       {
         "item": "B",
@@ -204,7 +243,10 @@ export default [
         "eta": "",
         "notes": "",
         "gate": "",
-        "yours": false
+        "yours": false,
+        "stage": null,
+        "since": null,
+        "afterMerge": false
       }
     ]
   },
@@ -220,7 +262,262 @@ export default [
         "eta": "",
         "notes": "",
         "gate": "",
-        "yours": true
+        "yours": true,
+        "stage": "ready",
+        "since": null,
+        "afterMerge": false
+      }
+    ]
+  },
+  {
+    "case": "the stage is the state's first word where it is one of the set; any other first word is none",
+    "text": "A · !1 · sim · fixing: the e2e job failed\nB · !2 · sim · queued, wave 2, needs sim · 16:40\nC · !3 · sim · Testing on the phone\nD · !4 · sim · readying\nE · !5 · sim · to test (you)\nF · !6 · sim · merged\n",
+    "lines": [
+      {
+        "item": "A",
+        "mr": "!1",
+        "device": "sim",
+        "state": "fixing: the e2e job failed",
+        "eta": "",
+        "notes": "",
+        "gate": "",
+        "yours": false,
+        "stage": "fixing",
+        "since": null,
+        "afterMerge": false
+      },
+      {
+        "item": "B",
+        "mr": "!2",
+        "device": "sim",
+        "state": "queued, wave 2, needs sim",
+        "eta": "16:40",
+        "notes": "",
+        "gate": "",
+        "yours": false,
+        "stage": "queued",
+        "since": null,
+        "afterMerge": false
+      },
+      {
+        "item": "C",
+        "mr": "!3",
+        "device": "sim",
+        "state": "Testing on the phone",
+        "eta": "",
+        "notes": "",
+        "gate": "",
+        "yours": true,
+        "stage": "testing",
+        "since": null,
+        "afterMerge": false
+      },
+      {
+        "item": "D",
+        "mr": "!4",
+        "device": "sim",
+        "state": "readying",
+        "eta": "",
+        "notes": "",
+        "gate": "",
+        "yours": false,
+        "stage": null,
+        "since": null,
+        "afterMerge": false
+      },
+      {
+        "item": "E",
+        "mr": "!5",
+        "device": "sim",
+        "state": "to test (you)",
+        "eta": "",
+        "notes": "",
+        "gate": "",
+        "yours": false,
+        "stage": null,
+        "since": null,
+        "afterMerge": false
+      },
+      {
+        "item": "F",
+        "mr": "!6",
+        "device": "sim",
+        "state": "merged",
+        "eta": "",
+        "notes": "",
+        "gate": "",
+        "yours": false,
+        "stage": "merged",
+        "since": null,
+        "afterMerge": false
+      }
+    ]
+  },
+  {
+    "case": "a Since note is when the stage last changed, lifted out of a field's place as a gate is; one that is no time is a note",
+    "text": "G · https://gitlab.com/g/p/-/merge_requests/7 · Pixel 8 · ready to test ·  · Gate: your device test · Since: 2026-12-09 14:31\nH · !8 · sim · building · 15:00 · Since: 2026-13-40 10:00\nI · !9 · sim · fixing · Since: 2026-12-09 14:31\nJ · !10 · sim · ready · Since: 2026-12-09 9:05 · Since: 2026-12-09 10:00\n",
+    "lines": [
+      {
+        "item": "G",
+        "mr": "https://gitlab.com/g/p/-/merge_requests/7",
+        "device": "Pixel 8",
+        "state": "ready to test",
+        "eta": "",
+        "notes": "Gate: your device test · Since: 2026-12-09 14:31",
+        "gate": "your device test",
+        "yours": true,
+        "stage": "ready",
+        "since": "2026-12-09 14:31",
+        "afterMerge": false
+      },
+      {
+        "item": "H",
+        "mr": "!8",
+        "device": "sim",
+        "state": "building",
+        "eta": "15:00",
+        "notes": "Since: 2026-13-40 10:00",
+        "gate": "",
+        "yours": false,
+        "stage": "building",
+        "since": null,
+        "afterMerge": false
+      },
+      {
+        "item": "I",
+        "mr": "!9",
+        "device": "sim",
+        "state": "fixing",
+        "eta": "",
+        "notes": "Since: 2026-12-09 14:31",
+        "gate": "",
+        "yours": false,
+        "stage": "fixing",
+        "since": "2026-12-09 14:31",
+        "afterMerge": false
+      },
+      {
+        "item": "J",
+        "mr": "!10",
+        "device": "sim",
+        "state": "ready",
+        "eta": "Since: 2026-12-09 9:05",
+        "notes": "Since: 2026-12-09 10:00",
+        "gate": "",
+        "yours": true,
+        "stage": "ready",
+        "since": "2026-12-09 10:00",
+        "afterMerge": false
+      }
+    ]
+  },
+  {
+    "case": "a gate after the release, the merge or the deploy, or QA on develop or staging, waits past the merge",
+    "text": "K · !11 · browser · ready to look · Gate: your look (QA on develop after the release)\nL · !12 · sim · ready ·  · Gate: your word, after merge\nM · !13 · sim · ready ·  · Gate: your look, released after the merge request is approved\nN · !14 · sim · ready ·  · Gate: after-merge look\nO · !15 · sim · ready ·  · Gate: your look after deployment\nP · !16 · sim · ready ·  · Gate: your look after the next release\nQ · !17 · sim · merged ·  · Gate: merges on green (the pin); merged, QA on develop left\nR · !18 · sim · ready ·  · Gate: your look on staging\n",
+    "lines": [
+      {
+        "item": "K",
+        "mr": "!11",
+        "device": "browser",
+        "state": "ready to look",
+        "eta": "",
+        "notes": "Gate: your look (QA on develop after the release)",
+        "gate": "your look (QA on develop after the release)",
+        "yours": true,
+        "stage": "ready",
+        "since": null,
+        "afterMerge": true
+      },
+      {
+        "item": "L",
+        "mr": "!12",
+        "device": "sim",
+        "state": "ready",
+        "eta": "",
+        "notes": "Gate: your word, after merge",
+        "gate": "your word, after merge",
+        "yours": true,
+        "stage": "ready",
+        "since": null,
+        "afterMerge": true
+      },
+      {
+        "item": "M",
+        "mr": "!13",
+        "device": "sim",
+        "state": "ready",
+        "eta": "",
+        "notes": "Gate: your look, released after the merge request is approved",
+        "gate": "your look, released after the merge request is approved",
+        "yours": true,
+        "stage": "ready",
+        "since": null,
+        "afterMerge": true
+      },
+      {
+        "item": "N",
+        "mr": "!14",
+        "device": "sim",
+        "state": "ready",
+        "eta": "",
+        "notes": "Gate: after-merge look",
+        "gate": "after-merge look",
+        "yours": true,
+        "stage": "ready",
+        "since": null,
+        "afterMerge": false
+      },
+      {
+        "item": "O",
+        "mr": "!15",
+        "device": "sim",
+        "state": "ready",
+        "eta": "",
+        "notes": "Gate: your look after deployment",
+        "gate": "your look after deployment",
+        "yours": true,
+        "stage": "ready",
+        "since": null,
+        "afterMerge": true
+      },
+      {
+        "item": "P",
+        "mr": "!16",
+        "device": "sim",
+        "state": "ready",
+        "eta": "",
+        "notes": "Gate: your look after the next release",
+        "gate": "your look after the next release",
+        "yours": true,
+        "stage": "ready",
+        "since": null,
+        "afterMerge": true
+      },
+      {
+        "item": "Q",
+        "mr": "!17",
+        "device": "sim",
+        "state": "merged",
+        "eta": "",
+        "notes": "Gate: merges on green (the pin); merged, QA on develop left",
+        "gate": "merges on green (the pin); merged, QA on develop left",
+        "yours": false,
+        "stage": "merged",
+        "since": null,
+        "afterMerge": true
+      },
+      {
+        "item": "R",
+        "mr": "!18",
+        "device": "sim",
+        "state": "ready",
+        "eta": "",
+        "notes": "Gate: your look on staging",
+        "gate": "your look on staging",
+        "yours": true,
+        "stage": "ready",
+        "since": null,
+        "afterMerge": false
       }
     ]
   }

@@ -17,8 +17,21 @@ export type Chip = {
 export type Step = { key: string; text: string; from: string; at: number }
 
 // A line of the story's test queue, <story>.tests.md: item · MR · device · state · ETA, then its
-// notes as written; gate is the text of the notes' first "Gate:" field, empty without one.
-export type TestLine = { item: string; mr: string; device: string; state: string; eta: string; notes: string; gate: string }
+// notes as written; gate is the text of the notes' first "Gate:" field, empty without one; stage the
+// state's fixed first word or null; since its "Since:" note's time, epoch milliseconds, or null; and
+// afterMerge whether its gate waits for something after the merge.
+export type TestLine = {
+  item: string
+  mr: string
+  device: string
+  state: string
+  eta: string
+  notes: string
+  gate: string
+  stage: 'building' | 'running' | 'queued' | 'ready' | 'testing' | 'fixing' | 'passed' | 'merged' | 'dropped' | null
+  since: number | null
+  afterMerge: boolean
+}
 
 export type Card = {
   story: string

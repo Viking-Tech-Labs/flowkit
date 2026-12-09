@@ -221,8 +221,24 @@
           "eta": "14:30",
           "notes": "Gate: pipeline green",
           "gate": "pipeline green",
+          "stage": null,
+          "since": null,
+          "afterMerge": false,
           "yours": false,
-          "story": null
+          "story": null,
+          "readyAt": null,
+          "request": {
+            "ref": "!12",
+            "number": 12,
+            "url": "https://gitlab.com/g/p/-/merge_requests/12",
+            "state": "open",
+            "seenAt": 1786699940000,
+            "seenBy": "app!12",
+            "watched": true,
+            "source": "watch",
+            "askedAt": null,
+            "askError": null
+          }
         },
         {
           "item": "the receipt",
@@ -232,8 +248,24 @@
           "eta": "",
           "notes": "Gate: device test",
           "gate": "device test",
+          "stage": "ready",
+          "since": null,
+          "afterMerge": false,
           "yours": true,
-          "story": null
+          "story": null,
+          "readyAt": null,
+          "request": {
+            "ref": "!13",
+            "number": 13,
+            "url": null,
+            "state": "unknown",
+            "seenAt": null,
+            "seenBy": null,
+            "watched": false,
+            "source": null,
+            "askedAt": null,
+            "askError": null
+          }
         },
         {
           "item": "side-fix-1 retest",
@@ -243,8 +275,24 @@
           "eta": "15:00",
           "notes": "",
           "gate": "",
+          "stage": "building",
+          "since": null,
+          "afterMerge": false,
           "yours": false,
-          "story": "side"
+          "story": "side",
+          "readyAt": null,
+          "request": {
+            "ref": "!9",
+            "number": 9,
+            "url": "https://gitlab.com/g/p/-/merge_requests/9",
+            "state": "open",
+            "seenAt": 1786698200000,
+            "seenBy": "lib!9",
+            "watched": true,
+            "source": "watch",
+            "askedAt": null,
+            "askError": null
+          }
         }
       ],
       "workspace": "billing",
@@ -567,8 +615,24 @@
           "eta": "",
           "notes": "Gate: your look",
           "gate": "your look",
+          "stage": "ready",
+          "since": null,
+          "afterMerge": false,
           "yours": true,
-          "story": "plan"
+          "story": "plan",
+          "readyAt": null,
+          "request": {
+            "ref": "!15",
+            "number": 15,
+            "url": null,
+            "state": "unknown",
+            "seenAt": null,
+            "seenBy": null,
+            "watched": false,
+            "source": null,
+            "askedAt": null,
+            "askError": null
+          }
         }
       ]
     },
@@ -585,8 +649,24 @@
           "eta": "14:30",
           "notes": "Gate: pipeline green",
           "gate": "pipeline green",
+          "stage": null,
+          "since": null,
+          "afterMerge": false,
           "yours": false,
-          "story": null
+          "story": null,
+          "readyAt": null,
+          "request": {
+            "ref": "!12",
+            "number": 12,
+            "url": "https://gitlab.com/g/p/-/merge_requests/12",
+            "state": "open",
+            "seenAt": 1786699940000,
+            "seenBy": "app!12",
+            "watched": true,
+            "source": "watch",
+            "askedAt": null,
+            "askError": null
+          }
         },
         {
           "item": "the receipt",
@@ -596,8 +676,24 @@
           "eta": "",
           "notes": "Gate: device test",
           "gate": "device test",
+          "stage": "ready",
+          "since": null,
+          "afterMerge": false,
           "yours": true,
-          "story": null
+          "story": null,
+          "readyAt": null,
+          "request": {
+            "ref": "!13",
+            "number": 13,
+            "url": null,
+            "state": "unknown",
+            "seenAt": null,
+            "seenBy": null,
+            "watched": false,
+            "source": null,
+            "askedAt": null,
+            "askError": null
+          }
         },
         {
           "item": "side-fix-1 retest",
@@ -607,8 +703,24 @@
           "eta": "15:00",
           "notes": "",
           "gate": "",
+          "stage": "building",
+          "since": null,
+          "afterMerge": false,
           "yours": false,
-          "story": "side"
+          "story": "side",
+          "readyAt": null,
+          "request": {
+            "ref": "!9",
+            "number": 9,
+            "url": "https://gitlab.com/g/p/-/merge_requests/9",
+            "state": "open",
+            "seenAt": 1786698200000,
+            "seenBy": "lib!9",
+            "watched": true,
+            "source": "watch",
+            "askedAt": null,
+            "askError": null
+          }
         }
       ]
     }

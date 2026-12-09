@@ -378,9 +378,9 @@ Vehicles list
 
 test('a test queue reads one item per line, skips headings and blanks, and leaves a missing field empty', () => {
   expect(parseTests(QUEUE)).toEqual([
-    { item: 'Login screen', mr: '!93', device: 'iPhone 15', state: 'ready to test', eta: '14:30', notes: '', gate: '' },
-    { item: 'Settings toggle', mr: '!94', device: 'Pixel 8', state: 'building', eta: '15:10', notes: '', gate: '' },
-    { item: 'Vehicles list', mr: '', device: '', state: '', eta: '', notes: '', gate: '' },
+    { item: 'Login screen', mr: '!93', device: 'iPhone 15', state: 'ready to test', eta: '14:30', notes: '', gate: '', stage: 'ready', since: null, afterMerge: false },
+    { item: 'Settings toggle', mr: '!94', device: 'Pixel 8', state: 'building', eta: '15:10', notes: '', gate: '', stage: 'building', since: null, afterMerge: false },
+    { item: 'Vehicles list', mr: '', device: '', state: '', eta: '', notes: '', gate: '', stage: null, since: null, afterMerge: false },
   ])
   expect(parseTests('a · b · c · d · e · f · g')[0]).toMatchObject({ eta: 'e', notes: 'f · g', gate: '' })
   expect(parseTests('\n# only a heading\n')).toEqual([])
@@ -406,7 +406,14 @@ test('the gate of a test-queue line is its first whole field that starts "Gate:"
 })
 
 test('test-queue lines are read, and whether each waits on the user is told, as handoff does', () => {
-  for (const c of testLineCases) expect([c.case, parseTests(c.text).map(l => ({ ...l, yours: isYours(l) }))]).toEqual([c.case, c.lines])
+  // a Since note's time as its local words, as the cases give it
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  const local = (ms: number): string => {
+    const d = new Date(ms)
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  }
+  for (const c of testLineCases)
+    expect([c.case, parseTests(c.text).map(l => ({ ...l, yours: isYours(l), since: l.since === null ? null : local(l.since) }))]).toEqual([c.case, c.lines])
 })
 
 test('every test queue is exported, each line with whether it waits on you and the task its item names', () => {
@@ -416,7 +423,7 @@ test('every test queue is exported, each line with whether it waits on you and t
     { name: 'chain', tests: parseTests(QUEUE) },
     { name: 'epic', tests: parseTests('guest-4242-s1 · !5 · Galaxy · ready to test ·  · Gate: your device test\nchain-s9 fix · !6 · sim · building\nsc-1 live map · !7 ·  · ready to test\n') },
     { name: 'studio', tests: parseTests('A look · !9 · browser · ready to test ·  · Gate: merges on green\n') },
-    { name: 'loose', tests: parseTests('Nothing named · !1 · sim · to test\n') },
+    { name: 'loose', tests: parseTests('Nothing named · !1 · sim · testing\n') },
   ]
   for (const s of all) if (s.name === 'chain') s.tests = queues[0]?.tests
   const out = exportOf(all, buildSnapshot(all, [], new Map(), NOW), { workspaces: ['default', 'studio'], queues })
@@ -436,7 +443,9 @@ test('every test queue is exported, each line with whether it waits on you and t
     ['studio', null, 'studio', [['A look', false, null]]],
     ['loose', null, 'default', [['Nothing named', true, null]]],
   ])
-  expect(Object.keys(out.testQueues[1]?.tests[0] ?? {}).sort()).toEqual(['device', 'eta', 'gate', 'item', 'mr', 'notes', 'state', 'story', 'yours'])
+  expect(Object.keys(out.testQueues[1]?.tests[0] ?? {}).sort()).toEqual(
+    ['afterMerge', 'device', 'eta', 'gate', 'item', 'mr', 'notes', 'readyAt', 'request', 'since', 'stage', 'state', 'story', 'yours'],
+  )
 })
 
 test('/where shows a gate column only when a line has one, and never passes 100 columns', () => {

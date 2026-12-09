@@ -386,9 +386,31 @@ export const pendingOf = (story: Story): { left: string[]; thrown: string[] } =>
 // "item · MR · device · state · ETA". Blank lines and # headings are skipped, then a leading list
 // marker; a missing field is empty, a sixth and on are notes. The gate is the first whole field
 // after the item that starts "Gate:"; one written in the place of a field up to the ETA becomes the
-// first note. handoff's capacity.py (read_tests) reads the same line the same way: both are held to
+// first note, and a "Since:" field written there the next. handoff's capacity.py (read_tests) reads the
+// same line the same way: both are held to
 // handoff's tests/fixtures/test-lines.json, the board's copy beside its tests.
+// A line's stage is its state's first word where that is one of STAGES (handoff's testq set refuses
+// any other), its since the time of its "Since: YYYY-MM-DD HH:MM" note (local), and afterMerge whether
+// its gate waits for something after the merge.
 const GATE = /^gate:\s*/i
+export const STAGES = ['building', 'running', 'queued', 'ready', 'testing', 'fixing', 'passed', 'merged', 'dropped'] as const
+export type Stage = (typeof STAGES)[number]
+const SINCE = /^Since: ([0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2})$/
+const AFTER_MERGE = /\bafter (?:the )?(?:next )?(?:release|merge|deploy(?:ment)?)\b|\bQA on (?:develop|staging)\b/i
+const stageOf = (state: string): Stage | null => {
+  const word = /^\s*([A-Za-z]+)/.exec(state)?.[1]?.toLowerCase() ?? ''
+  return (STAGES as readonly string[]).includes(word) ? (word as Stage) : null
+}
+const sinceOf = (notes: readonly string[]): number | null => {
+  const m = notes.map(f => SINCE.exec(f)).find(found => found !== null)
+  if (m === undefined || m === null) return null
+  const [y, mo, d, h, mi] = m.slice(1).map(Number) as [number, number, number, number, number]
+  const at = new Date(y, mo - 1, d, h, mi)
+  // a date that is none (month 13, 30 February) rolls over in Date and is refused in Python's strptime
+  return at.getFullYear() === y && at.getMonth() === mo - 1 && at.getDate() === d && at.getHours() === h && at.getMinutes() === mi
+    ? at.getTime()
+    : null
+}
 export const parseTests = (text: string): TestLine[] =>
   text
     .split('\n')
@@ -398,19 +420,25 @@ export const parseTests = (text: string): TestLine[] =>
       const fields = line.replace(/^[-*]\s+/, '').split(/\s*·\s*/)
       const at = fields.findIndex((f, i) => i > 0 && GATE.test(f))
       const lifted = at > 0 && at < 5 ? fields.splice(at, 1) : []
+      const stamp = fields.findIndex((f, i) => i > 0 && i < 5 && SINCE.test(f))
+      const stamped = stamp > 0 ? fields.splice(stamp, 1) : []
       const [item = '', mr = '', device = '', state = '', eta = '', ...rest] = fields
-      const notes = [...lifted, ...rest]
+      const notes = [...lifted, ...stamped, ...rest]
       const gate = (notes.find(f => GATE.test(f)) ?? '').replace(GATE, '')
-      return { item, mr, device, state, eta, notes: notes.join(' · '), gate }
+      return { item, mr, device, state, eta, notes: notes.join(' · '), gate, stage: stageOf(state), since: sinceOf(notes), afterMerge: AFTER_MERGE.test(gate) }
     })
 
-// Whether a test-queue line waits on the user: its state says "to test" and its gate does not start
-// "merges on green" (the gate's words alone say nothing: an old line keeps "Gate: your device test").
-// handoff's capacity.py (is_yours) is the same rule, which its reminders apply, held to the same
-// cases (test-lines.json).
-export const isYours = (line: TestLine): boolean => /\bto test\b/i.test(line.state) && !/^merges on green/i.test(line.gate)
+// Whether a test-queue line waits on the user: its stage is ready or testing and its gate does not start
+// "merges on green" (the gate's words alone say nothing: an old line keeps "Gate: your device test"),
+// whatever its task's state. handoff's capacity.py (is_yours) is the same rule, which its reminders
+// apply, held to the same cases (test-lines.json).
+export const isYours = (line: TestLine): boolean => (line.stage === 'ready' || line.stage === 'testing') && !/^merges on green/i.test(line.gate)
 
 const normal = (text: string): string => text.toLowerCase().replace(/\s+/g, ' ')
+
+// The request URLs a story's sections name, canonical, each once.
+const urlsOf = (story: Story | undefined): string[] =>
+  [...new Set((story?.sections ?? []).flatMap(s => s.links.map(canonical)).filter((u): u is string => u !== null))]
 
 // The sections a story's steps come from: its newest final report (the reporter merged and pruned
 // the list there) and every section after it (a watch's, a fix's close), or every section when it
@@ -1009,7 +1037,19 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
     const head = item.split(/\s/)[0] ?? ''
     return (stories ?? []).map(s => s.name).filter(n => head === n || head.startsWith(`${n}-`)).sort((a, b) => b.length - a.length)[0] ?? null
   }
-  const linesOf = (tests: readonly TestLine[]) => tests.map(t => ({ ...t, yours: isYours(t), story: taskOf(t.item) }))
+  // A line's request, read against its task's links as a step's is (its queue's story where its item names no task).
+  const linesOf = (tests: readonly TestLine[], queue?: string) =>
+    tests.map(t => {
+      const story = taskOf(t.item)
+      const ref = refsOf(t.mr, urlsOf(stories?.find(s => s.name === (story ?? queue))), watchNames)[0]
+      return {
+        ...t,
+        yours: isYours(t),
+        story,
+        readyAt: t.stage === 'ready' || t.stage === 'testing' ? t.since : null,
+        request: ref === undefined ? null : request(ref),
+      }
+    })
   // A queue's workspace: its story's; with none of its name, the one its name is, else the one most
   // of its tests' tasks are in (the first of those at a tie), else the default.
   const filedIn = (name: string, lines: readonly { story: string | null }[]): string => {
@@ -1112,7 +1152,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
     }
   }
   const marksOf = (story: Story | undefined) => {
-    const urls = [...new Set((story?.sections ?? []).flatMap(s => s.links.map(canonical)).filter((u): u is string => u !== null))]
+    const urls = urlsOf(story)
     return (step: Step) => {
       const refs = refsOf(step.text, urls, watchNames)
       const from = story === undefined ? undefined : sectionOf(story, step)
@@ -1224,7 +1264,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
       const marks = marksOf(story)
       return {
         ...card,
-        tests: linesOf(card.tests),
+        tests: linesOf(card.tests, card.story),
         steps: card.steps.map(s => {
           const step = { ...s, ...marks(s) }
           if (beside.ticks === undefined) return step
@@ -1255,7 +1295,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
     }),
     loose: snap.loose.map(c => ({ ...c, workspace: named(beside.filed?.get(c.id)), limit: limit(c.id) })),
     testQueues: (beside.queues ?? []).map(q => {
-      const tests = linesOf(q.tests)
+      const tests = linesOf(q.tests, q.name)
       const story = stories?.some(s => s.name === q.name) === true ? q.name : null
       return { name: q.name, story, workspace: filedIn(q.name, tests), tests }
     }),

@@ -1567,10 +1567,11 @@ def queued_tests(arm):
 
 
 def testq(arm, t, state, eta=None):
-    """The MR's test-queue lines moved: `building` at the arm, `ready to test` on green, `fixing` on red."""
+    """The MR's test-queue lines moved: `building` at the arm, `ready to test` on green, `fixing` on red,
+    each with the MR's full link, which a line that named it by `!<iid>` gets so."""
     for story, item in queued_tests(arm):
         with cap.lock():
-            cap.testq_set(story, item, t, state=state, eta=eta)
+            cap.testq_set(story, item, t, state=state, eta=eta, mr=arm["url"])
 
 
 def pipeline_minutes(repo):
@@ -1630,6 +1631,10 @@ JS_S = "\t\n\v\f\r \xa0  -     　﻿"  # JavaScript's \s, inside 
 FORGE_REF = re.compile(rf"(https?://[^{JS_S})>\]`'\"]+/(?:merge_requests|pull)/[0-9]+)"
                        rf"|\b(MR|PR|merge request|pull request)s?[{JS_S}]*[!#]?([0-9]+)\b"
                        r"|(?<![\w.!#/-])([A-Za-z0-9][\w.-]*)?!([0-9]+)(?:#[0-9]+)?(?!\w)", re.I | re.A)
+SECTION_LINK = re.compile(r"https?://[^\s)>\]]+/(?:merge_requests|pull)/[0-9]+")  # the board's LINK: a section's links
+STORY_HEAD = re.compile(r"^## (.+?) · [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}\s*$")  # a section's heading, as parseStory's
+ASIDE = re.compile(r"^> (?:about|told|stopped|handover|asked) ")  # people's words in a story file: no link of a section
+BARE_REF = re.compile(r"^([A-Za-z0-9][\w.-]*)?!([0-9]+)$")  # a test line's request named by its number alone
 FORGE_URL = re.compile(r"^https?://([^/\s]+)/(.+?)/(?:-/)?(merge_requests|pull)/([0-9]+)", re.I)  # the board's REQUEST
 FORGE_SECRET = re.compile(r"\b(?:gl[a-z]{2,5}-|gh[opusr]_|github_pat_)[A-Za-z0-9_-]{8,}|\bBearer\s+\S+", re.I)
 
@@ -1690,6 +1695,60 @@ def forge_named():
             if step["key"] not in ticked:
                 found.update(dict.fromkeys(forge_urls(step["text"])))
     return list(found)
+
+
+def forge_links(story):
+    """The request URLs the sections of a story's file name, canonical, each once: what the board's
+    export reads a bare `!12` against (parseStory's links; a review's findings and the `> ` lines of
+    people's words are none)."""
+    try:
+        text = (cap.claude_dir() / "stories" / f"{story}.md").read_bytes().decode("utf-8", errors="replace")
+    except OSError:
+        return []
+    found, inside = {}, False
+    for line in text.split("\n"):
+        head = STORY_HEAD.match(line)
+        if head or line.startswith("## "):
+            inside = bool(head) and not head.group(1).endswith(" — findings")
+        elif inside and not ASIDE.match(line):
+            found.update(dict.fromkeys(filter(None, (forge_canonical(u.rstrip(".,;:")) for u in SECTION_LINK.findall(line)))))
+    return list(found)
+
+
+def forge_lines():
+    """Every test-queue line whose stage is not merged or dropped, as (queue, line, its request's URL or
+    None): a full link canonical, a bare `!12` (or `<repo>!12`) the one request of that number among the
+    links of the story its item's first word names (the longest such, as the board's taskOf), else of
+    its queue's story (decision 152)."""
+    folder = cap.claude_dir() / "stories"
+    names = sorted((p.name[:-3] for p in folder.glob("*.md") if "." not in p.name[:-3]), key=len, reverse=True)
+    links, out = {}, []
+    for path in sorted(folder.glob("*.tests.md")):
+        queue = path.name[:-len(".tests.md")]
+        for line in cap.read_tests(queue)[1]:
+            if cap.stage_of(line[3]) in ("merged", "dropped"):
+                continue
+            url, bare = forge_canonical(line[1]), BARE_REF.match(line[1].strip())
+            if not url and bare:
+                head = line[0].split()[0] if line[0].split() else ""
+                story = next((n for n in names if head == n or head.startswith(f"{n}-")), queue)
+                found = [u for u in links.setdefault(story, forge_links(story)) if u.endswith(f"/{bare.group(2)}")
+                         and (not bare.group(1) or u.split("/")[-4 if "/-/" in u else -3].lower() == bare.group(1).lower())]
+                url = found[0] if len(found) == 1 else None
+            out.append((queue, line, url))
+    return out
+
+
+def forge_merged(data, t):
+    """Decision 152: each test-queue line whose request the forge said merged is set `merged`, under the
+    lock and read again there, but one whose gate waits for something after the merge (a look after the
+    release) and one that is merged or dropped already."""
+    merged = {url for url, entry in data["requests"].items() if isinstance(entry, dict) and entry.get("state") == "merged"}
+    for queue, item in dict.fromkeys((q, line[0]) for q, line, url in (forge_lines() if merged else ())
+                                     if url in merged and not cap.after_merge(line)):
+        with cap.lock():
+            if any(q == queue and line[0] == item and url in merged and not cap.after_merge(line) for q, line, url in forge_lines()):
+                cap.testq_set(queue, item, t, state="merged")
 
 
 def forge_read():
@@ -1801,7 +1860,8 @@ def forge_pass(t, one=False, beat=None):
         scanned = data.get("scanned")
         if not isinstance(scanned, (int, float)) or not 0 <= t - scanned < FORGE_EVERY:
             kept = data["requests"]
-            data["requests"] = {url: kept[url] if isinstance(kept.get(url), dict) else {} for url in forge_named()}
+            data["requests"] = {url: kept[url] if isinstance(kept.get(url), dict) else {}
+                                for url in dict.fromkeys(forge_named() + [url for _, _, url in forge_lines() if url])}
             data["scanned"] = data["at"] = t
             cap.write_json(forge_file(), data)
         due = [url for url, entry in data["requests"].items() if forge_due(entry, t)]
@@ -1831,6 +1891,7 @@ def forge_pass(t, one=False, beat=None):
             cap.write_json(forge_file(), data)
             if beat:
                 beat()
+    forge_merged(data, t)
     return data
 
 
