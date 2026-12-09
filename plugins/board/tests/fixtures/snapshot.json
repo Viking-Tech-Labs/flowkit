@@ -677,6 +677,32 @@
       "at": 1786269600000
     }
   ],
+  "handovers": [
+    {
+      "id": "0a0b0c0d",
+      "at": 1786696800000,
+      "session": "66666666-5555-5555-5555-555555555555",
+      "name": "billing-coord",
+      "workspace": "billing",
+      "text": "Bill by usage, from the meter",
+      "state": "working",
+      "doneAt": null,
+      "targets": [
+        {
+          "story": "demo",
+          "at": 1786615260000,
+          "how": "launch",
+          "name": "demo-s2",
+          "state": "working",
+          "queuePlace": null,
+          "eta": null,
+          "requests": [],
+          "outputs": [],
+          "closedAt": null
+        }
+      ]
+    }
+  ],
   "watches": [
     {
       "name": "app!12",

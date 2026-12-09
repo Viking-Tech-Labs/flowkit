@@ -45,7 +45,7 @@ WORLD = {
              f"> about demo-s1 · 2026-08-13 09:00 · Bill by usage: the invoice runs from the meter, as {MR}/77 began it\n"
              "## demo-s1 · 2026-08-13 10:00\nNext: started demo-s2, demo-review\n\n"
              f"FOR ME\n1. Merge {MR}/12 once it is green.\n2. Say which of the two names stays.\n\n"
-             "> launched demo-s2 · 2026-08-13 10:01\n", 1786699000),
+             "> handover 0a0b0c0d · demo-s2 · 2026-08-13 10:01\n> launched demo-s2 · 2026-08-13 10:01\n", 1786699000),
     "side": (f"> launched side-s1 · 2026-08-12 14:59 · by you\n## side-s1 · 2026-08-12 15:00\nNext: watching lib!9 ({MR}/9)\n\n"
              "## lib!9 · 2026-08-12 16:00\nWatch: pipeline red\nNext: started side-fix-1\n\n"
              "> about to-do-check · 2026-08-12 17:00 · Move the side job onto the new library\n", 1786698000),
@@ -270,6 +270,9 @@ class BoardCommand(unittest.TestCase):
             (self.claude / folder).mkdir()
         (self.claude / "session-stats" / f"{S2}.json").write_text('{"ctx_pct": 33.6, "cost_usd": 2.5}')
         (self.claude / "flowkit" / "sessions.json").write_text(json.dumps(ENTRIES))
+        (self.claude / "flowkit" / "handovers.jsonl").write_text(json.dumps(  # an hour ago: a hand-over shows for 7 days
+            {"id": "0a0b0c0d", "at": int(time.time() * 1000) - 3600000, "session": "66666666-5555-5555-5555-555555555555",
+             "name": "billing-coord", "workspace": "billing", "text": "Bill by usage, from the meter"}) + "\n")
         status = module("capacity-status.ts")
         status["queue"].append(WAITING)
         (self.claude / "capacity" / "status.json").write_text(json.dumps(status))
@@ -290,6 +293,7 @@ class BoardCommand(unittest.TestCase):
         self.assertEqual(json.loads((self.claude / "flowkit" / "board-ticks.json").read_text()), TICKS, "the export writes nothing")
         self.assertLess(abs(out["at"] / 1000 - time.time()), 60)
         out["at"] = AT
+        out["handovers"][0]["at"] = AT - 3600000
         if os.environ.get("FLOWKIT_RENEW_FIXTURES"):
             GOLDEN.write_text(json.dumps(out, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         self.assertEqual(out, json.loads(GOLDEN.read_text(encoding="utf-8")))

@@ -20,6 +20,7 @@ import {
   dropsOf,
   exportOf,
   filedOf,
+  handedOf,
   isCarryDue,
   isKey,
   isStoryFile,
@@ -32,6 +33,7 @@ import {
   ticksOf,
   titlesOf,
   watchesOf,
+  windowsOf,
   workspacesOf,
 } from '../hooks/model.ts'
 
@@ -89,14 +91,15 @@ const text = path => soft(() => readFileSync(path, 'utf8'))
 const json = raw => (raw === undefined ? undefined : soft(() => JSON.parse(raw)))
 
 // The story files, and every test queue, <name>.tests.md, by name: beside a story file it is that
-// story's too.
+// story's too. With them, the windows of the hand-overs' targets in every story file, and the texts saved
+// beside a story that has one (handoff's save-text, <story>.<name>.md).
 const loadStories = () => {
   const dir = `${root}/stories`
   let names
   try {
     names = readdirSync(dir)
   } catch (e) {
-    return e?.code === 'ENOENT' ? { stories: [], queues: [] } : { stories: undefined, queues: [] }
+    return { stories: e?.code === 'ENOENT' ? [] : undefined, queues: [], windows: [], outputs: new Map() }
   }
   const queues = names
     .filter(n => n.endsWith(TESTS))
@@ -106,16 +109,25 @@ const loadStories = () => {
       return body === undefined ? [] : [{ name: n.slice(0, -TESTS.length), tests: parseTests(body) }]
     })
   const stories = []
+  const windows = []
   for (const name of names.filter(isStoryFile)) {
     const body = text(`${dir}/${name}`)
     const mtimeMs = soft(() => statSync(`${dir}/${name}`).mtimeMs)
+    if (body !== undefined && mtimeMs !== undefined) windows.push(...windowsOf(name.slice(0, -3), body, mtimeMs))
     const story = body === undefined || mtimeMs === undefined ? undefined : parseStory(name.slice(0, -3), body, mtimeMs, true)
     if (story === undefined) continue
     const queue = queues.find(q => q.name === story.name)
     if (queue !== undefined) story.tests = queue.tests
     stories.push(story)
   }
-  return { stories, queues }
+  const handed = new Set(windows.map(w => w.story))
+  const outputs = new Map()
+  for (const name of names) {
+    const saved = /^([^.]+)\.([a-z0-9]+(?:-[a-z0-9]+)*)\.md$/.exec(name)
+    const at = saved === null || saved[2] === 'tests' || !handed.has(saved[1]) ? undefined : soft(() => statSync(`${dir}/${name}`).mtimeMs)
+    if (at !== undefined) outputs.set(saved[1], [...(outputs.get(saved[1]) ?? []), { name: saved[2], path: `${dir}/${name}`, at: Math.round(at) }])
+  }
+  return { stories, queues, windows, outputs }
 }
 
 const loadAgents = () => {
@@ -135,7 +147,7 @@ const loadAgents = () => {
 }
 
 const now = Date.now()
-const { stories, queues } = loadStories()
+const { stories, queues, windows, outputs } = loadStories()
 const agents = loadAgents()
 const stats = new Map()
 for (const a of agents ?? []) {
@@ -202,6 +214,10 @@ const beside = {
   drops: dropsOf(ticks),
   titles: titlesOf(ticks),
   queues,
+  // what the user handed a session (handoff's `flowkit-session hand`) and where each went
+  handed: handedOf(text(`${root}/flowkit/handovers.jsonl`)),
+  windows,
+  outputs,
 }
 const exported = exportOf(stories, buildSnapshot(stories, agents, stats, now, watches, parked, rolesOf(entries)), beside)
 
