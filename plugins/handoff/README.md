@@ -659,10 +659,13 @@ reads it again. It took that for a session that is gone and ended, so nothing wa
 tick started another.
 
 The record (`~/.claude/flowkit/retry/<session id>.json`) keeps what the waiter knows: `reset`,
-`due`, `continues`, a `state` (`waiting`, `continued`, `moved`, `native`, `unreachable`, or what is
-in the way: `not idle`, `copy mode`, `draft`, `dialog`, `no prompt box`), the session's status
+`due`, `continues`, a `state` (`waiting`, `continued`, `moved`, `native`, `unreachable`, new in
+0.31.0 `gave-up` after three continues, or what is in the way: `not idle`, `copy mode`, `draft`,
+`dialog`, `no prompt box`; none for a new stop until it is planned), the session's status
 and bottom pane rows as it stopped and at rest, the login it stopped on (`config`, `account`;
-next section), and while one holds the `claim` of a hook outside flowkit (`by`, `until`).
+next section), and while one holds the `claim` of a hook outside flowkit (`by`, `until`). New in
+0.31.0: `continues_at`, the continue the waiter plans (`at`, its own `pid`, the `stop` it is for),
+and `continued_at` after an API error's continue too.
 
 ## Two logins on one config folder
 
@@ -742,6 +745,8 @@ flowkit-session turns <session> --after <ms> [--json] [--earlier]
                                                 sessions of its name before it too
 flowkit-session claim <session> --by <name> [--for <minutes>] [--wait <seconds>]
 flowkit-session release <session> --by <name>
+flowkit-session continue <session>              types its continue now, after a usage limit or an
+                                                API error (new in 0.31.0)
 ```
 
 `<session>` is a session id, a name as `claude agents` lists it, or a process id. `locate` prints
@@ -769,6 +774,15 @@ over: a continued session that stops again keeps that record until flowkit's own
 the new stop. Unclaimed, a stop is continued as before. A session that started before 0.17.0 was
 installed runs the older waiter, which knows no claim, until it is restarted. `handoff.conf` has
 no key that runs a command at a stop: what yours does there is your hook's.
+
+New in 0.31.0, and not yet stable: `continue` types the continue line now into a session a usage
+limit or an API error stopped, as the waiter would once it is due, and counts as one of its
+continues: Continue Now in an app. The stop is taken under the records' lock, so of the waiter and
+a press at one moment only one types. Exit 5 with the reason while the stop is claimed, being
+typed, continued already, gone on or Claude Code's own to continue, and while a reset flowkit knows
+is ahead (`the limit resets at <HH:MM>`); exit 3 with `no-stop` without a record. After three
+continues that ended on the limit again the record's state is `gave-up`, which was `unreachable`,
+and the waiter writes the continue it plans (`continues_at`), which the board's `limit` shows.
 
 New in 0.18.0: `claim` answers `flowkit continued it` only once `--wait` is over (5 seconds
 without it), and `release` is exit 3 when the claim was already gone. Help is only the word right
