@@ -1611,8 +1611,13 @@ class Forge(Watch):
             self.assertEqual(len(self.calls()), calls, f"at +{at} s: ten minutes, doubling, at most an hour")
         self.assertEqual(self.file()["requests"][MR]["error"], f"{glab}: the answer names no state of a request",
                          "an answer with no state is a failure too")
+        self.steps(f"Merge {MR}.", f"Merge {MR[:-2]}13.")
+        self.says({"state": ["no", "word"]}, {"state": "opened"})  # the one never asked comes first
+        said = self.asked(T0 + 8400 + 3600).splitlines()
+        self.assertRegex(said[1], rf"^could not ask: {glab}: TypeError: .* · {MR[:-2]}13$", "an answer the reader trips over is that ask's failure")
+        self.assertEqual(said[0], f"open · {MR}", "and the pass goes on to the next request")
         self.says({"state": "merged"})
-        self.asked(T0 + 8400 + 3600)
+        self.asked(T0 + 8400 + 2 * 3600)
         self.assertEqual({k: self.file()["requests"][MR][k] for k in ("state", "error", "tries")}, {"state": "merged", "error": None, "tries": 0})
 
     def test_a_forge_that_does_not_answer_is_cut_off_with_the_children_of_its_cli(self):
