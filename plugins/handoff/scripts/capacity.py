@@ -96,9 +96,12 @@ def config_path():
 
 
 def number(text):
-    """`3`, `300k`, `1.5m`."""
+    """`3`, `300k`, `1.5m`; a ValueError for what no whole number holds (`inf`, `1e999`)."""
     scale = {"k": 1_000, "m": 1_000_000}.get(text[-1:].lower(), 1)
-    return int(float(text[:-1] if scale > 1 else text) * scale)
+    try:
+        return int(float(text[:-1] if scale > 1 else text) * scale)
+    except OverflowError:
+        raise ValueError(f"not a number: {text}") from None
 
 
 def load_config(path=None):

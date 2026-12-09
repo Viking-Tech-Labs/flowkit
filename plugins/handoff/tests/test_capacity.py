@@ -2056,6 +2056,14 @@ class Capacity(unittest.TestCase):
         self.assertEqual(cfg["caps"], {"test": 0})
         self.assertEqual(len(err.getvalue().splitlines()), 4, err.getvalue())
         self.assertIn("capacity.conf:4: no weight line for kind ghost", err.getvalue())
+        # no whole number holds inf: the line is skipped, the rest of the file stands
+        self.conf.write_text("slots = 1e999\ncap test = inf\nweight odd = 1e999\nweight test = 2\ncap test = 1\n")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            cfg = capacity.load_config(self.conf)
+        self.assertEqual((cfg["slots"], cfg["weights"], cfg["caps"]), (capacity.DEFAULTS["slots"], {"test": 2}, {"test": 1}))
+        self.assertEqual(err.getvalue().splitlines(), ["capacity.conf:1: not a number: 1e999", "capacity.conf:2: not a cap: inf",
+                                                       "capacity.conf:3: not a weight: 1e999"])
 
     def test_the_gate_holds_a_test_past_the_cap_and_the_rest_passes_it(self):
         self.capped_tests()
