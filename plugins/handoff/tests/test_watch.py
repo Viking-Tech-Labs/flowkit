@@ -1313,21 +1313,27 @@ class OnGreen(Launches):
         log.write_text("".join(json.dumps({"t": T0 - n, "event": "watch", "op": "green", "name": f"repo!{n}", "story": "old",
                                            "repo": str(self.repo), "minutes": n}) + "\n" for n in (10, 20, 60)))
 
-        def lines():
+        def raw():
             return (stories / "epic.tests.md").read_text().splitlines()[1:] + (stories / "st.tests.md").read_text().splitlines()
+
+        def lines():  # without the Since: field testq set keeps, which the first look below reads
+            return [re.sub(r"(?:\s*·\s*)+Since: [0-9-]+ [0-9:]+$", "", line) for line in raw()]
 
         self.add()
         eta = self.clock(T0 + 20 * 60)
         self.assertEqual(lines(), [f"login · {MR} · simulator · building · {eta}",
                                    "other · https://gitlab.com/g/p/-/merge_requests/99 · emulator · planned",
-                                   f"cart · !12 · simulator · building · {eta}"], "the ETA is the repository's median green")
+                                   f"cart · {MR} · simulator · building · {eta}"],
+                         "the ETA is the repository's median green, and a bare !12 gets the MR's link")
+        since = time.strftime("%Y-%m-%d %H:%M", time.localtime(T0))
+        self.assertEqual([line.endswith(f" · Since: {since}") for line in raw()], [True, False, True])
         self.red()
         self.section()
-        self.assertEqual(lines()[::2], [f"login · {MR} · simulator · fixing", "cart · !12 · simulator · fixing"])
+        self.assertEqual(lines()[::2], [f"login · {MR} · simulator · fixing", f"cart · {MR} · simulator · fixing"])
         name, sha = self.fix_closes(self.repo, T0 + 600)
         self.assertEqual(lines()[0], f"login · {MR} · simulator · building · {self.clock(T0 + 600 + 20 * 60)}")
         self.poll(T0 + 660, self.mr("success", sha=sha), name=name)
-        self.assertEqual(lines()[::2], [f"login · {MR} · simulator · ready to test", "cart · !12 · simulator · ready to test"])
+        self.assertEqual(lines()[::2], [f"login · {MR} · simulator · ready to test", f"cart · {MR} · simulator · ready to test"])
 
 
 class Timed(Launches):
@@ -1586,6 +1592,30 @@ class Forge(Watch):
         self.says({"state": "closed"}, {"state": "opened"})
         self.asked(T0 + 1800)
         self.assertEqual(self.asks()[6:], [self.api(13), self.api(14)], "the one asked longest ago first")
+
+    def test_a_test_line_s_request_is_asked_and_a_merged_one_ends_the_line_unless_its_gate_waits_past_the_merge(self):
+        """Decision 152: a full link, or a bare `!21` the story's sections name once, is asked about; a merged one
+        sets its line `merged`, but where the gate waits past the merge; a merged or dropped line is not asked."""
+        mr = MR[:-2]
+        self.steps(f"Look at {mr}21 when you can.")
+        queue = self.claude / "stories" / "fs.tests.md"
+        queue.write_text(f"fs-s2 login · {MR} · sim · ready to test\n"
+                         "fs-s3 cart · !21 · sim · testing\n"
+                         f"fs-s4 menu · {mr}22 · sim · ready ·  · Gate: your look (QA on develop after the release)\n"
+                         f"fs-s5 old · {mr}23 · sim · merged\n"
+                         "fs-s6 maps · !24 · sim · ready\n")
+        self.says({"state": "opened"}, {"state": "merged"}, {"state": "merged"})
+        self.assertEqual(self.asked(T0), f"open · {mr}21\nmerged · {MR}\nmerged · {mr}22\n")
+        self.assertEqual(self.asks(), [self.api(21), self.api(12), self.api(22)], "the step's first, then the lines', each once")
+        self.assertEqual([line.split(" · ")[3] for line in queue.read_text().splitlines()],
+                         ["merged", "testing", "ready", "merged", "ready"], "a look after the release stays")
+        events = [json.loads(line) for line in (self.claude / "capacity" / "log.jsonl").read_text().splitlines()]
+        self.assertEqual([(e["item"], e["before"], e["state"]) for e in events if e["event"] == "test"],
+                         [("fs-s2 login", "ready to test", "merged")])
+        self.says({"state": "merged"})
+        self.asked(T0 + 600)
+        self.assertEqual(self.asks()[3:], [self.api(21)], "a merged request is never asked again, and a merged line not at all")
+        self.assertEqual(queue.read_text().splitlines()[1].split(" · ")[3], "merged", "a bare !21 the story names is its request")
 
     def test_a_request_an_open_watch_looks_at_or_a_ticked_step_names_is_not_asked(self):
         mr = MR[:-2]

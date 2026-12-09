@@ -55,9 +55,15 @@ RESTORE_LINES = 10  # the most lines of its output restart-check takes, each cut
 RESTORE_WIDTH = 200
 ITEM = re.compile(r"^(?P<name>[^=\s]+)=(?P<tree>.+?)(?::(?P<slices>\d+)(?::(?P<needs>[A-Za-z0-9._+,-]*)"
                   r"(?::(?P<kind>[A-Za-z0-9][A-Za-z0-9._-]*))?)?)?$")
-TO_TEST = re.compile(r"\bto test\b", re.I)  # a test-queue state that waits on the user's testing
+TO_TEST = re.compile(r"\bto test\b", re.I)  # how a test-queue state said it waited on the user up to 0.32.0 (the report's old log)
+STAGES = ("building", "running", "queued", "ready", "testing", "fixing", "passed", "merged", "dropped")  # a state's first word
+FIRST_WORD = re.compile(r"^\s*([A-Za-z]+)")
+YOURS = ("ready", "testing")  # the stages of a line that waits on the user, unless its gate merges on green
+SINCE_FIELD = re.compile(r"^Since: ([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2})$")  # when a line's stage last changed (testq set writes it)
 GATE = re.compile(r"^gate:\s*", re.I)  # how a test-queue line's gate field starts: what the item waits for before it merges
 ON_GREEN = re.compile(r"merges on green", re.I)  # how a gate starts that waits on nobody; any other, or none, waits on the user
+AFTER_MERGE = re.compile(r"\bafter (?:the )?(?:next )?(?:release|merge|deploy(?:ment)?)\b|\bQA on (?:develop|staging)\b",
+                         re.I)  # a gate that waits past the merge
 DEVICE = re.compile(r"device", re.I)  # anywhere in a gate: a device test
 NEEDS = re.compile(r"(?:^|\s{2,})Needs:\s*(.*?)\s*(?=\s{2,}\S+:|$)", re.M)  # a prompt header's resources
 LEFT = re.compile(r"(?:^|\s{2,})Left:\s*(\d+)", re.M)  # a prompt header's slices left after this one
@@ -2105,7 +2111,8 @@ def read_tests(story):
     """A story's test queue: its leading `#` lines, and one [item, MR, device, state, ETA, notes…]
     per line: a sixth field and on are notes, kept as written. The gate is the first whole field
     after the item that starts `Gate:`; one written in the place of a field up to the ETA becomes
-    the first note. The board's parseTests reads the same line the same way."""
+    the first note, and a `Since:` field written there the next. The board's parseTests reads the
+    same line the same way."""
     head, lines = [], []
     try:
         text = tests_path(story).read_text(errors="replace")
@@ -2120,7 +2127,9 @@ def read_tests(story):
             fields = re.split(r"\s*·\s*", re.sub(r"^[-*]\s+", "", line))
             at = next((n for n in range(1, min(5, len(fields))) if GATE.match(fields[n])), None)
             gate = [] if at is None else [fields.pop(at)]
-            lines.append(fields[:5] + [""] * (5 - len(fields)) + gate + fields[5:])
+            at = next((n for n in range(1, min(5, len(fields))) if SINCE_FIELD.match(fields[n])), None)
+            since = [] if at is None else [fields.pop(at)]
+            lines.append(fields[:5] + [""] * (5 - len(fields)) + gate + since + fields[5:])
     return head, lines
 
 
@@ -2134,24 +2143,60 @@ def gate_of(line):
     return "" if at is None else GATE.sub("", line[at])
 
 
+def stage_of(state):
+    """A test-queue state's stage: its first word in lower case where that is one of STAGES, else ""."""
+    m = FIRST_WORD.match(state)
+    word = m.group(1).lower() if m else ""
+    return word if word in STAGES else ""
+
+
+def since_at(line):
+    """Where a line read_tests gave holds its `Since:` field among its notes, or None."""
+    return next((n for n in range(5, len(line)) if SINCE_FIELD.match(line[n])), None)
+
+
+def since_of(line):
+    """When a line's stage last changed, epoch seconds (its `Since:` field, local time), or None."""
+    at = since_at(line)
+    try:
+        return None if at is None else time.mktime(time.strptime(SINCE_FIELD.match(line[at]).group(1), "%Y-%m-%d %H:%M"))
+    except ValueError:
+        return None
+
+
+def after_merge(line):
+    """Whether a line's gate waits for something after the merge (`a look after the release`): a merge
+    does not end such a line."""
+    return bool(AFTER_MERGE.search(gate_of(line)))
+
+
 def is_yours(line):
-    """Whether a line read_tests gave waits on the user's testing: its state says `to test` and its
-    gate does not start `merges on green`. The reminders and the plan line apply it, and the board's
-    export (isYours) is held to the same cases: tests/fixtures/test-lines.json."""
-    return bool(TO_TEST.search(line[3])) and not ON_GREEN.match(gate_of(line))
+    """Whether a line read_tests gave waits on the user's testing: its stage is ready or testing and its
+    gate does not start `merges on green`, whatever its task's state. The reminders and the plan line
+    apply it, and the board's export (isYours) is held to the same cases: tests/fixtures/test-lines.json."""
+    return stage_of(line[3]) in YOURS and not ON_GREEN.match(gate_of(line))
+
+
+class Refused(Exception):
+    """A test-queue change refused, the line unchanged: its message says why."""
 
 
 def testq_set(story, item, t, **fields):
     """Under the lock: the item's line in <story>.tests.md set (added at the end when new) with the
     fields given (mr, device, state, eta as epoch seconds or "" to clear, gate as free text or ""
     to remove), logged as `test` with the state it had, so planned and actual ready times can be
-    read back from the log."""
+    read back from the log. A state must start with one of STAGES (Refused otherwise); a change of
+    stage, but between ready and testing, writes the line's `Since:` field."""
+    state = fields.get("state")
+    if state is not None and not stage_of(state):
+        raise Refused(f"a test line's state starts with one of {', '.join(STAGES)}, then any words: {state!r}")
     head, lines = read_tests(story)
     line = next((x for x in lines if x[0] == item), None)
     before = line[3] if line else None
     if line is None:
         line = [item, "", "", "", ""]
         lines.append(line)
+    was = stage_of(line[3])
     for n, key in enumerate(("mr", "device", "state", "eta"), 1):
         value = fields.get(key)
         if value is not None:
@@ -2162,6 +2207,14 @@ def testq_set(story, item, t, **fields):
             del line[at]
         if fields["gate"]:
             line.insert(len(line) if at is None else at, f"Gate: {GATE.sub('', fields['gate'])}")
+    stage = stage_of(line[3])
+    if stage != was and {was, stage} != set(YOURS):
+        since = f"Since: {time.strftime('%Y-%m-%d %H:%M', time.localtime(t))}"
+        at = since_at(line)
+        if at is None:
+            line.append(since)
+        else:
+            line[at] = since
     write_tests(story, head, lines)
     log("test", t, story=story, item=item, op="set", before=before,
         **{k: v for k, v in fields.items() if v is not None})
@@ -2697,7 +2750,8 @@ def report(start, end, baseline=False):
         key = (e.get("story"), e.get("item"))
         if isinstance(e.get("eta"), (int, float)) and key not in planned:
             planned[key] = e["eta"]
-        if TO_TEST.search(e.get("state") or "") and not TO_TEST.search(e.get("before") or "") and key not in ready:
+        turned = [stage_of(e.get(k) or "") in YOURS or bool(TO_TEST.search(e.get(k) or "")) for k in ("state", "before")]
+        if turned == [True, False] and key not in ready:
             ready[key] = e["t"]
     ready_err = [(ready[k] - planned[k]) / 60 for k in ready if k in planned]
     waits = {}
@@ -2967,8 +3021,12 @@ def main(argv=None):
             parser.error(f"testq {args.op} needs an item")
         with lock():
             if args.op == "set":
-                print(testq_set(args.story, args.item, t, mr=args.mr, device=args.device, state=args.state,
-                                eta=None if args.eta is None else clock_arg(args.eta, t), gate=args.gate))
+                try:
+                    print(testq_set(args.story, args.item, t, mr=args.mr, device=args.device, state=args.state,
+                                    eta=None if args.eta is None else clock_arg(args.eta, t), gate=args.gate))
+                except Refused as e:
+                    print(e, file=sys.stderr)
+                    return 2
                 if args.launch:
                     tie_launch(args.launch, {"story": args.story, "item": args.item})
             elif args.op == "drop":
