@@ -1303,10 +1303,11 @@ cap test = 2                # at most 2 test chains at once; without a cap line 
 
 - A `cap` line is a machine line, above the first section, and names a kind that has a `weight`
   line (one stderr line otherwise). `0` lets no new chain of the kind start.
-- A chain is of a kind when its sessions' `Kind:` says so or a resource it holds implies it.
-  Every kind it has counts, not only the heaviest one its weight comes from: an implementation
-  that holds the simulator is a test, whatever the two weigh. Your test hold is one chain of its
-  kinds; counted with a story's chain, the two are one.
+- A chain is of a kind when its sessions' `Kind:` says so, a resource it holds implies it, or
+  its next slice, launched and not yet listed, says so. Every kind it has counts, not only the
+  heaviest one its weight comes from: an implementation that holds the simulator is a test,
+  whatever the two weigh. Your test hold is one chain of its kinds; counted with a story's chain,
+  the two are one.
 - A launch of the kind waits in the queue while `n` chains of it run, `cap test 2/2 (a, b)`: a new
   chain, and a chain's next slice that would make it one, whose closer gives back what it holds,
   as when a device it needs is busy. A launch into a chain of the kind already, or the next slice

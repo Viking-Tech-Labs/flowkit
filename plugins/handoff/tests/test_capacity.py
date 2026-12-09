@@ -2120,6 +2120,19 @@ class Capacity(unittest.TestCase):
             capacity.drain(rows)
         self.assertEqual(launched, ["i-s2"])
 
+    def test_a_next_slice_that_makes_its_chain_a_test_counts_before_its_session_is_listed(self):
+        self.capped_tests(cap=1)
+        rows = []
+        self.launch(rows, "i", "Kind: implementation")
+        i_me = {"sessionId": rows[0]["sessionId"], "name": rows[0]["name"], "cwd": rows[0]["cwd"]}
+        self.assertEqual(capacity.gate(rows, str(self.sleeper()), i_me["cwd"], "i", "i-s2", self.prompt("Kind: test"), [], i_me),
+                         (0, "continuation"))
+        self.assertEqual([(c["story"], c["weight"], c["kinds"]) for c in capacity.chains(rows)],
+                         [("i", 2, ["implementation", "test"])], "its marker adds its kind, not its weight")
+        code, msg = self.launch(rows, "j", "Kind: test")
+        self.assertEqual(code, capacity.QUEUED)
+        self.assertRegex(msg, r" · cap test 1/1 \(i\)$")
+
     def test_take_is_refused_at_the_cap_and_your_hold_counts_but_is_never_refused(self):
         self.capped_tests()
         rows = []
