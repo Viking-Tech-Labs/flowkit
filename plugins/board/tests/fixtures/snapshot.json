@@ -24,7 +24,8 @@
           "state": "ended",
           "detail": "done",
           "isReporter": false,
-          "workspace": "default"
+          "workspace": "default",
+          "limit": null
         },
         {
           "id": "99999999-5555-5555-5555-555555555555",
@@ -35,7 +36,8 @@
           "repo": "lib",
           "cwd": "/Users/me/lib",
           "isReporter": false,
-          "workspace": "default"
+          "workspace": "default",
+          "limit": null
         }
       ],
       "forMeFrom": null,
@@ -127,7 +129,8 @@
           "repo": "notes",
           "cwd": "/Users/me/notes",
           "isReporter": false,
-          "workspace": "notes"
+          "workspace": "notes",
+          "limit": null
         }
       ],
       "forMeFrom": null,
@@ -243,7 +246,8 @@
           "repo": "app",
           "cwd": "/Users/me/app",
           "isReporter": true,
-          "workspace": "billing"
+          "workspace": "billing",
+          "limit": null
         },
         {
           "id": "aaaaaaaa-5555-5555-5555-555555555555",
@@ -255,7 +259,8 @@
           "repo": "app-wt",
           "cwd": "/Users/me/app-wt",
           "isReporter": false,
-          "workspace": "billing"
+          "workspace": "billing",
+          "limit": null
         },
         {
           "id": "bbbbbbbb-5555-5555-5555-555555555555",
@@ -265,7 +270,22 @@
           "repo": "app-wt",
           "cwd": "/Users/me/app-wt",
           "isReporter": false,
-          "workspace": "billing"
+          "workspace": "billing",
+          "limit": {
+            "cause": "usage",
+            "error": "rate_limit",
+            "at": 1786700100500,
+            "state": "waiting",
+            "reset": 1786703400000,
+            "continuesAt": 1786703580000,
+            "continuedAt": 1786696000250,
+            "tries": 1,
+            "login": {
+              "config": null,
+              "email": "me@example.com"
+            },
+            "claim": null
+          }
         }
       ],
       "forMeFrom": "demo-s1",
@@ -469,7 +489,8 @@
       "repo": "notes",
       "cwd": "/Users/me/notes",
       "isReporter": false,
-      "workspace": "notes"
+      "workspace": "notes",
+      "limit": null
     },
     {
       "id": "dddddddd-5555-5555-5555-555555555555",
@@ -479,7 +500,8 @@
       "repo": "elsewhere",
       "cwd": "/Users/me/elsewhere",
       "isReporter": false,
-      "workspace": "default"
+      "workspace": "default",
+      "limit": null
     },
     {
       "id": "77777777-5555-5555-5555-555555555555",
@@ -490,7 +512,8 @@
       "repo": "app",
       "cwd": "/Users/me/app",
       "isReporter": false,
-      "workspace": "billing"
+      "workspace": "billing",
+      "limit": null
     },
     {
       "id": "66666666-5555-5555-5555-555555555555",
@@ -501,7 +524,8 @@
       "repo": "app",
       "cwd": "/Users/me/app",
       "isReporter": false,
-      "workspace": "billing"
+      "workspace": "billing",
+      "limit": null
     }
   ],
   "testQueues": [
