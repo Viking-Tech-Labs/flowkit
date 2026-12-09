@@ -15,6 +15,7 @@ import watchLineCases from './fixtures/watch-lines'
 import {
   aboutLine,
   aboutOf,
+  answersOf,
   buildSnapshot,
   carryOf,
   closedOf,
@@ -54,7 +55,7 @@ import {
   windowsOf,
   workspacesOf,
 } from '../hooks/model'
-import type { Agent, Story } from '../hooks/model'
+import type { Agent, DigestStep, Story } from '../hooks/model'
 import type { CapacityStatus } from '../types'
 
 const HOUR = 3_600_000
@@ -1242,6 +1243,28 @@ test('what a task is for is its first launch\'s `> about` line, else the To Do C
   expect(aboutOf('# a\n> launched a-s1 · 2026-12-01 09:00 · by you\n')).toBeUndefined()
   expect(aboutLine(` one\n\ttwo\u2028three\x1b ${'x'.repeat(250)}`)).toBe(`one two three ${'x'.repeat(185)}…`)
   expect([...aboutLine('é'.repeat(201))].length).toBe(200)
+})
+
+test("the check's answer gives a step with no parts its three, each made one line, after its answer's proposal", () => {
+  const step = (n: number, parts: DigestStep['parts'] = null): DigestStep =>
+    ({ n, key: `a|a-s1|step ${n}.`, story: 'a', text: `Step ${n}.`, from: 'a-s1', at: n, requests: [], watch: null, later: [], parts, title: null, sessions: [] }) as DigestStep
+  const given = { head: 'Step 3.', happened: 'x', why: null, todo: null, by: 'to-do-check' } as DigestStep['parts']
+  const read = answersOf(
+    [
+      '1 parts: **it stopped** | `you hold the phone` | ',
+      `**2** Parts: 'merged' | ${'y'.repeat(250)} | ask\u0007 Sam`,
+      '2 shorter: S2',
+      '3 parts: a | b | c',
+      '1 parts: again',
+    ].join('\n'),
+    [step(1), step(2), step(3, given)],
+  )
+  expect(read.proposals.map(p => [p.n, p.answer, p.do, p.parts])).toEqual([
+    [1, 'parts', 'parts', { happened: '**it stopped**', why: 'you hold the phone', todo: null }],
+    [2, 'shorter', 'title', null],
+    [2, 'parts', 'parts', { happened: 'merged', why: `${'y'.repeat(199)}…`, todo: 'ask Sam' }],
+  ])
+  expect([read.kept, read.unanswered, read.unread.map(u => u.why)]).toEqual([[], [1, 3], ['parts', 'again']])
 })
 
 test('the needs-you items are what waits for the user, each with its story and its workspace', () => {

@@ -1,7 +1,7 @@
 {
-  "about": "What a To Do page reads (the README's section of that name): an excerpt of one export, each object with the keys snapshot.json shows and those added beside them. Times are epoch milliseconds, the files' local times read in UTC; `lines` are the files that make these values.",
+  "about": "What a To Do page reads (the README's section of that name): an excerpt of one export, each object with the keys snapshot.json shows and those added beside them. Times are epoch milliseconds, the files' local times read in UTC. `lines` are the files that make these values, by their place under the config folder (capacity.conf under ~/.config/flowkit), what `claude agents` lists, and the commands run on them in order, the export last; a queued launch's file is laid down at its `queued` time, between them. The board reads requests.json and handovers.jsonl against the clock (an open answer counts for 30 minutes, a hand-over shows for 7 days): their times are as if the export ran at 13:20 (1786713600). tests/test_cli.py builds this world and holds the export to this file.",
   "lines": {
-    "demo.md": [
+    "stories/demo.md": [
       "## demo-s3 · 2026-08-14 12:20",
       "FOR ME",
       "1. Send Sam the copy question (message to Sam): /Users/me/.claude/stories/demo.sam.md",
@@ -17,23 +17,44 @@
       "1. Approve the copy change: https://gitlab.com/g/p/-/merge_requests/94",
       "Next: queued demo-fix"
     ],
-    "demo.tests.md": [
+    "stories/demo.tests.md": [
       "demo-s2 login · https://gitlab.com/g/p/-/merge_requests/94 · Pixel 8 · ready to test ·  · Gate: your device test · Since: 2026-08-14 13:05",
       "demo-s3 settings · !95 · iPhone 15 · fixing: the e2e job failed ·  · Gate: your look · Since: 2026-08-14 13:20",
       "demo-s1 menu · https://gitlab.com/g/p/-/merge_requests/92 · browser · ready to look · Gate: your look (QA on develop after the release) · Since: 2026-08-14 11:02",
       "demo-old · !80 · Pixel 8 · tested"
     ],
     "capacity.conf": [
+      "weight test = 4",
+      "[/Users/me/app]",
+      "resource emulator = run a build on the Android emulator",
+      "resource phone = install a build on the test phone (Pixel 8, USB), hand over a test on it",
       "kind emulator = test",
       "kind phone = test",
       "label emulator = Android emulator",
-      "resource phone = install a build on the test phone (Pixel 8, USB), hand over a test on it"
+      "stop emulator = adb -s emulator-5554 emu kill"
+    ],
+    "capacity/idle/emulator.json": [
+      "{\"state\": \"stopped\", \"at\": 1786712100}"
+    ],
+    "capacity/queue/8.json": [
+      "{\"name\": \"demo-fix\", \"story\": \"demo\", \"tree\": \"/Users/me/app\", \"prompt\": \"/Users/me/.claude/spawned/demo-fix.md\", \"argv\": [], \"needs\": [], \"left\": 1, \"continuation\": false, \"queued\": 1786713060, \"by\": \"demo-review\", \"over_cap\": false, \"launcher\": \"demo-review\", \"why\": \"slots 10/10\", \"eta\": 1786714260, \"work\": \"\"}"
+    ],
+    "flowkit/requests.json": [
+      "{\"version\": 1, \"requests\": {\"https://gitlab.com/g/p/-/merge_requests/94\": {\"state\": \"open\", \"answered\": 1786713300, \"asked\": 1786713300}, \"https://gitlab.com/g/p/-/merge_requests/92\": {\"state\": \"merged\", \"answered\": 1786708800, \"asked\": 1786708800}}}"
+    ],
+    "flowkit/handovers.jsonl": [
+      "{\"id\": \"0a0b0c0d\", \"at\": 1786711200000, \"session\": \"11111111-2222-3333-4444-555555555555\", \"name\": \"demo-coord\", \"workspace\": null, \"text\": \"Dana asks for the copy change\"}"
+    ],
+    "claude agents --json --all": [
+      "[{\"kind\": \"interactive\", \"status\": \"idle\", \"name\": \"demo-rig\", \"sessionId\": \"33333333-4444-5555-6666-777777777777\", \"cwd\": \"/Users/me/app\", \"startedAt\": 1786712000000}]"
     ],
     "commands": [
-      "flowkit-capacity release phone --left \"demo-s2 login https://gitlab.com/g/p/-/merge_requests/94\"   (by demo-rig at 13:04)",
-      "flowkit-capacity hold emulator --for me --story demo   (at 13:15; the minute pass stopped the emulator while it sat free, at 12:55)"
-    ],
-    "board-ticks.json": "parts of the key 'demo|demo-review|approve the copy change: https://gitlab.com/g/p/-/merge_requests/94' from the To Do Check's apply"
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786712400 flowkit-capacity take phone --session 33333333-4444-5555-6666-777777777777",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786712640 flowkit-capacity release phone --session 33333333-4444-5555-6666-777777777777 --left 'demo-s2 login https://gitlab.com/g/p/-/merge_requests/94'",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786713300 flowkit-capacity hold emulator --for me --story demo",
+      "TZ=UTC flowkit-board apply - <<< '[{\"key\": \"demo|demo-review|approve the copy change: https://gitlab.com/g/p/-/merge_requests/94\", \"do\": \"parts\", \"happened\": \"demo-review read the copy change Dana asked for and found nothing to fix.\", \"why\": \"an approval is yours to give.\", \"todo\": \"approve !94 on GitLab.\"}]'",
+      "TZ=UTC flowkit-board snapshot"
+    ]
   },
   "stories": [
     {
@@ -60,14 +81,14 @@
               "url": "https://gitlab.com/g/p/-/merge_requests/94",
               "state": "open",
               "seenAt": 1786713300000,
-              "seenBy": null,
+              "seenBy": "forge",
               "watched": false,
               "source": "forge",
               "askedAt": 1786713300000,
               "askError": null
             }
           ],
-          "asksOnly": "https://gitlab.com/g/p/-/merge_requests/94",
+          "asksOnly": null,
           "watch": null,
           "later": [],
           "ticked": false,
@@ -137,7 +158,7 @@
             "url": "https://gitlab.com/g/p/-/merge_requests/94",
             "state": "open",
             "seenAt": 1786713300000,
-            "seenBy": null,
+            "seenBy": "forge",
             "watched": false,
             "source": "forge",
             "askedAt": 1786713300000,
@@ -196,7 +217,7 @@
             "url": "https://gitlab.com/g/p/-/merge_requests/92",
             "state": "merged",
             "seenAt": 1786708800000,
-            "seenBy": null,
+            "seenBy": "forge",
             "watched": false,
             "source": "forge",
             "askedAt": 1786708800000,
@@ -261,7 +282,7 @@
             "url": "https://gitlab.com/g/p/-/merge_requests/94",
             "state": "open",
             "seenAt": 1786713300000,
-            "seenBy": null,
+            "seenBy": "forge",
             "watched": false,
             "source": "forge",
             "askedAt": 1786713300000,
@@ -320,7 +341,7 @@
             "url": "https://gitlab.com/g/p/-/merge_requests/92",
             "state": "merged",
             "seenAt": 1786708800000,
-            "seenBy": null,
+            "seenBy": "forge",
             "watched": false,
             "source": "forge",
             "askedAt": 1786708800000,
@@ -371,7 +392,7 @@
         "by": "demo-review",
         "why": "slots 10/10",
         "queuedAt": 1786713060000,
-        "eta": 1786714260000,
+        "eta": 1786713300000,
         "waits": null,
         "askedBy": {
           "name": "Dana",

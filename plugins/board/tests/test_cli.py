@@ -5,8 +5,10 @@ board.test.ts, and one whole export is the fixture tests/fixtures/snapshot.json.
 written here by the command itself."""
 import json
 import os
+import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -148,6 +150,11 @@ WATCH_LINES = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtu
 FOR_ME = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "for-me.json"
 # Step texts and the request URLs the watch poller asks the forge about: the board's copy, and handoff's own.
 REQUEST_URLS = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "request-urls.json"
+# What a To Do page reads: an excerpt of one export and the lines that make it, which the test builds through
+# handoff's capacity.py (README "What a To Do page reads"); its export is taken at 13:20 of its day, in UTC.
+TODO = FIXTURES / "todo.json"
+TODO_AT = 1786713600
+CAPACITY = Path(__file__).resolve().parents[2] / "handoff" / "scripts" / "capacity.py"
 # Retry records and the limit the export gives each: the board's copy, and handoff's own.
 LIMIT_RECORDS = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "limit-records.json"
 # demo-review stopped on a usage limit, on the default login; its waiter is the test's own process, so alive.
@@ -298,6 +305,67 @@ class BoardCommand(unittest.TestCase):
         if os.environ.get("FLOWKIT_RENEW_FIXTURES"):
             GOLDEN.write_text(json.dumps(out, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         self.assertEqual(out, json.loads(GOLDEN.read_text(encoding="utf-8")))
+
+    @unittest.skipUnless(CAPACITY.is_file(), "the handoff plugin is not beside this one")
+    def test_the_to_do_fixture_is_what_an_export_of_its_lines_gives(self):
+        """tests/fixtures/todo.json's world, built from its `lines` alone through handoff's capacity.py and this
+        board, gives an export that, cut to the keys the fixture shows, is the fixture."""
+        todo = json.loads(TODO.read_text(encoding="utf-8"))
+        lines = todo["lines"]
+        # what the board reads against the clock is moved by the clock's distance from the export's 13:20, and back
+        moved = round(time.time()) - TODO_AT
+        files = {name: "\n".join(text) + "\n" for name, text in lines.items() if name not in ("commands", "capacity.conf")}
+        forge = json.loads(files["flowkit/requests.json"])
+        for entry in forge["requests"].values():
+            entry["answered"], entry["asked"] = entry["answered"] + moved, entry["asked"] + moved
+        files["flowkit/requests.json"] = json.dumps(forge)
+        files["flowkit/handovers.jsonl"] = "".join(json.dumps({**json.loads(line), "at": json.loads(line)["at"] + moved * 1000}) + "\n"
+                                                   for line in lines["flowkit/handovers.jsonl"])
+        back = {(t + moved) * 1000: t * 1000 for e in json.loads(lines["flowkit/requests.json"][0])["requests"].values()
+                for t in (e["answered"], e["asked"])}
+        conf = self.tmp / ".config" / "flowkit" / "capacity.conf"
+        conf.parent.mkdir(parents=True)
+        conf.write_text("\n".join(lines["capacity.conf"]) + "\n")
+        queued = {}
+        for name, text in files.items():
+            if name.startswith("capacity/queue/"):
+                queued[name] = (json.loads(text)["queued"], text)
+            elif not name.startswith("claude "):
+                (self.claude / name).parent.mkdir(parents=True, exist_ok=True)
+                (self.claude / name).write_text(text, encoding="utf-8")
+        self.stub(f"cat <<'EOF'\n{files['claude agents --json --all']}EOF")
+        for command in lines["commands"]:
+            words = shlex.split(command)
+            env = dict(self.env)
+            while "=" in words[0]:
+                var, value = words.pop(0).split("=", 1)
+                env[var] = value
+            stdin = words[words.index("<<<") + 1] if "<<<" in words else None
+            words = words[:words.index("<<<")] if stdin is not None else words
+            when = float(env.get("FLOWKIT_CAPACITY_NOW") or "inf")
+            for name, (at, text) in sorted(queued.items()):
+                if at <= when:  # a queued launch's file is laid down at its time, between the commands
+                    (self.claude / name).parent.mkdir(parents=True, exist_ok=True)
+                    (self.claude / name).write_text(text, encoding="utf-8")
+                    del queued[name]
+            run = {"flowkit-capacity": [sys.executable, str(CAPACITY)], "flowkit-board": [str(BOARD)]}[words[0]] + words[1:]
+            out = subprocess.run(run, input=stdin, capture_output=True, text=True, env=env)
+            self.assertEqual(out.returncode, 0, f"{command}\n{out.stderr}")
+        export = json.loads(out.stdout)
+
+        def cut(value, shape):
+            if isinstance(shape, dict) and isinstance(value, dict):
+                return {k: cut(value.get(k, "<missing>"), shape[k]) for k in shape}
+            if isinstance(shape, list) and isinstance(value, list) and len(shape) == len(value) and shape:
+                return [cut(v, s) for v, s in zip(value, shape)]
+            return back.get(value, value) if isinstance(value, int) and not isinstance(value, bool) else value
+
+        shown = {k: v for k, v in todo.items() if k not in ("about", "lines")}
+        got = cut(export, shown)
+        if os.environ.get("FLOWKIT_RENEW_FIXTURES"):
+            TODO.write_text(json.dumps({"about": todo["about"], "lines": lines, **got}, indent=2, ensure_ascii=False) + "\n",
+                            encoding="utf-8")
+        self.assertEqual(got, shown)
 
     @unittest.skipUnless(ASK_PENDING.is_file(), "the handoff plugin is not beside this one")
     def test_the_pending_record_is_the_answer_channel_s_own_fixture(self):
@@ -777,6 +845,55 @@ class ToDoCheck(unittest.TestCase):
         self.fake(self.said("**6 done.**\n**5 shorter:** Pick\x1bthe name\n"))
         self.assertEqual([(p["n"], p["do"], p["title"], p["why"]) for p in self.run_json("check")["proposals"]],
                          [(5, "title", "Pick the name", None), (6, "tick", None, None)], "bold wherever it closes is no part of a title or a why, and a control character reads as a space")
+
+    def test_the_check_proposes_three_parts_for_a_step_that_has_none_which_apply_keeps(self):
+        """A step whose text has no labels and that no check gave parts is `Parts: none yet.` in the digest; the session's
+        `<n> parts: … | … | …` line is a proposal after its answer's, for apply as it is. A step with parts gets none."""
+        self.world()
+        notes = self.claude / "stories" / "notes.md"
+        notes.write_text(notes.read_text() + "\n## notes-s3 · 2026-12-07 12:00\nNext: none\n\nFOR ME\n"
+                         "1. Send Sam the question (message to Sam)\n   What happened: the copy stopped.\n   Why you: she answers you.\n"
+                         "   What to do: paste it.\n")
+        labelled = "notes|notes-s3|send sam the question (message to sam)"
+        self.assertEqual(self.run_json("apply", "-", stdin=json.dumps([{"key": TICK, "do": "parts", "happened": "asked"}]))["results"][0]["result"],
+                         "applied")
+        self.fake(self.said(""))
+        digest = self.run_json("digest")
+        n = {s["key"]: s["n"] for s in digest["steps"]}
+        parts = {s["key"]: s["parts"] and s["parts"]["by"] for s in digest["steps"]}
+        self.assertEqual((parts[labelled], parts[TICK], parts[LATER], parts[MERGE]), ("notes-s3", "to-do-check", None, None))
+        text = digest["text"]
+        self.assertIn(f"\n{n[LATER]}. (from notes-s1, 2026-12-06 09:00) Start notes-s2 once shop-fix-1 has closed.\n   Parts: none yet.\n", text)
+        self.assertIn(f"\n{n[TICK]}. (from notes-s1, 2026-12-06 09:00) Tick this one.\n\n", text, "a step with parts is asked for none")
+        self.assertEqual(text.count("   Parts: none yet.\n"), len(n) - 2)
+        self.fake(self.said(f"{n[LATER]} keep\n"
+                            f"{n[LATER]} parts: notes-s1 left it for later | only you start a session | \"start notes-s2\"\n"
+                            f"- **{n[MERGE]} parts:** !12 waits for green | a merge is yours\n"
+                            f"{n[MERGE]} done: !12 merged\n"
+                            f"{n[MERGE]} parts: again\n"                  # a second for a number
+                            f"{n[TICK]} parts: x | y | z\n"               # the check gave it parts already
+                            f"{n[labelled]} parts: x\n"                   # its labels stand
+                            f"{n[LOOK]} parts:  |  | \n"                  # no word in any part
+                            f"{n[START]} parts: a | b | c | d\n"          # more than three
+                            "99 parts: x\n"))
+        out = self.run_json("check")
+        self.assertIn("<n> parts: <what happened> | <why it needs the user> | <what to do>",
+                      (self.tmp / "args").read_text().split("\0")[14])
+        self.assertEqual([(p["n"], p["key"], p["answer"], p["do"], p["parts"]) for p in out["proposals"]], [
+            (n[MERGE], MERGE, "done", "tick", None),
+            (n[MERGE], MERGE, "parts", "parts", {"happened": "!12 waits for green", "why": "a merge is yours", "todo": None}),
+            (n[LATER], LATER, "parts", "parts", {"happened": "notes-s1 left it for later", "why": "only you start a session", "todo": "start notes-s2"})])
+        self.assertEqual(out["kept"], [n[LATER]])
+        self.assertEqual(sorted(out["unanswered"]), sorted(k for key, k in n.items() if key not in (LATER, MERGE)), "a parts line is no answer")
+        self.assertEqual([(u["line"], u["why"]) for u in out["unread"]],
+                         [(f"{n[MERGE]} parts: again", "again"), (f"{n[TICK]} parts: x | y | z", "parts"), (f"{n[labelled]} parts: x", "parts"),
+                          (f"{n[LOOK]} parts:  |  |", "parts"), (f"{n[START]} parts: a | b | c | d", "parts"), ("99 parts: x", "number")])
+        # apply takes a proposal's parts as they are, with its step's time
+        (lp,) = [p for p in out["proposals"] if p["key"] == LATER]
+        applied = self.run_json("apply", "-", stdin=json.dumps([{"key": lp["key"], "do": "parts", "at": lp["at"], **lp["parts"]}]))
+        self.assertEqual(applied["results"][0]["result"], "applied")
+        (step,) = [s for st in self.snapshot("--agents", "-", agents=[])["stories"] for s in st["steps"] if s["key"] == LATER]
+        self.assertEqual(step["parts"], {"head": "Start notes-s2 once shop-fix-1 has closed.", **lp["parts"], "by": "to-do-check"})
 
     def test_a_check_that_fails_says_why_in_a_word_and_one_with_nothing_open_starts_no_session(self):
         self.world({"version": 1, "ticks": {k: True for k in (ALARM, NOTICE, LOOK, MERGE, START, TICK, LATER, BY_HAND)}})
