@@ -185,7 +185,7 @@ def load_config(path=None):
                 cap = number(m.group(2))
             except ValueError:
                 cap = -1
-            if cap < 0:
+            if cap < 1:  # a whole number, 1 or more: 0 would hold a launch of the kind for ever
                 print(f"capacity.conf:{n}: not a cap: {m.group(2)}", file=sys.stderr)
             else:
                 caps[m.group(1).lower()] = n, cap

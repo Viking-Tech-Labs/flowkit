@@ -1301,8 +1301,8 @@ weight test = 2
 cap test = 2                # at most 2 test chains at once; without a cap line a kind has none
 ```
 
-- A `cap` line is a machine line, above the first section, and names a kind that has a `weight`
-  line (one stderr line otherwise). `0` lets no new chain of the kind start.
+- A `cap` line is a machine line, above the first section, names a kind that has a `weight` line
+  and a whole number, 1 or more (one stderr line otherwise).
 - A chain is of a kind when its sessions' `Kind:` says so, a resource it holds implies it, or
   its next slice, launched and not yet listed, says so. Every kind it has counts, not only the
   heaviest one its weight comes from: an implementation that holds the simulator is a test,
