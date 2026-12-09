@@ -537,7 +537,8 @@ def chains(rows, t=None, ending=(), cfg=None):
     when liveness is unknown. A
     reporter or coordinator does not count, nor a session whose close is recorded unless it is busy
     again (a hand resume), nor one in ending (a close being recorded right now: still busy); a tree whose sessions all sat 2 h with no close is `stalled` and does not
-    count. A live launching/ marker holds its tree and story as `launching`. Sessions of one story
+    count. A live launching/ marker holds its tree and story as `launching`; in a tree and story
+    counted already it adds its kind to that chain's kinds, not to its weight. Sessions of one story
     sharing a tree (a review beside the next slice) share its slot; sessions of other stories in the
     same tree (a main checkout several stories read in) are chains of their own. Each chain
     carries the `kind` and `weight` it counts with (weigh): the heaviest of its sessions' kinds (a session's latest start in the log, a
@@ -572,11 +573,13 @@ def chains(rows, t=None, ending=(), cfg=None):
                                   "stalled": not busy and touched is not None and t - touched > STALL})
     for chain in trees.values():
         chain["state"] = "stalled" if all(s["stalled"] for s in chain["sessions"]) else "running"
-    launching = {}
+    launching, joins = {}, {}
     for mark in markers():
         tree = mark.get("tree")
         key = (os.path.realpath(tree or "/"), mark.get("story") or "")
-        if mark["alive"] and tree and key not in trees:
+        if mark["alive"] and tree and key in trees:
+            joins.setdefault(key, []).append(mark.get("work") or "")  # its kinds count, not its weight
+        elif mark["alive"] and tree:
             tree = key[0]
             trees[key] = {"tree": tree, "repo": main_checkout(tree), "story": key[1],
                           "sessions": [], "state": "launching", "pid": mark["pid"]}
@@ -587,6 +590,7 @@ def chains(rows, t=None, ending=(), cfg=None):
         own = [works.get(s["name"], "") for s in chain["sessions"]] or [launching[(chain["tree"], chain["story"])]]
         chain["kind"], chain["weight"] = max((weigh(cfg, work, held_by(chain, held)) for work in own),
                                              key=lambda kw: kw[1])
+        own += joins.get((chain["tree"], chain["story"]), [])
         chain["kinds"] = sorted({k for work in own for k in kinds_of(cfg, work, held_by(chain, held)) if k})
     found = sorted(trees.values(), key=lambda c: (c["tree"], c["story"]))
     mine = {n: lease.get("until") or 0 for n, lease in held.items()
