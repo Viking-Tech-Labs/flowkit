@@ -1038,7 +1038,7 @@ test('the request URLs a step writes out are the ones the watch poller asks the 
 test('a request no watch looks at takes what the forge answered the poller; a failed ask is unknown with its words, never open', () => {
   const U = (n: number): string => `${GL}/${n}`
   const s = (msAgo: number): number => (NOW - msAgo) / 1000
-  const steps = [21, 22, 23, 24, 25, 26, 27, 28, 29, 30].map((n, i) => `${i + 1}. Merge ${U(n)}.`).join('\n')
+  const steps = [21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31].map((n, i) => `${i + 1}. Merge ${U(n)}.`).join('\n')
   const story = parseStory(
     'fg',
     close('fg-s1', 6 * HOUR, 'none', `FOR ME\n${steps}\n`) +
@@ -1061,7 +1061,8 @@ test('a request no watch looks at takes what the forge answered the poller; a fa
     },
   }
   const arm = { ...status.watches[0], name: 'fg!27', story: 'fg', url: U(27), polled: s(MIN), answer: 'error: glab: 401 Unauthorized' }
-  const out = exportOf([story], buildSnapshot([story], [], new Map(), NOW), { status: { ...status, watches: [arm] }, forge })
+  const merged = { ...arm, name: 'fg!31', url: U(31), phase: 'target' }
+  const out = exportOf([story], buildSnapshot([story], [], new Map(), NOW), { status: { ...status, watches: [arm, merged] }, forge })
   const seen = Object.fromEntries(
     (out.stories[0]?.steps ?? []).flatMap(st =>
       st.requests.map(r => [r.number, { state: r.state, source: r.source, seenBy: r.seenBy, seenAt: r.seenAt, watched: r.watched, askedAt: r.askedAt, askError: r.askError }]),
@@ -1079,6 +1080,8 @@ test('a request no watch looks at takes what the forge answered the poller; a fa
     26: { state: 'unknown', ...none, watched: false, askedAt: NOW - 2 * MIN, askError: 'no answer in 15 s' },
     // an open watch whose last ask failed
     27: { state: 'unknown', ...none, watched: true, askedAt: NOW - MIN, askError: 'glab: 401 Unauthorized' },
+    // one that watches the target branch after the merge: merged stands, whatever its last ask of that branch
+    31: { state: 'merged', source: 'watch', seenBy: 'fg!31', seenAt: NOW - MIN, watched: true, askedAt: null, askError: null },
     // a broken watch's line, or one whose last answer was an error, says no state
     28: { state: 'unknown', ...none, watched: false, askedAt: null, askError: null },
     30: { state: 'unknown', ...none, watched: false, askedAt: null, askError: null },

@@ -632,7 +632,8 @@ const seenOf = (stories: readonly Story[], watches: readonly Watched[], forge: R
   for (const story of stories) for (const s of story.sections) if (s.watch !== undefined) saw(s.watch.url, saidOf(s.watch.what), s.at, s.name, false, 'watch')
   for (const w of watches) {
     const at = w.polledAt ?? w.armedAt ?? 0
-    if (typeof w.answer === 'string' && w.answer.startsWith('error: ')) fail(canonical(w.url), at, w.answer.slice('error: '.length), true)
+    // in its target phase the watch has seen the merge: a failed ask of the target branch takes nothing from that
+    if (w.phase !== 'target' && typeof w.answer === 'string' && w.answer.startsWith('error: ')) fail(canonical(w.url), at, w.answer.slice('error: '.length), true)
     else saw(canonical(w.url), w.phase === 'target' ? 'merged' : 'open', at, w.name, true, 'watch')
   }
   for (const [url, f] of forge) {
