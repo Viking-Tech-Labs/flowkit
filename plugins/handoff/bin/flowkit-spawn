@@ -72,6 +72,11 @@
 #                          `> about` line of a launch yet (the To Do Check's gives way to it). Made one
 #                          line (white space and control characters one space), at most 200 characters
 #                          (cut with `…`); a queued launch keeps it until it starts; a one-off writes none
+#   --asked-by <who>       a person's request, on the user's word: "<name>, <where>" (`Dana, Slack`), at
+#                          most 100 characters: `> asked <name> · <YYYY-MM-DD HH:MM> · <who>` in the story's
+#                          file, before the launch's `> launched` line; it rides the launch's chain and the
+#                          steps it writes (the board's `askedBy`). A queued launch keeps it until it
+#                          starts; a one-off writes none
 #   --handover <id>        the hand-over the launch is for, as `flowkit-session hand` printed it (the id
 #                          at the end of the line it typed, `[hand-over <id>]`): `> handover <id> · <name> ·
 #                          <YYYY-MM-DD HH:MM>` in the story's file, before the launch's `> launched` line,

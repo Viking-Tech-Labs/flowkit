@@ -171,9 +171,10 @@ per event, each starting with `> `:
 | `> told <name> · <time> · <line>` | `flowkit-session tell` typed a line to the session: its text, one line (white space one space) of at most 200 characters, cut with `…`, everything after the second ` · `; no request link is read from it. New in handoff 0.32.0 and board 0.11.0, and not yet stable |
 | `> stopped <name> · <time>` | `flowkit-session stop` (or `tell --stop`) pressed Escape to end the session's turn. New in handoff 0.32.0, and not yet stable |
 | `> handover <id> · <name> · <time>` | where a hand-over of `flowkit-session hand` went: a launch for it, `<name>` the launched session's, written before its `> launched` line (before `> queued` for a launch the gate queues); `into` in place of the name for one sent into a task already running (`flowkit-session hand --into`). The file from it down to the next `> handover` line is that target's window, which the board works its state out from; no request link is read from it. New in handoff 0.32.0 and board 0.11.0, and not yet stable |
+| `> asked <name> · <time> · <who>, <where>` | a launch marked as a person's request, on your word (`flowkit-spawn --asked-by "Dana, Slack"`): written before its `> launched` line, once it starts (a queued launch keeps the mark until then). The mark rides that session and, by name alone, those its chain owes (the board README's "What a To Do page reads"); `<where>` is what follows the first comma, none without one. No request link is read from it. New, and not yet stable |
 
 Stable: the file's place, the section heading, the `Next:` line of a close, and for each line above
-but `> discarded`, `> dropped`, `> autoclosed`, `> about`, `> told`, `> stopped` and `> handover` its first word and that a name follows
+but `> discarded`, `> dropped`, `> autoclosed`, `> about`, `> told`, `> stopped`, `> handover` and `> asked` its first word and that a name follows
 it. The text after that is for people and may be reworded, but for the `· by <who>` that ends a
 `> launched` line and the whole of a `> about` line, which are data, new and not yet stable.
 `> discarded`, `> dropped`, `> autoclosed` and `> about` are new and not yet stable, as what writes

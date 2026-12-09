@@ -1,0 +1,437 @@
+{
+  "about": "What a To Do page reads (the README's section of that name): an excerpt of one export, each object with the keys snapshot.json shows and those added beside them. Times are epoch milliseconds, the files' local times read in UTC; `lines` are the files that make these values.",
+  "lines": {
+    "demo.md": [
+      "## demo-s3 · 2026-08-14 12:20",
+      "FOR ME",
+      "1. Send Sam the copy question (message to Sam): /Users/me/.claude/stories/demo.sam.md",
+      "   What happened: the copy stopped at the plural keys, which her answer settles.",
+      "   Why you: she answers you, not a session.",
+      "   What to do: paste the text to her, then press Sent on its row.",
+      "Next: none",
+      "> handover 0a0b0c0d · demo-review · 2026-08-14 12:40",
+      "> asked demo-review · 2026-08-14 12:40 · Dana, Slack",
+      "> launched demo-review · 2026-08-14 12:40 · by demo-coord (11111111-2222-3333-4444-555555555555)",
+      "## demo-review · 2026-08-14 13:10",
+      "FOR ME",
+      "1. Approve the copy change: https://gitlab.com/g/p/-/merge_requests/94",
+      "Next: queued demo-fix"
+    ],
+    "demo.tests.md": [
+      "demo-s2 login · https://gitlab.com/g/p/-/merge_requests/94 · Pixel 8 · ready to test ·  · Gate: your device test · Since: 2026-08-14 13:05",
+      "demo-s3 settings · !95 · iPhone 15 · fixing: the e2e job failed ·  · Gate: your look · Since: 2026-08-14 13:20",
+      "demo-s1 menu · https://gitlab.com/g/p/-/merge_requests/92 · browser · ready to look · Gate: your look (QA on develop after the release) · Since: 2026-08-14 11:02",
+      "demo-old · !80 · Pixel 8 · tested"
+    ],
+    "capacity.conf": [
+      "kind emulator = test",
+      "kind phone = test",
+      "label emulator = Android emulator",
+      "resource phone = install a build on the test phone (Pixel 8, USB), hand over a test on it"
+    ],
+    "commands": [
+      "flowkit-capacity release phone --left \"demo-s2 login https://gitlab.com/g/p/-/merge_requests/94\"   (by demo-rig at 13:04)",
+      "flowkit-capacity hold emulator --for me --story demo   (at 13:15; the minute pass stopped the emulator while it sat free, at 12:55)"
+    ],
+    "board-ticks.json": "parts of the key 'demo|demo-review|approve the copy change: https://gitlab.com/g/p/-/merge_requests/94' from the To Do Check's apply"
+  },
+  "stories": [
+    {
+      "story": "demo",
+      "asks": [
+        {
+          "launch": "demo-review",
+          "at": 1786711200000,
+          "name": "Dana",
+          "where": "Slack",
+          "state": "needs-you"
+        }
+      ],
+      "steps": [
+        {
+          "key": "demo|demo-review|approve the copy change: https://gitlab.com/g/p/-/merge_requests/94",
+          "text": "Approve the copy change: https://gitlab.com/g/p/-/merge_requests/94",
+          "from": "demo-review",
+          "at": 1786713000000,
+          "requests": [
+            {
+              "ref": "https://gitlab.com/g/p/-/merge_requests/94",
+              "number": 94,
+              "url": "https://gitlab.com/g/p/-/merge_requests/94",
+              "state": "open",
+              "seenAt": 1786713300000,
+              "seenBy": null,
+              "watched": false,
+              "source": "forge",
+              "askedAt": 1786713300000,
+              "askError": null
+            }
+          ],
+          "asksOnly": "https://gitlab.com/g/p/-/merge_requests/94",
+          "watch": null,
+          "later": [],
+          "ticked": false,
+          "tickedAt": null,
+          "dropped": false,
+          "title": null,
+          "titledAt": null,
+          "askedBy": {
+            "name": "Dana",
+            "where": "Slack"
+          },
+          "message": null,
+          "parts": {
+            "head": "Approve the copy change: https://gitlab.com/g/p/-/merge_requests/94",
+            "happened": "demo-review read the copy change Dana asked for and found nothing to fix.",
+            "why": "an approval is yours to give.",
+            "todo": "approve !94 on GitLab.",
+            "by": "to-do-check"
+          },
+          "sentAt": null
+        },
+        {
+          "key": "demo|demo-s3|send sam the copy question (message to sam): /users/me/.claude/stories/demo.sam.md",
+          "text": "Send Sam the copy question (message to Sam): /Users/me/.claude/stories/demo.sam.md What happened: the copy stopped at the plural keys, which her answer settles. Why you: she answers you, not a session. What to do: paste the text to her, then press Sent on its row.",
+          "from": "demo-s3",
+          "at": 1786710000000,
+          "requests": [],
+          "asksOnly": null,
+          "watch": null,
+          "later": [],
+          "ticked": false,
+          "tickedAt": null,
+          "dropped": false,
+          "title": null,
+          "titledAt": null,
+          "askedBy": null,
+          "message": {
+            "to": "Sam"
+          },
+          "parts": {
+            "head": "Send Sam the copy question (message to Sam): /Users/me/.claude/stories/demo.sam.md",
+            "happened": "the copy stopped at the plural keys, which her answer settles.",
+            "why": "she answers you, not a session.",
+            "todo": "paste the text to her, then press Sent on its row.",
+            "by": "demo-s3"
+          },
+          "sentAt": null
+        }
+      ],
+      "tests": [
+        {
+          "item": "demo-s2 login",
+          "mr": "https://gitlab.com/g/p/-/merge_requests/94",
+          "device": "Pixel 8",
+          "state": "ready to test",
+          "eta": "",
+          "notes": "Gate: your device test · Since: 2026-08-14 13:05",
+          "gate": "your device test",
+          "yours": true,
+          "story": "demo",
+          "stage": "ready",
+          "since": 1786712700000,
+          "readyAt": 1786712700000,
+          "request": {
+            "ref": "https://gitlab.com/g/p/-/merge_requests/94",
+            "number": 94,
+            "url": "https://gitlab.com/g/p/-/merge_requests/94",
+            "state": "open",
+            "seenAt": 1786713300000,
+            "seenBy": null,
+            "watched": false,
+            "source": "forge",
+            "askedAt": 1786713300000,
+            "askError": null
+          },
+          "afterMerge": false,
+          "askedBy": {
+            "name": "Dana",
+            "where": "Slack"
+          }
+        },
+        {
+          "item": "demo-s3 settings",
+          "mr": "!95",
+          "device": "iPhone 15",
+          "state": "fixing: the e2e job failed",
+          "eta": "",
+          "notes": "Gate: your look · Since: 2026-08-14 13:20",
+          "gate": "your look",
+          "yours": false,
+          "story": "demo",
+          "stage": "fixing",
+          "since": 1786713600000,
+          "readyAt": null,
+          "request": {
+            "ref": "!95",
+            "number": 95,
+            "url": null,
+            "state": "unknown",
+            "seenAt": null,
+            "seenBy": null,
+            "watched": false,
+            "source": null,
+            "askedAt": null,
+            "askError": null
+          },
+          "afterMerge": false,
+          "askedBy": null
+        },
+        {
+          "item": "demo-s1 menu",
+          "mr": "https://gitlab.com/g/p/-/merge_requests/92",
+          "device": "browser",
+          "state": "ready to look",
+          "eta": "",
+          "notes": "Gate: your look (QA on develop after the release) · Since: 2026-08-14 11:02",
+          "gate": "your look (QA on develop after the release)",
+          "yours": true,
+          "story": "demo",
+          "stage": "ready",
+          "since": 1786705320000,
+          "readyAt": 1786705320000,
+          "request": {
+            "ref": "https://gitlab.com/g/p/-/merge_requests/92",
+            "number": 92,
+            "url": "https://gitlab.com/g/p/-/merge_requests/92",
+            "state": "merged",
+            "seenAt": 1786708800000,
+            "seenBy": null,
+            "watched": false,
+            "source": "forge",
+            "askedAt": 1786708800000,
+            "askError": null
+          },
+          "afterMerge": true,
+          "askedBy": null
+        },
+        {
+          "item": "demo-old",
+          "mr": "!80",
+          "device": "Pixel 8",
+          "state": "tested",
+          "eta": "",
+          "notes": "",
+          "gate": "",
+          "yours": false,
+          "story": "demo",
+          "stage": null,
+          "since": null,
+          "readyAt": null,
+          "request": {
+            "ref": "!80",
+            "number": 80,
+            "url": null,
+            "state": "unknown",
+            "seenAt": null,
+            "seenBy": null,
+            "watched": false,
+            "source": null,
+            "askedAt": null,
+            "askError": null
+          },
+          "afterMerge": false,
+          "askedBy": null
+        }
+      ]
+    }
+  ],
+  "testQueues": [
+    {
+      "name": "demo",
+      "story": "demo",
+      "workspace": "default",
+      "tests": [
+        {
+          "item": "demo-s2 login",
+          "mr": "https://gitlab.com/g/p/-/merge_requests/94",
+          "device": "Pixel 8",
+          "state": "ready to test",
+          "eta": "",
+          "notes": "Gate: your device test · Since: 2026-08-14 13:05",
+          "gate": "your device test",
+          "yours": true,
+          "story": "demo",
+          "stage": "ready",
+          "since": 1786712700000,
+          "readyAt": 1786712700000,
+          "request": {
+            "ref": "https://gitlab.com/g/p/-/merge_requests/94",
+            "number": 94,
+            "url": "https://gitlab.com/g/p/-/merge_requests/94",
+            "state": "open",
+            "seenAt": 1786713300000,
+            "seenBy": null,
+            "watched": false,
+            "source": "forge",
+            "askedAt": 1786713300000,
+            "askError": null
+          },
+          "afterMerge": false,
+          "askedBy": {
+            "name": "Dana",
+            "where": "Slack"
+          }
+        },
+        {
+          "item": "demo-s3 settings",
+          "mr": "!95",
+          "device": "iPhone 15",
+          "state": "fixing: the e2e job failed",
+          "eta": "",
+          "notes": "Gate: your look · Since: 2026-08-14 13:20",
+          "gate": "your look",
+          "yours": false,
+          "story": "demo",
+          "stage": "fixing",
+          "since": 1786713600000,
+          "readyAt": null,
+          "request": {
+            "ref": "!95",
+            "number": 95,
+            "url": null,
+            "state": "unknown",
+            "seenAt": null,
+            "seenBy": null,
+            "watched": false,
+            "source": null,
+            "askedAt": null,
+            "askError": null
+          },
+          "afterMerge": false,
+          "askedBy": null
+        },
+        {
+          "item": "demo-s1 menu",
+          "mr": "https://gitlab.com/g/p/-/merge_requests/92",
+          "device": "browser",
+          "state": "ready to look",
+          "eta": "",
+          "notes": "Gate: your look (QA on develop after the release) · Since: 2026-08-14 11:02",
+          "gate": "your look (QA on develop after the release)",
+          "yours": true,
+          "story": "demo",
+          "stage": "ready",
+          "since": 1786705320000,
+          "readyAt": 1786705320000,
+          "request": {
+            "ref": "https://gitlab.com/g/p/-/merge_requests/92",
+            "number": 92,
+            "url": "https://gitlab.com/g/p/-/merge_requests/92",
+            "state": "merged",
+            "seenAt": 1786708800000,
+            "seenBy": null,
+            "watched": false,
+            "source": "forge",
+            "askedAt": 1786708800000,
+            "askError": null
+          },
+          "afterMerge": true,
+          "askedBy": null
+        },
+        {
+          "item": "demo-old",
+          "mr": "!80",
+          "device": "Pixel 8",
+          "state": "tested",
+          "eta": "",
+          "notes": "",
+          "gate": "",
+          "yours": false,
+          "story": "demo",
+          "stage": null,
+          "since": null,
+          "readyAt": null,
+          "request": {
+            "ref": "!80",
+            "number": 80,
+            "url": null,
+            "state": "unknown",
+            "seenAt": null,
+            "seenBy": null,
+            "watched": false,
+            "source": null,
+            "askedAt": null,
+            "askError": null
+          },
+          "afterMerge": false,
+          "askedBy": null
+        }
+      ]
+    }
+  ],
+  "capacity": {
+    "queue": [
+      {
+        "id": 8,
+        "name": "demo-fix",
+        "story": "demo",
+        "tree": "/Users/me/app",
+        "needs": [],
+        "by": "demo-review",
+        "why": "slots 10/10",
+        "queuedAt": 1786713060000,
+        "eta": 1786714260000,
+        "waits": null,
+        "askedBy": {
+          "name": "Dana",
+          "where": "Slack"
+        }
+      }
+    ],
+    "resources": [
+      {
+        "name": "emulator",
+        "session": "me",
+        "holder": "me",
+        "story": "demo",
+        "why": "test hold",
+        "since": 1786713300000,
+        "until": 1786716900000,
+        "stop": {
+          "state": "stopped",
+          "at": 1786712100000,
+          "code": null
+        },
+        "label": "Android emulator",
+        "kind": "test",
+        "left": null
+      },
+      {
+        "name": "phone",
+        "session": null,
+        "holder": null,
+        "story": null,
+        "why": null,
+        "since": null,
+        "until": null,
+        "stop": null,
+        "label": "Pixel 8",
+        "kind": "test",
+        "left": {
+          "text": "demo-s2 login https://gitlab.com/g/p/-/merge_requests/94",
+          "at": 1786712640000,
+          "by": "demo-rig"
+        }
+      }
+    ]
+  },
+  "handovers": [
+    {
+      "id": "0a0b0c0d",
+      "targets": [
+        {
+          "story": "demo",
+          "at": 1786711200000,
+          "how": "launch",
+          "name": "demo-review",
+          "state": "needs-you",
+          "askedBy": {
+            "name": "Dana",
+            "where": "Slack"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -69,19 +69,20 @@ then any notes and the gate:
 
 ```
 # my-story test queue
-Login screen · !93 · iPhone 15 · ready to test · 14:30 · Gate: device test
-Settings toggle · !94 · Pixel 8 · building · 15:10 · on the release build · Gate: merges on green
+Login screen · https://gitlab.com/g/p/-/merge_requests/93 · iPhone 15 · ready to test ·  · Gate: device test · Since: 2026-12-09 14:31
+Settings toggle · !94 · Pixel 8 · building · 15:10 · on the release build · Gate: merges on green · Since: 2026-12-09 14:52
 ```
 
 | Field | Holds |
 |---|---|
 | item | what to test, in a few words |
-| MR | the merge request (`!93`, a URL), empty before one exists |
+| MR | the merge request, a full link (`!93` is read against the story's links and never asked about), empty before one exists |
 | device | where to test it (a phone, a simulator, a browser) |
-| state | free words: `ready to test`, `building`, `waiting on review`, `tested` |
+| state | a fixed first word, then free words: `building`, `running`, `queued`, `ready`, `testing`, `fixing`, `passed`, `merged` or `dropped` (`ready to test`, `fixing: the e2e job failed`) |
 | ETA | a clock time (`14:30`) when it will be ready to test, empty once it is |
 | notes | a sixth field and on: free words, kept as written |
 | gate | `Gate: <text>`, a field of its own: what the item waits for between green and its merge (`merges on green`, `device test`, `your look`); a line without one has no gate |
+| since | `Since: <YYYY-MM-DD HH:MM>`, a field of its own that `testq set` writes: when the line's first word last changed (`ready` to `testing` aside) |
 
 Blank lines and `#` lines are skipped, a leading `- ` is dropped, and a missing field stays empty.
 The gate is the first whole field after the item that starts `Gate:`, wherever it stands; a second
@@ -202,7 +203,7 @@ A story:
 | `steps` | the FOR ME steps, newest first, ticked or not: `text`, `from` (the section that lists it), `key` (what a tick is stored under) and, new and not yet stable, `at`: the time in that section's heading (a step listed again stands once, under its newest section, with that one's time); `ticked`: whether the ticks' file holds its key, and `tickedAt`: when its tick was set, `null` when it is not ticked and for a tick of `board` 0.4.0 or older, which keep no time; both left out when that file is not one this version reads. `board` 0.4.0 and older give neither `at` nor `tickedAt` |
 | `forMeFrom` | the newest section that lists FOR ME steps, or `null`; new in 0.6.0: one of the sections `steps` come from (the newest final report and those after it, else all), `null` where none of them lists any |
 | `links` | up to six merge-request URLs, newest first |
-| `tests` | the test queue's lines: `item`, `mr`, `device`, `state`, `eta`, `notes`, `gate`, and (new in 0.6.0, not yet stable) `yours` and `story`, as in `testQueues` |
+| `tests` | the test queue's lines: `item`, `mr`, `device`, `state`, `eta`, `notes`, `gate`, and (new in 0.6.0, not yet stable) `yours` and `story`, as in `testQueues`, and the fields of "What a To Do page reads" below |
 | `members` | every session name the file gives: its reporter (`<story>-report`), each close and each name a `Next:` line carries |
 | `workspace` | new, not yet stable: the workspace the story is in, the one its file's last `> workspace` line names; `default` without such a line, and when that name is listed no more |
 | `creator` | new in 0.5.0, not yet stable: who launched the story's first session, as its file's first `> launched` line says: `kind` (`session`, `you` from outside any session, or `watch`), `name` (the session's, null where it is not one word; the watch's; null for `you`) and `session` (the session's id, else null). `null` where that line names nobody (a line from before), where a heading `## <title> · <YYYY-MM-DD HH:MM>` stands above it (a close, a watch's section, a final report, a review's findings: the story began before that launch), and with no such line. `board` 0.4.0 and older give none |
@@ -351,10 +352,11 @@ name, `null` where no story file of that name is exported), `workspace` (its sto
 workspace its name is, else the one most of its lines' `story` are in, the first of them at a tie,
 else `default`) and `tests`, its lines. A line has the fields of a story's `tests` and two more:
 
-- `yours`: whether it waits on you, by the rule `handoff`'s reminders apply: its `state` says `to
-  test` (a whole word, any case) and its gate does not start `merges on green`. The gate's words
-  alone count for nothing: a line long tested still says `Gate: your device test`. A line of a story
-  that is done stays as written: read the story's `state` beside it.
+- `yours`: whether it waits on you, by the rule `handoff`'s reminders apply: its `stage` is `ready`
+  or `testing` and its gate does not start `merges on green` ("What a To Do page reads" below; up
+  to `board` 0.11.0 its `state` had to say `to test`). The gate's words alone count for nothing: a
+  line long tested still says `Gate: your device test`. A line stands on its own stage, whatever
+  state its story is in.
 - `story`: the story its item names by its first word: that word is the story's name, or starts
   with it before a `-` (`guest-notice-4242-s1` is `guest-notice-4242`'s), the longest such;
   `null` where it names none. Such a line is its queue's.
@@ -403,6 +405,52 @@ launches, and the stories. Every item has:
 Every story whose `state` is `needs-you` has an item. A story's reporter that waits at a prompt has
 one too, though it does not turn its story's card. A kind whose source cannot be read (no pending
 record, no `status.json`, no sessions) is not listed, and the others still are.
+
+**What a To Do page reads** (new, not yet stable, with `handoff`'s test-queue stages, device
+notes and marks of the same release). Every field here is added to an object described above; a
+reader that does not know one reads the rest as before. `tests/fixtures/todo.json` holds one of
+each, with the lines of the files that make them.
+
+A test-queue line (a story's `tests`, a queue's `tests`) has six more:
+
+| Field | Holds |
+|---|---|
+| `stage` | the first word of its `state` in lower case, where it is one of the fixed set `building`, `running`, `queued`, `ready`, `testing`, `fixing`, `passed`, `merged` and `dropped` (`handoff`'s `testq set --state` refuses any other); the words after it are free. `null` for a line that starts with another word: one written by hand, or before the set (`ready to test` is `ready`; `tested`, `to test` and `rebase queued` are `null`). A line with no stage is neither under To test nor under Coming: it stands with its task, as written |
+| `since` | when the line turned what it is now: its `Since: <YYYY-MM-DD HH:MM>` field, read wherever it stands as a gate is, which `testq set` writes at every change of stage (from `ready` to `testing` is none); `null` without one. Coming (`building`, `running`, `queued`, `fixing`) says how old a line is by it |
+| `readyAt` | when the line turned ready: its `since` while its stage is `ready` or `testing`, else `null`. To test numbers its lines oldest first; a line with no `readyAt` was written by hand or before flowkit noted the time, so those come first, in their file's order |
+| `request` | the request its MR field names, as an entry of a step's `requests` (`ref`, `number`, `url`, `state`, `seenAt`, …, below): a full link as written, a bare `!12` resolved against its task's links as a step's is (its queue's story where its item names no task); `null` where the field names none. `state` is what flowkit last heard: `handoff`'s poller asks the forge about the request of every line that is not `merged` or `dropped` and whose link is full or resolves so |
+| `afterMerge` | whether its gate waits for something after the merge: its words say `after the release`, `after release`, `after the next release`, `after the merge`, `after merge`, `after the deploy`, `after deploy`, `after deployment`, `QA on develop` or `QA on staging` (`Gate: your look (QA on develop after the release)`). Such a line is yours only once its request has merged: until `request.state` is `merged` it waits under Coming. The poller sets a line `merged` once it hears that its request merged, unless its gate is such |
+| `askedBy` | `{name, where}`, the person the line's request is for: the mark of a chain (below) one of whose sections names that request; `null` otherwise, and for a line with no request |
+
+`yours` has a new rule: a line waits on you while its `stage` is `ready` or `testing` and its gate
+does not start `merges on green` (a line without a gate waits on you too), whatever state its task
+is in. The words `to test` count for nothing any more, and a `merged` line is never yours. What you
+do to a line is written with these words: `testing` once you start, `passed`, and `fixing` when it
+failed; `testq set` changes the first line of the item it names.
+
+A resource (`capacity.resources`) has three more, and `stop` is given under your own hold too:
+
+| Field | Holds |
+|---|---|
+| `label` | what to call it: the words of its `label <name> = <words>` line in `capacity.conf`, else the first comma-separated part of the first bracket in its `resource` line's words (`resource android-phone = install a build on the test phone (Pixel 8, USB)` is `Pixel 8`), else `null`. A test line names its device by such words |
+| `kind` | the kind its `kind <name> = <kind>` line makes its holder count as (`test`), else `null`. The devices of a To Do page are the resources of kind `test` that have a label: a `kind` line is a weight, so a local stack of kind `test` with no label is no device, and a simulator needs a `label` line to be one |
+| `left` | the build a session left on it: `{text, at, by}` from `flowkit-capacity release <names> --left "<item> <request>"`, `text` as given, `at` when, `by` the releasing session's name; `null` otherwise. A session's next lease of it (`take`, a launch's `Needs:`) clears it, and so does a command a session runs on it without a lease (an `audit` match); your own hold does not, since you test what is there |
+| `stop` | as above, and also while you hold it: a resource stopped while it sat free stays `stopped` under your hold, so the session you tell still starts it, until a session runs a command on it. Started by your own hands, it still says `stopped` |
+
+A step has four more:
+
+| Field | Holds |
+|---|---|
+| `askedBy` | `{name, where}`, the person the step's chain works for, or `null`. `flowkit-spawn --asked-by "<name>, <where>"` marks a launch with an `> asked <session> · <YYYY-MM-DD HH:MM> · <name>, <where>` line in the story's file. Its chain is that session and, by name alone, every session the chain owes: the names its sections' `Next:` lines carry (`started`, `spawned`, `queued`, `pending`), a watch it registered (`watching`) and the names that watch's section carries (its fix slice); a section of another chain written between its lines is none of it. A step carries the mark while it is open when a section of the chain listed it (the same words before its first label, case and spacing aside), whichever section lists it now. `where` is `null` for a mark with no comma. No line of the story's header carries it, so a later launch of the task has none of it |
+| `message` | `{to}` where its text says `(message to <Name>)`, a text you send a person (`to` as written: `Sam`, `Sam and Dana`); `null` otherwise |
+| `parts` | the step in three parts, or `null`: `happened`, `why` and `todo`, the words after its `What happened:`, `Why you:` and `What to do:` labels (each `null` where its label is missing), `head`, the words before the first label (the row's first line), and `by`, who wrote them: the section's name, a close's or a watch's, for labels in the step's own text; `to-do-check` for the parts the To Do Check gave a step whose text has none (`apply`'s `parts`, "The To Do Check" below). A step with labels has its `key`, `asksOnly` and `later` from its head alone, so one listed again with its parts reworded keeps its tick; its `requests` come from its whole text |
+| `sentAt` | when you marked it sent (`apply`'s `sent`, a tick that notes the send), else `null`; given where `ticked` is |
+
+A story has `asks`: the marks of its launches, newest first, each `launch` (the session it
+started), `at`, `name`, `where` and `state`, that chain's state worked out as a hand-over's target's
+is (`needs-you`, `ended`, `queued`, `working`, `open`, `merged`, `done`); `[]` for none. A queued
+launch (`capacity.queue`) and a hand-over's target have `askedBy`, the mark of the chain they are
+in, or `null`.
 
 One whole export, with every key above, is `tests/fixtures/snapshot.json`: the plugin's tests
 build a small world and assert that the command prints that file, so a reader's own tests can be
@@ -598,6 +646,20 @@ before it. Its result has `story` in the place of `key`: `applied`; `already` (t
 `gone` (no such story file); `refused` with `why` `text` (nothing left of it once made one line) or
 `story` (its file could not be read). An about is no tick: a list of them alone leaves the ticks'
 file as it is and creates none.
+
+New, and not yet stable: `{"key": "<key>", "do": "parts", "happened": "<line>", "why": "<line>",
+"todo": "<line>"}`, the three parts of an older step whose text has none ("What a To Do page reads"
+above), kept in the ticks' file beside the titles under `parts` (its key's `{happened, why, todo,
+at}`) and given by the export as the step's `parts` with `by` `to-do-check`; a later call replaces
+them, and `unparts` removes them. Each part is one line of at most 200 characters, cut with `…`; a
+part left out or empty is `null`. Its result: `applied`; `already` (the same three); `gone` as
+above; `refused` with `why` `parts` (none of the three has a word) or `labelled` (the step's text
+has parts of its own, which stand).
+
+New, and not yet stable: `{"key": "<key>", "do": "sent"}`, a To Do page's Sent on a message: the
+step is ticked and its tick notes the send, under `sent` in the ticks' file (its key's time), which
+the export gives as the step's `sentAt`; `untick` takes the note with the tick. Its result: `applied`;
+`already` (sent before); `gone` as above.
 
 `why` is `null` but for `refused` and that `gone`. `untick` and `untitle` need no step: they put
 back what the file holds for that key, whether a step has it now or not, and a list of them alone
