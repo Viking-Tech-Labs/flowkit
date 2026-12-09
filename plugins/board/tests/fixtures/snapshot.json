@@ -25,7 +25,8 @@
           "detail": "done",
           "isReporter": false,
           "workspace": "default",
-          "limit": null
+          "limit": null,
+          "closedAt": 1786546800000
         },
         {
           "id": "99999999-5555-5555-5555-555555555555",
@@ -37,7 +38,8 @@
           "cwd": "/Users/me/lib",
           "isReporter": false,
           "workspace": "default",
-          "limit": null
+          "limit": null,
+          "closedAt": null
         }
       ],
       "forMeFrom": null,
@@ -137,7 +139,8 @@
           "cwd": "/Users/me/notes",
           "isReporter": false,
           "workspace": "notes",
-          "limit": null
+          "limit": null,
+          "closedAt": null
         }
       ],
       "forMeFrom": null,
@@ -255,7 +258,8 @@
           "cwd": "/Users/me/app",
           "isReporter": true,
           "workspace": "billing",
-          "limit": null
+          "limit": null,
+          "closedAt": null
         },
         {
           "id": "aaaaaaaa-5555-5555-5555-555555555555",
@@ -268,7 +272,8 @@
           "cwd": "/Users/me/app-wt",
           "isReporter": false,
           "workspace": "billing",
-          "limit": null
+          "limit": null,
+          "closedAt": null
         },
         {
           "id": "bbbbbbbb-5555-5555-5555-555555555555",
@@ -293,7 +298,8 @@
               "email": "me@example.com"
             },
             "claim": null
-          }
+          },
+          "closedAt": null
         }
       ],
       "forMeFrom": "demo-s1",

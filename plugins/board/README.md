@@ -316,6 +316,13 @@ login's account file while it names the record's account, else `null`; `null` fo
 (`handoff`'s README); the cases are `plugins/handoff/tests/fixtures/limit-records.json`, which the
 board's tests read too, with what that command answers for each.
 
+New in 0.11.0, and not yet stable: `closedAt` on every session in `stories`: when its close was
+recorded in its story file (the newest section of its name, not a final report, at or after the
+minute it started), epoch milliseconds, `null` while none. An app shows such a session no line box
+and no Stop; `handoff`'s `flowkit-session tell` and `stop` (0.32.0) refuse it on the same rule
+(`plugins/handoff/tests/fixtures/closed.json`, which the board's tests read too). A `> told` or
+`> stopped` line of a story file is no part of a section: no request link is taken from it.
+
 New, and not yet stable: a story that a launch started and no session has closed yet has an
 object too (before, a story file without a close gave none). Its file holds `> launched` lines and
 no section, so `closes` is `0`, `next` is empty, and `sessions` and `members` are the names those

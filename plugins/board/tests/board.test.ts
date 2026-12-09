@@ -6,6 +6,7 @@ import pending from './fixtures/ask-pending'
 import status from './fixtures/capacity-status'
 import forMeCases from './fixtures/for-me'
 import lastClose from './fixtures/last-close'
+import closedCases from './fixtures/closed'
 import launchedBy from './fixtures/launched-by'
 import limitRecords from './fixtures/limit-records'
 import requestUrls from './fixtures/request-urls'
@@ -16,6 +17,7 @@ import {
   aboutOf,
   buildSnapshot,
   carryOf,
+  closedOf,
   capacityLines,
   capacityParts,
   exportOf,
@@ -599,6 +601,7 @@ test('the export for scripts names each card\'s sessions, the section of its new
       isReporter: false,
       workspace: 'default',
       limit: null,
+      closedAt: null,
     },
   ])
   const chain = out.stories.find(s => s.story === 'chain')
@@ -834,6 +837,33 @@ test('who made a story is who its first `> launched` line says launched it, as h
   const out = exportOf(all, buildSnapshot(all, [], new Map(), NOW)).stories
   expect(out.find(s => s.story === 'made')?.creator).toEqual(launchedBy[0]?.creator)
   expect(out.filter(s => s.story !== 'made').every(s => s.creator === null)).toBe(true)
+})
+
+test('a line told to a session and a stop are no part of a section, their links none of its own', () => {
+  const text = [
+    '## a-s1 · 2026-12-01 10:00',
+    'Next: none',
+    '',
+    'FOR ME',
+    '1. Merge it.',
+    '> told a-s2 · 2026-12-01 10:05 · see https://gitlab.com/g/p/-/merge_requests/12 too',
+    '> stopped a-s2 · 2026-12-01 10:06',
+    '> told you: https://gitlab.com/g/p/-/merge_requests/13',
+    '',
+  ].join('\n')
+  const story = parseStory('a', text, 0)
+  // a quoted line that only begins with the word is the section's own, its link too
+  expect([story?.sections[0]?.links, story?.sections[0]?.forMe]).toEqual([['https://gitlab.com/g/p/-/merge_requests/13'], ['Merge it.']])
+})
+
+test('a session\'s closedAt is its close since it started, as handoff\'s tell reads it (fixtures/closed.ts)', () => {
+  const at = (stamp: string): number => new Date(stamp.replace(' ', 'T') + (stamp.length === 16 ? ':00' : '')).getTime()
+  for (const { case: what, story, name, startedAt, closedAt } of closedCases) {
+    expect([what, closedOf(parseStory('st', story, 0, true), { name, startedAt: at(startedAt) })]).toEqual([
+      what,
+      closedAt === null ? null : at(closedAt),
+    ])
+  }
 })
 
 test('what a task is for is its first launch\'s `> about` line, else the To Do Check\'s, and no part of a section', () => {
