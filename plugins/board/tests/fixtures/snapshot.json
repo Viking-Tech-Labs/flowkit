@@ -162,7 +162,10 @@
               "state": "open",
               "seenAt": 1786699940000,
               "seenBy": "app!12",
-              "watched": true
+              "watched": true,
+              "source": "watch",
+              "askedAt": null,
+              "askError": null
             }
           ],
           "asksOnly": null,

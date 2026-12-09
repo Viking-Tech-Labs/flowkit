@@ -168,6 +168,8 @@ const beside = {
   workspaces: workspacesOf(text(`${env.XDG_CONFIG_HOME || `${homedir()}/.config`}/flowkit/workspaces.conf`) ?? ''),
   filed: filedOf(entries),
   status,
+  // what the watch poller last heard from the forge of the requests no watch looks at (handoff's watch.py)
+  forge: json(text(`${root}/flowkit/requests.json`)),
   asked,
   parked,
   ticks: marks === undefined ? undefined : { ...marks, ...Object.fromEntries(carried.map(key => [key, true])) },

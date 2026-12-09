@@ -7,6 +7,7 @@ import status from './fixtures/capacity-status'
 import forMeCases from './fixtures/for-me'
 import lastClose from './fixtures/last-close'
 import launchedBy from './fixtures/launched-by'
+import requestUrls from './fixtures/request-urls'
 import testLineCases from './fixtures/test-lines'
 import watchLineCases from './fixtures/watch-lines'
 import {
@@ -938,6 +939,9 @@ const REQUESTS =
     `FOR ME - 1. merged; main pipeline red: https://gitlab.example/g/app/-/pipelines/5; its on-green was not run, your call: \`echo pin\``,
   )
 
+// What a request seen by a watch carries beside its state: no ask of the poller's, no failure.
+const BY_WATCH = { source: 'watch', askedAt: null, askError: null }
+
 test('a step names its requests, each once, with what the watches last saw of it, and unknown where none did', () => {
   const story = parseStory('rq', REQUESTS, NOW) as Story
   expect(story.sections.map(s => s.watch ?? null)).toEqual([
@@ -951,18 +955,18 @@ test('a step names its requests, each once, with what the watches last saw of it
   const steps = out.stories[0]?.steps ?? []
   const of = (start: string) => steps.find(s => s.text.startsWith(start))
   expect(of('Merge app!12 and PR #7')?.requests).toEqual([
-    { ref: 'app!12', number: 12, url: `${GL}/12`, state: 'merged', seenAt: NOW - 2 * HOUR, seenBy: 'app!12#2', watched: false },
-    { ref: 'PR #7', number: 7, url: `${GH}/7`, state: 'open', seenAt: NOW - HOUR, seenBy: 'lib!7', watched: true },
+    { ref: 'app!12', number: 12, url: `${GL}/12`, state: 'merged', seenAt: NOW - 2 * HOUR, seenBy: 'app!12#2', watched: false, ...BY_WATCH },
+    { ref: 'PR #7', number: 7, url: `${GH}/7`, state: 'open', seenAt: NOW - HOUR, seenBy: 'lib!7', watched: true, ...BY_WATCH },
   ])
   expect(of('Look at !99')?.requests).toEqual([
-    { ref: '!99', number: 99, url: null, state: 'unknown', seenAt: null, seenBy: null, watched: false },
+    { ref: '!99', number: 99, url: null, state: 'unknown', seenAt: null, seenBy: null, watched: false, source: null, askedAt: null, askError: null },
   ])
   expect(of('Merge !12, then')?.requests.map(r => r.url)).toEqual([`${GL}/12`])
   expect(of('Once the release')?.requests).toEqual([])
   // a step names a URL the way it is written; the request it is is the same
   const written = parseStory('w', close('w-s1', HOUR, 'none', `FOR ME\n1. Merge HTTP://GitLab.Example/g/app/merge_requests/12/diffs.\n`), NOW) as Story
   expect(exportOf([story, written], buildSnapshot([story, written], [], new Map(), NOW)).stories.find(s => s.story === 'w')?.steps[0]?.requests).toEqual([
-    { ref: 'HTTP://GitLab.Example/g/app/merge_requests/12', number: 12, url: `${GL}/12`, state: 'merged', seenAt: NOW - 2 * HOUR, seenBy: 'app!12#2', watched: false },
+    { ref: 'HTTP://GitLab.Example/g/app/merge_requests/12', number: 12, url: `${GL}/12`, state: 'merged', seenAt: NOW - 2 * HOUR, seenBy: 'app!12#2', watched: false, ...BY_WATCH },
   ])
   // the forge a step names counts: a `PR 12` is not the story's merge request 12
   const forge = parseStory('fg', close('fg-s1', HOUR, 'none', `MR: ${GL}/12\n\nFOR ME\n1. Approve PR 12.\n2. Approve MR 12.\n3. Approve !12.\n`), NOW) as Story
@@ -971,6 +975,69 @@ test('a step names its requests, each once, with what the watches last saw of it
     [`${GL}/12`],
     [`${GL}/12`],
   ])
+})
+
+test('the request URLs a step writes out are the ones the watch poller asks the forge about (request-urls)', () => {
+  for (const c of requestUrls) {
+    const story = parseStory('u', close('u-s1', HOUR, 'none', `FOR ME\n1. ${c.text}\n`), NOW) as Story
+    const step = exportOf([story], buildSnapshot([story], [], new Map(), NOW)).stories[0]?.steps[0]
+    expect([c.case, step?.requests.filter(r => /^https?:/i.test(r.ref)).map(r => r.url)]).toEqual([c.case, c.urls])
+  }
+})
+
+test('a request no watch looks at takes what the forge answered the poller; a failed ask is unknown with its words, never open', () => {
+  const U = (n: number): string => `${GL}/${n}`
+  const s = (msAgo: number): number => (NOW - msAgo) / 1000
+  const steps = [21, 22, 23, 24, 25, 26, 27, 28, 29, 30].map((n, i) => `${i + 1}. Merge ${U(n)}.`).join('\n')
+  const story = parseStory(
+    'fg',
+    close('fg-s1', 6 * HOUR, 'none', `FOR ME\n${steps}\n`) +
+      watchSection('fg!26', 5 * HOUR, 'no result in 6 h (last answer: running)', U(26), 'none', 'FOR ME - nothing') +
+      watchSection('fg!28', 5 * HOUR, 'watch broken: glab: 401 Unauthorized', U(28), 'none', 'FOR ME - nothing') +
+      watchSection('fg!29', 5 * HOUR, 'merged; main pipeline green', U(29), 'none', 'FOR ME - nothing') +
+      watchSection('fg!30', 5 * HOUR, 'no result in 6 h (last answer: error: glab: 401 Unauthorized)', U(30), 'none', 'FOR ME - nothing'),
+    NOW,
+  ) as Story
+  const forge = {
+    version: 1,
+    requests: {
+      [U(21)]: { state: 'merged', answered: s(2 * HOUR), asked: s(2 * HOUR), error: null },
+      [U(22)]: { state: 'closed', answered: s(HOUR), asked: s(HOUR), error: null },
+      [U(23)]: { state: 'open', answered: s(5 * MIN), asked: s(5 * MIN), error: null },
+      [U(24)]: { state: 'open', answered: s(40 * MIN), asked: s(40 * MIN), error: null },
+      [U(25)]: { state: null, answered: null, asked: s(3 * MIN), error: '/usr/local/bin/glab: 401 Unauthorized' },
+      [U(26)]: { state: null, answered: null, asked: s(2 * MIN), error: 'no answer in 15 s' },
+      [U(29)]: { state: null, answered: null, asked: s(MIN), error: 'no answer in 15 s' },
+    },
+  }
+  const arm = { ...status.watches[0], name: 'fg!27', story: 'fg', url: U(27), polled: s(MIN), answer: 'error: glab: 401 Unauthorized' }
+  const out = exportOf([story], buildSnapshot([story], [], new Map(), NOW), { status: { ...status, watches: [arm] }, forge })
+  const seen = Object.fromEntries(
+    (out.stories[0]?.steps ?? []).flatMap(st =>
+      st.requests.map(r => [r.number, { state: r.state, source: r.source, seenBy: r.seenBy, seenAt: r.seenAt, watched: r.watched, askedAt: r.askedAt, askError: r.askError }]),
+    ),
+  )
+  const none = { source: null, seenBy: null, seenAt: null }
+  expect(seen).toEqual({
+    21: { state: 'merged', source: 'forge', seenBy: 'forge', seenAt: NOW - 2 * HOUR, watched: false, askedAt: NOW - 2 * HOUR, askError: null },
+    22: { state: 'closed', source: 'forge', seenBy: 'forge', seenAt: NOW - HOUR, watched: false, askedAt: NOW - HOUR, askError: null },
+    23: { state: 'open', source: 'forge', seenBy: 'forge', seenAt: NOW - 5 * MIN, watched: false, askedAt: NOW - 5 * MIN, askError: null },
+    // an open the poller heard 40 minutes ago is old: nothing says it now
+    24: { state: 'unknown', ...none, watched: false, askedAt: NOW - 40 * MIN, askError: null },
+    25: { state: 'unknown', ...none, watched: false, askedAt: NOW - 3 * MIN, askError: '/usr/local/bin/glab: 401 Unauthorized' },
+    // an ended watch's open, older than the failed ask
+    26: { state: 'unknown', ...none, watched: false, askedAt: NOW - 2 * MIN, askError: 'no answer in 15 s' },
+    // an open watch whose last ask failed
+    27: { state: 'unknown', ...none, watched: true, askedAt: NOW - MIN, askError: 'glab: 401 Unauthorized' },
+    // a broken watch's line, or one whose last answer was an error, says no state
+    28: { state: 'unknown', ...none, watched: false, askedAt: null, askError: null },
+    30: { state: 'unknown', ...none, watched: false, askedAt: null, askError: null },
+    // merged stands against a failed ask after it
+    29: { state: 'merged', source: 'watch', seenBy: 'fg!29', seenAt: NOW - 5 * HOUR, watched: false, askedAt: NOW - MIN, askError: null },
+  })
+  // a file of another version is none
+  const old = exportOf([story], buildSnapshot([story], [], new Map(), NOW), { forge: { ...forge, version: 2 } })
+  expect(old.stories[0]?.steps.flatMap(st => st.requests).find(r => r.number === 21)?.state).toBe('unknown')
 })
 
 test('a step asks for its one request alone, or for more: a second half, two requests, an aside or another act', () => {

@@ -528,30 +528,91 @@ const refsOf = (text: string, urls: readonly string[], named: ReadonlyMap<string
   return found
 }
 
-// What the watches last saw of each request, by URL: the newer of an open watch's (merged in its
-// target phase, else open; `watched`) and the newest section of one that ended (saidOf). Nothing else
-// is read: no forge is asked, and a close's words are no state.
-type Seen = { state: 'open' | 'merged' | 'closed'; at: number; watch: string; watched: boolean }
+// What flowkit last saw of each request, by URL: the newest of an open watch's (merged in its target
+// phase, else open; `watched`), the newest section of one that ended (saidOf), and what the forge last
+// answered the watch poller about a request no watch looks at (forgeOf; an `open` of it for
+// FORGE_OPEN_MS). A failed try newer than an `open` (an open watch whose last ask failed, the poller's
+// own ask) makes it `unknown`, with its words: a failed ask never reads as open. merged and closed stand.
+// A close's words are no state.
+type Said = 'open' | 'merged' | 'closed'
+type Seen = {
+  state: Said | 'unknown'
+  at: number | null
+  watch: string | null
+  watched: boolean
+  source: 'watch' | 'forge' | null
+  askedAt: number | null
+  askError: string | null
+}
 // `merged; …` (every end after the merge, handoff 0.28.0), `MR merged`, `PR merged` merged; `MR
-// closed`, `PR closed` closed; a dropped watch's, and an `MR <state>` of another word (`locked`: a merge
-// under way), nothing; the rest open.
-const saidOf = (what: string): Seen['state'] | undefined => {
+// closed`, `PR closed` closed; a dropped watch's, a broken one's or one whose last ask failed, and an
+// `MR <state>` of another word (`locked`: a merge under way), nothing; the rest open.
+const saidOf = (what: string): Said | undefined => {
   if (/^dropped\b/.test(what)) return undefined
   if (/^merged\b/.test(what)) return 'merged'
+  if (/^watch broken: |\(last answer: error: /.test(what)) return undefined
   const word = /^(?:MR|PR) (\w+)/.exec(what)?.[1]
   return word === undefined ? 'open' : word === 'merged' ? 'merged' : word === 'closed' ? 'closed' : undefined
 }
-type Watched = { name: string; url: string; phase: string; armedAt: number | null; polledAt: number | null }
-const seenOf = (stories: readonly Story[], watches: readonly Watched[]): Map<string, Seen> => {
-  const seen = new Map<string, Seen>()
-  const saw = (url: string | null, state: Seen['state'] | undefined, at: number, watch: string, watched: boolean): void => {
+type Watched = { name: string; url: string; phase: string; armedAt: number | null; polledAt: number | null; answer?: string | null }
+// flowkit/requests.json, written by handoff's watch poller (watch.py, forge_pass): per request URL the
+// forge's last answer (`state`, `answered`) and the poller's last ask (`asked`, and `error` when it
+// failed), times in epoch seconds. A file of another version or shape is none.
+const FORGE_VERSION = 1
+const FORGE_OPEN_MS = 30 * 60_000
+type Forged = { state: Said | null; answered: number | null; asked: number | null; error: string | null }
+export const forgeOf = (file: unknown): Map<string, Forged> => {
+  const found = new Map<string, Forged>()
+  const { version, requests } = (file ?? {}) as { version?: unknown; requests?: unknown }
+  if (version !== FORGE_VERSION || requests === null || typeof requests !== 'object' || Array.isArray(requests)) return found
+  const ms = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 1000) : null)
+  for (const [link, entry] of Object.entries(requests as Record<string, unknown>)) {
+    const url = canonical(link)
+    if (url === null || entry === null || typeof entry !== 'object') continue
+    const { state, answered, asked, error } = entry as Record<string, unknown>
+    found.set(url, {
+      state: state === 'open' || state === 'merged' || state === 'closed' ? state : null,
+      answered: ms(answered),
+      asked: ms(asked),
+      error: typeof error === 'string' && error !== '' ? error : null,
+    })
+  }
+  return found
+}
+const seenOf = (stories: readonly Story[], watches: readonly Watched[], forge: ReadonlyMap<string, Forged>, now: number): Map<string, Seen> => {
+  type Sighting = { state: Said; at: number; watch: string; watched: boolean; source: 'watch' | 'forge' }
+  const seen = new Map<string, Sighting>()
+  const failed = new Map<string, { at: number; error: string; watched: boolean }>()
+  const saw = (url: string | null, state: Said | undefined, at: number, watch: string, watched: boolean, source: Sighting['source']): void => {
     if (url === null || state === undefined) return
     const held = seen.get(url)
-    if (held === undefined || at >= held.at) seen.set(url, { state, at, watch, watched })
+    if (held === undefined || at >= held.at) seen.set(url, { state, at, watch, watched, source })
   }
-  for (const story of stories) for (const s of story.sections) if (s.watch !== undefined) saw(s.watch.url, saidOf(s.watch.what), s.at, s.name, false)
-  for (const w of watches) saw(canonical(w.url), w.phase === 'target' ? 'merged' : 'open', w.polledAt ?? w.armedAt ?? 0, w.name, true)
-  return seen
+  const fail = (url: string | null, at: number, error: string, watched: boolean): void => {
+    const held = url === null ? undefined : failed.get(url)
+    if (url !== null && (held === undefined || at >= held.at)) failed.set(url, { at, error, watched })
+  }
+  for (const story of stories) for (const s of story.sections) if (s.watch !== undefined) saw(s.watch.url, saidOf(s.watch.what), s.at, s.name, false, 'watch')
+  for (const w of watches) {
+    const at = w.polledAt ?? w.armedAt ?? 0
+    if (typeof w.answer === 'string' && w.answer.startsWith('error: ')) fail(canonical(w.url), at, w.answer.slice('error: '.length), true)
+    else saw(canonical(w.url), w.phase === 'target' ? 'merged' : 'open', at, w.name, true, 'watch')
+  }
+  for (const [url, f] of forge) {
+    if (f.state !== null && f.answered !== null && (f.state !== 'open' || now - f.answered <= FORGE_OPEN_MS)) saw(url, f.state, f.answered, 'forge', false, 'forge')
+    if (f.error !== null && f.asked !== null) fail(url, f.asked, f.error, false)
+  }
+  const out = new Map<string, Seen>()
+  for (const url of new Set([...seen.keys(), ...failed.keys(), ...forge.keys()])) {
+    const s = seen.get(url)
+    const f = failed.get(url)
+    const asked = forge.get(url)?.asked ?? null
+    if (f !== undefined && (s === undefined || (s.state === 'open' && f.at > s.at)))
+      out.set(url, { state: 'unknown', at: null, watch: null, watched: f.watched, source: null, askedAt: f.at, askError: f.error })
+    else if (s !== undefined) out.set(url, { ...s, askedAt: asked, askError: null })
+    else out.set(url, { state: 'unknown', at: null, watch: null, watched: false, source: null, askedAt: asked, askError: null })
+  }
+  return out
 }
 // The URL each watch looked at, by its name before any `#`: a story's sections, then the open watches.
 const namedOf = (stories: readonly Story[], watches: readonly Watched[]): Map<string, string> => {
@@ -676,13 +737,14 @@ export const askedOf = (records: readonly unknown[] | undefined): Asked[] => {
 }
 
 // What the export reads beside the board's own: the listed workspaces, the sessions' entries,
-// status.json as it was parsed, whatever it holds, the pending records of the answer channel, the
+// status.json as it was parsed, whatever it holds, requests.json likewise, the pending records of the answer channel, the
 // parked panes, the ticks of a ticks file that could be read, with their times, drops and titles,
 // and every test queue, <name>.tests.md, by its name.
 export type Beside = {
   workspaces?: readonly string[]
   filed?: ReadonlyMap<string, string>
   status?: unknown
+  forge?: unknown
   asked?: readonly unknown[]
   parked?: readonly Parked[]
   ticks?: Ticks
@@ -812,7 +874,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
   ]
   // What a step says beside its text: the requests it names with what the watches saw of each, the
   // one it asks for alone, the watch whose line it is, and why it can wait.
-  const seen = seenOf(stories ?? [], gate.watches ?? [])
+  const seen = seenOf(stories ?? [], gate.watches ?? [], forgeOf(beside.forge), snap.at)
   const watchNames = namedOf(stories ?? [], gate.watches ?? [])
   const request = (ref: Ref) => {
     const saw = ref.url === null ? undefined : seen.get(ref.url)
@@ -822,6 +884,9 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
       seenAt: saw?.at ?? null,
       seenBy: saw?.watch ?? null,
       watched: saw?.watched ?? false,
+      source: saw?.source ?? null,
+      askedAt: saw?.askedAt ?? null,
+      askError: saw?.askError ?? null,
     }
   }
   const marksOf = (story: Story | undefined) => {
@@ -1429,9 +1494,13 @@ const textOf = (digest: Omit<Digest, 'text'>): string => {
       if (s.title !== null) lines.push(`   Its title now: ${s.title}`)
       if (s.requests.length > 0) {
         const said = s.requests.map(r =>
-          r.state === 'unknown'
-            ? `${r.ref} unknown (no watch looked at it)`
-            : `${r.ref} ${r.state} (as ${r.seenBy} saw it ${stampOf(r.seenAt ?? 0)}; ${r.watched ? 'it still watches' : 'that watch has ended'})`,
+          r.askError !== null
+            ? `${r.ref} unknown (could not ask: ${r.askError})`
+            : r.state === 'unknown'
+              ? `${r.ref} unknown (${r.url === null ? 'its URL is not known, so nothing asks about it' : 'no watch saw its state, and the forge has not answered flowkit'})`
+              : r.source === 'forge'
+                ? `${r.ref} ${r.state} (as the forge answered flowkit ${stampOf(r.seenAt ?? 0)}; no watch looks at it)`
+                : `${r.ref} ${r.state} (as ${r.seenBy} saw it ${stampOf(r.seenAt ?? 0)}; ${r.watched ? 'it still watches' : 'that watch has ended'})`,
         )
         lines.push(`   Requests: ${said.join('; ')}`)
       }
@@ -1540,7 +1609,7 @@ shorter: it still applies but takes long to read: a title that keeps what to do 
 unsure: the facts given cannot tell.
 
 How to read the facts:
-- A request's state is what a watch last saw of it. merged and closed are facts. open is as last seen, and once that watch has ended it may be old. unknown means no watch looked at it: never answer done on that ground alone.
+- A request's state is what a watch last saw of it or, for a request no watch looks at, what the forge last answered flowkit. merged and closed are facts. open is as last seen, and once that watch has ended it may be old. unknown means nothing could tell: no watch looked at it and the forge has not answered, or flowkit could not ask (why is given): never answer done on that ground alone.
 - A session that is closed wrote its close; working, needs-you and idle run now; ended stopped without a close; watching and watch-ended are a watch's; pending waits for the user to start it; discarded was dropped; named is only named.
 - What a section's words say is no proof that something happened; the states are.
 - Where the digest says that which sessions run now is not known, a task's state and a session's are no ground for done or outdated: answer unsure where nothing else decides.

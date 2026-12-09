@@ -225,16 +225,28 @@ says). With none or several, `url` is `null`, and so is a name of another story'
 the same number that a later section adds can make it `null` then. It is written as a watch stores
 one: `https`, the host in lower case, the path up to the number, GitLab's with its `/-/`.
 
-Its `state` is what flowkit's watches last saw of that URL, and nothing else: no forge is asked, and
-a close's words are no state. Of an open watch (`status.json`), `merged` once it watches the target
-branch after the merge, else `open`; of the newest section of a watch that ended, by its `Watch:`
-line, `merged` (`merged; …`, `MR merged`, `PR merged`), `closed` (`MR closed`, `PR closed`) or else
-`open`, a dropped watch's saying nothing; the newer of the two counts. `unknown` where `url` is
-`null` or no watch looked at it. Read a value you do not know as `unknown`. `seenAt` is when it was
-seen (epoch milliseconds: an open watch's last ask, else when it was registered; the section's
-heading time), `seenBy` the watch's name, both `null` with `unknown`. `watched` is true while an
-open watch looks at it, so its `state` follows the request; false where it comes from a watch that
-ended, a state as last seen: a request you merge by hand after its watch ended still says `open`.
+Its `state` is what flowkit last saw of that URL; a close's words are no state. Of an open watch
+(`status.json`), `merged` once it watches the target branch after the merge, else `open`; of the
+newest section of a watch that ended, by its `Watch:` line, `merged` (`merged; …`, `MR merged`, `PR
+merged`), `closed` (`MR closed`, `PR closed`) or else `open`, a dropped watch's, a broken one's
+(`watch broken: …`) and one whose last answer was an error (`… (last answer: error: …)`) saying
+nothing; and, new in 0.10.0, of `flowkit/requests.json`, what GitLab or GitHub answered `handoff`'s
+watch poller (0.31.0) about a request whose URL an open step writes out and no open watch looks
+at, which it asks about every ten minutes: `merged` and `closed` for good, an `open` for 30 minutes
+after it was heard. The newest of them counts, but a failed ask newer than an `open` (an open
+watch whose last ask failed, or the poller's own ask) makes it `unknown`: a failed ask never reads as
+`open`, and `merged` and `closed` stand against it. `unknown` where `url` is `null` or nothing could
+tell. Read a value you do not know as `unknown`. `seenAt` is when it was seen (epoch milliseconds:
+an open watch's last ask, else when it was registered; the section's heading time; the forge's
+answer), `seenBy` the watch's name, or `forge` for the forge's answer, both `null` with `unknown`.
+`watched` is true while an open watch looks at it, so its `state` follows the request; false where
+it comes from a watch that ended or from the forge, a state as last seen.
+
+New in 0.10.0, and not yet stable, beside them: `source`, `watch` or `forge` for where `state`
+comes from, `null` with `unknown`; `askedAt`, when flowkit last tried the forge about it (the
+poller's ask; beside an `askError`, the try that failed, an open watch's too), else `null`; and
+`askError`, why that try failed (one line, at most 160 characters, a token's shape replaced), else
+`null`. Show a request with an `askError` as "could not ask: <askError>" in place of its state.
 
 `asksOnly` is read narrowly, so that one tick of two such steps never ticks a second thing: the
 step names exactly one request and its `url` is known; what is left of its text without that
