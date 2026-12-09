@@ -1150,7 +1150,7 @@ refusal a start would get, or `up` as the start itself would.
 | 16 | `gone` | `next`, `discard`: no session of that name waits |
 | 17 | `inside` | `tmux`: not from inside a Claude Code session |
 | 18 | `session` | `new --take`: no running session answers to the word, or more than one does |
-| 19 | `queued` | the launch waits in the capacity queue already (an entry with its story and name, or its prompt file), so no second one is made; `text` is `already queued as id=<n> (#<position>, ~HH:MM): flowkit-capacity start <n> launches it now`. New, and not yet stable |
+| 19 | `queued` | the launch waits in the capacity queue already (an entry with its story and name, or its prompt file), so no second one is made; `text` is `already queued as id=<n> (#<position>, ~HH:MM): flowkit-capacity start <n> launches it now`, and for a launch given `--priority` (new in `handoff` 0.34.0) `; flowkit-capacity priority <n> on\|off sets its group` after it. New, and not yet stable |
 
 A reader should take a word it does not know as a refusal with its `text`, and a key it does not
 know as nothing: later versions may add both.
