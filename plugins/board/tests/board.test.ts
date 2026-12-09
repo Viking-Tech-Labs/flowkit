@@ -12,6 +12,8 @@ import requestUrls from './fixtures/request-urls'
 import testLineCases from './fixtures/test-lines'
 import watchLineCases from './fixtures/watch-lines'
 import {
+  aboutLine,
+  aboutOf,
   buildSnapshot,
   carryOf,
   capacityLines,
@@ -579,7 +581,7 @@ test('the export for scripts names each card\'s sessions, the section of its new
   expect(out.stories.map(s => s.story)).toEqual(snap().cards.map(c => c.story))
   const needy = out.stories.find(s => s.story === 'needy')
   expect(Object.keys(needy ?? {}).sort()).toEqual(
-    ['closes', 'creator', 'forMeFrom', 'links', 'members', 'next', 'sessions', 'state', 'steps', 'story', 'tests', 'touchedMs', 'why', 'workspace'].sort(),
+    ['about', 'closes', 'creator', 'forMeFrom', 'links', 'members', 'next', 'sessions', 'state', 'steps', 'story', 'tests', 'touchedMs', 'why', 'workspace'].sort(),
   )
   expect(needy).toMatchObject({ state: 'needs-you', why: 'n-s2 waits (permission prompt)', closes: 1, forMeFrom: null })
   expect(needy?.members).toEqual(['needy-report', 'n-s1', 'n-s2'])
@@ -832,6 +834,33 @@ test('who made a story is who its first `> launched` line says launched it, as h
   const out = exportOf(all, buildSnapshot(all, [], new Map(), NOW)).stories
   expect(out.find(s => s.story === 'made')?.creator).toEqual(launchedBy[0]?.creator)
   expect(out.filter(s => s.story !== 'made').every(s => s.creator === null)).toBe(true)
+})
+
+test('what a task is for is its first launch\'s `> about` line, else the To Do Check\'s, and no part of a section', () => {
+  const at = (stamp: string): number => new Date(`${stamp.replace(' ', 'T')}:00`).getTime()
+  const text = [
+    '> about to-do-check · 2026-12-01 09:00 · From the check',
+    '## a-s1 · 2026-12-01 10:00',
+    'Next: none',
+    '',
+    'FOR ME',
+    '1. Merge it.',
+    '> about a-s2 · 2026-12-02 09:00 · Ship the reminder, as https://gitlab.com/g/p/-/merge_requests/77 began it\r',
+    '> about a-s3 · 2026-12-03 09:00 · A later launch',
+    '> about a-s4 · 2026-12-04 · no time',
+    '',
+  ].join('\n')
+  const story = parseStory('a', text, 0)
+  expect(story?.about).toEqual({ text: 'Ship the reminder, as https://gitlab.com/g/p/-/merge_requests/77 began it', at: at('2026-12-02 09:00'), by: 'a-s2' })
+  expect([story?.sections[0]?.links, story?.sections[0]?.forMe]).toEqual([[], ['Merge it.']])
+  expect(aboutOf('> about to-do-check · 2026-12-01 09:00 · From the check\n> about a-s2 · 2026-12-02 09:00 ·   \n')).toEqual({
+    text: 'From the check',
+    at: at('2026-12-01 09:00'),
+    by: 'to-do-check',
+  })
+  expect(aboutOf('# a\n> launched a-s1 · 2026-12-01 09:00 · by you\n')).toBeUndefined()
+  expect(aboutLine(` one\n\ttwo\u2028three\x1b ${'x'.repeat(250)}`)).toBe(`one two three ${'x'.repeat(185)}…`)
+  expect([...aboutLine('é'.repeat(201))].length).toBe(200)
 })
 
 test('the needs-you items are what waits for the user, each with its story and its workspace', () => {
