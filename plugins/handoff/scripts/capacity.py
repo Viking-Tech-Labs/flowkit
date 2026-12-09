@@ -1870,7 +1870,8 @@ def restore_reasons(command, t):
             except subprocess.TimeoutExpired:
                 with contextlib.suppress(OSError):
                     os.killpg(proc.pid, signal.SIGKILL)
-                proc.communicate()
+                with contextlib.suppress(subprocess.TimeoutExpired, OSError, ValueError):
+                    proc.communicate(timeout=2)  # a child that left the group and holds the pipes is not waited for
                 answer["why"] = f"it did not answer in {RESTORE_WAIT} s"
         except OSError as e:
             answer["why"] = str(e)

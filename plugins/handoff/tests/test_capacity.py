@@ -7,7 +7,9 @@ import io
 import json
 import os
 import shutil
+import signal
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -2405,6 +2407,14 @@ class Capacity(unittest.TestCase):
         while time.time() < deadline and capacity.pid_alive(pid):
             time.sleep(0.05)
         self.assertFalse(capacity.pid_alive(pid), "its whole process group went")
+        # a child that left the group and holds the pipes is not waited for
+        away = f"{sys.executable} -c 'import os, time; os.setsid(); time.sleep(20)' & echo $! > {child}; sleep 30"
+        with mock.patch.object(capacity, "RESTORE_WAIT", 0.5):
+            started = time.time()
+            said = capacity.restore_reasons(away, T + 100)
+        self.assertLess(time.time() - started, 8)
+        self.assertEqual(said[0]["why"], "the restore check failed: it did not answer in 0.5 s")
+        os.kill(int(child.read_text()), signal.SIGKILL)
 
     def test_restart_check_writes_nothing(self):
         self.restart_machine()
