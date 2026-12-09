@@ -358,6 +358,17 @@ class Session(Case):
         story = (self.tmp / ".claude" / "stories" / "st.md").read_text()
         self.assertRegex(story, r"> workspace st-s1 · [\d :-]+ · shop\n> launched st-s1 · ")
 
+    def test_a_story_s_session_says_what_its_task_is_for(self):
+        code, answer, err = self.start("session", "shop", "--kind", "impl", "--story", "st", "--name", "st-s1", "--about",
+                                       "-- the reminder, as handed over", self.prompt())
+        self.assertEqual((code, answer["result"]), (0, "started"), err)
+        (line,) = self.started()
+        self.assertNotIn("--about", line, "it is the story file's, not the session's")
+        story = (self.tmp / ".claude" / "stories" / "st.md").read_text()
+        self.assertRegex(story, r"\n> launched st-s1 · [^\n]*\n> about st-s1 · [\d :-]+ · -- the reminder, as handed over\n$")
+        code, answer, err = self.start("session", "shop", "--kind", "impl", "--story", "st", "--name", "st-s2", "--about", "")
+        self.assertEqual((code, answer["refused"]), (2, "usage"))
+
     def test_a_one_off_and_its_dry_run(self):
         code, answer, err = self.start("session", "shop", "--kind", "docs", "--single", "--name", "note", "--dry-run")
         self.assertEqual((code, answer["plan"]["would"], answer["story"]), (0, "start", None), err)

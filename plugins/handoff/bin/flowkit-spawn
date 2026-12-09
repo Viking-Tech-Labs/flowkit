@@ -63,6 +63,11 @@
 #   --no-wait              a launch hold is a refusal (exit 15), not a wait
 #   --compact <percent>    the share of the context window at which the session compacts itself
 #   --orders <file>        a file added to the end of the session's system prompt
+#   --about <line>         what the task is for: `> about <name> · <YYYY-MM-DD HH:MM> · <line>` in the
+#                          story's file, after the launch's `> launched` line, while that file has no
+#                          `> about` line of a launch yet (the To Do Check's gives way to it). Made one
+#                          line (white space and control characters one space), at most 200 characters
+#                          (cut with `…`); a queued launch keeps it until it starts; a one-off writes none
 #   --tmux-socket <name>   the tmux server (tmux -L); needed when not run inside tmux
 #   --tmux-session <name>  the tmux session there (default: the current one, else the first)
 #   --target <word>        where to launch, in the driver's own word: what a queued launch and a
@@ -144,6 +149,7 @@ import signal
 import subprocess
 import sys
 import time
+import unicodedata
 from datetime import datetime
 
 ME = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -156,6 +162,10 @@ SOURCES = {"story": "the story's own", "asked": "--workspace", "spawner": "the c
            "folder": "it lists the repo's folder"}  # what named a launch's workspace, as a dry run says it
 COORD_NAME = re.compile(r"(?:^|-)coord(?:inator)?(?:-\d+)?$")  # capacity.py's: the names it takes for a coordinator's
 LAUNCHED_BY = "FLOWKIT_LAUNCHED_BY"  # capacity.py's: who launched a queued launch, which the drain hands this
+LAUNCH_ABOUT = "FLOWKIT_LAUNCH_ABOUT"  # capacity.py's: what a queued launch's task is for, which the drain hands this
+# A `> about` line with a text, as the board's aboutOf reads it; `to-do-check`'s is the To Do Check's, not a launch's.
+ABOUT = re.compile(r"^> about (\S+) · [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} · (?=[^\n]*\S)", re.M)
+ABOUT_CHECK, ABOUT_MAX = "to-do-check", 200
 WORDS = {2: "usage", 4: "running", 6: "dirty", 7: "driver", 129: "interrupted", 130: "interrupted", 143: "interrupted"}  # a refusal's word by its exit code, where the refusal names none
 KEYS = ("result", "exit", "refused", "text", "model", "effort", "name", "story", "workspace", "role", "repo", "driver",
         "session", "reporter", "queue", "plan")  # the answer's keys, in the order they are printed
@@ -236,6 +246,13 @@ def now():
     return datetime.now().strftime("%Y-%m-%d %H:%M")
 
 
+def one_line(text):
+    """What a task is for, as its `> about` line holds it: one line (white space and control characters one
+    space), at most ABOUT_MAX characters, cut with `…`, as the board's aboutLine makes it."""
+    line = " ".join("".join(" " if unicodedata.category(c) == "Cc" else c for c in text).split())
+    return line if len(line) <= ABOUT_MAX else line[:ABOUT_MAX - 1].rstrip() + "…"
+
+
 def creator(b, rows):
     """Who launches, as the story file's `> launched` line says it: `<name> (<session id>)` of the
     nearest session among this process's parents that `claude agents` lists (`a session (<id>)`
@@ -306,10 +323,10 @@ def main(argv):
 
     repo, name, story, model, effort, submodel = os.getcwd(), "", "", "", "", ""
     rc, single, pane, force_new, force, dry, prompt, over_cap, from_queue, from_watch = True, False, "", False, False, False, "", False, "", ""
-    workspace, coord, compact, orders, nowait = None, False, "", "", False
+    workspace, coord, compact, orders, nowait, about = None, False, "", "", False, None
     valued = {"--repo", "--name", "--story", "--model", "--effort", "--subagent-model", "--permission", "--pane",
               "--from-queue", "--from-watch", "--tmux-socket", "--tmux-session", "--target", "--workspace", "--compact",
-              "--orders"}
+              "--orders", "--about"}
     if "--json" in argv:  # before the first refusal: a wrong option is answered as an object too
         AS_JSON.append(True)
     args = list(argv)
@@ -335,6 +352,7 @@ def main(argv):
             elif arg == "--workspace": workspace = value
             elif arg == "--compact": compact = value
             elif arg == "--orders": orders = value
+            elif arg == "--about": about = value
         elif arg == "--no-rc": rc = False
         elif arg == "--single": single = True
         elif arg == "--new": force_new = True
@@ -389,7 +407,7 @@ def main(argv):
     try:
         return launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submodel, rc, single, pane, force_new,
                       force, dry, prompt, over_cap, from_queue, from_watch, capacity, owed, lock, workspace, coord, compact,
-                      orders, nowait)
+                      orders, nowait, about)
     finally:
         if lock:
             b.unlock(lock.pop())
@@ -398,7 +416,7 @@ def main(argv):
 
 
 def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submodel, rc, single, pane, force_new, force, dry,
-           prompt, over_cap, from_queue, from_watch, capacity, owed, lock, workspace, coord, compact, orders, nowait):
+           prompt, over_cap, from_queue, from_watch, capacity, owed, lock, workspace, coord, compact, orders, nowait, about):
     ANSWER.update(driver=driver, model=model or None, effort=effort or None, role="coordinator" if coord else None)
     at = b.driver(driver)
     if at is None:
@@ -412,6 +430,10 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         fail(2, f"--compact takes a percent (1 to 100): '{compact}'")
     if orders and not os.path.isfile(orders):
         fail(2, f"--orders names no file: '{orders}'")
+    if about is not None and not one_line(about):
+        fail(2, "--about takes a line of what the task is for")
+    # what the task is for: a queued launch's was kept in its entry when it was queued
+    about = os.environ.get(LAUNCH_ABOUT, "") if from_queue else one_line(about or "")
     if prompt or not single:
         if not (prompt and os.path.exists(prompt) and os.path.getsize(prompt) > 0):
             fail(2, f"prompt file missing or empty: '{prompt}'")
@@ -701,6 +723,7 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         gate += ["--over-cap"] if over_cap else []
         gate += ["--from-watch", from_watch] if from_watch else []
         gate += ["--creator", by] if by else []
+        gate += ["--about", about] if about else []
         gate += ["--held", str(int(time.time()) - held_at)] if held else []
         gate += ["--dry-run"] if dry else []
         asked_gate = capacity(*gate, "--", *again, stdout=subprocess.PIPE, text=True)
@@ -829,6 +852,17 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         fail(EXITS.get(e.why, 1), str(e), e.why)
     workspace_note()
     story_note(f"> launched {name} · {now()}" + (f" · launched-by: watch {from_watch}" if from_watch else f" · by {by}" if by else ""))
+    # what the task is for, while its file has no line of a launch's yet: under the story's lock, so once
+    if about and not single:
+        try:
+            with open(os.path.join(CLAUDE, "stories", f"{slug}.md"), "rb") as f:
+                said = f.read().decode("utf-8", "replace")
+        except OSError:
+            said = ""
+        if all(m.group(1) == ABOUT_CHECK for m in ABOUT.finditer(said)):
+            story_note(f"> about {name} · {now()} · {about}")
+    elif about:
+        say("about: not written, a one-off has no story file")
 
     # The reporter collects the story's closes from its story file and answers "what is going on".
     if plan.reporter:

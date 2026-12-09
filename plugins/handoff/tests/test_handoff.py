@@ -570,6 +570,38 @@ class Handoff(unittest.TestCase):
             self.assertEqual(out.returncode, 0, out.stderr)
             self.assertRegex(story.read_text(), rf"\n> launched s{n} · [\d :-]+ · by {re.escape(by)}\n$")
 
+    def test_spawn_writes_what_the_task_is_for_once(self):
+        """--about: `> about <name> · <time> · <line>` after the launch's line, one line of at most 200 characters, while the
+        story's file has none of a launch's; the To Do Check's gives way to it; a dry run and a one-off write none."""
+        repo, prompt, stories = self.spawn_repo(), self.tmp / "p.md", self.tmp / "claude" / "stories"
+        prompt.write_text("hi\n")
+        stub = self.tmp / "bin" / "claude"
+        stub.write_text("#!/bin/sh\nif [ \"$1\" = agents ]; then echo '[{\"id\":\"abc123\",\"sessionId\":\"abc12300-0000-0000-0000-000000000000\"}]'; "
+                        "else echo 'backgrounded · abc123'; fi\n")
+
+        def spawn(story, n, *more):
+            return subprocess.run([str(SPAWN_BIN), "--no-rc", "--repo", str(repo), "--name", f"{story}-s{n}", "--story", story, *more,
+                                   str(prompt)], capture_output=True, text=True, env=self.env)
+        said = "Ship the reminder\n\tfor the app, as https://gitlab.com/g/p/-/merge_requests/7 began it"
+        out = spawn("st", 1, "--about", said)
+        self.assertEqual((out.returncode, out.stderr), (0, ""))
+        self.assertRegex((stories / "st.md").read_text(), r"^# st\n> launched st-s1 · [\d :-]+ · by you\n> about st-s1 · \d{4}-\d\d-\d\d "
+                         r"\d\d:\d\d · Ship the reminder for the app, as https://gitlab\.com/g/p/-/merge_requests/7 began it\n$")
+        self.assertEqual(spawn("st", 2, "--about", "Something else").returncode, 0)
+        self.assertEqual((stories / "st.md").read_text().count("> about "), 1, "once: a later launch's goes unwritten")
+        (stories / "old.md").write_text("# old\n## old-s1 · 2026-12-01 09:00\nNext: none\n> about to-do-check · 2026-12-08 18:00 · From the check\n")
+        self.assertEqual(spawn("old", 2, "--about", "x" * 250).returncode, 0)
+        self.assertRegex((stories / "old.md").read_text(), r"\n> about to-do-check · [^\n]*\n> launched old-s2 · [^\n]*\n"
+                         rf"> about old-s2 · [\d :-]+ · {'x' * 199}…\n$", "the check's line gives way to a launch's")
+        self.assertEqual(subprocess.run([str(SPAWN_BIN), "--dry-run", "--repo", str(repo), "--name", "dry-s1", "--story", "dry",
+                                         "--about", "x", str(prompt)], capture_output=True, env=self.env).returncode, 0)
+        self.assertFalse((stories / "dry.md").exists())
+        out = subprocess.run([str(SPAWN_BIN), "--no-rc", "--single", "--repo", str(repo), "--name", "one", "--about", "x"],
+                             capture_output=True, text=True, env=self.env)
+        self.assertEqual((out.returncode, out.stderr), (0, "about: not written, a one-off has no story file\n"))
+        out = spawn("st", 3, "--about", " \n ")
+        self.assertEqual((out.returncode, out.stderr), (2, "--about takes a line of what the task is for\n"))
+
     def test_spawn_waits_while_the_load_hold_is_set(self):
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
         proc, flag, story = self.held_spawn([now, "free memory 9%"])
@@ -1052,13 +1084,15 @@ class Handoff(unittest.TestCase):
         prompt = self.tmp / "p.md"
         prompt.write_text("Repo: /r   Session: demo-s1\nNeeds: simulator\n\nToday: x\n")
         out = subprocess.run([str(SPAWN_BIN), "--tmux-socket", sock, "--tmux-session", "main", "--no-rc", "--repo", str(repo),
-                              "--name", "demo-s1", "--story", "demo", str(prompt)], capture_output=True, text=True, env=env)
+                              "--name", "demo-s1", "--story", "demo", "--about", "Bill by usage", str(prompt)], capture_output=True,
+                             text=True, env=env)
         self.assertEqual(out.returncode, 11, out.stderr)
         self.assertRegex(out.stdout, r"^QUEUED #1, ~\d\d:\d\d · id=1 · slots 1/1\n$")
         self.assertEqual(self.capacity_state()[:2], ({}, []), "a queued launch holds nothing")
         entry = json.loads((self.tmp / "claude" / "capacity" / "queue" / "1.json").read_text())
         self.assertEqual(entry["argv"][entry["argv"].index("--target") + 1], f"{sock}/main")
         self.assertEqual((entry["creator"], "--creator" in entry["argv"]), ("you", False), "an older drainer's spawn knows no such option")
+        self.assertEqual((entry["about"], "--about" in entry["argv"]), ("Bill by usage", False))
         self.assertNotIn("--tmux-socket", entry["argv"])
         self.assertEqual(list((fake).glob("live-*")), [], "nothing launched")
         close = f"## other-s1 · 2026-11-13 15:00\nSession: {sid}\n\nDONE\n- landed\n"
@@ -1079,8 +1113,9 @@ class Handoff(unittest.TestCase):
         self.assertEqual((held, launching), ({"simulator": new["sessionId"]}, []), "handed to the new session")
         self.assertEqual(events, ["queue", "take", "dequeue", "repoint"])
         story = (stories / "demo.md").read_text()
-        self.assertRegex(story, r"> queued demo-s1 · [\d :-]+ · #1, ~\d\d:\d\d · id=1 · slots 1/1\n> launched demo-s1 · [\d :-]+ · by you\n",
-                         "who launched it is the queued launch's, kept in its entry")
+        self.assertRegex(story, r"> queued demo-s1 · [\d :-]+ · #1, ~\d\d:\d\d · id=1 · slots 1/1\n> launched demo-s1 · [\d :-]+ · by you\n"
+                         r"> about demo-s1 · [\d :-]+ · Bill by usage\n",
+                         "who launched it and what its task is for are the queued launch's, kept in its entry until it starts")
         self.assertEqual(list((self.tmp / "claude" / "capacity" / "queue").glob("*.json")), [], "in flight until its session was up")
 
     def workspace_world(self, conf):

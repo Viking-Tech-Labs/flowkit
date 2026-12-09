@@ -5,7 +5,8 @@
   flowkit-start coord <workspace> [<prompt file>] [--repo <folder>]
                       [--confirm <model>/<effort>] [--dry-run]
   flowkit-start session <workspace> --kind <kind> (--story <slug> | --single) [<prompt file>]
-                      [--repo <folder>] [--name <name>] [--confirm <model>/<effort>] [--dry-run]
+                      [--repo <folder>] [--name <name>] [--about <line>] [--confirm <model>/<effort>]
+                      [--dry-run]
   flowkit-start waiting
   flowkit-start found
   flowkit-start next <name> [--confirm <model>/<effort>] [--dry-run]

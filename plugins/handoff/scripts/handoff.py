@@ -3944,7 +3944,8 @@ START = """flowkit-start: a session started by a program of yours, with no termi
   flowkit-start coord <workspace> [<prompt file>] [--repo <folder>]
                       [--confirm <model>/<effort>] [--dry-run]
   flowkit-start session <workspace> --kind <kind> (--story <slug> | --single) [<prompt file>]
-                      [--repo <folder>] [--name <name>] [--confirm <model>/<effort>] [--dry-run]
+                      [--repo <folder>] [--name <name>] [--about <line>] [--confirm <model>/<effort>]
+                      [--dry-run]
   flowkit-start waiting
   flowkit-start found
   flowkit-start next <name> [--confirm <model>/<effort>] [--dry-run]
@@ -3963,7 +3964,9 @@ coord       the workspace's coordinator: on planning's rung, with coord_compact 
             one: a second start is refused and says which runs.
 session     a session of a story (--story, which the capacity gate may queue) or a one-off
             (--single), at the rung of <kind>: planning, investigation, implementation, review,
-            docs or config (plan, invest and impl for short).
+            docs or config (plan, invest and impl for short). --about <line>: what the
+            task is for, the story's `> about` line, written at the launch while the
+            story has none of a launch yet (flowkit-spawn --about; a one-off writes none).
 waiting     the sessions that wait for your start: a close drafted the prompt and nothing launched
             it (`Next: pending <name>` in the story file). {"folder": <where the entries are>,
             "waiting": [{"name", "story", "workspace", "repo", "prompt" (the saved prompt's file),
@@ -4607,14 +4610,15 @@ def start(argv):
         return 0
     takes = {"--dry-run": 0, **({} if verb in ("tmux", "discard") else {"--confirm": 1}),
              **({"--repo": 1} if verb in ("coord", "session") else {}),
-             **({"--kind": 1, "--story": 1, "--single": 0, "--name": 1} if verb == "session" else {}),
+             **({"--kind": 1, "--story": 1, "--single": 0, "--name": 1, "--about": 1} if verb == "session" else {}),
              **({"--folder": 1, "--target": 1, "--take": 1, "--story": 1} if verb == "new" else {}),
              **({"--story": 1, "--why": 1} if verb == "discard" else {})}
     many = ("--folder", "--story") if verb == "new" else ()  # given once for each value
     opts, words, wrong = {}, [], verb not in ("coord", "session", "next", "tmux", "new", "discard")
     while args:
         word = args.pop(0)
-        if word in takes and (not takes[word] or args and not args[0].startswith("-")):  # a flag is no option's value
+        # a flag is no option's value; --about's is free text, a `-` at its start too
+        if word in takes and (not takes[word] or args and (word == "--about" or not args[0].startswith("-"))):
             value = args.pop(0) if takes[word] else True
             opts[word] = [*opts.get(word, []), value] if word in many else value
         elif word.startswith("-"):
@@ -4628,9 +4632,11 @@ def start(argv):
             or (verb in ("next", "discard") and words and not SAFE.match(words[0])) \
             or (verb == "discard" and not words and "--story" not in opts) \
             or (verb == "new" and ("--folder" not in opts or take and (len(words) > 1 or "--confirm" in opts))) \
-            or any(not opts[key] for key in ("--repo", "--name", "--story", "--confirm", "--target", "--take", "--why") if key in opts):
+            or any(not opts[key] for key in ("--repo", "--name", "--story", "--confirm", "--target", "--take", "--why", "--about")
+                   if key in opts):
         return refuse(2, "usage", "called wrongly: flowkit-start workspaces | waiting | found | coord <workspace> [<prompt file>] | session "
-                      "<workspace> --kind <kind> (--story <slug> | --single) [--name <name>] [<prompt file>] | next <name> | tmux "
+                      "<workspace> --kind <kind> (--story <slug> | --single) [--name <name>] [--about <line>] [<prompt file>] | next "
+                      "<name> | tmux "
                       "<workspace> | new <name> --folder <path>… [--target <server>/<session>] [--story <slug>…] (--take <session> "
                       "| [<prompt file>]) | discard (<name> [--story <slug>] | --story <slug>) [--why <text>], with [--repo "
                       "<folder>] for coord and session, [--confirm <model>/<effort>] for all that start a session and [--dry-run] "
@@ -4725,7 +4731,7 @@ def start(argv):
                       + (f" (--confirm {opts['--confirm']} names another rung)" if "--confirm" in opts else ""))
     named = verb != "next" or wanted != backend.DEFAULT  # an entry's `default` is nothing named: asking for it would file the story there
     line = [str(SPAWN_BIN), "--json", "--no-wait", *(["--workspace", wanted] if named else []), "--repo", repo,
-            *(["--name", name] if name else []),
+            *(["--name", name] if name else []), *(["--about", opts["--about"]] if "--about" in opts else []),
             *(["--model", model] if model else []), *(["--effort", effort] if effort else []),
             *(["--coord", *(["--compact", compact] if compact else []), *(["--orders", str(orders)] if orders else [])] if coord
               else ["--story", story] if story else ["--single"])]
