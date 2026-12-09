@@ -4304,9 +4304,11 @@ esac
         os.kill(plan["pid"], 0)  # the waiter's own process, alive
         code, text = self.claim()
         self.assertEqual(self.said("continue", "s4"), (5, f"claimed by spill until {text[-5:]}"))
-        self.assertEqual(self.said("release", "s4", "--by", "spill"), (0, "released"))
         with mock.patch.dict(os.environ, self.env, clear=True):
             handoff = self.module()
+            handoff.retry_set(self.SID, continues_at=None)  # claimed, the waiter writes nothing
+            self.assertEqual(self.said("release", "s4", "--by", "spill"), (0, "released"))
+            self.rec_when(lambda r: r.get("continues_at"))  # given back: planned again, its reset the transcript's
             handoff.retry_set(self.SID, typing=time.time() - 5)
             self.assertEqual(self.said("continue", "s4"), (5, "flowkit is typing its continue"))
             self.assertFalse(handoff.limit_take(self.SID, rec["at"]), "nor does the waiter take it while another types")
