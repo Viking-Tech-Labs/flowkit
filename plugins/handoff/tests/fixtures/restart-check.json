@@ -173,6 +173,12 @@
       "kind": "note",
       "why": "1 watch open, 2 launches queued: they go on after login once the tick runs and, with driver=tmux, a tmux server is up",
       "until": null
+    },
+    {
+      "kind": "note",
+      "why": "tmux's save is not checked: capacity.conf names no restore_check",
+      "until": null,
+      "from": "restore"
     }
   ]
 }

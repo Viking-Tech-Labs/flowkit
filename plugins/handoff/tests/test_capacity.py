@@ -2285,7 +2285,8 @@ class Capacity(unittest.TestCase):
         self.assertEqual([(x["kind"], x["why"]) for x in data["notes"]], [
             ("step", "release your test hold (backend): flowkit-capacity release --for me"),
             ("note", "1 watch open, 2 launches queued: they go on after login once the tick runs and, with driver=tmux, "
-                     "a tmux server is up")])
+                     "a tmux server is up"),
+            ("note", "tmux's save is not checked: capacity.conf names no restore_check")])
         self.assertEqual((data["verdict"], data["until"], data["hold"]), ("after", T + 2700, None), "the latest time wins")
         self.assertEqual([(s["pane"], s["sessionId"]) for s in data["sessions"] if s["name"] in ("demo-s2", "demo-fix-1")],
                          [(None, None), ("main:@1.%2", sid("d"))])
@@ -2297,7 +2298,7 @@ class Capacity(unittest.TestCase):
         self.assertEqual(lines[1:6], [f"wait · late-s1's launch, about {c(T + 600)}: not started yet, and a reboot loses it",
                                       f"wait · side-1 finishes its turn, about {c(T + 600)}", f"wait · demo-s2 closes about {c(T + 2400)}",
                                       f"wait · demo-fix-1's launch: its slice closes about {c(T + 2700)}", f"step · {nxt}"])
-        self.assertEqual(len(lines), 1 + 4 + 2 + 9, "each line once: the two slices' step is one")
+        self.assertEqual(len(lines), 1 + 4 + 2 + 10, "each line once: the two slices' step is one")
         # a load hold puts the launch with no marker to sleep in it
         (self.claude / "load-hold").write_text("free memory 9%\n")
         late = next(s for s in capacity.restart_check(rows, {"sessionId": sid("0")}, t=T)["sessions"] if s["name"] == "late-s1")
@@ -2333,14 +2334,16 @@ class Capacity(unittest.TestCase):
         self.agents([self.row("demo-s2", sid("0"), app, "busy", pid=777), self.row("demo-s1", sid("1"), app, "idle", pid=51001)])
         with mock.patch.dict(os.environ, {"CLAUDE_PID": "777"}):  # demo-s2 asks: its own busy turn is no wait
             out = self.cli("restart-check", at=T)
-            self.assertEqual((out.returncode, out.stdout), (0, "Restart: safe now\n"), out.stderr)
+            self.assertEqual((out.returncode, out.stdout), (0, "Restart: safe now\nnote · tmux's save is not checked: capacity.conf names no restore_check\n"), out.stderr)
             data = json.loads(self.cli("restart-check", "--json", at=T).stdout)
-        self.assertEqual((data["verdict"], data["until"], data["notes"]), ("safe", None, []))
+        self.assertEqual((data["verdict"], data["until"], data["notes"]),
+                         ("safe", None, [{"kind": "note", "why": "tmux's save is not checked: capacity.conf names no restore_check", "until": None, "from": "restore"}]))
         self.assertEqual([(s["name"], s["kind"], s["pane"], s["reasons"]) for s in data["sessions"]],
                          [("demo-s1", "slice", "main:@1.%1", [])])
         self.agents([], mode="fail")
         out = self.cli("restart-check", at=T)
-        self.assertEqual((out.returncode, out.stdout), (capacity.RESTART_UNKNOWN, "Restart: unknown (claude agents did not answer)\n"))
+        self.assertEqual((out.returncode, out.stdout), (capacity.RESTART_UNKNOWN, "Restart: unknown (claude agents did not answer)\n"
+                                                        "note · tmux's save is not checked: capacity.conf names no restore_check\n"))
         data = json.loads(self.cli("restart-check", "--json", at=T).stdout)
         self.assertEqual((data["verdict"], data["sessions"]), ("unknown", []))
 
@@ -2351,6 +2354,57 @@ class Capacity(unittest.TestCase):
         self.assertEqual((out.returncode, text.returncode), (capacity.RESTART_AFTER, capacity.RESTART_AFTER), out.stderr)
         self.assertEqual(json.loads(out.stdout), json.loads(GOLDEN.read_text()))
         self.assertTrue(text.stdout.startswith("Restart: after late-s1's launch: not started yet, "), text.stdout)
+
+    def test_restart_check_asks_the_restore_check_of_capacity_conf(self):
+        self.restart_env()
+        conf = self.tmp / "xdg" / "flowkit" / "capacity.conf"
+        conf.parent.mkdir(parents=True, exist_ok=True)
+        ran = self.tmp / "ran"
+
+        def check(command, at=T):
+            conf.write_text(f"restore_check = echo x >> {ran}; {command}\n")
+            with mock.patch.dict(os.environ, {"CLAUDE_PID": "777"}):
+                out = self.cli("restart-check", "--json", at=at)
+            data = json.loads(out.stdout)
+            return out.returncode, data["verdict"], [(x["kind"], x["why"], x["from"]) for x in data["notes"] if x.get("from")]
+
+        self.assertEqual(check("printf 'saved at 04:10 #3\\n\\n'"), (0, "safe", [("note", "saved at 04:10 #3", "restore")]),
+                         "exit 0: the save holds, its lines are notes, a # is no comment")
+        self.assertEqual(check("echo 'no save since the boot'; exit 1"),
+                         (capacity.RESTART_AFTER, "after", [("step", "no save since the boot", "restore")]))
+        self.assertEqual(check("exit 1"), (capacity.RESTART_AFTER, "after",
+                                           [("step", "tmux's save does not hold (restore_check): save it first", "restore")]))
+        self.assertEqual(check("echo oops >&2; exit 3"), (capacity.RESTART_AFTER, "after",
+                                                          [("step", "the restore check failed: exit 3: oops", "restore")]))
+        ran.unlink()
+        for n in range(3):  # its answer is kept a minute: asked again, it does not run again
+            self.assertEqual(check("echo kept", at=T + 30 * n)[2], [("note", "kept", "restore")])
+        self.assertEqual(ran.read_text(), "x\nx\n", "run at T and at T + 60, not at T + 30")
+        # a check that asks restart-check itself is told it was not run, and so it does not run again inside
+        inner = self.tmp / "inner.json"
+        self.assertEqual(check(f"python3 {CAPACITY} restart-check --json > {inner}; echo checked", at=T + 600)[2],
+                         [("note", "checked", "restore")])
+        self.assertIn({"kind": "note", "why": "restore_check: not run (called from restore_check)", "until": None, "from": "restore"},
+                      json.loads(inner.read_text())["notes"])
+        conf.write_text("[/w/app]\nrestore_check = true\n")
+        with mock.patch.dict(os.environ, {"CLAUDE_PID": "777"}):
+            out = self.cli("restart-check", "--json", at=T + 900)
+        self.assertIn("restore_check belongs above the first [<repo path>] section", out.stderr)
+
+    def test_a_restore_check_that_does_not_answer_goes_with_its_children(self):
+        self.restart_env()
+        child = self.tmp / "child.pid"
+        with mock.patch.object(capacity, "RESTORE_WAIT", 0.5):
+            started = time.time()
+            said = capacity.restore_reasons(f"sleep 30 & echo $! > {child}; wait", T)
+        self.assertLess(time.time() - started, 5)
+        self.assertEqual(said, [{"kind": "step", "why": "the restore check failed: it did not answer in 0.5 s", "until": None,
+                                 "from": "restore"}])
+        pid = int(child.read_text())
+        deadline = time.time() + 3
+        while time.time() < deadline and capacity.pid_alive(pid):
+            time.sleep(0.05)
+        self.assertFalse(capacity.pid_alive(pid), "its whole process group went")
 
     def test_restart_check_writes_nothing(self):
         self.restart_machine()
