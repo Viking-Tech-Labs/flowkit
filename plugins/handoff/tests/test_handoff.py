@@ -4482,6 +4482,11 @@ esac
         self.assertEqual(self.calls.read_text(), "tmux send-keys -t %7 -l -- and  add\ta test ; run-shell sleep 0.5 ; "
                                                  "send-keys -t %7 Enter\n", "typed as `type` types it, nothing pressed")
         self.assertRegex(story.read_text(), r"\n> told s4 · \d{4}-\d\d-\d\d \d\d:\d\d · and add a test\n$")
+        story = stage(work)
+        file = self.tmp / "claude" / "sessions" / f"{self.pid}.json"
+        file.write_text(json.dumps({**json.loads(file.read_text()), "name": "my work"}))
+        self.assertEqual(self.said("tell", self.SID, "see it"), (0, "told"))
+        self.assertRegex(story.read_text(), rf"\n> told {self.SID} · [^\n]* · see it\n$", "a name of two words: its id, one word")
         for when, refused in ((time.strftime("%Y-%m-%d %H:%M", time.localtime(time.time() - 7200)), False),
                               (time.strftime("%Y-%m-%d %H:%M"), True)):
             story = stage(work, closes=f"\n## s4 · {when}\n\nNext: none\n")
