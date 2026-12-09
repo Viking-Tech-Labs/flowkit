@@ -1149,9 +1149,12 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
       if (n !== null && waits(n) !== undefined) return 'queued'
       return snap.isAgentsKnown && !isStarting ? 'ended' : 'working'
     }
-    const states = [...owed].map(([n, kind]) =>
-      kind === 'pending' ? ('needs-you' as const) : kind === 'watching' ? ('open' as const) : stateOf(chips.filter(c => c.name === n), n),
-    )
+    // a session left for the user to start is the user's only until it runs or waits in the queue
+    const states = [...owed].map(([n, kind]) => {
+      const named = chips.filter(c => c.name === n)
+      if (kind === 'watching') return 'open' as const
+      return kind === 'pending' && named.length === 0 && waits(n) === undefined ? ('needs-you' as const) : stateOf(named, n)
+    })
     if (last?.isFinal === true) states.splice(0, states.length, 'done')
     else if (states.length === 0)
       states.push(last === undefined ? stateOf((card?.chips ?? []).filter(c => !c.isReporter && c.state !== 'ended'), null) : last.next.kind === 'other' ? 'needs-you' : 'done')
