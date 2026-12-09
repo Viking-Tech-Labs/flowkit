@@ -3120,7 +3120,7 @@ def session_cmd(argv):
     if wrong or not (verb in ("type", "key", "tell", "hand") and not hexed) <= more <= \
             (KEYED * (not hexed) if verb == "key" else verb in ("type", "tell", "hand")) \
             or opts.get("--how", "free") not in HOWS or "--handover" in opts \
-            or (verb == "hand" and not words[-1].strip()) \
+            or (verb in ("hand", "tell") and not words[-1].strip()) \
             or opts.get("--place") == "" \
             or (hexed and not re.fullmatch(r"(?:[0-9A-Fa-f]{2}){1,%d}" % HEXED, opts["--hex"])) \
             or ("--above" in opts and ("--rows" in opts or "--box" in opts)) \
