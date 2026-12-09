@@ -3015,7 +3015,8 @@ def main(argv=None):
         code, msg = prioritize(rows, args.which, args.state == "on", self_session(rows))
         print(msg, file=sys.stderr if code else sys.stdout)
         if not code:
-            drain(rows)  # one it moved up may start now
+            for e in drain(rows):  # one it moved up may start now
+                print(f"launched #{e['id']} {e.get('name', '')} (flowkit-spawn pid {e['pid']})")
         return code
     if args.cmd == "gate":
         code, msg = gate(rows, args.pid, args.tree, args.story, args.name, args.prompt, args.argv,

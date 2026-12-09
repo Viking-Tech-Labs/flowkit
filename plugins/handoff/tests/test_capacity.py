@@ -1436,6 +1436,18 @@ class Capacity(unittest.TestCase):
         self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "id=1 a-s1 (a) · priority on · queue priority #1\n", ""))
         self.assertEqual((self.cli("priority", "9", "on").returncode, self.cli("priority", "1", "maybe").returncode), (2, 2))
 
+    def test_priority_says_what_its_drain_launched(self):
+        """The command drains once the mark is written; a launch that starts then is said, as `drain` says it,
+        not left at its place in line."""
+        _, rows, _ = self.full_machine()
+        self.assertEqual(capacity.gate(rows, str(self.sleeper()), self.repo("a"), "a", "a-s1", "", ["a"], {})[0], capacity.QUEUED)
+        self.agents([])  # the chain that filled the machine has ended; no drain ran since
+        pid, out = self.sleeper(), io.StringIO()
+        with mock.patch.object(capacity, "spawn", side_effect=lambda e: pid), contextlib.redirect_stdout(out), \
+                mock.patch.object(capacity, "_SEEN", None):  # main's see() would keep its reads for the tests after
+            self.assertEqual(capacity.main(["priority", "a-s1", "on"]), 0)
+        self.assertEqual(out.getvalue(), f"id=1 a-s1 (a) · priority on · queue priority #1\nlaunched #1 a-s1 (flowkit-spawn pid {pid})\n")
+
     def test_a_launchs_priority_flag_wins_over_its_folder_and_a_second_launch_changes_nothing(self):
         _, rows, _ = self.full_machine()
         (self.tmp / "work").mkdir()
