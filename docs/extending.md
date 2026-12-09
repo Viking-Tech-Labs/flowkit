@@ -1282,10 +1282,11 @@ until a release's notes say they stay, and while they do `version` does not coun
   rewrites nothing by them, and a step's `key` is built as before. `requests`: the merge and pull
   requests its text names (a URL, `!12`, `app!12`, `MR !12`, `PR 24`), each with its `url` (a name
   without one resolved through a watch of that name, else among the story's own URLs; `null` where
-  that gives none or several), its `state` (`open`, `merged`, `closed` or `unknown`: what flowkit's
-  watches last saw of that URL, an open one in `capacity/status.json` or the newest section of one
-  that ended; no forge is asked, and a close's words are no state), `seenAt`, `seenBy` and
-  `watched` (whether an open watch still looks at it, or the state is as last seen). `asksOnly`: the
+  that gives none or several), its `state` (`open`, `merged`, `closed` or `unknown`: what flowkit
+  last saw of that URL, an open watch in `capacity/status.json`, the newest section of one that
+  ended, or what the forge answered the watch poller about a request no watch looks at (below); a
+  close's words are no state), `seenAt`, `seenBy` and `watched` (whether an open watch still looks
+  at it, or the state is as last seen). `asksOnly`: the
   URL of the one request the step asks to be reviewed or merged when it asks nothing else, read
   narrowly; two steps of one story with the same `asksOnly` ask the same thing. `watch`: on a line
   of a watch's section, the watch's `name`, the `request` its section is about and `alarm`, whether
@@ -1298,6 +1299,19 @@ until a release's notes say they stay, and while they do `version` does not coun
   minute pass stopped (its `stop` line), `{"state": "stopped" | "failed", "at": <ms>, "code":
   <words, or null>}`, until a lease or a session's command on it; else null. It is what flowkit did,
   not a look at the device.
+- `source`, `askedAt` and `askError` on every request of a step and on a watch's `request` (new in
+  board 0.10.0, not yet stable), with `handoff` 0.31.0, whose watch poller asks GitLab or GitHub,
+  about every ten minutes, about each request whose URL an open FOR ME step writes out and no open
+  watch looks at, and keeps what it hears in `~/.claude/flowkit/requests.json` (flowkit's own: read
+  it if you must, never write it). `source` is `watch` or `forge`, where `state` comes from, `null`
+  with `unknown`; a forge's answer has `seenBy` `forge`, and its `open` counts for 30 minutes.
+  `askedAt` is when flowkit last tried the forge about it, else `null`. `askError` is why that try
+  failed, else `null`: a failed ask newer than an `open` makes `state` `unknown`, never `open`
+  (`merged` and `closed` stand), and a reader shows "could not ask: <askError>" in its place. The
+  CLI the poller asks through is `capacity.conf`'s `glab =` or `gh =`, else the newest open watch's
+  on that host, the one that last answered there, the one on its `PATH`. The URLs it reads in a
+  step are the cases of `plugins/handoff/tests/fixtures/request-urls.json`, which the board's tests
+  read too: hold a reader of your own to it.
 - `dropped`, `title` and `titledAt` on a FOR ME step (new in board 0.9.0, not yet stable), beside
   `ticked` and like it only when the ticks' file is one the board reads: whether its tick is a drop
   (taken off the list as outdated, not done; it is ticked too), the short title `flowkit-board apply`
@@ -1326,7 +1340,7 @@ More verbs, new and not yet stable too (the `board` README has each in full):
 - `flowkit-board digest`, `check` and `apply` (new in board 0.9.0) are the To Do Check. `digest` prints
   the open FOR ME steps (every step that is not ticked, or those of the keys given) numbered, each with
   what happened since it was written: its story's state and the sections after it, the state of each
-  request it names as the watches last saw it, and the state of each session it names; and the same in
+  request it names as flowkit last saw it, and the state of each session it names; and the same in
   words. `check` hands that to one Claude Code session (`claude -p`, Sonnet at effort high, safe mode,
   no tools, nothing saved), which answers each number `keep`, `done`, `outdated`, `shorter` with a
   title, or `unsure`, and prints the proposals by key, each with the `do` `apply` takes for it, and the
