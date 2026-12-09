@@ -1592,10 +1592,15 @@ def queued_tests(arm):
 
 def testq(arm, t, state, eta=None):
     """The MR's test-queue lines moved: `building` at the arm, `ready to test` on green, `fixing` on red,
-    each with the MR's full link, which a line that named it by `!<iid>` gets so."""
+    each with the MR's full link, which a line that named it by `!<iid>` gets so. A `merged` or `dropped`
+    line stays as it is, and on green one the user is `testing` or has `passed` too: with `--until
+    merged` that green comes after the merge."""
+    kept = ("merged", "dropped") + (("testing", "passed") if cap.stage_of(state) == "ready" else ())
     for story, item in queued_tests(arm):
         with cap.lock():
-            cap.testq_set(story, item, t, state=state, eta=eta, mr=arm["url"])
+            line = next((x for x in cap.read_tests(story)[1] if x[0] == item), None)
+            if line is not None and cap.stage_of(line[3]) not in kept:
+                cap.testq_set(story, item, t, state=state, eta=eta, mr=arm["url"])
 
 
 def pipeline_minutes(repo):

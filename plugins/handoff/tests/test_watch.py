@@ -1341,6 +1341,19 @@ class OnGreen(Launches):
         self.poll(T0 + 660, self.mr("success", sha=sha), name=name)
         self.assertEqual(lines()[::2], [f"login · {MR} · simulator · ready to test", f"cart · {MR} · simulator · ready to test"])
 
+    def test_a_green_leaves_a_line_the_user_tests_or_passed_and_one_merged_or_dropped(self):
+        """With --until merged the green comes after the merge: a line the user is testing or passed, one the
+        poller set merged and one dropped stay as they are; a line still fixing turns ready."""
+        self.session()
+        queue = self.claude / "stories" / "st.tests.md"
+        self.add()
+        queue.write_text("".join(f"{item} · {MR} · simulator · {state}\n" for item, state in (
+            ("a", "testing"), ("b", "passed"), ("c", "merged"), ("d", "dropped"), ("e", "fixing"))))
+        self.poll(T0 + 60, self.mr("success"))
+        self.assertEqual([re.sub(r"(?:\s*·\s*)+Since: [0-9-]+ [0-9:]+$", "", line) for line in queue.read_text().splitlines()], [
+            f"a · {MR} · simulator · testing", f"b · {MR} · simulator · passed", f"c · {MR} · simulator · merged",
+            f"d · {MR} · simulator · dropped", f"e · {MR} · simulator · ready to test"])
+
 
 class Timed(Launches):
     """A check that sleeps until its time (--at), then asks every minute for six hours."""
