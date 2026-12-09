@@ -84,7 +84,9 @@ Plan: 3 of 7 now (A, B, C) · 2 queued (D ~16:40, E ~18:10) · 2 shed (F, G) · 
 - Briefs carry `Needs:`, `Left:` and `Kind:` in their header, which the gate reads: the resources
   its slice uses, its slices left, and its kind of work in one word (`Kind: review`), which is
   what its chain counts toward the slots when `capacity.conf` gives kinds a weight. A `waves`
-  item names the same word as its fourth field (`b=/Users/me/lib:1::review`).
+  item names the same word as its fourth field (`b=/Users/me/lib:1::review`). With a `cap` line
+  (handoff 0.33.0, `cap test = 2`) the plan line follows its slots with `cap test 1/2`, and an
+  item of that kind waits for its cap while the rest start beside it.
 - A worker's DONE while anything is queued gets told to close at once: an idle worker holds its
   slot.
 - The test queue (`<story>.tests.md`) is written only through `capacity.py testq`, locked and
