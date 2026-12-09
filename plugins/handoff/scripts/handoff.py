@@ -1374,6 +1374,7 @@ def api_error_hook():
     def change(rec):
         rec = rec or {"first": now, "attempts": 0}
         resumed = rec.get("pid") != (int(pid) if pid.isdigit() else None)  # the first stop, or of a new process
+        rec.pop("state", None)  # the stop before's: this one has none until its waiter or a continue gives it one
         rec.update(session=sid, kind=kind, at=now, pid=int(pid) if pid.isdigit() else None,
                    name=info.get("name") or sid[:8], background=info.get("kind") == "background",
                    transcript=str(data.get("transcript_path") or ""), story=story if SAFE.match(story) else "")
@@ -1476,11 +1477,33 @@ def continue_session(rec, text):
     return TMUX.type(found, text) == ""
 
 
+def retry_text(rec):
+    """The continue line after an API error."""
+    when = time.strftime("%H:%M", time.localtime(rec["at"]))
+    if rec["kind"] == "max_output_tokens":
+        return (f"Your last turn hit the output token limit at {when}. Carry on from where you were, "
+                "in smaller pieces: shorter replies, smaller edits, one file at a time.")
+    return f"Your last turn ended on an API error ({rec['kind']}) at {when}. Carry on from where you were."
+
+
+def continued(rec, at, reset=None):
+    """A record once the continue of its stop `at` is typed: counted (a usage limit's continues, an API
+    error's attempts), when, for which reset, handled, the word that it is being typed gone."""
+    now = time.time()
+    if rec.get("kind") != "rate_limit":
+        return {**rec, "attempts": rec.get("attempts", 0) + 1, "continued_at": now, "handled": at,
+                "state": "continued", "typing": None}
+    return {**rec, "continues": rec.get("continues", 0) + 1, "continued_at": now, "continued_for": reset or now,
+            "handled": at, "state": "continued", "typing": None, "continues_at": None}
+
+
 def retry_wait(sid):
     """The waiter one StopFailure starts: locked on session id plus pid, the computer kept awake
     while it waits. It waits the next step of RETRY_STEPS (minutes, then every 30) and types one
     continue, which is its own probe: the next error starts a waiter that keeps the count, and the
-    next Stop deletes the record. Gives up 12 hours after the first error."""
+    next Stop deletes the record. Gives up 12 hours after the first error. It takes the stop under
+    the records' lock before it types (limit_take), as `flowkit-session continue` does, and ends
+    once that has continued it."""
     rec = retry_record(sid)
     if not rec or not rec.get("pid"):
         return
@@ -1523,22 +1546,22 @@ def retry_wait(sid):
                 due = at + max(step * unit, settle)
                 time.sleep(max(at + settle - time.time(), 0))
                 seen = snapshot(rec["transcript"])
+            if rec.get("handled") == at:  # continued meanwhile, by `flowkit-session continue`
+                return
             if time.time() < due:
                 time.sleep(min(5, due - time.time()))
                 continue
             if setting("autoretry", "off") != "on" or not reachable():
                 return
-            when = time.strftime("%H:%M", time.localtime(rec["at"]))
-            if rec["kind"] == "max_output_tokens":
-                text = (f"Your last turn hit the output token limit at {when}. Carry on from where you were, "
-                        "in smaller pieces: shorter replies, smaller edits, one file at a time.")
-            else:
-                text = f"Your last turn ended on an API error ({rec['kind']}) at {when}. Carry on from where you were."
             now_seen = snapshot(rec["transcript"])
-            if now_seen == seen and continue_session(rec, text):
-                rec["attempts"] += 1
-                (RETRY / f"{sid}.json").write_text(json.dumps(rec))
-                return
+            if now_seen == seen and not limit_take(sid, at):  # being typed by hand, or continued since: look again
+                time.sleep(min(5, unit / 12))
+                continue
+            if now_seen == seen:
+                typed = continue_session(rec, retry_text(rec))
+                retry_update(sid, lambda r: r and (continued(r, at) if typed else {**r, "typing": None}))
+                if typed:
+                    return
             if rec["kind"] == "max_output_tokens":
                 return
             seen, due = now_seen, time.time() + RETRY_STEPS[-1] * unit  # not idle or not safe: the next slot
@@ -1702,12 +1725,13 @@ def limit_reset(rec, rows, now):
     return said if said and said > floor else None
 
 
-def limit_mark(sid, key=None, line=None, **fields):
-    """Set fields of a limit record and, the first time for `key`, write `line` where its lines go."""
+def limit_mark(sid, key=None, line=None, stop=None, **fields):
+    """Set fields of a limit record and, the first time for `key`, write `line` where its lines go.
+    With `stop`, only while that stop is not handled: `flowkit-session continue` may have come first."""
     tell = []
 
     def change(rec):
-        if rec is None:
+        if rec is None or (stop is not None and rec.get("handled") == stop):
             return None
         rec.update(fields)
         if key and once(rec, key):
@@ -1749,7 +1773,7 @@ def limit_switch(sid, who):
     def change(rec):
         if rec is None:
             return None
-        for key in ("continued_for", "handled", "reset", "due"):
+        for key in ("continued_for", "handled", "reset", "due", "continues_at"):
             rec.pop(key, None)
         rec.update(account=who, switched=time.time(), continues=0, lines=[], state="switched")
         return rec
@@ -1792,19 +1816,26 @@ def limit_plan(sid, rec, unit):
     else:
         if rec.get("continues", 0) >= LIMIT_CONTINUES:
             limit_mark(sid, "stopped", f"{head}not continued: {LIMIT_CONTINUES} continues ended on the limit again; "
-                       "it waits for you", handled=at, state="unreachable", rest=rest)
+                       "it waits for you", handled=at, state="gave-up", rest=rest, continues_at=None)
             return None
         reset = limit_reset(rec, transcript_tail(rec.get("transcript")), now)
         if reset and not rec.get("remote") and not rec.get("background") and auto_continue() and \
                 reset - now <= NATIVE_HOURS * 3600:
-            limit_mark(sid, handled=at, state="native", rest=rest)
+            limit_mark(sid, handled=at, state="native", rest=rest, continues_at=None)
             return None
         due = reset + LIMIT_GRACE * unit if reset else \
             at + RETRY_STEPS[min(rec.get("continues", 0), len(RETRY_STEPS) - 1)] * unit
     limit_mark(sid, f"due {int(reset)}" if reset else None,
                f"{head}continues at {time.strftime('%Y-%m-%d %H:%M', time.localtime(due))}, once the limit has "
-               "reset: the computer must be awake then", rest=rest, reset=reset, due=due, state="waiting", **fields)
+               "reset: the computer must be awake then", stop=at, rest=rest, reset=reset, due=due, state="waiting",
+               continues_at=continuing(due, at), **fields)
     return due, reset
+
+
+def continuing(due, at):
+    """The continue a limit waiter has planned, as its record keeps it for a reader: when, the waiter's
+    own process (the plan of a waiter that died is none) and the stop it is for."""
+    return {"at": due, "pid": os.getpid(), "stop": at}
 
 
 def limit_continue(rec, text):
@@ -1831,14 +1862,16 @@ def claimed(rec, now=None):
 
 
 def limit_take(sid, at):
-    """The waiter's word that it types its continue now, written under the records' lock, where a
+    """A waiter's word that it types its continue now, written under the records' lock, where a
     claim is written too: False when one holds, and then nothing is typed. So of a waiter and a
     claimer that come for one stop at the same moment only one types. False too when the record is
-    no longer the stop the waiter planned (`at`): a newer one, or one handled since."""
+    no longer the stop the waiter planned (`at`): a newer one, or one handled since; and while
+    another's word is fresh (`flowkit-session continue` typing, which takes the stop the same way)."""
     took = []
 
     def change(rec):
-        if rec is None or claimed(rec) or rec.get("at") != at or rec.get("handled") == at:
+        if rec is None or claimed(rec) or rec.get("at") != at or rec.get("handled") == at or \
+                time.time() - (rec.get("typing") or 0) < TYPING:
             return None
         took.append(rec)
         return {**rec, "typing": time.time()}
@@ -1946,6 +1979,12 @@ def limit_wait(sid):
                     time.sleep(max(at + SETTLE * unit / 60 - time.time(), 0))
                     due, reset = limit_plan(sid, rec, unit) or (None, None)
                 continue
+            if due is not None and rec.get("handled") == at:  # continued meanwhile, by `flowkit-session continue`
+                due = None
+                if awake:
+                    awake.terminate()
+                    awake = None
+                continue
             now = time.time()
             if due is None or now < due:
                 if due is not None and awake is None and now >= due - LIMIT_HOLD * unit and shutil.which("caffeinate"):
@@ -1968,23 +2007,21 @@ def limit_wait(sid):
                 rec, f"Your last turn stopped on the usage limit at {when}; {since}. Carry on from where you were.")
             head = f"> limit {rec['name']} · {time.strftime('%Y-%m-%d %H:%M')} · not continued: "
             if why == "":
-                retry_update(sid, lambda r: r and {
-                    **r, "continues": r.get("continues", 0) + 1, "continued_at": time.time(),
-                    "continued_for": reset or time.time(), "handled": at, "state": "continued", "typing": None})
+                retry_update(sid, lambda r: r and continued(r, at, reset))
             elif why == "moved":
-                limit_mark(sid, handled=at, state="moved", typing=None)
+                limit_mark(sid, handled=at, state="moved", typing=None, continues_at=None)
             elif why == "unreachable":
                 limit_mark(sid, "unreachable", f"{head}it does not run in a tmux pane; it waits for you",
-                           handled=at, state="unreachable", typing=None)
+                           handled=at, state="unreachable", typing=None, continues_at=None)
             else:  # at work, copy mode, a draft, a dialog: the next slot
                 if after_switch(rec, unit) and time.time() < rec["switched"] + SWITCH_QUIET * unit:
-                    limit_mark(sid, state=why, typing=None)
                     due = time.time() + unit / 2  # the account change itself may be what is in the way: soon again
+                    limit_mark(sid, state=why, typing=None, continues_at=continuing(due, at))
                     continue
+                due = time.time() + RETRY_STEPS[-1] * unit
                 limit_mark(sid, "dialog" if why == "dialog" else None,
                            f"{head}a dialog is open below its prompt box; looked at again every "
-                           f"{RETRY_STEPS[-1]} minutes", state=why, typing=None)
-                due = time.time() + RETRY_STEPS[-1] * unit
+                           f"{RETRY_STEPS[-1]} minutes", state=why, typing=None, continues_at=continuing(due, at))
                 continue
             due = None
             if awake:
@@ -2021,6 +2058,7 @@ SESSION = """flowkit-session: a Claude Code session from outside it, for a hook 
   flowkit-session tag <session> [--workspace <name>] [--role <word>]
   flowkit-session claim <session> --by <name> [--for <minutes>] [--wait <seconds>]
   flowkit-session release <session> --by <name>
+  flowkit-session continue <session>
 
 <session> is a session id, a name as `claude agents` lists it, or a process id (digits alone).
 `read`, `watch`, `type`, `key` and `pick` take `--place <id>` in its place: a place of the driver handoff.conf
@@ -2234,6 +2272,21 @@ same moment exactly one wins: a claim that printed `claimed` means nothing was t
 Gives a claimed session back: flowkit's waiter plans the stop again and continues the session as it
 would have. Prints `released` (exit 0); exit 3 when <name> holds no claim on it.
 """,
+    "continue": """flowkit-session continue <session>
+
+Continues now a session that a usage limit or an API error stopped: types the line flowkit's waiter
+types ("... Carry on from where you were.") into its prompt box, or resumes a background session with
+it. Prints `continued` (exit 0). The stop is taken as the waiter takes it, under the records' lock, so
+of the two that come for one stop at the same moment only one types, and it counts as one of the
+waiter's continues. Its line says that the limit has reset only where flowkit knows the reset.
+
+Exit 5 when it is not done, with one line: `claimed by <name> until <HH:MM>`, `flowkit is typing its
+continue`, `flowkit continued it at <HH:MM>`, `it went on after the stop`, `Claude Code continues it
+itself at the reset`, `the limit resets at <HH:MM>` (a reset flowkit knows is still ahead), or what is
+in the line's way: `not idle`, `not in a tmux pane`, `copy mode`, `no prompt box`, `dialog`, `draft`.
+Exit 3 when no stop is recorded for the session's process: the line printed is then the word
+`no-stop`; exit 3 for no session of that name, or two, prints nothing on stdout.
+""",
 }
 HOWS = {"free": backend.FREE, "line": backend.LINE, "over": backend.OVER, "escape": backend.ESCAPE,
         "command": backend.COMMAND}
@@ -2315,6 +2368,59 @@ def session_claim(row, by, minutes, wait):
         if time.time() >= deadline:
             return (5, out["busy"]) if "busy" in out else (3, "")
         time.sleep(0.1)
+
+
+def continue_refusal(rec, now):
+    """Why `flowkit-session continue` leaves a stop as it is, else "": a claim on it, a continue being
+    typed, its stop continued already, gone on, or Claude Code's own to continue, a reset flowkit
+    knows still ahead. A waiter that gave up or cannot reach the session refuses nothing."""
+    clock = lambda at: time.strftime("%H:%M", time.localtime(at or 0))
+    held = claimed(rec, now)
+    if held:
+        return f"claimed by {held.get('by')} until {clock(held['until'])}"
+    if now - (rec.get("typing") or 0) < TYPING:
+        return "flowkit is typing its continue"
+    said = {"continued": f"flowkit continued it at {clock(rec.get('continued_at'))}", "moved": "it went on after the stop",
+            "native": "Claude Code continues it itself at the reset"}
+    if rec.get("handled") == rec.get("at") and rec.get("state") in said:
+        return said[rec["state"]]
+    reset = rec.get("reset")
+    return f"the limit resets at {clock(reset)}" if isinstance(reset, (int, float)) and reset > now else ""
+
+
+def session_continue(row):
+    """`flowkit-session continue`: the stop of the session's live process is taken under the records'
+    lock unless continue_refusal says why not, and its continue typed as a waiter types it. Every
+    failure takes the word that it is typing off again. (exit code, the line to print)."""
+    sid, out = row["sessionId"], {}
+
+    def change(rec):
+        now = time.time()
+        if not rec or not rec.get("pid") or rec["pid"] != row.get("pid") or "at" not in rec:
+            return None
+        out.update(refused=continue_refusal(rec, now), rec=rec)
+        return None if out["refused"] else {**rec, "typing": now}
+
+    retry_update(sid, change)
+    if "rec" not in out:
+        return 3, NO_STOP
+    if out["refused"]:
+        return 5, out["refused"]
+    rec, at = out["rec"], out["rec"]["at"]
+    reset = rec.get("reset") if isinstance(rec.get("reset"), (int, float)) else None
+    since = "; it has reset" if reset else ""
+    text = retry_text(rec) if rec.get("kind") != "rate_limit" else \
+        f"Your last turn stopped on the usage limit at {time.strftime('%H:%M', time.localtime(at))}{since}. Carry on from where you were."
+    usage = rec.get("kind") == "rate_limit"  # an API error's waiter does not look for a reply since (its record goes at one)
+    why = "moved" if usage and moved_on(transcript_tail(rec.get("transcript")), at) else limit_continue(rec, text)
+    if why == "":
+        retry_update(sid, lambda r: r and continued(r, at, reset))
+        return 0, "continued"
+    if why == "moved":
+        retry_update(sid, lambda r: r and {**r, "handled": at, "state": "moved", "typing": None, "continues_at": None})
+        return 5, continue_refusal({"handled": at, "at": at, "state": "moved"}, time.time())
+    retry_update(sid, lambda r: r and {**r, "typing": None})
+    return 5, "not in a tmux pane" if why == "unreachable" else why
 
 
 def session_tag(row, workspace, role):
@@ -2697,7 +2803,7 @@ def session_cmd(argv):
              "key": {"--place": 1, "--hex": 1}, "pick": {"--place": 1}, "last": {"--json": 0},
              "turns": {"--json": 0, "--after": 1, "--earlier": 0},
              "tag": {"--workspace": 1, "--role": 1}, "claim": {"--by": 1, "--for": 1, "--wait": 1},
-             "release": {"--by": 1}}[verb]
+             "release": {"--by": 1}, "continue": {}}[verb]
     opts, words, wrong = {}, [], False
     while args:
         word = args.pop(0)
@@ -2767,6 +2873,12 @@ def session_cmd(argv):
                     return 3
                 print("released")
                 return 0
+            if verb == "continue":
+                code, said = session_continue(row)
+                if code == 3:
+                    print(f"flowkit-session: no stop is recorded for {row.get('name') or row['sessionId']}", file=sys.stderr)
+                print(said)
+                return code
             if verb == "last":
                 text = session_last(row["sessionId"])
                 print(json.dumps({"session": row["sessionId"], "text": text}) if "--json" in opts else text or "",
@@ -3052,7 +3164,7 @@ def remind_found(now):
         pass
     for path in sorted(RETRY.glob("*.json")):
         rec = retry_record(path.stem)
-        if isinstance(rec, dict) and rec.get("kind") == "rate_limit" and rec.get("state") == "unreachable":
+        if isinstance(rec, dict) and rec.get("kind") == "rate_limit" and rec.get("state") in ("unreachable", "gave-up"):
             found.append((f"limit:{path.stem}:{rec.get('at')}", True,
                           f"{rec.get('name') or path.stem[:8]} stopped on the usage limit and flowkit cannot continue it"
                           + (f" (story {rec['story']})" if rec.get("story") else "")))

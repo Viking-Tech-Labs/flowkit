@@ -3120,7 +3120,7 @@ esac
             self.assertEqual((rec["reset"], rec["state"]), (None, "continued"))
             self.calls.unlink()
         self.api_error("rate_limit")
-        rec = self.rec_when(lambda r: r.get("state") == "unreachable")
+        rec = self.rec_when(lambda r: r.get("state") == "gave-up")
         self.assertEqual((rec["handled"], self.sent(0.8)), (rec["at"], ""))
         self.assertEqual([l.split(" · ", 2)[2] for l in self.log()],
                          ["rate_limit", "not continued: 3 continues ended on the limit again; it waits for you"])
@@ -4250,6 +4250,87 @@ esac
             handoff.retry_set(self.SID, handled=at + 1, typing=None)
             self.assertFalse(handoff.limit_take(self.SID, at + 1), "handled since")
 
+    def test_limit_records_fixture_is_what_handoff_answers(self):
+        """The cases the board maps to a session's `limit` (its copy is tests/fixtures/limit-records.ts): the claim it
+        shows is the one handoff honours, and what `flowkit-session continue` answers then is the fixture's."""
+        handoff = self.module()
+        with mock.patch.dict(os.environ, {"TZ": "UTC"}):
+            time.tzset()
+            for case in json.loads((PLUGIN / "tests" / "fixtures" / "limit-records.json").read_text(encoding="utf-8")):
+                rec, now, limit = case["record"], case["now"], case["limit"]
+                if limit is None:  # the verb's rule too: no record of the session's live process
+                    self.assertEqual((not rec or rec.get("pid") != case["pid"], case["continue"]), (True, "no-stop"), case["case"])
+                    continue
+                held = handoff.claimed(rec, now)
+                self.assertEqual(held and {"by": held["by"], "until": round(held["until"] * 1000)}, limit["claim"], case["case"])
+                self.assertEqual(handoff.continue_refusal(rec, now), case["continue"], case["case"])
+        time.tzset()
+
+    def test_limit_continue_now_before_and_after_the_reset(self):
+        self.limit_setup(conf="limitresume=off\n")  # no waiter: the press alone
+        self.assertEqual(self.said("continue", "s4"), (3, "no-stop"))
+        self.api_error("rate_limit")
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            handoff = self.module()
+            ahead = time.time() + 600
+            handoff.retry_set(self.SID, reset=ahead)
+            self.assertEqual(self.said("continue", "s4"), (5, f"the limit resets at {time.strftime('%H:%M', time.localtime(ahead))}"))
+            self.assertEqual(self.sent(0.3), "", "before the reset nothing is typed")
+            handoff.retry_set(self.SID, reset=time.time() - 60)
+            self.assertEqual(self.said("continue", "s4"), (0, "continued"))
+            self.assertRegex(self.sent(), r"stopped on the usage limit at \d\d:\d\d; it has reset\. Carry on")
+            rec = self.record()
+            self.assertEqual((rec["state"], rec["handled"], rec["continues"], rec["typing"]), ("continued", rec["at"], 1, None))
+            self.assertEqual(self.said("continue", "s4"),
+                             (5, f"flowkit continued it at {time.strftime('%H:%M', time.localtime(rec['continued_at']))}"))
+        self.limit_setup(conf="limitresume=off\n")
+        self.api_error("rate_limit")
+        self.assertEqual(self.said("continue", "s4"), (0, "continued"))
+        self.assertRegex(self.sent(), r"stopped on the usage limit at \d\d:\d\d\. Carry on", "no reset known: not said to have reset")
+
+    def test_limit_continue_now_after_an_api_error_and_where_it_is_refused(self):
+        self.retry_setup(autoretry="off")  # nobody away: no waiter after an API error
+        self.api_error("overloaded")
+        self.assertEqual(self.said("continue", "s4"), (0, "continued"))
+        self.assertIn("API error (overloaded)", self.typed())
+        rec = self.record()
+        self.assertEqual((rec["state"], rec["handled"], rec["attempts"], rec["typing"]), ("continued", rec["at"], 1, None))
+        # a usage limit its waiter plans, then claimed: the claim is the answer
+        self.limit_setup(reset=time.time() + 600)
+        self.api_error("rate_limit")
+        rec = self.rec_when(lambda r: r.get("state") == "waiting")
+        plan = rec["continues_at"]
+        self.assertEqual((plan["at"], plan["stop"]), (rec["due"], rec["at"]), "the waiter's plan, for this stop")
+        os.kill(plan["pid"], 0)  # the waiter's own process, alive
+        code, text = self.claim()
+        self.assertEqual(self.said("continue", "s4"), (5, f"claimed by spill until {text[-5:]}"))
+        self.assertEqual(self.said("release", "s4", "--by", "spill"), (0, "released"))
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            handoff = self.module()
+            handoff.retry_set(self.SID, typing=time.time() - 5)
+            self.assertEqual(self.said("continue", "s4"), (5, "flowkit is typing its continue"))
+            self.assertFalse(handoff.limit_take(self.SID, rec["at"]), "nor does the waiter take it while another types")
+            handoff.retry_set(self.SID, typing=None, reset=time.time() - 1)
+            (self.tmp / "claude" / "sessions" / f"{self.pid}.json").write_text(json.dumps(
+                {"sessionId": self.SID, "name": "s4", "kind": "interactive", "status": "busy"}))
+            self.assertEqual(self.said("continue", "s4"), (5, "not idle"))
+            self.assertIsNone(self.record()["typing"], "a failure takes its word off again")
+            self.assertEqual(self.sent(0.3), "")
+
+    def test_limit_the_waiter_and_continue_now_at_one_moment_only_one_types(self):
+        for n in range(6):  # the press around the reset (0.3 s) and the waiter's continue (0.45 s)
+            self.limit_setup(reset=time.time() + 0.3)
+            self.api_error("rate_limit")
+            time.sleep(0.2 + 0.06 * n)
+            code, text = self.said("continue", "s4")
+            self.assertIn(code, (0, 5), text)
+            self.assertRegex(text, r"^(continued|the limit resets at .*|flowkit continued it at .*|flowkit is typing its continue)$")
+            self.sent(2.0)
+            time.sleep(0.6)
+            typed = (self.calls.read_text() if self.calls.exists() else "").count("Enter")
+            self.assertEqual(typed, 1, f"round {n}: continue said {text!r}")
+            self.assertIsNone(self.record()["continues_at"], f"round {n}: no plan once continued")
+
     NOTICE = ("Remote Control disconnected \u2014 signed-in claude.ai account or organization changed on this machine "
               "\u2014 run /remote-control to start a session for the current account")
 
@@ -4430,7 +4511,7 @@ esac
             self.assertEqual(marks[0]["continues"], 0, "and no continue that failed")
             clock[0] = 1012.0
             self.assertIsNone(plan(at=1011.0), "61 s after it, the stop is the new account's own")
-            self.assertEqual(marks[0]["state"], "unreachable")
+            self.assertEqual(marks[0]["state"], "gave-up")
             self.assertEqual(plan(at=1011.0, continues=0, continued_for=None)[0], 1011.0 + 2 * 60)
 
     def remote_setup(self, notice=True, linked=False, **kw):
