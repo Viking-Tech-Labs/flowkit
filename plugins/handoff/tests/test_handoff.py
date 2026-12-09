@@ -189,6 +189,13 @@ class Handoff(unittest.TestCase):
         self.assertIn("\n## s1 · 2026-10-27 12:00\nSession: x · Repo: /r\nNext: none\n", text)
         self.assertEqual(self.handoff("chain-end", "my-story", "   ").returncode, 1)
 
+    def test_the_close_writes_a_step_in_three_parts_and_marks_a_message(self):
+        """Decisions 147 and 149: the close skill, which closes follow, writes each FOR ME step as its one line and its
+        three labelled parts, and a text to send a person with `(message to <Name>)`, which the board reads."""
+        skill = " ".join((PLUGIN / "skills" / "close" / "SKILL.md").read_text().split())
+        for words in ("`What happened:`", "`Why you:`", "`What to do:`", "`(message to <Name>)`"):
+            self.assertIn(words, skill)
+
     def test_record_wants_a_close_heading_then_rings_in_one_call(self):
         story = self.tmp / "claude" / "stories" / "my-story.md"
         out = self.handoff("record", "my-story", stdin="closed without a heading\nDONE\n- x\n")
