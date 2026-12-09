@@ -94,7 +94,8 @@ since an older one is taken for stale and ignored. The launch says `> held <name
 ## Before a restart: `restart-check` and the restart hold
 
 New, and not yet stable: both commands, their lines, their exit codes and the JSON.
-`flowkit-capacity restart-check` reads whether this machine can restart now and writes nothing, so
+`flowkit-capacity restart-check` reads whether this machine can restart now and writes nothing (but the
+answer of your restore check, below), so
 a program of yours (a script that restarts the machine at night, an update tool) can run it first
 and go on only on exit 0:
 
@@ -124,6 +125,18 @@ the session, null for none; `reasons` may be empty. A reason's `kind` is `wait` 
 `step` (yours to do first, no `until`) or `note` (what the restart costs: never in the verdict);
 `why` is for people and may be reworded. `notes` holds the reasons of no session: your test hold,
 the restart hold, open watches and queued launches. Pass over a key or a `kind` you do not know.
+
+New in `handoff` 0.31.0, and not yet stable: tmux's save. `capacity.conf`'s `restore_check =
+<command>` (above its first section, the value taken whole, a `#` included) is a command of yours
+that says whether the save the restore after login reads holds. `restart-check` runs it from your
+home folder with `FLOWKIT_OWN_COMMAND=restore_check` set, and runs none itself under that variable,
+so a check that asks `restart-check` gets a note instead of a loop; its process group goes after 10
+seconds, and its answer is kept for 60 seconds in `capacity/restore-check.json`, the one file
+`restart-check` writes. Exit 0: the save holds, and each line it prints is a `note`. Exit 1: it does
+not, and each line is a `step` (one, `tmux's save does not hold (restore_check): save it first`, when
+it prints none). Anything else: one `step`, `the restore check failed: <why>`. Without the key, one
+`note`: `tmux's save is not checked: capacity.conf names no restore_check`. Each of these reasons is
+in `notes` and has `from: "restore"`; other reasons have no `from`.
 
 `flowkit-capacity restart-hold on|off` (exit 0; 2 for another word) writes or removes
 `~/.claude/capacity/restart-hold` (under `$CLAUDE_CONFIG_DIR` when that is set), JSON with `at`
@@ -1326,6 +1339,10 @@ until a release's notes say they stay, and while they do `version` does not coun
   on that host, the one that last answered there, the one on its `PATH`. The URLs it reads in a
   step are the cases of `plugins/handoff/tests/fixtures/request-urls.json`, which the board's tests
   read too: hold a reader of your own to it.
+- `restartHold` in `capacity` (new in board 0.10.0, not yet stable): the restart hold, `{"at": <ms>,
+  "by": "<who>"}`, read from `capacity/restart-hold` itself (not from `status.json`) and `null` once the
+  machine has booted since it was set, as `flowkit-capacity restart-hold` and the gate read it ([Before
+  a restart](#before-a-restart-restart-check-and-the-restart-hold)); `null` without one.
 - `limit` on every session, in `stories[].sessions` and in `loose` (new in board 0.10.0, not yet
   stable), with `handoff` 0.31.0: why the session stopped and what becomes of it, from its record of
   the stop (`~/.claude/flowkit/retry/<session id>.json`, [the hand-off at a usage
