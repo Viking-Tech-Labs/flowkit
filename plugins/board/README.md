@@ -288,6 +288,28 @@ in `loose`, in its own entry's workspace, it turns no story's card, and what it 
 `needsYou` item with no story. A story's `members` still name it. The Pane, which reads no
 entries, still shows it under that story.
 
+New in 0.10.0, and not yet stable: `limit` on every session, in `stories` and in `loose`: why a
+session stopped and what becomes of it, from `handoff`'s record of the stop
+(`~/.claude/flowkit/retry/<session id>.json`, 0.31.0), `null` without one and for a record of
+another process than the session's live one. `cause` is `usage` (a usage limit) or `error` (an API
+error); `error` the word Claude Code gave (`rate_limit` for a usage limit, `overloaded`,
+`server_error`, ...); `at` when it stopped; `state` the waiter's word for the stop, `null` before
+it has one: `waiting` (for the reset, or the next try), `native` (Claude Code's own wait has it),
+`continued`, `moved` (it went on by itself), `unreachable` (outside tmux: it waits for you),
+`gave-up` (three continues ended on the limit again: it waits for you), `switched` (its account
+changed: counted as a reset), or what was in a continue's way (`not idle`, `copy mode`, `no prompt
+box`, `dialog`, `draft`); read a word you do not know as one that waits. `reset` is when a usage
+limit resets, where flowkit knows it, else `null`. `continuesAt` is when flowkit types its continue,
+only while the waiter that planned it for this stop lives and no claim holds, never for an API error,
+else `null`. `continuedAt` is when flowkit last continued it, `tries` how many continues it typed
+(a usage limit's, since its account last changed; an API error's attempts). `login` is a usage
+limit's `{config, email}`: its `CLAUDE_CONFIG_DIR` (`null` for the default) and the email of that
+login's account file while it names the record's account, else `null`; `null` for an API error.
+`claim` is `{by, until}` while a hook of yours holds the stop (`flowkit-session claim`), else
+`null`. Times are epoch milliseconds. Continue Now is `flowkit-session continue <session>`
+(`handoff`'s README); the cases are `plugins/handoff/tests/fixtures/limit-records.json`, which the
+board's tests read too, with what that command answers for each.
+
 New, and not yet stable: a story that a launch started and no session has closed yet has an
 object too (before, a story file without a close gave none). Its file holds `> launched` lines and
 no section, so `closes` is `0`, `next` is empty, and `sessions` and `members` are the names those

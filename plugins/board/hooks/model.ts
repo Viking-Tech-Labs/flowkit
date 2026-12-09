@@ -736,15 +736,68 @@ export const askedOf = (records: readonly unknown[] | undefined): Asked[] => {
   return found.sort((a, b) => a.started - b.started || (a.nonce < b.nonce ? -1 : 1))
 }
 
+// A stopped session's `limit` in the export, from handoff's retry record of it
+// (~/.claude/flowkit/retry/<session id>.json, written by handoff.py while a session sits on a usage limit
+// or an API error, its times in seconds; here in epoch milliseconds). Null without a record, and for one
+// of another process than the session's live one (`pid`). `continuesAt` is the continue a waiter planned
+// for this very stop, only while that waiter lives (`isWaiterAlive`, of the pid it wrote) and no claim
+// holds, never for an API error. `login` is a usage limit's: its config folder, and the email of that
+// login's account file (`account`, its oauthAccount) while the file names the record's account.
+export type SessionLimit = {
+  cause: 'usage' | 'error'
+  error: string
+  at: number
+  state: string | null
+  reset: number | null
+  continuesAt: number | null
+  continuedAt: number | null
+  tries: number
+  login: { config: string | null; email: string | null } | null
+  claim: { by: string; until: number } | null
+}
+export const limitOf = (record: unknown, pid: number | undefined, now: number, isWaiterAlive: boolean, account: unknown): SessionLimit | null => {
+  const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+  const ms = (v: unknown): number | null => {
+    const n = num(v)
+    return n === null ? null : Math.round(n * 1000)
+  }
+  const obj = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {})
+  const rec = obj(record)
+  const at = num(rec.at)
+  if (at === null || pid === undefined || rec.pid !== pid) return null
+  const isUsage = rec.kind === 'rate_limit'
+  const held = obj(rec.claim)
+  const until = num(held.until)
+  const claim = held.pid === rec.pid && typeof held.by === 'string' && until !== null && now < until * 1000 ? { by: held.by, until: Math.round(until * 1000) } : null
+  const plan = obj(rec.continues_at)
+  const owner = obj(rec.account)
+  const who = obj(account)
+  const isOwner = typeof owner.account === 'string' && who.accountUuid === owner.account && (who.organizationUuid ?? null) === (owner.organization ?? null)
+  return {
+    cause: isUsage ? 'usage' : 'error',
+    error: typeof rec.kind === 'string' ? rec.kind : 'unknown',
+    at: Math.round(at * 1000),
+    state: typeof rec.state === 'string' ? rec.state : null,
+    reset: isUsage ? ms(rec.reset) : null,
+    continuesAt: isUsage && claim === null && isWaiterAlive && plan.stop === at ? ms(plan.at) : null,
+    continuedAt: ms(rec.continued_at),
+    tries: num(isUsage ? rec.continues : rec.attempts) ?? 0,
+    login: isUsage && 'config' in rec ? { config: typeof rec.config === 'string' ? rec.config : null, email: isOwner && typeof who.emailAddress === 'string' ? who.emailAddress : null } : null,
+    claim,
+  }
+}
+type Retry = { record: unknown; pid: number; isWaiterAlive: boolean; account: unknown }
+
 // What the export reads beside the board's own: the listed workspaces, the sessions' entries,
 // status.json as it was parsed, whatever it holds, requests.json likewise, the pending records of the answer channel, the
 // parked panes, the ticks of a ticks file that could be read, with their times, drops and titles,
-// and every test queue, <name>.tests.md, by its name.
+// every test queue, <name>.tests.md, by its name, and the retry record of each live session's process by its id.
 export type Beside = {
   workspaces?: readonly string[]
   filed?: ReadonlyMap<string, string>
   status?: unknown
   forge?: unknown
+  retries?: ReadonlyMap<string, Retry>
   asked?: readonly unknown[]
   parked?: readonly Parked[]
   ticks?: Ticks
@@ -781,6 +834,10 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
   const named = (name: string | undefined): string => (name !== undefined && listed.includes(name) ? name : DEFAULT_WORKSPACE)
   const home = (story: string): string => named(stories?.find(s => s.name === story)?.workspace)
   const gate = gateOf(beside.status)
+  const limit = (id: string): SessionLimit | null => {
+    const r = beside.retries?.get(id)
+    return r === undefined ? null : limitOf(r.record, r.pid, snap.at, r.isWaiterAlive, r.account)
+  }
   // A test's task: the story whose name its item's first word is, or starts with before a `-`
   // (guest-notice-4242-s1 is guest-notice-4242's), the longest such; null for none.
   const taskOf = (item: string): string | null => {
@@ -939,7 +996,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
           }
         }),
         workspace,
-        sessions: chips.map(c => ({ ...c, workspace })),
+        sessions: chips.map(c => ({ ...c, workspace, limit: limit(c.id) })),
         forMeFrom: [...(story === undefined ? [] : cutOf(story))].reverse().find(s => s.forMe.length > 0)?.name ?? null,
         members: [
           ...new Set([
@@ -951,7 +1008,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
         creator: story?.creator ?? null,
       }
     }),
-    loose: snap.loose.map(c => ({ ...c, workspace: named(beside.filed?.get(c.id)) })),
+    loose: snap.loose.map(c => ({ ...c, workspace: named(beside.filed?.get(c.id)), limit: limit(c.id) })),
     testQueues: (beside.queues ?? []).map(q => {
       const tests = linesOf(q.tests)
       const story = stories?.some(s => s.name === q.name) === true ? q.name : null

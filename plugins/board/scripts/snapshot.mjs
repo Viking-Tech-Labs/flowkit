@@ -158,6 +158,23 @@ const asked = (soft(() => readdirSync(pending)) ?? [])
   .filter(n => n.endsWith('.json') && !n.startsWith('.'))
   .map(n => json(text(`${pending}/${n}`)))
   .filter(r => Number.isInteger(r?.hook_pid) && r.hook_pid > 0 && isAlive(r.hook_pid))
+// The retry record of each live session's process (handoff's handoff.py), whether the waiter that wrote
+// its planned continue lives, and for a usage limit the account file of its login (handoff's account_file).
+const accounts = new Map()
+const accountOf = config => {
+  const path = `${config || homedir()}/.claude.json`
+  if (!accounts.has(path)) accounts.set(path, json(text(path))?.oauthAccount)
+  return accounts.get(path)
+}
+const retries = new Map()
+for (const a of agents ?? []) {
+  if (typeof a?.sessionId !== 'string' || !/^[\w.-]+$/.test(a.sessionId) || !Number.isInteger(a.pid)) continue
+  const record = json(text(`${root}/flowkit/retry/${a.sessionId}.json`))
+  if (record?.pid !== a.pid) continue
+  const waiter = record.continues_at?.pid
+  const account = record.kind === 'rate_limit' && 'config' in record ? accountOf(record.config) : undefined
+  retries.set(a.sessionId, { record, pid: a.pid, isWaiterAlive: Number.isInteger(waiter) && waiter > 0 && isAlive(waiter), account })
+}
 const entries = json(text(`${root}/flowkit/sessions.json`))
 const ticks = text(`${root}/flowkit/board-ticks.json`)
 // A file not carried yet is shown as the carry will leave it (`flowkit-board carry`, which the Pane
@@ -170,6 +187,7 @@ const beside = {
   status,
   // what the watch poller last heard from the forge of the requests no watch looks at (handoff's watch.py)
   forge: json(text(`${root}/flowkit/requests.json`)),
+  retries,
   asked,
   parked,
   ticks: marks === undefined ? undefined : { ...marks, ...Object.fromEntries(carried.map(key => [key, true])) },

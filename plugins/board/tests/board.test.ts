@@ -7,6 +7,7 @@ import status from './fixtures/capacity-status'
 import forMeCases from './fixtures/for-me'
 import lastClose from './fixtures/last-close'
 import launchedBy from './fixtures/launched-by'
+import limitRecords from './fixtures/limit-records'
 import requestUrls from './fixtures/request-urls'
 import testLineCases from './fixtures/test-lines'
 import watchLineCases from './fixtures/watch-lines'
@@ -22,6 +23,7 @@ import {
   isShown,
   isStoryFile,
   isYours,
+  limitOf,
   mergeTicks,
   openSteps,
   parkedOf,
@@ -593,6 +595,7 @@ test('the export for scripts names each card\'s sessions, the section of its new
       cwd: '/w/a-repository-with-a-long-name',
       isReporter: false,
       workspace: 'default',
+      limit: null,
     },
   ])
   const chain = out.stories.find(s => s.story === 'chain')
@@ -975,6 +978,10 @@ test('a step names its requests, each once, with what the watches last saw of it
     [`${GL}/12`],
     [`${GL}/12`],
   ])
+})
+
+test("a session's limit is the retry record of its live process, as handoff wrote it (limit-records)", () => {
+  for (const c of limitRecords) expect([c.case, limitOf(c.record, c.pid, c.now * 1000, c.waiter, c.account)]).toEqual([c.case, c.limit])
 })
 
 test('the request URLs a step writes out are the ones the watch poller asks the forge about (request-urls)', () => {

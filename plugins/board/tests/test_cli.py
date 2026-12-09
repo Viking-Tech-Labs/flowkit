@@ -98,7 +98,7 @@ def session(name, ident, status, cwd, started, **more):
 WORLD_AGENTS = [
     session("demo-report", "eeeeeeee-5555-5555-5555-555555555555", "idle", "/Users/me/app", 1786690000000),
     session("demo-s2", S2, "busy", "/Users/me/app-wt", 1786698000000),
-    session("demo-review", REVIEW, "idle", "/Users/me/app-wt", 1786699000000),
+    session("demo-review", REVIEW, "idle", "/Users/me/app-wt", 1786699000000, pid=4301),
     {"kind": "background", "state": "done", "name": "side-s1", "sessionId": "ffffffff-5555-5555-5555-555555555555"},
     session("side-fix-1", "99999999-5555-5555-5555-555555555555", "waiting", "/Users/me/lib", 1786698300000,
             waitingFor="permission prompt"),
@@ -142,6 +142,12 @@ WATCH_LINES = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtu
 FOR_ME = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "for-me.json"
 # Step texts and the request URLs the watch poller asks the forge about: the board's copy, and handoff's own.
 REQUEST_URLS = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "request-urls.json"
+# Retry records and the limit the export gives each: the board's copy, and handoff's own.
+LIMIT_RECORDS = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "limit-records.json"
+# demo-review stopped on a usage limit, on the default login; its waiter is the test's own process, so alive.
+REVIEW_STOP = {"session": "", "kind": "rate_limit", "at": 1786700100.5, "pid": 4301, "name": "demo-review", "config": None,
+               "account": {"account": "acct-1", "organization": None}, "state": "waiting", "reset": 1786703400,
+               "due": 1786703580, "continues": 1, "continued_at": 1786696000.25}
 
 
 def module(name):
@@ -209,7 +215,7 @@ class BoardCommand(unittest.TestCase):
                          ("a", "running", "a-s2 working", "a-s1", ["a-report", "a-s1", "a-s2"]))
         self.assertEqual(story["sessions"], [{"id": "x1", "name": "a-s2", "state": "working", "ctx": 34,
                                               "cost": 2.5, "repo": "app", "cwd": "/w/app", "isReporter": False,
-                                              "workspace": "default"}])
+                                              "workspace": "default", "limit": None}])
         self.assertEqual(story["steps"], [{"key": KEY, "text": "Push main.", "from": "a-s1", "at": STEP_AT, **MARKS, "ticked": False,
                                            "tickedAt": None, "dropped": False, "title": None, "titledAt": None}])
         (self.claude / "flowkit").mkdir()
@@ -271,6 +277,10 @@ class BoardCommand(unittest.TestCase):
         conf = self.tmp / ".config" / "flowkit" / "workspaces.conf"
         conf.parent.mkdir(parents=True)
         conf.write_text(WORKSPACES)
+        (self.claude / "flowkit" / "retry").mkdir()
+        (self.claude / "flowkit" / "retry" / f"{REVIEW}.json").write_text(json.dumps(
+            {**REVIEW_STOP, "session": REVIEW, "continues_at": {"at": 1786703580, "pid": os.getpid(), "stop": 1786700100.5}}))
+        (self.tmp / ".claude.json").write_text(json.dumps({"oauthAccount": {"accountUuid": "acct-1", "emailAddress": "me@example.com"}}))
         out = self.snapshot("--agents", "-", agents=WORLD_AGENTS)
         self.assertEqual(json.loads((self.claude / "flowkit" / "board-ticks.json").read_text()), TICKS, "the export writes nothing")
         self.assertLess(abs(out["at"] / 1000 - time.time()), 60)
@@ -300,6 +310,40 @@ class BoardCommand(unittest.TestCase):
 
     def test_the_request_url_cases_are_handoff_s_own_fixture(self):
         self.assertEqual(module("request-urls.ts"), json.loads(REQUEST_URLS.read_text(encoding="utf-8")))
+
+    def test_the_limit_record_cases_are_handoff_s_own_fixture(self):
+        self.assertEqual(module("limit-records.ts"), json.loads(LIMIT_RECORDS.read_text(encoding="utf-8")))
+
+    def test_a_session_s_limit_is_the_retry_record_of_its_live_process(self):
+        (self.claude / "flowkit" / "retry").mkdir(parents=True)
+        retry = self.claude / "flowkit" / "retry"
+        work = self.tmp / "work"
+        work.mkdir()
+        (work / ".claude.json").write_text(json.dumps({"oauthAccount": {"accountUuid": "acct-1", "organizationUuid": "org-1",
+                                                                       "emailAddress": "me@example.com"}}))
+        plan = {"at": 1786703580, "pid": os.getpid(), "stop": 1786700100.5}
+        (retry / "x1.json").write_text(json.dumps({**REVIEW_STOP, "session": "x1", "pid": 501, "config": str(work),
+                                                   "account": {"account": "acct-1", "organization": "org-1"}, "continues_at": plan}))
+        (retry / "x2.json").write_text(json.dumps({"session": "x2", "kind": "server_error", "at": 1786700200, "pid": 502, "attempts": 2}))
+        (retry / "x3.json").write_text(json.dumps({**REVIEW_STOP, "session": "x3", "pid": 1}))  # the process it ran in before
+        agents = [{**AGENTS[0], "pid": 501}, session("scratch", "x2", "idle", "/w/notes", 1786699000000, pid=502),
+                  session("other", "x3", "idle", "/w/notes", 1786699000000, pid=503)]
+
+        def limits():
+            out = self.snapshot("--agents", "-", agents=agents)
+            return [s["limit"] for s in out["stories"][0]["sessions"] + out["loose"]]
+
+        (self.claude / "stories").mkdir()
+        (self.claude / "stories" / "a.md").write_text(STORY)
+        mine, error, other = limits()
+        self.assertEqual(mine, {"cause": "usage", "error": "rate_limit", "at": 1786700100500, "state": "waiting",
+                                "reset": 1786703400000, "continuesAt": 1786703580000, "continuedAt": 1786696000250, "tries": 1,
+                                "login": {"config": str(work), "email": "me@example.com"}, "claim": None})
+        self.assertEqual(error, {"cause": "error", "error": "server_error", "at": 1786700200000, "state": None, "reset": None,
+                                 "continuesAt": None, "continuedAt": None, "tries": 2, "login": None, "claim": None})
+        self.assertIsNone(other, "a record of another process than the session's live one")
+        (retry / "x1.json").write_text(json.dumps({**json.loads((retry / "x1.json").read_text()), "continues_at": {**plan, "pid": gone()}}))
+        self.assertIsNone(limits()[0]["continuesAt"], "the plan of a waiter that died")
 
     def test_a_question_waits_while_its_hook_runs(self):
         asked = module("ask-pending.ts")
