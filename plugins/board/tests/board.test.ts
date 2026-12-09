@@ -966,7 +966,7 @@ test('each target\'s state is worked out from its window, and a hand-over with n
   expect(exportOf(all, buildSnapshot(all, undefined, new Map(), NOW), { handed, windows }).handovers.map(h => [h.state, h.workspace])).toEqual([['working', 'default']])
 })
 
-test('two targets show the least advanced, and a second hand-over\'s line ends the first\'s window', () => {
+test('two targets show the least advanced; a second hand-over\'s line ends the first\'s window, but for the closes it owes', () => {
   const texts = {
     a: `# a\n${handOver('0000000a', 'a-s1', 5)}> launched a-s1 · ${stamp(5 * HOUR)} · by you\n${handOver('0000000b', 'a-s2', 4)}> launched a-s2 · ${stamp(4 * HOUR)} · by you\n${close('a-s1', 3 * HOUR, 'none')}`,
     b: `# b\n${handOver('0000000a', 'b-s1', 5)}${close('b-s1', 2 * HOUR, 'started b-s2')}${close('b-s2', HOUR, 'none')}`,
@@ -974,9 +974,32 @@ test('two targets show the least advanced, and a second hand-over\'s line ends t
   const run = (name: string): Agent => ({ kind: 'interactive', status: 'busy', name, sessionId: `${name}-id`, startedAt: NOW - 4 * HOUR })
   const out = handedExport({}, texts, [run('a-s2')])
   expect(out.map(h => [h.id, h.state, h.targets.map(t => [t.story, t.name, t.state, t.closedAt])])).toEqual([
-    ['0000000a', 'ended', [['a', 'a-s1', 'ended', null], ['b', 'b-s1', 'done', NOW - HOUR]]],
     ['0000000b', 'working', [['a', 'a-s2', 'working', NOW - 3 * HOUR]]],
     ['bbbbbbb1', 'sent', []],
+    // a-s1 closed under the second hand-over's line: its own target's close all the same
+    ['0000000a', 'done', [['a', 'a-s1', 'done', NOW - 3 * HOUR], ['b', 'b-s1', 'done', NOW - HOUR]]],
+  ])
+})
+
+test('a close under a later hand-over\'s line is its own target\'s too, and a follow-up into a task takes its next close', () => {
+  const launch = (id: string, name: string): string => `${handOver(id, name, 5)}> launched ${name} · ${stamp(5 * HOUR)} · by you\n`
+  const texts = {
+    // one hand-over, two sessions side by side in one story: each closes its own target
+    p: `# p\n${launch('0000000c', 'p-s1')}${launch('0000000c', 'p-s2')}${close('p-s1', 2 * HOUR, 'started p-s3')}${close('p-s2', HOUR, 'none')}${close('p-s3', HOUR, 'none')}`,
+    // two follow-ups into a running task before its close: the close ends all three
+    f: `# f\n${launch('0000000d', 'f-s1')}${handOver('0000000e', 'into', 4)}${handOver('0000000f', 'into', 3)}${close('f-s1', HOUR, 'none')}`,
+    // a follow-up into a task, then a launch for another hand-over: that launch's close is not the task's
+    g: `# g\n${close('g-s0', 6 * HOUR, 'started g-s1')}${handOver('00000010', 'into', 4)}${launch('00000011', 'g-s2')}${close('g-s2', HOUR, 'none')}`,
+  }
+  const run: Agent = { kind: 'interactive', status: 'busy', name: 'g-s1', sessionId: 'g-s1-id', startedAt: NOW - 6 * HOUR }
+  expect(handedExport({}, texts, [run]).map(h => [h.id, h.state, h.targets.map(t => [t.name, t.state, t.closedAt])])).toEqual([
+    ['00000010', 'working', [[null, 'working', null]]],
+    ['bbbbbbb1', 'sent', []],
+    ['0000000c', 'done', [['p-s1', 'done', NOW - HOUR], ['p-s2', 'done', NOW - HOUR]]],
+    ['0000000d', 'done', [['f-s1', 'done', NOW - HOUR]]],
+    ['0000000e', 'done', [[null, 'done', NOW - HOUR]]],
+    ['0000000f', 'done', [[null, 'done', NOW - HOUR]]],
+    ['00000011', 'done', [['g-s2', 'done', NOW - HOUR]]],
   ])
 })
 
