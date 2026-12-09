@@ -286,7 +286,10 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
 // name, or `into`, with none) and time, and what the file says from that line down to the next `> handover` line
 // (`until`, that line's time; null for the last): its sections, the sessions its `> launched` lines name while no
 // section stands there, and those a `> discarded` line ended. `startedAt`: its newest start, the line's own time or
-// that of a `> launched` line below it.
+// that of a `> launched` line below it. Its sections are also the closes below the next `> handover` line of the
+// sessions it owes (its launch, those its closes named): a session that closes after a later hand-over's line still
+// closes its own target. An `into` target with no close of its own takes the task's next one, whoever's but a
+// later line's launch.
 export type Window = {
   id: string
   story: string
@@ -317,6 +320,18 @@ export const windowsOf = (story: string, text: string, mtimeMs: number): Window[
       const begun = LAUNCHED.exec(line)
       return begun?.[2] === undefined ? [] : [timeOf(begun, 2)]
     })
+    const sections = [...(part?.sections ?? [])]
+    const owes = new Set([...(isInto ? [] : [m[2] ?? '']), ...(part?.launched ?? []).map(l => l.name), ...sections.flatMap(s => s.next.names)])
+    const have = new Set(sections.filter(s => !s.isFinal).map(s => s.name))
+    const since = new Set(marks.slice(k + 1).map(mark => mark.m[2]))
+    let isAny = isInto && have.size === 0
+    for (const s of next === undefined ? [] : (parseStory(story, lines.slice(next.i + 1).join('\n'), mtimeMs, true)?.sections ?? [])) {
+      if (s.isFinal || have.has(s.name) || !(owes.has(s.name) || (isAny && !since.has(s.name)))) continue
+      sections.push(s)
+      have.add(s.name)
+      isAny = false
+      for (const n of s.next.names) owes.add(n)
+    }
     return {
       id: m[1] ?? '',
       story,
@@ -325,7 +340,7 @@ export const windowsOf = (story: string, text: string, mtimeMs: number): Window[
       at: timeOf(m),
       until: next === undefined ? null : timeOf(next.m),
       startedAt: Math.max(timeOf(m), ...starts),
-      sections: part?.sections ?? [],
+      sections,
       launched: (part?.launched ?? []).map(l => l.name),
       discarded: (part?.discarded ?? []).map(d => d.name),
     }
