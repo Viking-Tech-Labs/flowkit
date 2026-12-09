@@ -143,7 +143,11 @@ once its slot and resources are free; the board's State is `queued ~HH:MM`, and 
 next worker. Never retry a queued launch; `--over-cap` only on the user's word. **Exit 19** prints
 `already queued as id=<id> (#<n>, ~<HH:MM>): flowkit-capacity start <id> launches it now`: the
 worker waits in the queue already, so treat it as exit 11; `flowkit-capacity start <id>` (over the
-cap, first in line) only on the user's word. Exit 3 means the tmux driver and no tmux here: say so (run
+cap, first in line) only on the user's word. Where a launch waits in line is its folder's word
+(handoff's README, "Priority, and what passes in the queue") until the user says otherwise in so
+many words ("make X priority", "X can wait"): then pass `--priority on|off`, or run
+`flowkit-capacity priority <id|name> on|off` for one that waits already; never `start` in its
+place, which launches over the cap. Exit 3 means the tmux driver and no tmux here: say so (run
 this session inside tmux, or `/handoff:setup` for the background driver) and stop. Exit 8 means a
 folder never trusted: the user runs `claude` there once. Put each worker's Remote Control link on
 the board.

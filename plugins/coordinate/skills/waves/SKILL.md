@@ -65,7 +65,10 @@ queue and starts by itself when its slot and resources free up; put `queued ~HH:
 and go on with the next item. Never retry a queued launch, never wait for it, and pass
 `--over-cap` only on the user's word. **Exit 19** (`already queued as id=<id> (#<n>, ~<HH:MM>):
 flowkit-capacity start <id> launches it now`) is that launch waiting already: the same as exit 11,
-and `flowkit-capacity start <id>` only on the user's word.
+and `flowkit-capacity start <id>` only on the user's word. Where a launch waits in line is its
+folder's word until the user says otherwise in so many words ("make X priority", "X can wait"):
+then `--priority on|off`, or `flowkit-capacity priority <id|name> on|off` for one that waits
+already, never `start` in its place.
 
 ## 3. Tell, in one line, no question
 
