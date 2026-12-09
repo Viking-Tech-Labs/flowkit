@@ -140,6 +140,8 @@ TEST_LINES = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtur
 WATCH_LINES = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "watch-lines.json"
 # Story texts and their FOR ME steps with the keys the board ticks: the board's copy, and handoff's own.
 FOR_ME = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "for-me.json"
+# Step texts and the request URLs the watch poller asks the forge about: the board's copy, and handoff's own.
+REQUEST_URLS = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "request-urls.json"
 
 
 def module(name):
@@ -295,6 +297,9 @@ class BoardCommand(unittest.TestCase):
 
     def test_the_for_me_cases_are_handoff_s_own_fixture(self):
         self.assertEqual(module("for-me.ts"), json.loads(FOR_ME.read_text(encoding="utf-8")))
+
+    def test_the_request_url_cases_are_handoff_s_own_fixture(self):
+        self.assertEqual(module("request-urls.ts"), json.loads(REQUEST_URLS.read_text(encoding="utf-8")))
 
     def test_a_question_waits_while_its_hook_runs(self):
         asked = module("ask-pending.ts")
@@ -576,6 +581,24 @@ class ToDoCheck(unittest.TestCase):
         out = self.board(*args, stdin=stdin)
         self.assertEqual(out.returncode, code, out.stderr)
         return json.loads(out.stdout)
+
+    def test_a_request_no_watch_looks_at_takes_what_the_forge_answered_the_watch_poller(self):
+        (self.claude / "stories").mkdir(parents=True)
+        (self.claude / "stories" / "f.md").write_text(
+            f"# f\n\n## f-s1 · 2026-12-07 09:00\nNext: none\n\nFOR ME\n1. Merge {MR}/40.\n2. Merge {MR}/41.\n\n")
+        (self.claude / "flowkit").mkdir()
+        (self.claude / "flowkit" / "requests.json").write_text(json.dumps({"version": 1, "requests": {
+            f"{MR}/40": {"state": "merged", "answered": 1796600000.0, "asked": 1796600000.0, "error": None},
+            f"{MR}/41": {"state": None, "answered": None, "asked": 1796600060.0, "error": "glab: 401 Unauthorized"}}}))
+        self.fake(self.said(""))
+        steps = self.run_json("snapshot")["stories"][0]["steps"]
+        self.assertEqual(sorted((r["number"], r["state"], r["source"], r["seenBy"], r["askedAt"], r["askError"])
+                                for s in steps for r in s["requests"]),
+                         [(40, "merged", "forge", "forge", 1796600000000, None),
+                          (41, "unknown", None, None, 1796600060000, "glab: 401 Unauthorized")])
+        text = self.run_json("digest")["text"]
+        self.assertIn(f"\n   Requests: {MR}/40 merged (as the forge answered flowkit 2026-12-06 23:33; no watch looks at it)\n", text)
+        self.assertIn(f"\n   Requests: {MR}/41 unknown (could not ask: glab: 401 Unauthorized)\n", text)
 
     def test_the_digest_numbers_the_open_steps_with_what_happened_since(self):
         self.world()
