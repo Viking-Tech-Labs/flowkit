@@ -1250,7 +1250,8 @@ def forecast(cfg, found, waiting, items, t, log_events=None):
             else:
                 slot_wait = slot_wait or not (fits or cap) and waited(cfg, p, at)
                 wanted |= set() if cap else p["needs"]
-        later = [r["end"] for r in running if r["end"] > at] + [u for _, u in others if u > at]
+        limits = [p["queued"] + cfg["wait_minutes"] * 60 for p in pending]  # where in_line's order may change
+        later = [r["end"] for r in running if r["end"] > at] + [u for _, u in others if u > at] + [u for u in limits if u > at]
         if not pending or not later:
             break
         at = min(later)
