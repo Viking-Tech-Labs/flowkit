@@ -1138,7 +1138,8 @@ def forecast(cfg, found, waiting, items, t, log_events=None):
     rules replayed (a watch's launches, then those put first, then the oldest first; a new chain
     needs room for its weight on the machine and in its repo, a tree already running needs none,
     nor does a continuation; every need free at once; a launch of a kind with a `cap` waits while
-    the cap is reached, unless it went over the cap, and holds back nobody else for a slot (capped);
+    the cap is reached, unless it went over the cap, and holds back nobody else, for a slot or a
+    resource (capped);
     nobody passes an earlier one that waits for a slot or wants the same resource) over the running
     chains' remaining slices (`Left:` of their latest start) at per-repo medians, each at the
     weight it counts now; the user's hold counted with a chain counts until the later of the two
@@ -1204,7 +1205,7 @@ def forecast(cfg, found, waiting, items, t, log_events=None):
                 pending.remove(p)
             else:
                 slot_wait = slot_wait or not (fits or cap)
-                wanted |= p["needs"]
+                wanted |= set() if cap else p["needs"]
         later = [r["end"] for r in running if r["end"] > at] + [u for _, u in others if u > at]
         if not pending or not later:
             break
@@ -1299,6 +1300,9 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
             start = forecast(cfg, found, waiting, [], t)[("queue", twin["id"])]["start"] or twin.get("eta") or t
             return ALREADY, (f"already queued as id={twin['id']} (#{in_line(waiting).index(twin) + 1}, ~{clock(start)}): "
                              f"flowkit-capacity start {twin['id']} launches it now")
+        def on_cap(e):  # a queued launch that waits for its kind's cap now, which holds back nobody (turn)
+            return not e.get("over_cap") and found is not None and bool(capped(
+                cfg, found, kinds_of(cfg, e.get("work") or "", e.get("needs", [])), e.get("tree") or "", e.get("story") or ""))
         why = forced or ("restart hold" if restart_hold() else None)
         if not why:
             room = None
@@ -1306,9 +1310,7 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
                 room = "claude agents did not answer" if found is None else full(cfg, found, tree, story, *weigh(cfg, work, needs))
             if room is None and found is not None:
                 room = capped(cfg, found, kinds_of(cfg, work, needs), tree, story, sid if cont else None)
-            if room is None and not cont and any(not e.get("continuation") and (e.get("over_cap") or not capped(
-                    cfg, found, kinds_of(cfg, e.get("work") or "", e.get("needs", [])), e.get("tree") or "",
-                    e.get("story") or "")) for e in waiting):
+            if room is None and not cont and any(not e.get("continuation") and not on_cap(e) for e in waiting):
                 room = "behind the queue"  # nobody passes an earlier launch, but one that waits for its kind's cap
             if room and over_cap:
                 if not dry:
@@ -1317,7 +1319,7 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
             else:
                 why = room
         mine = {n for n, lease in leased.items() if sid and lease["session"] == sid}
-        wanted = {n for e in waiting for n in e.get("needs", [])}
+        wanted = {n for e in waiting if not on_cap(e) for n in e.get("needs", [])}
         busy = {n: leased[n] for n in needs if n in leased and not (cont and n in mine)}
         later = sorted(n for n in needs - set(leased) if n in wanted)
         fixes = {n for e in waiting if e.get("watch") for n in e.get("needs", [])}
@@ -1504,14 +1506,15 @@ def turn(e, t, cfg, found, held, wanted, slot_wait, gap=None):
     earlier entry. It then runs as a detached flowkit-spawn, its entry kept in flight under that pid
     (`at` saying since when), its marker and leases written for the pid, a tied test-queue line set
     running, and found counting it. Returns (the pid, None while it waits; its room, true while it
-    waits for its kind's cap, which holds back nobody for a slot; its needs)."""
+    waits for its kind's cap, which holds back nobody for a slot; its needs, none while it waits for
+    its cap, so it holds back nobody for a resource either)."""
     needs = set(e.get("needs", []))
     # the kind as the prompt says it now, a line added or changed since the gate included
     work = prompt_kind(e["prompt"]) if os.path.isfile(e.get("prompt") or "") else e.get("work") or ""
     kind, weight = weigh(cfg, work, needs)
     kinds = kinds_of(cfg, work, needs)
     if not e.get("over_cap") and found is not None and capped(cfg, found, kinds, e["tree"], e.get("story", "")):
-        return None, True, needs
+        return None, True, set()
     room = e.get("continuation") or e.get("over_cap") or (
         found is not None and not slot_wait and full(cfg, found, e["tree"], e.get("story", ""), kind, weight) is None)
     if not room or needs & (held | wanted):
