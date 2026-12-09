@@ -1717,10 +1717,8 @@ class Capacity(unittest.TestCase):
         code, msg = self.launch(rows, "e", "Kind: implementation")
         self.assertEqual(code, capacity.QUEUED)
         self.assertRegex(msg, r" · id=1 · slots 7/8, implementation needs 2$")
-        code, msg = self.launch(rows, "f", "Kind: light")
-        self.assertEqual((code, self.queue()[1]), (capacity.QUEUED, ("f-s1", "behind the queue")),
-                         "it would fit, and never passes an earlier one waiting for room")
-        self.assertEqual([e["work"] for e in capacity.entries()], ["implementation", "light"])
+        self.assertEqual(self.launch(rows, "f", "Kind: light"), (0, "new chain"), "it fits: it passes e, which waits for room")
+        self.assertEqual([e["work"] for e in capacity.entries()], ["implementation"])
         self.assertEqual([(e["name"], e["work"]) for e in self.log_events() if e["event"] in ("launch", "queue")],
                          [("a-s1", "implementation"), ("b-s1", "implementation"), ("c-s1", "light"), ("d-s1", ""),
                           ("e-s1", "implementation"), ("f-s1", "light")])
@@ -1729,9 +1727,82 @@ class Capacity(unittest.TestCase):
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             code, msg = capacity.gate(rows, "4242", self.repo("g"), "g", "g-s1", self.prompt("Kind: reveiw"), [], {}, dry=True)
-        self.assertIn(" · slots 7/8, implementation needs 2 (dry run", msg)
+        self.assertIn(" · slots 8/8, implementation needs 2 (dry run", msg)
         self.assertEqual(len(err.getvalue().splitlines()), 1, err.getvalue())
         self.assertIn("Kind: reveiw has no weight line", err.getvalue())
+
+    def four_chains(self, rows):
+        """weighted(): a, b and d implementations, c a light one: 7 of 8 slots."""
+        for story, header in (("a", "Kind: implementation"), ("b", "Kind: implementation"), ("c", "Kind: light"),
+                              ("d", "Kind: implementation")):
+            self.assertEqual(self.launch(rows, story, header), (0, "new chain"), story)
+
+    def test_a_launch_that_fits_passes_one_that_waits_for_slots(self):
+        """A light launch starts while a heavier one waits for room: inside the slots, never over them."""
+        self.weighted()
+        rows = []
+        self.four_chains(rows)
+        self.assertRegex(self.launch(rows, "e", "Kind: implementation")[1], r" · id=1 · slots 7/8, implementation needs 2$")
+        self.assertEqual(self.launch(rows, "f", "Kind: light"), (0, "new chain"))
+        code, msg = self.launch(rows, "g", "Kind: light")
+        self.assertRegex(msg, r"^QUEUED #2, ~\d\d:\d\d · id=2 · slots 8/8, light needs 1$", "the slots are full: it waits")
+        launched = []
+        with mock.patch.object(capacity, "spawn", side_effect=lambda e: launched.append(e["name"]) or self.sleeper()):
+            self.assertEqual(capacity.drain(rows), [], "nothing starts over the slots")
+            del rows[2]  # c's light chain has ended: room for g, not for e
+            capacity.drain(rows)
+        self.assertEqual(launched, ["g-s1"])
+        self.assertEqual(self.queue(), [("e-s1", "slots 7/8, implementation needs 2")])
+
+    def test_a_launch_that_waited_the_limit_for_slots_is_passed_by_nobody(self):
+        self.weighted()
+        self.conf.write_text("wait_minutes = 30\n" + self.conf.read_text())
+        self.assertEqual(capacity.load_config()["wait_minutes"], 30)
+        rows = []
+        self.four_chains(rows)
+        t = time.time()
+        self.assertEqual(capacity.gate(rows, str(self.sleeper()), self.repo("e"), "e", "e-s1", self.prompt("Kind: implementation"),
+                                       ["e"], {}, t=t)[0], capacity.QUEUED)
+        light = self.prompt("Kind: light")
+        self.assertEqual(capacity.gate(rows, "4242", self.repo("f"), "f", "f-s1", light, ["f"], {}, dry=True, t=t + 29 * 60),
+                         (0, "new chain"), "short of the limit it passes e")
+        later = t + 30 * 60
+        code, msg = capacity.gate(rows, str(self.sleeper()), self.repo("g"), "g", "g-s1", light, ["g"], {}, t=later)
+        self.assertEqual((code, self.queue()[1]), (capacity.QUEUED, ("g-s1", "behind the queue")),
+                         "e has waited 30 minutes for slots: nobody passes it")
+        launched = []
+        with mock.patch.object(capacity, "spawn", side_effect=lambda e: launched.append(e["name"]) or self.sleeper()):
+            self.assertEqual(capacity.drain(rows, t=later), [], "g would fit, and waits behind e")
+            del rows[0]  # a has ended: room for e, then for g beside it
+            capacity.drain(rows, t=later)
+        self.assertEqual(launched, ["e-s1", "g-s1"])
+
+    def test_a_launch_that_fits_still_waits_for_a_resource_an_earlier_one_wants(self):
+        self.weighted()
+        self.conf.write_text(self.conf.read_text() + "resource port = a dev server\n")
+        rows = []
+        self.four_chains(rows)
+        self.assertRegex(self.launch(rows, "e", "Kind: implementation\nNeeds: port")[1], r" · slots 7/8, implementation needs 2$")
+        self.assertEqual((self.launch(rows, "f", "Kind: light\nNeeds: port")[0], self.queue()[1]),
+                         (capacity.QUEUED, ("f-s1", "port wanted by an earlier launch")), "e waits for room and still wants the port")
+        self.assertEqual(self.launch(rows, "g", "Kind: light")[0], capacity.QUEUED, "the gate holds it behind f, as before")
+        launched = []
+        with mock.patch.object(capacity, "spawn", side_effect=lambda e: launched.append(e["name"]) or self.sleeper()):
+            capacity.drain(rows)
+        self.assertEqual(launched, ["g-s1"], "f fits and waits for the port e wants; g needs nothing either wants")
+
+    def test_the_forecast_lets_a_launch_that_fits_pass_until_the_wait_limit(self):
+        f1, a, b = (self.repo(n) for n in ("f1", "a", "b"))
+        cfg = {**capacity.DEFAULTS, "slots": 4, "weights": {"light": 1, "implementation": 2, "test": 4}, "repos": {}}
+        log = [{"t": self.T - 10 * self.M, "event": "launch", "name": "f1-s1", "story": "f1", "tree": str(f1), "left": 0}]
+
+        def starts(queued):  # a test queued at `queued`, then a light launch queued now, beside f1's implementation
+            waiting = [{"id": 1, "tree": str(a), "needs": [], "left": 0, "work": "test", "queued": queued},
+                       {"id": 2, "tree": str(b), "needs": [], "left": 0, "work": "light", "queued": self.T}]
+            out = capacity.forecast(cfg, [{**self.running(f1), "weight": 2}], waiting, [], self.T, log)
+            return [round((out[("queue", n)]["start"] - self.T) / self.M) for n in (1, 2)]
+        self.assertEqual(starts(self.T - 20 * self.M), [50, 0], "the light one starts beside f1; the test alone, once it ends")
+        self.assertEqual(starts(self.T - 120 * self.M), [40, 90], "the test has waited the limit: the light one waits for it")
 
     def test_a_queued_launch_counts_as_its_prompt_says_when_its_turn_comes(self):
         """A brief queued with no `Kind:` line stayed unmarked whatever was written into it later."""
@@ -2014,9 +2085,9 @@ class Capacity(unittest.TestCase):
         self.assertEqual([(round((p["start"] - self.T) / self.M), round((p["ready"] - self.T) / self.M), p["wave"])
                           for _, p in sorted(out.items(), key=lambda kv: kv[0][1])], [
             (0, 50, 1),      # a: light beside f1's implementation, 3 of 4
-            (50, 100, 2),    # b: a test is heavier than what f1's end leaves beside a; it starts alone once a ends
-            (100, 150, 3),   # c: light, and it never passes b, which waits for room
-            (100, 150, 3)])  # d: unmarked, an implementation, beside c
+            (90, 140, 3),    # b: a test needs all 4; it starts once d ends
+            (0, 50, 1),      # c: light, it fits beside f1 and a: it passes b, which waits for room
+            (40, 90, 2)])    # d: unmarked, an implementation: it passes b once f1 ends
         # a queued launch counts as its kind and what its needs imply; a spec may name the kind
         self.weighted(slots=4)
         queued = [{"id": 4, "tree": str(d), "needs": [], "left": 0, "continuation": False, "work": "test"}]
@@ -2028,8 +2099,8 @@ class Capacity(unittest.TestCase):
         self.assertEqual(lines, [
             f"a · wave 1 · now · ready ~{hm(50)} · 1 slice · shed",
             f"b · wave 2 · start ~{hm(50)} · ready ~{hm(100)} · 1 slice · needs simulator",
-            f"c · wave 3 · start ~{hm(100)} · ready ~{hm(150)} · 1 slice · shed",
-            f"Plan: 0 of 3 now (-) · 1 queued (b ~{hm(50)}) · 2 shed (a, c ~{hm(100)}) · slots 1/4"])
+            f"c · wave 1 · now · ready ~{hm(50)} · 1 slice · shed",  # an implementation fits beside a: it passes b
+            f"Plan: 0 of 3 now (-) · 1 queued (b ~{hm(50)}) · 2 shed (a, c) · slots 3/4"])
 
     def capped_tests(self, cap=2):
         """slots = 10, light 1, implementation 2 and a test 2 as well (a tie: an implementation that
