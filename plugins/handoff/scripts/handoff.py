@@ -2412,7 +2412,11 @@ def session_continue(row):
     text = retry_text(rec) if rec.get("kind") != "rate_limit" else \
         f"Your last turn stopped on the usage limit at {time.strftime('%H:%M', time.localtime(at))}{since}. Carry on from where you were."
     usage = rec.get("kind") == "rate_limit"  # an API error's waiter does not look for a reply since (its record goes at one)
-    why = "moved" if usage and moved_on(transcript_tail(rec.get("transcript")), at) else limit_continue(rec, text)
+    try:
+        why = "moved" if usage and moved_on(transcript_tail(rec.get("transcript")), at) else limit_continue(rec, text)
+    except Exception:  # a tmux that does not answer: its word goes as with every failure, never left for TYPING seconds
+        retry_update(sid, lambda r: r and {**r, "typing": None})
+        raise
     if why == "":
         retry_update(sid, lambda r: r and continued(r, at, reset))
         return 0, "continued"

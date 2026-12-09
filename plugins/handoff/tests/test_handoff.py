@@ -4355,6 +4355,10 @@ esac
                 {"sessionId": self.SID, "name": "s4", "kind": "interactive", "status": "busy"}))
             self.assertEqual(self.said("continue", "s4"), (5, "not idle"))
             self.assertIsNone(self.record()["typing"], "a failure takes its word off again")
+            with mock.patch.object(handoff, "limit_continue", side_effect=subprocess.TimeoutExpired("tmux", 10)), \
+                    self.assertRaises(subprocess.TimeoutExpired):
+                handoff.session_continue({"sessionId": self.SID, "pid": self.pid})
+            self.assertIsNone(self.record()["typing"], "and so does a tmux that does not answer")
             self.assertEqual(self.sent(0.3), "")
 
     def test_limit_the_waiter_and_continue_now_at_one_moment_only_one_types(self):
