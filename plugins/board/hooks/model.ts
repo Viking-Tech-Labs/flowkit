@@ -1136,9 +1136,9 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
   // What the user handed a session, and where it went: each target's state worked out from its window, the
   // hand-over's its least advanced target's, `sent` while it has none; for HANDOVER_DAYS from its `at`, open first.
   const queue = gate.capacity?.queue ?? []
-  // a queued launch's place as capacity.py numbers it: a watch's launches, then those put first, then the oldest
+  // a queued launch's place as capacity.py numbers it: by its group, then the oldest
   const drain = gate.capacity === undefined ? [] : [...(beside.status as CapacityStatus).queue]
-    .sort((a, b) => Number(a.by !== 'watch') - Number(b.by !== 'watch') || Number(a.first !== true) - Number(b.first !== true))
+    .sort((a, b) => GROUPS.indexOf(groupOf(a)) - GROUPS.indexOf(groupOf(b)))
     .map(q => q.id)
   const least = (states: readonly HandState[]): HandState =>
     states.reduce((a, b) => (HAND_STATES.indexOf(b) < HAND_STATES.indexOf(a) ? b : a))
@@ -1480,6 +1480,13 @@ export const testLines = (tests: readonly TestLine[], indent: string): string[] 
 // than STALE_MS says when it was written. Another version than this reader knows prints just that.
 const STATUS_VERSION = 3
 const STALE_MS = 5 * 60_000
+// The parts of the queue's line in the order the drain takes them (handoff's capacity.py, GROUPS). A status.json
+// of handoff 0.33.0 or older names none: a watch's launch, then one put first, then the rest; one unknown is the rest.
+const GROUPS = ['watch', 'first', 'priority', 'queue']
+const groupOf = (q: CapacityStatus['queue'][number]): string => {
+  const group = q.group ?? (q.by === 'watch' ? 'watch' : q.first === true ? 'first' : 'queue')
+  return GROUPS.includes(group) ? group : 'queue'
+}
 const clockOf = (seconds: number): string => {
   const d = new Date(seconds * 1000)
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
@@ -1490,13 +1497,15 @@ const dayOf = (seconds: number): string => {
 }
 export const capacityParts = (status: CapacityStatus, now: number): string[] => {
   if (status.version !== STATUS_VERSION) return [`status.json version ${status.version}, this board reads ${STATUS_VERSION}`]
-  const first = status.queue[0]
+  // the soonest start: a light launch may pass the first in line; one that waits for a tmux server, or whose
+  // start lies before the file was written (the forecast could not place it), says nothing of the next
+  const next = Math.min(...status.queue.flatMap(q => (q.eta === null || q.waits || q.eta < status.at ? [] : [q.eta])))
   const stalled = status.chains.flatMap(c => c.sessions.filter(s => s.stalled).map(s => s.name))
   return [
     `slots ${status.agents === 'known' ? status.used : '?'}/${status.slots}`,
-    ...(first === undefined
+    ...(status.queue.length === 0
       ? []
-      : [`queued ${status.queue.length}${first.eta === null ? '' : ` (next ~${clockOf(first.eta)})`}`]),
+      : [`queued ${status.queue.length}${next === Infinity ? '' : ` (next ~${clockOf(next)})`}`]),
     ...status.resources.map(r =>
       r.session === null
         ? `${r.name} free`
