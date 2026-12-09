@@ -2338,12 +2338,13 @@ hand-over 8 days after its "at", which writes the file again whole.
 
 Where the work went is a line in each story's file, which the board reads: a launch for it writes
 `> handover <id> · <session name> · <YYYY-MM-DD HH:MM>` (flowkit-spawn --handover <id>, else the
-launching session's newest hand-over read since the user's newest prompt to it, at the launch's
-queueing for a queued one). --into writes `> handover <id> · into · <YYYY-MM-DD HH:MM>` for a
-hand-over sent into a task already running: the one --handover names, else the calling session's
-newest read since the user's newest prompt to it, in that prompt or in a line queued while it
-worked. Prints the id (exit 0); exit 5 with one line: `no story file named <story>`, `no hand-over <id>
-is recorded`, `no hand-over read since the user's newest prompt: name it with --handover <id>`.
+launching session's newest hand-over read in the turn it is in, at the launch's queueing for a
+queued one). --into writes `> handover <id> · into · <YYYY-MM-DD HH:MM>` for a hand-over sent into
+a task already running: the one --handover names, else the calling session's newest read in the
+turn it is in: in the prompt that began the turn, or in a line queued while it worked. A later
+turn, whatever began it (a task's notice, another session's message, a /command), has read none:
+there the id is named. Prints the id (exit 0); exit 5 with one line: `no story file named <story>`,
+`no hand-over <id> is recorded`, `no hand-over read in this turn: name it with --handover <id>`.
 """,
 }
 HOWS = {"free": backend.FREE, "line": backend.LINE, "over": backend.OVER, "escape": backend.ESCAPE,
@@ -2366,7 +2367,7 @@ HANDOVERS = CLAUDE / "flowkit" / "handovers.jsonl"  # what the user handed a ses
 HANDOVER_KEEP = 8  # days a hand-over's line stays in handovers.jsonl after its "at"; the board shows one for 7
 HANDOVER_ID = re.compile(r"[0-9a-f]{8}\Z")
 HANDOVER_MARK = re.compile(r"\[hand-over ([0-9a-f]{8})\][ \t]*$", re.M)  # a hand-over's id at the end of a line it typed
-HANDOVER_BACK = 8 << 20  # bytes of a transcript's end read back to the user's newest prompt for the hand-overs read since
+HANDOVER_BACK = 8 << 20  # bytes of a transcript's end read back to the prompt that began the turn, for the hand-overs it read
 
 
 def session_named(word):
@@ -2640,27 +2641,32 @@ def handover_add(row):
 
 
 def handover_read(sid):
-    """The newest hand-over to the session `sid` that its transcript shows read since the user's newest
-    prompt to it: its id at a line's end in that prompt, or in a line queued while it worked since
-    (Claude Code's `queued_command`; two queued lines come as one), stamped at or after the hand-over's
-    "at". A prompt of a task, of another session or of flowkit's own is no prompt of the user's: the
-    look goes on past it. None for none."""
+    """The newest hand-over to the session `sid` that its transcript shows read in the turn it is in:
+    its id at a line's end in the prompt that began the turn, or in a line queued while it worked
+    since (Claude Code's `queued_command`; two queued lines come as one), stamped at or after the
+    hand-over's "at". The look ends at the prompt that began the turn, whoever's it is, and at a
+    /command of the user's: what a session starts in a later turn (after a task's notice, another
+    session's message) is not counted to a hand-over it read before. None for none."""
     mine = {r["id"]: r for r in handovers() if r.get("session") == sid}
     path = next(CLAUDE.glob(f"projects/*/{sid}.jsonl"), None) if mine and SAFE.match(sid) else None
     read = []
     for row in reversed(transcript_tail(path, HANDOVER_BACK) if path else []):
         try:
-            said = [e for e in turn_said(row) if e[0] in ("prompt", "queued")] if not row.get("isSidechain") else []
+            said = [e for e in turn_said(row) if e[0] in ("prompt", "queued", "asked")] if not row.get("isSidechain") else []
         except (ValueError, KeyError, TypeError, AttributeError):
             continue
         if not said:
             continue
         kind, at, _, by, _ = said[0]
+        if kind == "asked":  # a /command of the user's began the turn; a line Claude Code wrote itself is passed over
+            if by == "you":
+                break
+            continue
         content = (row.get("message") if isinstance(row.get("message"), dict) else {}).get("content")
         text = row["attachment"]["prompt"] if kind == "queued" else content if isinstance(content, str) else \
             "\n".join(str(b.get("text") or "") for b in content if isinstance(b, dict) and b.get("type") == "text")
         read += [mine[h] for h in HANDOVER_MARK.findall(text) if h in mine and (at or 0) >= mine[h]["at"] - 1000]
-        if kind == "prompt" and by == "you":
+        if kind == "prompt":
             break
     return max(read, key=lambda r: r["at"], default=None)
 
@@ -2685,7 +2691,7 @@ def caller():
 def handover_into(story, hid):
     """`flowkit-session hand --into`: `> handover <id> · into · <YYYY-MM-DD HH:MM>` appended to the story's
     file for a hand-over sent into a task already running: `hid`, else the calling session's newest
-    read since the user's newest prompt to it (handover_read). (exit code, line)."""
+    read in the turn it is in (handover_read). (exit code, line)."""
     path = STORIES / f"{story}.md"
     if not path.is_file():
         return 5, f"no story file named {story}"
@@ -2693,7 +2699,7 @@ def handover_into(story, hid):
         row = caller()
         found = handover_read(row["sessionId"]) if row and row.get("sessionId") else None
         if found is None:
-            return 5, "no hand-over read since the user's newest prompt: name it with --handover <id>"
+            return 5, "no hand-over read in this turn: name it with --handover <id>"
         hid = found["id"]
     elif hid not in {r["id"] for r in handovers()}:
         return 5, f"no hand-over {hid} is recorded"
