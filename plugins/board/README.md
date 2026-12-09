@@ -102,8 +102,10 @@ CAPACITY  slots 3/3 · queued 2 (next ~16:40) · simulator: demo-s2 since 14:10 
           emulator free · backend: you, test hold until 15:30 · stalled: side-s1
 ```
 
-Slots used of the machine's (`?` while `claude agents` did not answer), the queue with its first
-launch's forecast start, each resource with who holds it, since when and why, and the sessions
+Slots used of the machine's (`?` while `claude agents` did not answer), the queue with the
+soonest forecast start among its launches (since 0.12.0: a light launch may start before the first
+in line, `handoff`'s "Priority, and what passes in the queue"; one that waits for a tmux server,
+or whose start lies before the file was written, is left out), each resource with who holds it, since when and why, and the sessions
 shown as stalled. The board computes nothing: the file is written by `capacity.py` on every take,
 release, launch and drain, and a file older than five minutes adds `as of HH:MM`. A `status.json`
 of another version prints only that. Without the file there is no block.
@@ -373,7 +375,7 @@ it sleeps until (its `state` is `waiting-at` until then, `pending` from its firs
 |---|---|
 | `at` | when `status.json` was written |
 | `slots`, `used` | how many sessions may run at once and how many do; `used` is `null` when the sessions could not be counted |
-| `queue` | the launches that wait, oldest first: `id`, `name`, `story`, `tree` (the folder it starts in), `needs` (the resources it asked for), `by` (who queued it), `why` (the sentence to show), `queuedAt`, `eta` (when it is expected to start, or `null`) and `waits`: `null` for a slot or a resource, `restore` while a tmux server may still be restoring its sessions (it resolves by itself), `server` when no tmux server runs (this one is yours to start) |
+| `queue` | the launches that wait, oldest first: `id`, `name`, `story`, `tree` (the folder it starts in), `needs` (the resources it asked for), `by` (who queued it), `why` (the sentence to show), `queuedAt`, `eta` (when it is expected to start, or `null`) and `waits`: `null` for a slot or a resource, `restore` while a tmux server may still be restoring its sessions (it resolves by itself), `server` when no tmux server runs (this one is yours to start); new in 0.12.0, and not yet stable, `group`: the part of the line it waits in, `watch` (a watch's launch), `first` (put first by `flowkit-capacity start`), `priority` or `queue` (the rest), in the order the drain takes them: the rows sorted by `group` in that order, then by `id`, are numbered as `flowkit-capacity status` numbers them (a `status.json` of `handoff` 0.33.0 or older has no group: it is worked out from `by` and `first`, and is never `priority`) |
 | `resources` | each declared resource: `name`, `session` (the id of the session that holds it, `me` for a test hold of your own, `null` when free), `holder` (that session's name), `story`, `why`, `since`, `until`, and (new in 0.6.0, not yet stable) `stop`: on a free resource that `handoff`'s minute pass stopped after it sat free (its `stop` line), `{"state": "stopped", "at": <when>, "code": null}`, or `"state": "failed"` with the stop command's `code` in words (`"exit 1"`, `"timeout"`) once it gave up; `null` otherwise, from the first lease after, and once a session ran a command on it without one (a `status.json` of `handoff` 0.25.0 or older has none: `null`). It says what flowkit did, not whether the resource is down now: one you started by hand outside a session still says `stopped` |
 | `stalled` | the names of the sessions the gate counts as stalled |
 

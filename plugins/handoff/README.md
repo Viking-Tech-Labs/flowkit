@@ -1196,6 +1196,8 @@ glab = /Users/me/bin/glab   # optional: what the watch poller asks GitLab throug
 gh = /Users/me/bin/gh       # optional: the same for GitHub
 forge_hosts = gitlab.example   # optional: the hosts it asks so beside gitlab.com and github.com
 restore_check = /Users/me/bin/check-tmux-save   # optional: restart-check's word on tmux's save
+priority = /Users/me/work   # optional, any number: launches into repos under it wait among the priority ones
+wait_minutes = 120          # the wait limit: a launch queued this long joins priority and is passed by none
 
 [/Users/me/app]             # a repo's main checkout; its worktrees inherit the section
 slots = 2                   # optional: at most 2 of the machine's slots for this repo
@@ -1228,6 +1230,8 @@ asks a forge through about a request no watch looks at, above the first section 
 by spaces or commas, above the first section too.
 `restore_check =` (new in 0.31.0) is a command of yours that `restart-check` runs for tmux's save,
 above the first section; its value is taken whole, a `#` in it included (see "Before a restart").
+`priority =` and `wait_minutes =` (new in 0.34.0) order the queue, above the first section too
+(see "Priority, and what passes in the queue").
 
 **Slots are counted, never leased.** A slot is a story with a live session in a working tree, read
 from `claude agents --json --all` and the story files each time it is asked, so a crashed or resumed
@@ -1346,13 +1350,14 @@ read high until the chains started that way reach their next slice.
 
 | Command | What it does |
 |---|---|
-| `flowkit-capacity status [--json]` | One line for the slots, then one per kind's cap (new in 0.33.0, "A kind's cap"), one per repo limit, the restart hold while it is in effect (when, by whom, and that `restart-hold off` lifts it; not in the JSON), chain, resource, queued launch (numbered in the order the drain takes them, with its `id=`, and `first` when `start` put it first) and open watch. |
+| `flowkit-capacity status [--json]` | One line for the slots, then one per kind's cap (new in 0.33.0, "A kind's cap"), one per repo limit, the restart hold while it is in effect (when, by whom, and that `restart-hold off` lifts it; not in the JSON), chain, resource, queued launch (numbered in the order the drain takes them, with its `id=`; new in 0.34.0, the group of one that is not of the rest after `queue`, `queue watch #1`, `queue first #2`, `queue priority #3`, `queue #4`, and a line of the rest ends with when it joins priority, "Priority, and what passes in the queue") and open watch. |
 | `flowkit-capacity take simulator,backend` | Leases the set to this session, or nothing if any of it is held; refused while the session holds something outside the set (release first: nobody waits for more while holding some), and (new in 0.33.0) when it would make the session's chain one too many of a kind with a `cap`. |
 | `flowkit-capacity release [names]` | Gives back what this session holds, all of it without names. |
 | `flowkit-capacity hold simulator --for me --minutes 60` | Your test hold: no slice takes it until the minutes run out or `release --for me`; run it again to renew. Run from a story's session, it records the story ("Slots by weight"). |
 | `flowkit-capacity drain` | Launches what the queue holds that can start now (it also runs on its own, see below). |
 | `flowkit-capacity start <id\|name>` | Launches a queued launch now, over the cap and first in line (behind a watch's launches only): its id, from the `QUEUED` line, the story file or `status`, or its name when one queued launch alone has it. While a resource it needs is held or wanted by a launch ahead of it, a launch hold is set, or it waits for its tmux server (`waits`), it launches nothing, says what it waits for and when, and exits 11: it starts first once that is gone. One the drain is starting says since when. Logged as `start`, and as `over-cap` with the chains counted when it had no slot. |
 | `flowkit-capacity drop <id\|name>` | Takes a waiting launch out of the queue: its test-queue tie goes, `drop` is logged and the story file gets `> dropped <name> · <time> · by <who>`. One the drain is starting is refused. Both commands refuse when the lock stays busy (exit 1), and exit 2, listing the ids queued now, for an id or a name that names no queued launch, or a name more than one has. |
+| `flowkit-capacity priority <id\|name> on\|off` | New in 0.34.0: puts a waiting launch among the priority ones (`on`) or the rest (`off`), over what its folder says, and prints its place as `status` does, `id=7 demo-s1 (demo) · priority on · queue priority #3`; one of the rest also says when it joins priority, and one a watch launches or `start` put first that it goes first anyway. It stops nothing and starts nothing over the slots: a launch it moves up starts once the drain finds room. Refused, as `drop` is, for one the drain is starting and when the lock stays busy (exit 1), and exit 2 the same way. Logged as `priority` with `on` and who ran it. A coordinator runs it only on your explicit word ("make X priority", "X can wait"). |
 | `flowkit-capacity restart-check [--json]` | Whether this machine can restart now: `Restart: safe now` (exit 0), `Restart: after …, about HH:MM` (exit 20) or `Restart: unknown (claude agents did not answer)` (exit 21), then a line for each thing to wait for, to do first or that a restart costs. Writes nothing but a restore check's answer. See "Before a restart" below. |
 | `flowkit-capacity restart-hold on\|off` | on: every launch waits in the queue until the machine has booted again; off: launches go on, and the queue drains. Exit 0. See "Before a restart" below. |
 | `flowkit-capacity idle` | The minute pass: stops a resource with a `stop` line that sat free for its minutes (the tick runs it, see "A free resource is stopped"). |
@@ -1402,7 +1407,8 @@ after the refusals and before anything is typed:
 - A launch that opens a **new chain** while the machine's slots, or its repo's, are all used, or
   while `claude agents` does not answer, is not launched but queued: `flowkit-spawn` prints
   `QUEUED #<position>, ~<HH:MM> · id=<id> · <why>`, writes `> queued <name> · …` into the story
-  file and exits 11. The time is the waves forecast's (below). `--over-cap` launches it anyway,
+  file and exits 11. The position is its place in the whole line, as `status` numbers it (since
+  0.34.0 a priority launch goes ahead of the rest); the time is the waves forecast's (below). `--over-cap` launches it anyway,
   logged as `over-cap`.
 - A launch the gate let through that then could not start is queued the same way, whatever the
   room: one that waited 60 seconds behind another launch of its story, and one whose typed line
@@ -1420,10 +1426,12 @@ after the refusals and before anything is typed:
   line. A continuation's closer hands over what it holds only when every need is free at once;
   otherwise it gives back everything it holds and the launch is queued holding nothing, so two
   closers crossing over a simulator and a backend never wait on each other.
-- The queue is first in, first out: a launch never passes an earlier one waiting for a slot, or
-  for a resource it needs too. `flowkit-capacity start` puts a launch first in line, behind a
-  watch's launches, and over the cap; a chain's next slice whose closer holds a resource such a
-  launch needs is queued behind it, as behind a watch's launch.
+- The queue keeps its order: a watch's launches, those `start` put first, priority, the rest,
+  each oldest first ("Priority, and what passes in the queue" below). A launch never passes an
+  earlier one that waits for a resource it needs too; since 0.34.0 it passes one that waits for a
+  slot when it fits itself, until that one has waited `wait_minutes`. `flowkit-capacity start`
+  puts a launch first in line, behind a watch's launches, and over the cap; a chain's next slice
+  whose closer holds a resource such a launch needs is queued behind it, as behind a watch's launch.
 - A launch that waits in the queue already is not made twice: one whose story and name, or whose
   prompt file, a waiting entry has is refused, `already queued as id=<n> (#<position>, ~<HH:MM>):
   flowkit-capacity start <n> launches it now`, and `flowkit-spawn` exits 19 with that line
@@ -1443,8 +1451,44 @@ after the refusals and before anything is typed:
   yet stable) is the session the launch ran in, `<name> (<session id>)`, or `you` from outside one,
   and a queued launch keeps it in its queue entry for the drain.
 
+**Priority, and what passes in the queue** (new in 0.34.0). The queue has two groups, priority
+and the rest, and a launch that fits starts ahead of one that waits for slots:
+
+- The drain takes a watch's launches first, then those `start` put first, then the priority
+  ones, then the rest; inside each, the oldest first. A launch is priority when its tree, or its
+  repository's main checkout, lies in a folder a `priority =` line names (the folder or below it;
+  any number of lines, above the first section, `~` for your home folder), whoever launched it.
+  `flowkit-spawn --priority on|off` at a launch wins over the folder, and `flowkit-capacity
+  priority <id|name> on|off` changes a launch that waits. A launch of the rest that has waited
+  `wait_minutes` (120 unless the file sets another) joins priority, in its launch order, so
+  nothing waits without end while work keeps coming; a launch set `off` joins too. The wait counts
+  from when it was queued, a restart hold, a load hold or a wait for a tmux server included, so
+  after a long hold the launches queued before it are all priority, in launch order.
+  `wait_minutes = 0` puts every launch in one line in launch order that nobody passes, as before.
+- A launch that fits starts ahead of earlier ones that wait for slots, the machine's or its
+  repo's, whatever their group: a light one starts while a heavier one waits for room, a light
+  launch of the rest beside a priority one too, inside the slots, never over them. Once a launch
+  has waited `wait_minutes` and still waits for slots, nobody passes it: every later launch that
+  needs a slot waits behind it, as all of them did before. That ends the passing, not the wait:
+  the chains that started meanwhile run their next slices, which never wait for a slot, so it
+  still waits for them to end, as a launch always waited for the chains already running.
+  Resources keep their rule: a launch never passes an earlier one that waits for a resource it
+  needs too, and one that waits for a slot still wants what its `Needs:` line names. With the
+  slots full, everything that needs one waits, or starts on `flowkit-capacity start`.
+- Priority changes the order only: it stops nothing that runs, keeps no slot back and lifts no
+  cap. A chain's next slice still takes over what its closer holds, the one checkout of a
+  `checkouts = 1` repository included, so a priority launch that needs it waits for that chain.
+  A next slice that had to wait in the queue (its closer gave back what it held, since something
+  it needs was busy) waits in its group like any other launch.
+- A coordinator passes `--priority` or runs `flowkit-capacity priority` only on your explicit
+  word ("make X priority", "X can wait"); otherwise the folder decides.
+- `status` numbers the queued launches in the drain's order, the whole line, and names the group
+  of one that is not of the rest: `queue watch #1`, `queue first #2`, `queue priority #3`,
+  `queue #4`; a line of the rest ends with when it joins priority, `· priority from 16:05`.
+  `status.json` and the board's export carry the group as `group`.
+
 **The queue drains itself.** `capacity.py drain` launches, under the lock and in line (a
-watch's launches, then those `start` put first, then the oldest first),
+watch's launches, then those `start` put first, then priority, then the rest, each oldest first),
 every queued launch whose slot and needs are free, unless a load hold or the restart hold is set,
 as a detached `flowkit-spawn --from-queue <id>` with the arguments it was queued with (where it was
 to launch included, as `--target`; output in `capacity/launched/<id>.log`), and who launched it and
@@ -1536,7 +1580,10 @@ gate, so the hold does not stop it.
 chains end after their current slice and the `Left:` count of their latest launch, the queue goes
 first, then the batch in order; a new chain waits for a slot (for room for its weight, each running
 chain at the weight it counts now), every item for all its needs at once and for its kind's cap,
-and nobody passes an earlier one waiting for a slot or the same resource. A slice lasts its repo's
+in the drain's order at each moment (a launch of the rest joins priority once it has waited
+`wait_minutes`, and an item in a `priority` folder is priority); a launch that fits passes an
+earlier one that waits for a slot until that one has waited `wait_minutes`, and nobody passes an
+earlier one that wants the same resource. A slice lasts its repo's
 median from the log (from a slice's launch to its own gate call for the next one, the minutes that
 call sat in a load hold taken off, spans over 12 hours left out), or `slice_minutes` until a repo
 has three spans. A running slice already past its median is given ten minutes yet. Every time is
@@ -1606,11 +1653,13 @@ pass it as `--against` to the battle test's report.
 State lives under `${CLAUDE_CONFIG_DIR:-~/.claude}/capacity/`: `resources/<name>.json` (the
 leases), `launching/<pid>.json` (an in-flight launch, counted while its pid lives), `queue/<id>.json`
 (a queued launch: its arguments, prompt, story, tree, needs, left, work, by, queued-at, `waits`
-while what it goes to is not there yet, `over_cap` and `first` once `start` marked it, and
+while what it goes to is not there yet, `over_cap` and `first` once `start` marked it, `priority`
+(`true` or `false`) once `--priority` or the `priority` command set it, its folder deciding while
+it has none, and
 `flight` from the drain that starts it until its session is up, with its pid and since when), `log.jsonl`
 (one line per take, release, free, reclaim, hold, stop, launch, queue, dequeue, requeue, wait, give-up, gone,
-start, drop, repoint, over-cap, test, limit, waves, audit, note and watch; `start` and `drop` with
-the entry's `id` and who ran them, `by`; `reclaim` when the holder died; `stop`
+start, drop, priority, repoint, over-cap, test, limit, waves, audit, note and watch; `start`, `drop` and
+`priority` with the entry's `id` and who ran them, `by`, `priority` with `on`; `reclaim` when the holder died; `stop`
 is one try of a `stop` command, with the `resource`, `since` (what its free minutes were counted from), `minutes`,
 `code` (the exit code, or `timeout`), `seconds`, `tries` and, when it failed, its last line of
 `output`; launch, queue and dequeue carry
@@ -1635,7 +1684,9 @@ minute pass stopped, its stamp's `state` (`stopped` or `failed`), `at` and `code
 next minute pass writes into the file), else `null`, and a queued launch's `first` and `over_cap`;
 new in 0.33.0, `caps`, one per `cap` line with its `kind`, `cap`, `used` (`null` while `claude
 agents` does not answer) and `chains` (the stories counted, `yours` for your test hold), and a
-chain's `kinds`; `../board/tests/fixtures/capacity-status.ts` shows its shape). Every change runs under one lock that is
+chain's `kinds`; new in 0.34.0, a queued launch's `group`, the part of the line it waits in when
+the file is written: `watch`, `first`, `priority` or `queue` (the rest), the drain's order; its
+rows stay oldest first; `../board/tests/fixtures/capacity-status.ts` shows its shape). Every change runs under one lock that is
 tried for 10 seconds and then gone on without, with one stderr line, so a stuck holder never
 stalls the machine. New in 0.20.1: a command reads what is slow to get and needs no lock (every
 story file, the sessions' transcripts' times, what `git` says of a tree) before it asks for the

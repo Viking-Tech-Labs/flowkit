@@ -45,6 +45,10 @@
 #   --new                  always split a new pane instead of reusing an idle shell (tmux)
 #   --force                spawn even when a session of that name runs or the tree is dirty
 #   --over-cap             start a new chain even when the machine's slots are all used (the gate)
+#   --priority on|off      the queue's group for this launch should the gate queue it: on among the
+#                          priority ones, off among the rest, over capacity.conf's `priority` folders
+#                          (README, "Priority, and what passes in the queue"). A coordinator passes it
+#                          only on the user's explicit word. A one-off never waits: nothing to order
 #   --from-queue <id>      set by `capacity.py drain` for a queued launch: the gate already passed,
 #                          and its entry stays in the queue until SPAWNED or exit 4, a session of
 #                          that name runs (any other end queues it again)
