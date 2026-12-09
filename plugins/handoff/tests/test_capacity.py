@@ -190,7 +190,7 @@ class Capacity(unittest.TestCase):
         self.assertEqual(self.cli("init").returncode, 0)
         self.assertIn("\nslots = 3\n", self.conf.read_text())
         self.assertEqual(capacity.load_config(), {**capacity.DEFAULTS, "weights": {}, "caps": {}, "unmarked": "", "repos": {},
-                                                  "stops": {}, "priority": []})
+                                                  "stops": {}, "priority": [], "labels": {}})
 
     def test_machine_keys_only(self):
         self.conf.write_text("slots = 5   # more\nslice_minutes = 40\ncoordinator_growth = 250k\n")
@@ -554,7 +554,7 @@ class Capacity(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 4, "the take inside the command never waited for the lock")
         self.assertIn("simulator: stopped", said[0])
         answer = took.read_text()
-        self.assertIn("busy: simulator is held by idle stop since ", answer)
+        self.assertRegex(answer, r"^busy: simulator is being stopped, free for \d+ min since \d\d:\d\d: ask again in a minute\n")
         self.assertTrue(answer.endswith("\n1\n"), answer)
         self.assertEqual(self.held(), {})
         # a command that runs on: its whole group is killed, the lease goes only then, and it is a failure
@@ -707,13 +707,15 @@ class Capacity(unittest.TestCase):
         t = time.time()
         (self.claude / "capacity" / "idle").mkdir()
         (self.claude / "capacity" / "idle" / "backend.json").write_text(json.dumps({"state": "stopped", "at": t - 600, "since": t - 1800}))
+        (self.claude / "capacity" / "left").mkdir()
+        (self.claude / "capacity" / "left" / "backend.json").write_text(json.dumps({"text": "s1 seed !3", "at": t - 900, "by": "demo-s1"}))
         self.assertEqual(self.cli("take", "simulator", "--session", s2, at=t).returncode, 0)
         self.assertEqual(self.cli("hold", "emulator", "--for", "me", "--minutes", "30", at=t).returncode, 0)
         (self.claude / "capacity" / "queue").mkdir()
         (self.claude / "capacity" / "queue" / "7.json").write_text(json.dumps(
             {"name": "next-s1", "story": "next", "tree": str(lib), "prompt": "/p.md", "argv": ["/p.md"],
              "needs": ["simulator"], "left": 2, "continuation": False, "queued": t, "by": "coordinator",
-             "why": "slots 2/3", "eta": t + 3000}))
+             "why": "slots 2/3", "eta": t + 3000, "asked": "Dana, Slack"}))
         self.arm("app!12", "demo", t)
         self.arm("lib!9", "side", t, state="fixing", answer="pipeline failed", red={"what": "pipeline failed"},
                  fix={"name": "side-fix-1", "state": "started", "at": t - 300, "tree": str(lib)})
@@ -735,9 +737,10 @@ class Capacity(unittest.TestCase):
             f"repo {app} · 1/1",
             f"chain demo · running · {tree} · demo-s2 (busy), demo-review (idle)",
             f"chain side · launching · {lib} · flowkit-spawn pid {os.getpid()}",
-            f"resource backend · free · stopped {time.strftime('%H:%M', time.localtime(t - 600))}",
+            f"resource backend · free · stopped {time.strftime('%H:%M', time.localtime(t - 600))} · left by demo-s1 at "
+            f"{time.strftime('%H:%M', time.localtime(t - 900))}: s1 seed !3",
             f"resource emulator · held for you until {until} (test hold)",
-            f"resource simulator · held by demo-s2 (demo) since {hm} (take)",
+            f"resource simulator (test) · held by demo-s2 (demo) since {hm} (take)",
             f"queue #1 next-s1 (next) · id=7 · slots 2/3 · needs simulator · queued {hm} by coordinator · "
             f"~{time.strftime('%H:%M', time.localtime(t + 3000))} · priority from {time.strftime('%H:%M', time.localtime(t + 7200))}",
             f"watch app!12 (demo) · pending · sha 1111111 · armed {armed} · asked {asked}: pipeline running · {mr}/12",
@@ -819,6 +822,130 @@ class Capacity(unittest.TestCase):
         self.assertEqual((self.cli("idle", at=t + 120).returncode, said()), (0, None), "the next pass does")
         after = status.read_text()
         self.assertEqual((self.cli("idle", at=t + 180).returncode, status.read_text()), (0, after), "once")
+
+    def test_a_label_line_or_a_resource_lines_bracket_names_a_device_and_status_says_its_kind(self):
+        self.weighted()
+        self.conf.write_text("label early = no\n" + self.conf.read_text()
+                             + "resource phone = install a build on the test phone (Pixel 8, USB), hand over a test\n"
+                             "resource port = a dev server ()\nkind phone = test\nlabel emulator = Android emulator\n")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            cfg = capacity.load_config()
+        self.assertEqual(err.getvalue(), "capacity.conf:1: a label line belongs under a [<repo path>] section\n")
+        self.assertEqual({n: capacity.label_of(cfg, n) for n in ("emulator", "phone", "port", "simulator")},
+                         {"emulator": "Android emulator", "phone": "Pixel 8", "port": None, "simulator": None})
+        data = capacity.status_data([], time.time())
+        self.assertEqual({r["name"]: (r["label"], r["kind"], r["left"]) for r in data["resources"]}, {
+            "emulator": ("Android emulator", "test", None), "phone": ("Pixel 8", "test", None),
+            "port": (None, None, None), "simulator": (None, "test", None)})
+        self.assertEqual([line for line in capacity.status_lines(data) if line.startswith("resource ")], [
+            "resource emulator (Android emulator, test) · free", "resource phone (Pixel 8, test) · free",
+            "resource port · free", "resource simulator (test) · free"])
+
+    def test_a_build_left_on_a_device_stands_until_a_sessions_lease_or_command(self):
+        """A rig leaves a build on the phone: status and the board say so, under the user's own hold
+        too, until a session takes the phone, a launch needs it or a session runs a command on it."""
+        app = self.devices()
+        self.conf.write_text(self.conf.read_text() + "resource phone = install a build (Pixel 8, USB)\naudit phone = adb install\n")
+        rig, other = "a" * 8 + "-7777-7777-7777-" + "7" * 12, "b" * 8 + "-7777-7777-7777-" + "7" * 12
+        rows = [self.row("demo-rig", rig, app), self.row("other-s1", other, app)]
+        self.agents(rows)
+        t = int(time.time())
+        build = "demo-s2 login https://gitlab.com/g/p/-/merge_requests/94"
+        self.assertEqual(self.cli("release", "--session", rig, "--left", build, at=t).returncode, 2, "names first")
+        self.assertEqual(self.cli("release", "phone", "--session", rig, "--left", " ", at=t).returncode, 2, "and a build")
+        self.assertEqual(capacity.take(rows, rig, {"phone", "simulator"}, t=t)[0], 0)
+        r = self.cli("release", "phone", "simulator", "--session", rig, "--left", build, at=t + 60)
+        self.assertEqual((r.returncode, r.stdout), (0, "released phone, simulator; noted the build on phone, simulator\n"))
+        note = {"text": build, "at": t + 60, "by": "demo-rig"}
+        self.assertEqual(capacity.builds(), {"phone": note, "simulator": note})
+        hm = time.strftime("%H:%M", time.localtime(t + 60))
+        status = self.claude / "capacity" / "status.json"
+        self.assertEqual({r["name"]: r["left"] for r in json.loads(status.read_text())["resources"]},
+                         {"emulator": None, "phone": note, "simulator": note})
+        self.assertIn(f"resource phone (Pixel 8) · free · left by demo-rig at {hm}: {build}", self.cli("status", at=t + 90).stdout)
+        self.assertEqual(capacity.take(rows, other, {"emulator"}, t=t + 100)[0], 0)
+        self.assertEqual(capacity.release(rows, rig, {"emulator", "phone"}, t=t + 110, left="x !1"),
+                         (0, "held nothing; noted the build on phone"), "not on what another session holds")
+        self.assertEqual(capacity.builds()["phone"], {"text": "x !1", "at": t + 110, "by": "demo-rig"})
+        capacity.hold(rows, {"phone"}, 60, t=t + 120)
+        self.assertEqual(capacity.audit({"session_id": other, "cwd": str(app), "tool_input": {"command": "git status"}}), [])
+        self.assertIn("phone", capacity.builds(), "the user's own hold keeps it: he tests what is there")
+        self.assertIn("left by demo-rig", [line for line in self.cli("status", at=t + 130).stdout.splitlines()
+                                           if line.startswith("resource phone")][0])
+        self.assertEqual(capacity.audit({"session_id": other, "cwd": str(app),
+                                         "tool_input": {"command": "adb install app.apk"}}, t=t + 140), ["phone"])
+        self.assertEqual((set(capacity.builds()), {r["name"]: r["left"] for r in json.loads(status.read_text())["resources"]}),
+                         ({"simulator"}, {"emulator": None, "phone": None, "simulator": note}),
+                         "a session's command ends it, and status.json says so at once")
+        self.assertEqual(capacity.take(rows, rig, {"simulator"}, t=t + 150)[0], 0)
+        self.assertEqual(capacity.builds(), {}, "a session's lease ends it")
+        capacity.release(rows, rig, t=t + 160, left="y !2")
+        self.assertEqual(capacity.builds(), {}, "with no names, nothing is noted")
+        capacity.release(rows, rig, {"simulator"}, t=t + 170, left="y !2")
+        capacity.reserve(os.getpid(), str(app), "demo", "demo-s3", {"simulator"}, t + 180)
+        self.assertEqual(capacity.builds(), {}, "and so does a launch that needs it")
+        self.assertEqual([e["resource"] for e in self.log_events() if e["event"] == "left"], ["phone", "simulator", "phone", "simulator"])
+
+    def test_a_hold_for_a_story_joins_its_chain_and_counts_nothing_without_one(self):
+        self.weighted()
+        t = time.time()
+        hm = time.strftime("%H:%M", time.localtime(t + 3600))
+        r = self.cli("hold", "emulator", "--for", "me", "--story", "demo", at=t)
+        self.assertEqual((r.returncode, r.stdout), (0, f"held emulator for you until {hm}\n"))
+        self.assertEqual(json.loads((self.claude / "capacity" / "resources" / "emulator.json").read_text())["story"], "demo")
+        rows = []
+        self.assertEqual(self.used(rows), 0, "no chain of demo: the user's test of it is no test chain of its own")
+        self.assertEqual(capacity.status_lines(capacity.status(rows, t))[:2],
+                         ["slots 0/8", f"chain yours · test hold until {hm} · with demo, counts 0"])
+        capacity.hold(rows, {"simulator"}, 60, t=t)  # one resource with no story: the hold counts on its own
+        self.assertEqual(self.used(rows), 4)
+        capacity.release(rows, capacity.ME, {"simulator"}, t=t)
+        self.assertEqual(self.launch(rows, "demo", "Kind: implementation"), (0, "new chain"))
+        self.assertEqual([(c["story"], c["weight"], c.get("with")) for c in capacity.chains(rows, t)],
+                         [("demo", 0, "yours"), ("", 4, "demo")], "a chain of demo: one test with it, as from its session")
+
+    def test_the_users_hold_keeps_a_stopped_mark_and_a_stop_under_way_is_busy(self):
+        app, out = self.stops(f"echo down >> {self.tmp / 'stopped'}")
+        self.conf.write_text(self.conf.read_text() + "audit simulator = xcrun simctl\n")
+        a = "a" * 8 + "-8888-8888-8888-" + "8" * 12
+        rows = [self.row("demo-s1", a, app)]
+        self.agents(rows)
+        t = int(time.time())
+        hm = lambda s: time.strftime("%H:%M", time.localtime(s))  # noqa: E731
+        capacity.take(rows, a, {"simulator"}, t=t)
+        capacity.idle(rows, t + 60)
+        capacity.release(rows, a, t=t + 120)
+        capacity.idle(rows, t + 180)
+        stop = {"session": f"launch:{os.getpid()}", "name": "idle stop", "story": "", "tree": "", "taken": t + 1380,
+                "why": capacity.STOPPING, "until": t + 1440, "free": t + 180}
+        (self.claude / "capacity" / "resources" / "simulator.json").write_text(json.dumps(stop))  # the pass mid-stop
+        busy = f"busy: simulator is being stopped, free for 20 min since {hm(t + 180)}: ask again in a minute"
+        self.assertEqual(capacity.take(rows, a, {"simulator"}, t=t + 1390), (1, busy))
+        self.assertEqual(capacity.hold(rows, {"simulator"}, 60, t=t + 1390), (1, busy))
+        (self.claude / "capacity" / "resources" / "simulator.json").unlink()
+        self.assertEqual(len(capacity.idle(rows, t + 180 + 20 * 60)), 1)
+        self.assertEqual(self.mark(), "stopped")
+        stopped = capacity.stamps()["simulator"]["at"]
+        self.assertEqual(capacity.hold(rows, {"simulator"}, 60, t=t + 1500), (0, (
+            f"held simulator for you until {hm(t + 1500 + 3600)}; simulator was stopped at {hm(stopped)}: "
+            "the session you tell starts it")))
+        capacity.idle(rows, t + 1560)
+        self.assertEqual(self.mark(), "stopped", "his hold keeps the mark: the session he tells still starts it")
+        data = capacity.status_data(rows, t + 1570)
+        self.assertEqual({r["name"]: r["stop"] for r in data["resources"]},
+                         {"emulator": None, "simulator": {"state": "stopped", "at": stopped, "code": None}})
+        self.assertIn(f"resource simulator · held for you until {hm(t + 5100)} (test hold) · stopped {hm(stopped)}",
+                      capacity.status_lines(data))
+        self.assertEqual(capacity.audit({"session_id": a, "cwd": str(app), "tool_input": {"command": "xcrun simctl boot X"}},
+                                        t=t + 1600), ["simulator"])
+        self.assertEqual({r["name"]: r["stop"] for r in capacity.status_data(rows, t + 1610)["resources"]},
+                         {"emulator": None, "simulator": None}, "a session's command on it ends the mark")
+        capacity.idle(rows, t + 1620)
+        self.assertEqual(self.mark(), "held")
+        capacity.idle(rows, t + 1500 + 3601)
+        self.assertEqual(self.mark(), "free", "the hold run out, its free spell's clock starts")
+        self.assertEqual(out.read_text(), "down\n")
 
     def test_a_watch_that_opens_or_goes_rewrites_its_part_of_status_json(self):
         path = self.claude / "capacity" / "status.json"
@@ -2128,24 +2255,23 @@ class Capacity(unittest.TestCase):
             {"name": "s-s1", "state": "busy", "holds": ["backend"], "kind": "test", "weight": 0, "with": "yours"},
             {"name": "yours", "state": "hold", "holds": ["emulator", "simulator"], "kind": "test", "weight": 4,
              "with": "s"}]])
-        # the hold run out, the rig counts on its own; the rig gone, the hold does
+        # the hold run out, the rig counts on its own; the rig gone, the hold of its story counts nothing
         self.assertEqual([(c["story"], c["weight"], c.get("with")) for c in capacity.chains(rows, t + 4201)],
                          [("a", 2, None), ("b", 2, None), ("s", 4, None)])
         self.assertEqual([(c["story"], c["weight"], c.get("with")) for c in capacity.chains(rows[1:], t)],
-                         [("a", 2, None), ("b", 2, None), ("", 4, None)])
+                         [("a", 2, None), ("b", 2, None), ("", 0, "s")])
 
-    def test_a_hold_of_another_story_counts_on_its_own(self):
-        """A second test, of another story, is a test of its own: only the story that placed the hold
-        shares it."""
+    def test_a_hold_of_another_story_joins_no_chain_and_counts_nothing_without_its_own(self):
+        """A test of another story is none of these chains': only the story the hold records shares it,
+        and while that story has no counted chain the hold counts nothing."""
         self.weighted()
         rows = []
         self.launch(rows, "a", "Kind: implementation")
         self.launch(rows, "b", "Kind: light\nNeeds: simulator")
         capacity.hold(rows, {"emulator"}, 30, story="x")  # x's rig has closed
-        code, msg = self.launch(rows, "c", "Kind: implementation")
-        self.assertEqual(code, capacity.QUEUED)
-        self.assertRegex(msg, r"slots 10/8, implementation needs 2$")
-        self.assertNotIn("with", json.dumps(self.logged("queue")))
+        self.assertEqual(self.launch(rows, "c", "Kind: implementation"), (0, "new chain"))
+        self.assertEqual([(c["story"], c["weight"], c.get("with")) for c in capacity.chains(rows)],
+                         [("a", 2, None), ("b", 4, None), ("c", 2, None), ("", 0, "x")])
 
     def test_the_forecast_counts_a_hold_with_its_chain_until_the_later_end(self):
         self.weighted(slots=4)
@@ -2196,7 +2322,7 @@ class Capacity(unittest.TestCase):
                          [("running", "test", 0, "yours"), ("hold", "test", 4, "s")])
         rows[0]["status"] = "idle"  # three hours with no close: stalled, it counts nothing and joins nothing
         self.assertEqual([(c["state"], c["kind"], c["weight"], c.get("with")) for c in capacity.chains(rows, t + 3 * 3600)],
-                         [("stalled", "test", 4, None), ("hold", "light", 1, None)])
+                         [("stalled", "test", 4, None), ("hold", "light", 0, "s")], "nor does the hold of its story")
 
     def test_a_launch_heavier_than_the_budget_starts_on_an_empty_machine(self):
         self.weighted(slots=3)

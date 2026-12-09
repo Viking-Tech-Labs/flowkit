@@ -71,7 +71,10 @@ export default {
       "since": 1786700000.0,
       "why": "test hold",
       "until": 1786701800.0,
-      "stop": null
+      "stop": null,
+      "label": null,
+      "kind": null,
+      "left": null
     },
     {
       "name": "simulator",
@@ -81,7 +84,10 @@ export default {
       "since": 1786700000.0,
       "why": "take",
       "until": null,
-      "stop": null
+      "stop": null,
+      "label": null,
+      "kind": null,
+      "left": null
     },
     {
       "name": "backend",
@@ -95,6 +101,13 @@ export default {
         "state": "stopped",
         "at": 1786699200.0,
         "code": null
+      },
+      "label": null,
+      "kind": null,
+      "left": {
+        "text": "s1 seed !3",
+        "at": 1786698900.0,
+        "by": "demo-s1"
       }
     }
   ],
@@ -115,6 +128,7 @@ export default {
       "first": false,
       "over_cap": false,
       "group": "queue",
+      "asked": "Dana, Slack",
       "eta": 1786703100.0
     }
   ],

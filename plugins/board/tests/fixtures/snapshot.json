@@ -58,7 +58,8 @@
         "text": "Move the side job onto the new library",
         "at": 1786554000000,
         "by": "to-do-check"
-      }
+      },
+      "asks": []
     },
     {
       "story": "late",
@@ -79,7 +80,8 @@
         "late-s2"
       ],
       "creator": null,
-      "about": null
+      "about": null,
+      "asks": []
     },
     {
       "story": "held",
@@ -98,11 +100,15 @@
           "asksOnly": null,
           "watch": null,
           "later": [],
+          "askedBy": null,
+          "message": null,
+          "parts": null,
           "ticked": true,
           "tickedAt": null,
           "dropped": false,
           "title": null,
-          "titledAt": null
+          "titledAt": null,
+          "sentAt": null
         }
       ],
       "links": [],
@@ -116,7 +122,8 @@
         "held-s2"
       ],
       "creator": null,
-      "about": null
+      "about": null,
+      "asks": []
     },
     {
       "story": "fresh",
@@ -153,7 +160,8 @@
         "name": null,
         "session": "12121212-5555-5555-5555-555555555555"
       },
-      "about": null
+      "about": null,
+      "asks": []
     },
     {
       "story": "demo",
@@ -187,11 +195,15 @@
           "later": [
             "waits"
           ],
+          "askedBy": null,
+          "message": null,
+          "parts": null,
           "ticked": false,
           "tickedAt": null,
           "dropped": false,
           "title": "Merge !12 when green",
-          "titledAt": 1786699600000
+          "titledAt": 1786699600000,
+          "sentAt": null
         },
         {
           "key": "demo|demo-s1|say which of the two names stays.",
@@ -202,11 +214,15 @@
           "asksOnly": null,
           "watch": null,
           "later": [],
+          "askedBy": null,
+          "message": null,
+          "parts": null,
           "ticked": true,
           "tickedAt": 1786699500000,
           "dropped": true,
           "title": null,
-          "titledAt": null
+          "titledAt": null,
+          "sentAt": null
         }
       ],
       "links": [
@@ -238,7 +254,8 @@
             "source": "watch",
             "askedAt": null,
             "askError": null
-          }
+          },
+          "askedBy": null
         },
         {
           "item": "the receipt",
@@ -265,7 +282,8 @@
             "source": null,
             "askedAt": null,
             "askError": null
-          }
+          },
+          "askedBy": null
         },
         {
           "item": "side-fix-1 retest",
@@ -292,7 +310,8 @@
             "source": "watch",
             "askedAt": null,
             "askError": null
-          }
+          },
+          "askedBy": null
         }
       ],
       "workspace": "billing",
@@ -366,7 +385,8 @@
         "text": "Bill by usage: the invoice runs from the meter, as https://gitlab.com/g/p/-/merge_requests/77 began it",
         "at": 1786611600000,
         "by": "demo-s1"
-      }
+      },
+      "asks": []
     },
     {
       "story": "rerun",
@@ -391,7 +411,8 @@
         "name": "billing-coord",
         "session": "66666666-5555-5555-5555-555555555555"
       },
-      "about": null
+      "about": null,
+      "asks": []
     },
     {
       "story": "next",
@@ -416,7 +437,8 @@
         "name": "lib!7",
         "session": null
       },
-      "about": null
+      "about": null,
+      "asks": []
     },
     {
       "story": "smoke",
@@ -441,7 +463,8 @@
         "name": null,
         "session": null
       },
-      "about": null
+      "about": null,
+      "asks": []
     },
     {
       "story": "plan",
@@ -461,7 +484,8 @@
         "billing-coord"
       ],
       "creator": null,
-      "about": null
+      "about": null,
+      "asks": []
     },
     {
       "story": "shipped",
@@ -480,11 +504,15 @@
           "asksOnly": null,
           "watch": null,
           "later": [],
+          "askedBy": null,
+          "message": null,
+          "parts": null,
           "ticked": true,
           "tickedAt": null,
           "dropped": false,
           "title": null,
-          "titledAt": null
+          "titledAt": null,
+          "sentAt": null
         }
       ],
       "links": [],
@@ -498,7 +526,8 @@
         "lib!11"
       ],
       "creator": null,
-      "about": null
+      "about": null,
+      "asks": []
     },
     {
       "story": "reworked",
@@ -517,11 +546,15 @@
           "asksOnly": null,
           "watch": null,
           "later": [],
+          "askedBy": null,
+          "message": null,
+          "parts": null,
           "ticked": false,
           "tickedAt": null,
           "dropped": false,
           "title": null,
-          "titledAt": null
+          "titledAt": null,
+          "sentAt": null
         },
         {
           "key": "reworked|Final report|tell the team.",
@@ -532,11 +565,15 @@
           "asksOnly": null,
           "watch": null,
           "later": [],
+          "askedBy": null,
+          "message": null,
+          "parts": null,
           "ticked": false,
           "tickedAt": null,
           "dropped": false,
           "title": null,
-          "titledAt": null
+          "titledAt": null,
+          "sentAt": null
         }
       ],
       "links": [],
@@ -550,7 +587,8 @@
         "rw-fix-1"
       ],
       "creator": null,
-      "about": null
+      "about": null,
+      "asks": []
     }
   ],
   "loose": [
@@ -632,7 +670,8 @@
             "source": null,
             "askedAt": null,
             "askError": null
-          }
+          },
+          "askedBy": null
         }
       ]
     },
@@ -666,7 +705,8 @@
             "source": "watch",
             "askedAt": null,
             "askError": null
-          }
+          },
+          "askedBy": null
         },
         {
           "item": "the receipt",
@@ -693,7 +733,8 @@
             "source": null,
             "askedAt": null,
             "askError": null
-          }
+          },
+          "askedBy": null
         },
         {
           "item": "side-fix-1 retest",
@@ -720,7 +761,8 @@
             "source": "watch",
             "askedAt": null,
             "askError": null
-          }
+          },
+          "askedBy": null
         }
       ]
     }
@@ -805,6 +847,7 @@
           "at": 1786615260000,
           "how": "launch",
           "name": "demo-s2",
+          "askedBy": null,
           "state": "working",
           "queuePlace": null,
           "eta": null,
@@ -913,7 +956,11 @@
         "queuedAt": 1786700100000,
         "eta": 1786703100000,
         "waits": null,
-        "group": "queue"
+        "group": "queue",
+        "askedBy": {
+          "name": "Dana",
+          "where": "Slack"
+        }
       },
       {
         "id": 8,
@@ -926,7 +973,8 @@
         "queuedAt": 1786700200000,
         "eta": null,
         "waits": "server",
-        "group": "queue"
+        "group": "queue",
+        "askedBy": null
       }
     ],
     "resources": [
@@ -938,7 +986,10 @@
         "why": "test hold",
         "since": 1786700000000,
         "until": 1786701800000,
-        "stop": null
+        "stop": null,
+        "label": null,
+        "kind": null,
+        "left": null
       },
       {
         "name": "simulator",
@@ -948,7 +999,10 @@
         "why": "take",
         "since": 1786700000000,
         "until": null,
-        "stop": null
+        "stop": null,
+        "label": null,
+        "kind": null,
+        "left": null
       },
       {
         "name": "backend",
@@ -962,6 +1016,13 @@
           "state": "stopped",
           "at": 1786699200000,
           "code": null
+        },
+        "label": null,
+        "kind": null,
+        "left": {
+          "text": "s1 seed !3",
+          "at": 1786698900000,
+          "by": "demo-s1"
         }
       }
     ],

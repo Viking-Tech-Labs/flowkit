@@ -1,12 +1,29 @@
 // flowkit-board tick, untick, carry and apply: the one writer of flowkit/board-ticks.json, the FOR ME
 // ticks (README "The ticks' file"). A call takes the lock, reads the file, changes it, writes it whole
 // and prints it as it is after. Beside the ticks it keeps when each was set, what the carry ticked, and
-// the drops and titles apply makes (README "The To Do Check"), and appends the check's `> about` line of a
-// task to its story's file.
+// the drops, titles, parts and sends apply makes (README "The To Do Check"), and appends the check's
+// `> about` line of a task to its story's file.
 import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 
-import { TICKS_VERSION, aboutLine, aboutNote, aboutOf, carryOf, isCarryDue, isKey, isStoryFile, parseStory, sectionOf, stepsOf, ticksOf, titlesOf } from '../hooks/model.ts'
+import {
+  TICKS_VERSION,
+  aboutLine,
+  aboutNote,
+  aboutOf,
+  carryOf,
+  checkedPartsOf,
+  isCarryDue,
+  isKey,
+  isStoryFile,
+  parseStory,
+  sectionOf,
+  sentOf,
+  stepPartsOf,
+  stepsOf,
+  ticksOf,
+  titlesOf,
+} from '../hooks/model.ts'
 
 const USAGE = `flowkit-board tick <key>... | untick <key>... | carry | apply -
 
@@ -18,14 +35,16 @@ carry, once per file: ticks what the newest final report's cut of the steps newl
 shows on a story that showed no open step before it, and keeps those keys in \`carry\`. The Pane
 runs it; a file a tick creates is born carried.
 apply: the changes read from stdin as a JSON list, each {"key": "<key>", "do": "tick" | "drop" |
-"title" | "untick" | "untitle"}, a title's with "title": "<one line>", and any with "at": <the
-step's at as the check saw it>; or {"do": "about", "story": "<slug>", "text": "<one line>"}, which
+"title" | "untick" | "untitle" | "parts" | "unparts" | "sent"}, a title's with "title": "<one line>",
+parts' with "happened", "why" and "todo" (a line each), and any with "at": <the step's at as the
+check saw it>; or {"do": "about", "story": "<slug>", "text": "<one line>"}, which
 appends \`> about to-do-check · <time> · <text>\` to a story file with no \`> about\` line. Prints
 {"results": [{"key", "do", "result", "why"}], "file": ...}, an about's result with "story" for "key".`
 
-// What apply can be asked to do; the first three to a step the story files list now.
-const CHANGES = new Set(['tick', 'drop', 'title', 'untick', 'untitle'])
-const TO_STEP = new Set(['tick', 'drop', 'title'])
+// What apply can be asked to do; those in TO_STEP to a step the story files list now.
+const CHANGES = new Set(['tick', 'drop', 'title', 'untick', 'untitle', 'parts', 'unparts', 'sent'])
+const TO_STEP = new Set(['tick', 'drop', 'title', 'parts', 'sent'])
+const PARTS = ['happened', 'why', 'todo']
 // The story an `about` names: its file's name without .md, as isStoryFile takes one.
 const STORY = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
 
@@ -54,6 +73,7 @@ const isChange = c =>
     : isKey(c.key) &&
       CHANGES.has(c.do) &&
       (c.do !== 'title' || typeof c.title === 'string') &&
+      (c.do !== 'parts' || PARTS.every(p => c[p] === undefined || c[p] === null || typeof c[p] === 'string')) &&
       (c.at === undefined || Number.isFinite(c.at)))
 const changes = isApply ? keys : []
 if (isApply ? !Array.isArray(changes) || changes.length === 0 || !changes.every(isChange) : !isCarry && ((verb !== 'tick' && verb !== 'untick') || !Array.isArray(keys) || keys.length === 0 || !keys.every(isKey))) {
@@ -104,12 +124,15 @@ if (isDue || changes.some(c => TO_STEP.has(c.do))) {
     stories = []
   }
 }
-// The steps an apply can change, by key: when their newest section was written, their text, and
-// whether that section is a watch's.
+// The steps an apply can change, by key: when their newest section was written, their text, whether
+// that section is a watch's, and whether the text has parts of its own.
 const steps = new Map()
 for (const story of isApply ? (stories ?? []) : []) {
-  for (const step of stepsOf(story)) steps.set(step.key, { at: step.at, text: step.text, isWatch: sectionOf(story, step)?.watch !== undefined })
+  for (const step of stepsOf(story))
+    steps.set(step.key, { at: step.at, text: step.text, isWatch: sectionOf(story, step)?.watch !== undefined, isLabelled: stepPartsOf(step.text) !== null })
 }
+// A part as the file keeps it: one line of at most 200 characters, cut with `…`; null for none.
+const partOf = value => (typeof value === 'string' ? aboutLine(value) : '') || null
 // A title is one line with no control character in it, shorter than its step's text.
 const isTitle = (title, text) => {
   const line = title.trim()
@@ -176,8 +199,10 @@ try {
     // apply's changes, in their order, each with what became of it; a drop is a tick, marked. A key
     // unticked here and ticked after is ticked anew: its time is this call's, and a drop marks that tick.
     const titles = isApply ? { ...titlesOf(text) } : {}
+    const parts = isApply ? { ...checkedPartsOf(text) } : {}
     const dropped = new Set()
     const unticked = new Set()
+    const sending = new Set()
     const results = changes.map(c => {
       if (c.do === 'about') return about(c)
       const step = steps.get(c.key)
@@ -186,6 +211,8 @@ try {
       if (TO_STEP.has(c.do) && c.at !== undefined && c.at !== step.at) return done('gone', 'again')
       if (c.do === 'drop' && step.isWatch) return done('refused', 'watch')
       if (c.do === 'title' && !isTitle(c.title, step.text)) return done('refused', 'title')
+      if (c.do === 'parts' && step.isLabelled) return done('refused', 'labelled')
+      if (c.do === 'parts' && PARTS.every(p => partOf(c[p]) === null)) return done('refused', 'parts')
       if (c.do === 'tick' || c.do === 'drop') {
         if (next[c.key] === true) return done('already')
         next[c.key] = true
@@ -198,6 +225,18 @@ try {
       } else if (c.do === 'title') {
         if (titles[c.key]?.title === c.title.trim()) return done('already')
         titles[c.key] = { title: c.title.trim(), at: Date.now() }
+      } else if (c.do === 'parts') {
+        const kept = Object.fromEntries(PARTS.map(p => [p, partOf(c[p])]))
+        if (parts[c.key] !== undefined && PARTS.every(p => parts[c.key][p] === kept[p])) return done('already')
+        parts[c.key] = { ...kept, at: Date.now() }
+      } else if (c.do === 'unparts') {
+        if (parts[c.key] === undefined) return done('already')
+        delete parts[c.key]
+      } else if (c.do === 'sent') {
+        // a tick that notes the send: one ticked before is noted now, one sent before is already
+        if (sending.has(c.key) || (next[c.key] === true && !unticked.has(c.key) && sentOf(text)[c.key] !== undefined)) return done('already')
+        next[c.key] = true
+        sending.add(c.key)
       } else {
         if (titles[c.key] === undefined) return done('already')
         delete titles[c.key]
@@ -225,10 +264,17 @@ try {
     for (const key of dropped) drops[key] = at[key]
     const hasDrops = Object.hasOwn(before, 'drops') || Object.keys(drops).length > 0
     const hasTitles = isApply && (Object.hasOwn(before, 'titles') || Object.keys(titles).length > 0)
+    const hasParts = isApply && (Object.hasOwn(before, 'parts') || Object.keys(parts).length > 0)
+    // A send noted is kept while its key is ticked: an untick takes it with the tick.
+    const sent = {}
+    for (const [key, ms] of Object.entries(sentOf(text))) if (next[key] === true && !unticked.has(key)) sent[key] = ms
+    for (const key of sending) sent[key] = now
+    const hasSent = Object.hasOwn(before, 'sent') || Object.keys(sent).length > 0
     const isChanged =
       Object.keys(next).length !== Object.keys(ticks).length ||
       (isTimed && JSON.stringify(at) !== JSON.stringify(before.at)) ||
       (hasDrops && JSON.stringify(drops) !== JSON.stringify(before.drops)) ||
+      (hasSent && JSON.stringify(sent) !== JSON.stringify(before.sent)) ||
       results.some(r => r.result === 'applied' && r.do !== 'about')
     // What a later release keeps beside the ticks stays. A carry keeps the keys it ticked; a file
     // this call creates had no ticks to carry and is born carried.
@@ -241,6 +287,8 @@ try {
       ...(isTimed ? { at } : {}),
       ...(hasDrops ? { drops } : {}),
       ...(hasTitles ? { titles } : {}),
+      ...(hasParts ? { parts } : {}),
+      ...(hasSent ? { sent } : {}),
       ...mark,
     })
     if (isChanged || carried !== undefined) {

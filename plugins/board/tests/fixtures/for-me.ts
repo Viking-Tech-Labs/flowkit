@@ -177,5 +177,19 @@ export default [
     "case": "a story with no section has no step",
     "story": "# st\nChain end: a branch per idea\n> launched st-s1 · 2026-12-07 10:00 · by you\n",
     "steps": []
+  },
+  {
+    "case": "a step in three parts: its key is its head's, the words before its first label wherever that stands, so a step listed again with its parts reworded stands once, under its newest section; a `> asked` line is no line of a step",
+    "story": "## s1 · 2026-12-07 10:00\nSession: x · Repo: /r\nNext: started s2\n\nFOR ME\n1. Send Sam the copy question (message to Sam): /Users/me/.claude/stories/st.sam.md\n   What happened: the copy stopped at the plural keys.\n   Why you: she answers you, not a session.\n   What to do: paste the text to her.\n2. Run the migration. What to do: run it once.\n\n> asked s2 · 2026-12-07 10:05 · Dana, Slack\n> launched s2 · 2026-12-07 10:05 · by you\n## s2 · 2026-12-07 11:00\nSession: y · Repo: /r\nNext: none\n\nFOR ME\n1. Send Sam the copy question (message to Sam): /Users/me/.claude/stories/st.sam.md\n   What happened: reworded, the keys are settled.\n   Why you: she answers you.\n   What to do: paste it.\n",
+    "steps": [
+      {
+        "key": "st|s2|send sam the copy question (message to sam): /users/me/.claude/stories/st.sam.md",
+        "text": "Send Sam the copy question (message to Sam): /Users/me/.claude/stories/st.sam.md What happened: reworded, the keys are settled. Why you: she answers you. What to do: paste it."
+      },
+      {
+        "key": "st|s1|run the migration.",
+        "text": "Run the migration. What to do: run it once."
+      }
+    ]
   }
 ]

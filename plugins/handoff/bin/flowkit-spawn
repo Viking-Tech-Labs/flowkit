@@ -179,6 +179,8 @@ SOURCES = {"story": "the story's own", "asked": "--workspace", "spawner": "the c
 COORD_NAME = re.compile(r"(?:^|-)coord(?:inator)?(?:-\d+)?$")  # capacity.py's: the names it takes for a coordinator's
 LAUNCHED_BY = "FLOWKIT_LAUNCHED_BY"  # capacity.py's: who launched a queued launch, which the drain hands this
 LAUNCH_ABOUT = "FLOWKIT_LAUNCH_ABOUT"  # capacity.py's: what a queued launch's task is for, which the drain hands this
+LAUNCH_ASKED = "FLOWKIT_LAUNCH_ASKED"  # capacity.py's: who asked for a queued launch, which the drain hands this
+ASKED_MAX = 100  # characters of --asked-by
 HANDOVERS = os.path.join(CLAUDE, "flowkit", "handovers.jsonl")  # handoff.py's: what the user handed a session
 HANDOVER_ID = re.compile(r"[0-9a-f]{8}")
 HANDOFF = []  # scripts/handoff.py, once a launch has loaded it
@@ -352,10 +354,10 @@ def main(argv):
 
     repo, name, story, model, effort, submodel = os.getcwd(), "", "", "", "", ""
     rc, single, pane, force_new, force, dry, prompt, over_cap, from_queue, from_watch = True, False, "", False, False, False, "", False, "", ""
-    workspace, coord, compact, orders, nowait, about, handover, priority = None, False, "", "", False, None, "", ""
+    workspace, coord, compact, orders, nowait, about, handover, priority, asked_by = None, False, "", "", False, None, "", "", None
     valued = {"--repo", "--name", "--story", "--model", "--effort", "--subagent-model", "--permission", "--pane",
               "--from-queue", "--from-watch", "--tmux-socket", "--tmux-session", "--target", "--workspace", "--compact",
-              "--orders", "--about", "--handover", "--priority"}
+              "--orders", "--about", "--handover", "--priority", "--asked-by"}
     if "--json" in argv:  # before the first refusal: a wrong option is answered as an object too
         AS_JSON.append(True)
     args = list(argv)
@@ -384,6 +386,7 @@ def main(argv):
             elif arg == "--about": about = value
             elif arg == "--handover": handover = value
             elif arg == "--priority": priority = value
+            elif arg == "--asked-by": asked_by = value
         elif arg == "--no-rc": rc = False
         elif arg == "--single": single = True
         elif arg == "--new": force_new = True
@@ -438,7 +441,7 @@ def main(argv):
     try:
         return launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submodel, rc, single, pane, force_new,
                       force, dry, prompt, over_cap, from_queue, from_watch, capacity, owed, lock, workspace, coord, compact,
-                      orders, nowait, about, handover, priority)
+                      orders, nowait, about, handover, priority, asked_by)
     finally:
         if lock:
             b.unlock(lock.pop())
@@ -448,7 +451,7 @@ def main(argv):
 
 def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submodel, rc, single, pane, force_new, force, dry,
            prompt, over_cap, from_queue, from_watch, capacity, owed, lock, workspace, coord, compact, orders, nowait, about,
-           handover, priority):
+           handover, priority, asked_by):
     ANSWER.update(driver=driver, model=model or None, effort=effort or None, role="coordinator" if coord else None)
     at = b.driver(driver)
     if at is None:
@@ -470,8 +473,11 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         fail(2, f"--handover takes a hand-over's id, as `flowkit-session hand` printed it: '{handover}'")
     if handover and handover not in {row["id"] for row in handoff().handovers()}:
         fail(2, f"--handover names no hand-over that `flowkit-session hand` recorded: '{handover}'")
-    # what the task is for: a queued launch's was kept in its entry when it was queued
+    if asked_by is not None and not 0 < len(one_line(asked_by)) <= ASKED_MAX:
+        fail(2, f'--asked-by takes who asked, "<name>, <where>", in at most {ASKED_MAX} characters')
+    # what the task is for, and who asked for it: a queued launch's were kept in its entry when it was queued
     about = os.environ.get(LAUNCH_ABOUT, "") if from_queue else one_line(about or "")
+    asked_by = os.environ.get(LAUNCH_ASKED, "") if from_queue else one_line(asked_by or "")
     if prompt or not single:
         if not (prompt and os.path.exists(prompt) and os.path.getsize(prompt) > 0):
             fail(2, f"prompt file missing or empty: '{prompt}'")
@@ -785,6 +791,7 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         gate += ["--from-watch", from_watch] if from_watch else []
         gate += ["--creator", by] if by else []
         gate += [f"--about={about}"] if about else []  # one word: a line that starts with a dash is no option of the gate's
+        gate += [f"--asked-by={asked_by}"] if asked_by else []
         gate += ["--held", str(int(time.time()) - held_at)] if held else []
         gate += ["--dry-run"] if dry else []
         asked_gate = capacity(*gate, "--", *again, stdout=subprocess.PIPE, text=True)
@@ -914,6 +921,10 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
     workspace_note()
     if not from_queue:  # a queued launch's was written at its queueing
         handover_note()
+    if asked_by and not single:  # a queued launch's once it starts: the mark rides a launch, never a wait
+        story_note(f"> asked {name} · {now()} · {asked_by}")
+    elif asked_by:
+        say("asked-by: not written, a one-off has no story file")
     story_note(f"> launched {name} · {now()}" + (f" · launched-by: watch {from_watch}" if from_watch else f" · by {by}" if by else ""))
     # what the task is for, while its file has no line of a launch's yet: under the story's lock, so once
     if about and not single:

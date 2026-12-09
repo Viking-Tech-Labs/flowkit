@@ -3810,7 +3810,7 @@ def board_ticks():
 def for_me_again(slug, path, text):
     """Why a close's FOR ME asks again what the board holds already, or None. Only with the board's
     ticks file (board_ticks): without it nothing can be ticked, and nothing is refused. A step of
-    the close, as the board reads it (story_read), is refused when it repeats word for word (case,
+    the close, as the board reads it (story_read), is refused when its head repeats word for word (case,
     spacing and a leading number aside) a step of the story's cut (story_steps) that is not ticked,
     which that close's FOR ME still asks; and when its key under this close's own name is ticked,
     which the board would hide as done. A Final report (its list stands for the closes before it)
@@ -3826,12 +3826,12 @@ def for_me_again(slug, path, text):
     held = {}
     for step in story_steps(slug, story):
         if step["key"] not in ticks:
-            held.setdefault(re.sub(r"^[0-9]+[.)] ", "", step_words(step["text"])), step)
+            held.setdefault(re.sub(r"^[0-9]+[.)] ", "", step_words(step_head(step["text"]))), step)
     for section in close["sections"]:
         if section["final"] or section["watch"]:
             continue
         for said in section["forMe"]:
-            words = step_words(said)
+            words = step_words(step_head(said))
             earlier = held.get(re.sub(r"^[0-9]+[.)] ", "", words))
             if earlier:
                 return (f"FOR ME asks again {said!r}, which the FOR ME of {earlier['section']['name']} · "
@@ -4635,16 +4635,27 @@ def step_words(text):
     return re.sub(rf"{JS_S}+", " ", text.lower())
 
 
+STEP_LABEL = re.compile(rf"(?:^|{JS_S})(What happened|Why you|What to do):")  # a step's three parts, the board's LABEL
+
+
+def step_head(text):
+    """A step's head, the board's headOf: the words before its first label (What happened:, Why you:,
+    What to do:), wherever it stands in its text; its whole text without one."""
+    m = STEP_LABEL.search(text)
+    return text if m is None else js_trim(text[:m.start()])
+
+
 def story_steps(slug, story):
     """A story's FOR ME steps (story_read) as the board's stepsOf gives them: those of its cut, its
     newest Final report and every section after it (else every section), newest first, a repeat
-    folded into its newest section, each with its tick key `<slug>|<section name>|<step_words>`."""
+    folded into its newest section, each with its tick key `<slug>|<section name>|<step_words>` of its
+    head (step_head), so a step listed again with its parts reworded is the same step."""
     sections = story["sections"] if story else []
     finals = [n for n, section in enumerate(sections) if section["final"]]
     steps = {}
     for section in reversed(sections[finals[-1] if finals else 0:]):
         for text in section["forMe"]:
-            words = step_words(text)
+            words = step_words(step_head(text))
             steps.setdefault(words, {"key": f"{slug}|{section['name']}|{words}", "text": text, "section": section})
     return list(steps.values())
 
