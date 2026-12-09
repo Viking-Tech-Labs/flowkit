@@ -592,6 +592,20 @@ if ! move_it_elsewhere "$sid"; then                       # yours: where it goes
 fi
 ```
 
+New in `handoff` 0.31.0, and not yet stable: `flowkit-session continue <session>` is the other way
+in, a button's: it types the continue line now, into a session that a usage limit or an API error
+stopped, and takes the stop as the waiter does, under the same lock, so of a press and the waiter's
+continue at one moment only one types, and the press counts as one of the waiter's continues. It
+prints `continued` (exit 0), or exits 5 with one line: `claimed by <name> until <HH:MM>`, `flowkit is
+typing its continue`, `flowkit continued it at <HH:MM>`, `it went on after the stop`, `Claude Code
+continues it itself at the reset`, `the limit resets at <HH:MM>` (a reset flowkit knows that is still
+ahead), or what was in the line's way (`not idle`, `not in a tmux pane`, `copy mode`, `no prompt
+box`, `dialog`, `draft`); exit 3 with the word `no-stop` when no stop of the session's process is
+recorded. A waiter that gave up (`gave-up`, three continues ended on the limit again) or cannot reach
+the session refuses nothing. Its line says the limit has reset only where flowkit knows the reset.
+What the board shows of a stop, the `limit` of each session in [the board's JSON](#the-boards-json),
+is read from the same record, and a claim is shown there, never fought.
+
 A session whose process ended (you stopped it to start it elsewhere) needs no release: its waiter
 ends with the process. Sessions that started before `handoff` 0.17.0 was installed still run the
 older waiter, which knows no claim, until they are restarted. Stable: the two commands, their
@@ -1312,6 +1326,22 @@ until a release's notes say they stay, and while they do `version` does not coun
   on that host, the one that last answered there, the one on its `PATH`. The URLs it reads in a
   step are the cases of `plugins/handoff/tests/fixtures/request-urls.json`, which the board's tests
   read too: hold a reader of your own to it.
+- `limit` on every session, in `stories[].sessions` and in `loose` (new in board 0.10.0, not yet
+  stable), with `handoff` 0.31.0: why the session stopped and what becomes of it, from its record of
+  the stop (`~/.claude/flowkit/retry/<session id>.json`, [the hand-off at a usage
+  limit](#the-hand-off-at-a-usage-limit)), `null` without one and for a record of another process
+  than the session's live one: `{cause, error, at, state, reset, continuesAt, continuedAt, tries, login, claim}`. `cause` is `usage` or `error`, `error`
+  Claude Code's word (`rate_limit`, `overloaded`, ...), `state` the waiter's word or `null` before it
+  has one (`waiting`, `native`, `continued`, `moved`, `unreachable`, `gave-up`, `switched`, or what
+  was in a continue's way; take a word you do not know as one that waits), `reset` a usage limit's
+  reset where flowkit knows it, `continuesAt` when flowkit types its continue (only while the waiter
+  that wrote it for this stop lives and no claim holds; never for an API error), `continuedAt` its
+  last continue, `tries` the continues typed, `login` a usage limit's `{config, email}` (the email
+  only while that login's account file names the stop's account), `claim` `{by, until}` while one
+  holds. Times in epoch milliseconds. A button that continues it runs `flowkit-session continue
+  <session>`. Every case, with that command's answer, is one of
+  `plugins/handoff/tests/fixtures/limit-records.json`, which the board's tests read too: hold a
+  reader of your own to it.
 - `dropped`, `title` and `titledAt` on a FOR ME step (new in board 0.9.0, not yet stable), beside
   `ticked` and like it only when the ticks' file is one the board reads: whether its tick is a drop
   (taken off the list as outdated, not done; it is ticked too), the short title `flowkit-board apply`
