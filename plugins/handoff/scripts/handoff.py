@@ -1573,12 +1573,13 @@ def retry_wait(sid):
 
 
 def transcript_tail(path, tail=TAIL):
-    """The parsed lines of a transcript's end (its last `tail` bytes)."""
+    """The parsed lines of a transcript's end (its last `tail` bytes). A line ends at a line feed alone:
+    Claude Code writes U+2028 and U+0085 raw, and a prompt that holds one is one row."""
     try:
         with open(path, "rb") as f:
             size = f.seek(0, os.SEEK_END)
             f.seek(max(size - tail, 0))
-            lines = f.read().decode(errors="replace").splitlines()
+            lines = f.read().decode(errors="replace").split("\n")
     except (OSError, TypeError):
         return []
     rows = []

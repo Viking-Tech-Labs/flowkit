@@ -4418,6 +4418,15 @@ esac
             started = time.mktime(time.strptime(case["startedAt"], "%Y-%m-%d %H:%M:%S")) * 1000
             self.assertEqual(handoff.closed_in(case["story"].encode(), case["name"], started), case["closedAt"] or "", case["case"])
 
+    def test_a_transcript_row_ends_at_a_line_feed_alone(self):
+        """A row whose text holds a line separator that Claude Code writes raw (U+2028, U+0085) is one row: a
+        hand-over's text may hold one, and its prompt is where its id is read."""
+        handoff = self.module()
+        path = self.tmp / "t.jsonl"
+        path.write_text(json.dumps({"type": "user", "message": {"content": "one\u2028two\u0085three"}}, ensure_ascii=False)
+                        + "\n" + '{"type": "assistant"}\r\n', encoding="utf-8")
+        self.assertEqual([row["type"] for row in handoff.transcript_tail(path)], ["user", "assistant"])
+
     def test_stop_and_tell_look_again_right_before_the_key(self):
         work = "│ > \n  ⏵⏵ auto mode on · esc to interrupt\n"
         idle = "│ > \n  ⏵⏵ auto mode on\n"
