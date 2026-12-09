@@ -1313,12 +1313,14 @@ cap test = 2                # at most 2 test chains at once; without a cap line 
   as when a device it needs is busy. A launch into a chain of the kind already, or the next slice
   of one, adds no chain and does not wait. `start`, `--over-cap` and a watch's launch go over the
   cap as over the slots, logged `over-cap`.
-- A launch that waits for its kind's cap holds back no later launch of another kind, as one that
-  waits for a slot does: a review starts beside it. Launches of its kind keep their order.
+- A launch that waits for its kind's cap holds back no later launch of another kind, unlike one
+  that waits for a slot: none waits behind it for a slot or for a resource it needs, so a review
+  starts beside it. Launches of its kind keep their order.
 - `take` of a resource that would make the session's chain one chain too many of a capped kind
   is refused with exit 1, as a busy one is: `cap test 2/2 (a, yours): take it again once one of
   them is done`. A chain of that kind already takes more. Your own `hold` is never refused, and it
-  counts, so the count can run over the cap.
+  counts, so the count can run over the cap. A `take` while `claude agents` does not answer, or by
+  a session no story file names (it has no chain), checks no cap.
 - `status` prints `cap test 1/2 · a` after the slots line (the stories counted, `yours` for your
   hold; `?/2` while `claude agents` does not answer), and the `waves` plan line follows its slots
   with `cap test 1/2`.
