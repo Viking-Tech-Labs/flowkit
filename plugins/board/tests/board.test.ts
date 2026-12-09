@@ -884,8 +884,8 @@ test('a hand-over line is no part of a section and takes no link; its window run
   ])
   const at = (h: number): number => new Date(2026, 11, 1, h, 0).getTime()
   expect(windowsOf('h', text, 0).map(w => ({ ...w, sections: w.sections.map(s => s.name) }))).toEqual([
-    { id: '0123abcd', story: 'h', how: 'launch', name: 'h-s2', at: at(10), until: at(12), sections: ['h-s2'], launched: [], discarded: [] },
-    { id: '4567cdef', story: 'h', how: 'into', name: null, at: at(12), until: null, sections: [], launched: [], discarded: [] },
+    { id: '0123abcd', story: 'h', how: 'launch', name: 'h-s2', at: at(10), until: at(12), startedAt: at(10), sections: ['h-s2'], launched: [], discarded: [] },
+    { id: '4567cdef', story: 'h', how: 'into', name: null, at: at(12), until: null, startedAt: at(12), sections: [], launched: [], discarded: [] },
   ])
   expect(windowsOf('h', '# h\n## h-s1 · 2026-12-01 09:00\nNext: none\n', 0)).toEqual([])
   expect(handedOf('{"id":"0123abcd","at":1,"session":"s","name":"","text":"go"}\n{"id":"0123ABCD","at":1,"text":"x"}\n{"id":"4567cdef","at":1.5,"text":"x"}\nnot json\nnull\n')).toEqual([
@@ -978,6 +978,24 @@ test('two targets show the least advanced, and a second hand-over\'s line ends t
     ['0000000b', 'working', [['a', 'a-s2', 'working', NOW - 3 * HOUR]]],
     ['bbbbbbb1', 'sent', []],
   ])
+})
+
+test('a session nothing shows yet is starting for ten minutes, as on its card, and only then ended', () => {
+  const texts = {
+    // launched a minute ago, queued hours ago and launched now, a successor a close started now: none is up yet
+    fresh: `# fresh\n${handOver('0000000c', 'fresh-s1', MIN / HOUR)}> launched fresh-s1 · ${stamp(MIN)} · by you\n`,
+    drained: `# drained\n${handOver('0000000d', 'drained-s1', 5)}> queued drained-s1 · ${stamp(5 * HOUR)} · slots 3/3\n> launched drained-s1 · ${stamp(MIN)} · by you\n`,
+    next: `# next\n${handOver('0000000e', 'next-s1', 5)}${close('next-s1', MIN, 'started next-s2')}`,
+    late: `# late\n${handOver('0000000f', 'late-s1', 5)}> launched late-s1 · ${stamp(11 * MIN)} · by you\n`,
+  }
+  expect(handedExport({}, texts).map(h => [h.id, h.state])).toEqual([
+    ['0000000c', 'working'],
+    ['0000000d', 'working'],
+    ['0000000e', 'working'],
+    ['0000000f', 'ended'],
+    ['bbbbbbb1', 'sent'],
+  ])
+  expect(windowsOf('drained', texts.drained, NOW).map(w => [w.at, w.startedAt])).toEqual([[NOW - 5 * HOUR, NOW - MIN]])
 })
 
 test('a hand-over is in the export for 7 days from its at, and its outputs are the texts saved in a window', () => {

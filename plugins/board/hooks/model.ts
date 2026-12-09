@@ -285,7 +285,8 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
 // A hand-over's target in a story file: its `> handover` line's id, how (`launch`, with the launched session's
 // name, or `into`, with none) and time, and what the file says from that line down to the next `> handover` line
 // (`until`, that line's time; null for the last): its sections, the sessions its `> launched` lines name while no
-// section stands there, and those a `> discarded` line ended.
+// section stands there, and those a `> discarded` line ended. `startedAt`: its newest start, the line's own time or
+// that of a `> launched` line below it.
 export type Window = {
   id: string
   story: string
@@ -293,6 +294,7 @@ export type Window = {
   name: string | null
   at: number
   until: number | null
+  startedAt: number
   sections: Section[]
   launched: string[]
   discarded: string[]
@@ -304,12 +306,17 @@ export const windowsOf = (story: string, text: string, mtimeMs: number): Window[
     const m = HANDOVER.exec(line)
     return m === null ? [] : [{ i, m }]
   })
-  const timeOf = (m: RegExpExecArray): number =>
-    new Date(Number(m[3]), Number(m[4]) - 1, Number(m[5]), Number(m[6]), Number(m[7])).getTime()
+  const timeOf = (m: RegExpExecArray, y = 3): number =>
+    new Date(Number(m[y]), Number(m[y + 1]) - 1, Number(m[y + 2]), Number(m[y + 3]), Number(m[y + 4])).getTime()
   return marks.map(({ i, m }, k) => {
     const next = marks[k + 1]
-    const part = parseStory(story, lines.slice(i + 1, next?.i ?? lines.length).join('\n'), mtimeMs, true)
+    const body = lines.slice(i + 1, next?.i ?? lines.length)
+    const part = parseStory(story, body.join('\n'), mtimeMs, true)
     const isInto = m[2] === 'into'
+    const starts = body.flatMap(line => {
+      const begun = LAUNCHED.exec(line)
+      return begun?.[2] === undefined ? [] : [timeOf(begun, 2)]
+    })
     return {
       id: m[1] ?? '',
       story,
@@ -317,6 +324,7 @@ export const windowsOf = (story: string, text: string, mtimeMs: number): Window[
       name: isInto ? null : (m[2] ?? null),
       at: timeOf(m),
       until: next === undefined ? null : timeOf(next.m),
+      startedAt: Math.max(timeOf(m), ...starts),
       sections: part?.sections ?? [],
       launched: (part?.launched ?? []).map(l => l.name),
       discarded: (part?.discarded ?? []).map(d => d.name),
@@ -1132,13 +1140,15 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
     for (const n of [...owed.keys()]) if (closed.has(n) || (owed.get(n) === 'pending' && w.discarded.includes(n))) owed.delete(n)
     const waits = (n: string) => queue.find(q => q.story === w.story && q.name === n)
     const asking = (c: Chip): boolean => c.state === 'needs-you' || asked.some(q => q.session === c.id)
+    const last = w.sections[w.sections.length - 1]
+    // a session nothing shows yet is starting, as on its card: for GRACE_MS from the window's newest start or close
+    const isStarting = snap.at - Math.max(w.startedAt, last?.at ?? 0) < GRACE_MS
     const stateOf = (named: readonly Chip[], n: string | null): HandState => {
       if (named.some(asking)) return 'needs-you'
       if (named.some(c => c.state === 'working' || c.state === 'idle')) return 'working'
       if (n !== null && waits(n) !== undefined) return 'queued'
-      return snap.isAgentsKnown ? 'ended' : 'working'
+      return snap.isAgentsKnown && !isStarting ? 'ended' : 'working'
     }
-    const last = w.sections[w.sections.length - 1]
     const states = [...owed].map(([n, kind]) =>
       kind === 'pending' ? ('needs-you' as const) : kind === 'watching' ? ('open' as const) : stateOf(chips.filter(c => c.name === n), n),
     )
