@@ -751,6 +751,11 @@ flowkit-session stop <session>                  ends its turn with one Escape, o
                                                 asks nothing (new in 0.32.0)
 flowkit-session tell <session> <text> [--stop]  one line while it runs; --stop ends its turn first
                                                 (new in 0.32.0)
+flowkit-session hand <session> <text>           hands it a piece of work, with its id, and records it
+                                                (new in 0.32.0)
+flowkit-session hand --into <story> [--handover <id>]
+                                                a hand-over sent into a task already running (new in
+                                                0.32.0)
 ```
 
 `<session>` is a session id, a name as `claude agents` lists it, or a process id. `locate` prints
@@ -787,6 +792,14 @@ typed, continued already, gone on or Claude Code's own to continue, and while a 
 is ahead (`the limit resets at <HH:MM>`); exit 3 with `no-stop` without a record. After three
 continues that ended on the limit again the record's state is `gave-up`, which was `unreachable`,
 and the waiter writes the continue it plans (`continues_at`), which the board's `limit` shows.
+
+New in 0.32.0, and not yet stable: `hand` is an app's Hand over. It types the text as `type`
+does, with `[hand-over <id>]` at its end, and records it in `~/.claude/flowkit/handovers.jsonl`;
+refused, it writes nothing. Where the work went is a `> handover <id> · <name> · <time>` line in
+each story's file: `flowkit-spawn --handover <id>` writes one for its launch (at its queueing for a
+queued one), and without the option the launching session's newest hand-over read since your
+newest prompt to it; `hand --into <story>` writes `into` for one sent into a task already running.
+The board's `handovers` works each target's state out from there; `docs/extending.md` has it all.
 
 New in 0.18.0: `claim` answers `flowkit continued it` only once `--wait` is over (5 seconds
 without it), and `release` is exit 3 when the claim was already gone. Help is only the word right

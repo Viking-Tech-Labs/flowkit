@@ -179,6 +179,7 @@ sessions' entries, `~/.claude/flowkit/sessions.json`, and the pending records of
 | `testQueues` | new in 0.6.0, not yet stable: every test queue, `~/.claude/stories/<name>.tests.md` ("The test queue"), beside a story file or not, by file name, as below |
 | `workspaces` | new, not yet stable: the names of the listed workspaces, `default` first, then in the file's order: also those with no story and no session |
 | `needsYou` | new, not yet stable: everything that waits for you, one object each, as below |
+| `handovers` | new in 0.11.0, not yet stable: what you handed a session (`handoff`'s `flowkit-session hand`, 0.32.0) and where it went, as below |
 | `watches` | new, not yet stable: the open watches, each as a watch below |
 | `capacity` | new, not yet stable: the capacity gate's slots, queue and resources, as below |
 
@@ -322,6 +323,16 @@ minute it started), epoch milliseconds, `null` while none. An app shows such a s
 and no Stop; `handoff`'s `flowkit-session tell` and `stop` (0.32.0) refuse it on the same rule
 (`plugins/handoff/tests/fixtures/closed.json`, which the board's tests read too). A `> told` or
 `> stopped` line of a story file is no part of a section: no request link is taken from it.
+
+New in 0.11.0, and not yet stable: `handovers`, what you handed a session through `handoff`'s
+`flowkit-session hand` (0.32.0, `~/.claude/flowkit/handovers.jsonl`), one object each for 7 days
+from its `at`, the open ones first, then the oldest first: `id`, `at`, `session`, `name`,
+`workspace`, `text`, `state`, `doneAt` and `targets`. A target is a `> handover <id> · <name>|into ·
+<time>` line of a story file: `story`, `at`, `how` (`launch` or `into`), `name`, `state`,
+`queuePlace`, `eta`, `requests`, `outputs` (the texts saved beside the story meanwhile) and
+`closedAt`, its state worked out from the file below its line, down to the next such line; the
+hand-over shows its least advanced target's, `sent` while it has none. A `> handover` line is no
+part of a section either. `docs/extending.md` ("The board's JSON") has each field in full.
 
 New, and not yet stable: a story that a launch started and no session has closed yet has an
 object too (before, a story file without a close gave none). Its file holds `> launched` lines and
