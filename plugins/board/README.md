@@ -36,7 +36,8 @@ a step of theirs is still open), fold into one line that unfolds.
 
 - `~/.claude/stories/<story>.md`: sections `## <session> · <YYYY-MM-DD HH:MM>` with a `Next:` line
   (`started`, `spawned`, `queued`, `pending`, `watching` or `none`), the FOR ME block and any
-  merge-request URL, and the `> discarded <name>` lines of `flowkit-start discard`. A story's name
+  merge-request URL, the `> discarded <name>` lines of `flowkit-start discard`, and (new in 0.10.0)
+  the `> about` line of what the task is for, whose link is none of the story's. A story's name
   has no dot: a dotted name beside it (`<story>.tests.md`, a text a close wrote for you such as
   `<story>.reply.md`) is never read as a story, even when it quotes a close (new in 0.7.0).
 - `claude agents --json --all`: interactive sessions by `status`, background ones by `state`.
@@ -202,6 +203,7 @@ A story:
 | `members` | every session name the file gives: its reporter (`<story>-report`), each close and each name a `Next:` line carries |
 | `workspace` | new, not yet stable: the workspace the story is in, the one its file's last `> workspace` line names; `default` without such a line, and when that name is listed no more |
 | `creator` | new in 0.5.0, not yet stable: who launched the story's first session, as its file's first `> launched` line says: `kind` (`session`, `you` from outside any session, or `watch`), `name` (the session's, null where it is not one word; the watch's; null for `you`) and `session` (the session's id, else null). `null` where that line names nobody (a line from before), where a heading `## <title> · <YYYY-MM-DD HH:MM>` stands above it (a close, a watch's section, a final report, a review's findings: the story began before that launch), and with no such line. `board` 0.4.0 and older give none |
+| `about` | new in 0.10.0 (with handoff 0.31.0), not yet stable: what the task is for, from a `> about <session> · <YYYY-MM-DD HH:MM> · <line>` line of its file: `text` (everything after the second ` · `), `at` (epoch milliseconds) and `by` (the session a launch started, or `to-do-check`). A launch writes it with `flowkit-spawn --about` while the story has none of a launch yet; the To Do Check writes `to-do-check`'s for a story with none (below). The first line of a launch, else the check's first; `null` with neither. No link or request of the story is taken from it |
 
 A step also says what the board reads in it beside its text (new in 0.8.0, and not yet stable), for
 a reader that groups and folds the steps: which merge or pull requests it names and what became
@@ -484,7 +486,7 @@ be read; `digest` then prints nothing on stdout and a line on stderr.
 | `at` | when it was taken, epoch milliseconds |
 | `isAgentsKnown` | as the snapshot's: `false` when `claude agents` gave no list. A story's `state` and `why` and a session's `state` are then read from the story files and the watches alone, so a session at work reads `closed` or `named`; `text` says so, and the session is told to rest no `done` or `outdated` on them |
 | `steps` | the open steps, numbered from 1 in the snapshot's order (story by story, newest first within one): `n`, `key`, `story`, `text`, `from`, `at`, `title` (the one `apply` kept, else `null`), `requests`, `watch` and `later` as in the snapshot, and `sessions`, below |
-| `stories` | one per story that has a step there: `story`, `workspace`, `state`, `why` and `closes` as in the snapshot, `since`: the sections of its file after the oldest of its steps' sections, oldest first, the newest eight of them, each `name`, `at`, `final` (a final report), `next` (its `Next:` text, at most 80 characters, else `null`) and `watch` (the words of a watch's `Watch:` line, else `null`), and `earlier`: how many older ones `since` leaves out |
+| `stories` | one per story that has a step there: `story`, `workspace`, `state`, `why`, `closes` and (new in 0.10.0) `about` as in the snapshot, `since`: the sections of its file after the oldest of its steps' sections, oldest first, the newest eight of them, each `name`, `at`, `final` (a final report), `next` (its `Next:` text, at most 80 characters, else `null`) and `watch` (the words of a watch's `Watch:` line, else `null`), and `earlier`: how many older ones `since` leaves out |
 | `skipped` | the keys asked for that are no open step now, and the open steps past the 150, each `key` and `why` |
 | `text` | what the check's session reads: the same, in words, with the time it was taken |
 
@@ -512,7 +514,8 @@ nothing saved, for five minutes at most. Safe mode leaves out your CLAUDE.md, ho
 nothing of yours runs and nothing of yours is told about it; it needs a Claude Code that knows
 `--safe-mode`. The session reads the digest and nothing else, and answers each number on a line of
 its own: `<n> keep`, `<n> done: <why>`, `<n> outdated: <why>`, `<n> shorter: <a title>` or `<n>
-unsure: <why>`. Its answer names numbers only: flowkit maps each back to its step's key, so an
+unsure: <why>`; and (new in 0.10.0) for a task whose `about` is `null` one line `about <task>: <what
+it is for>`, the digest's `text` saying `About: none yet.` under it. Its answer names numbers only: flowkit maps each back to its step's key, so an
 answer can name no step the digest did not number, and a step's text, whatever it says, cannot
 make the session write anything. The check prints one JSON object, every key there whatever
 happened:
@@ -525,6 +528,7 @@ happened:
 | `kept` | the numbers it answered `keep` |
 | `unanswered` | the numbers it gave no answer that was read: nothing, or only lines in `unread` |
 | `unread` | its lines that begin with a number and answer nothing, each `line` and `why`: `number` (no step has that number), `again` (a second answer for a number), `word` (none of the five answers, or one with other words after it than a why or a title behind a `:`, a dash or a full stop), `title` (`shorter` without a title shorter than the step's text) |
+| `abouts` | new in 0.10.0: what the session says a task with no `about` is for, a task at most once, each `story` and `text` (made one line, white space and control characters one space, at most 200 characters, cut with `…`), to hand to `apply`. A line for a task that has one, that the digest does not list, or with no text is passed over |
 | `skipped` | as the digest's |
 | `session` | `null` when none was started (no open step), else `model` and `effort` as started, and `id`, `costUsd` and `ms` as the session said them (each `null` where it did not) |
 | `error` | `null`, or one word for why the check failed: `claude` (no `claude` on `PATH`), `old` (it does not know a flag the check passes), `timeout`, `failed` (the session failed: not logged in, a refusal, an error), `answer` (it printed no answer, or one that names none of the steps), `ticks` (a ticks' file of another version or shape), `stories` (a stories folder that cannot be read). Take a word you do not know as a failure with its `text` |
@@ -564,6 +568,15 @@ the same order: `key`, `do`, `result` and `why`:
 | `already` | nothing to make: ticked already (a drop is a tick), not ticked, the same title, no title |
 | `gone` | the step as the check saw it is not there now, so nothing is made: no step has that key (a close after the check listed it again under its own name, or reworded it, a final report cut the list, its story's file is gone), or, `why` `again`, a newer section lists it under the same name, its `at` not the one given |
 | `refused` | not made; `why` says why: `watch`, a drop of a watch's line (tick it); `title`, a title that is empty, more than one line, holds a control character, or is no shorter than the step's text |
+
+New in 0.10.0, and not yet stable: `{"do": "about", "story": "<slug>", "text": "<one line>"}`, the
+check's `abouts` as they are. Under the same lock it appends `> about to-do-check · <YYYY-MM-DD
+HH:MM> · <text>` (the text made one line of at most 200 characters) to `~/.claude/stories/<slug>.md`
+while that file has no `> about` line, a launch's or the check's; a launch's line written later comes
+before it. Its result has `story` in the place of `key`: `applied`; `already` (the file has one);
+`gone` (no such story file); `refused` with `why` `text` (nothing left of it once made one line) or
+`story` (its file could not be read). An about is no tick: a list of them alone leaves the ticks'
+file as it is and creates none.
 
 `why` is `null` but for `refused` and that `gone`. `untick` and `untitle` need no step: they put
 back what the file holds for that key, whether a step has it now or not, and a list of them alone

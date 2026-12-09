@@ -167,12 +167,14 @@ per event, each starting with `> `:
 | `> workspace <session> · <time> · <name>` | a launch found no workspace named in the file and wrote the one it belongs to ([Workspaces](#workspaces)); the last such line is the story's workspace |
 | `> dropped <name> · <time> · by <who>` | `flowkit-capacity drop` took a queued launch of the story out of the queue: nothing starts it. `<who>` as on a `> launched` line |
 | `> autoclosed <name> · <time> · <reason>` | the tick closed a session of the story by its last reply (`autoclose_reply=` in `handoff.conf`, the `handoff` README's "The tmux kit"); `~/.claude/flowkit/autoclosed.log` has the line that takes it up again |
+| `> about <name> · <time> · <line>` | what the task is for, a reminder for whoever comes back to it: `flowkit-spawn --about <line>` (and `flowkit-start session … --about`) writes it after its `> launched` line while the file has no such line of a launch yet, so a task's first launch that says it writes it, once; a queued launch keeps it until it starts. `flowkit-board apply` writes the To Do Check's, `> about to-do-check · <time> · <line>`, for a story with none at all ([The board's JSON](#the-boards-json)). Its text is everything after the second ` · `: one line (white space and control characters one space) of at most 200 characters, cut with `…`; no request link is read from it. The first line of a launch is the story's, else the check's first: the board's export gives it as the story's `about`. New in handoff 0.31.0 and board 0.10.0, and not yet stable |
 
 Stable: the file's place, the section heading, the `Next:` line of a close, and for each line above
-but `> discarded`, `> dropped` and `> autoclosed` its first word and that a name follows it. The
-text after that is for people and may be reworded, but for the `· by <who>` that ends a
-`> launched` line, which is data, new and not yet stable. `> discarded`, `> dropped` and
-`> autoclosed` are new and not yet stable, as what writes them.
+but `> discarded`, `> dropped`, `> autoclosed` and `> about` its first word and that a name follows
+it. The text after that is for people and may be reworded, but for the `· by <who>` that ends a
+`> launched` line and the whole of a `> about` line, which are data, new and not yet stable.
+`> discarded`, `> dropped`, `> autoclosed` and `> about` are new and not yet stable, as what writes
+them.
 New, and not yet stable: a close's `Next: pending <name>` with the `Prompt:` line under it is also
 kept as data, which `flowkit-start waiting` prints ([below](#flowkit-start-a-start-by-a-program)),
 and so is a watch's section that leaves its start to you the same way.
@@ -690,7 +692,8 @@ flowkit-start workspaces
 flowkit-start coord <workspace> [<prompt file>] [--repo <folder>]
                     [--confirm <model>/<effort>] [--dry-run]
 flowkit-start session <workspace> --kind <kind> (--story <slug> | --single) [<prompt file>]
-                    [--repo <folder>] [--name <name>] [--confirm <model>/<effort>] [--dry-run]
+                    [--repo <folder>] [--name <name>] [--about <line>] [--confirm <model>/<effort>]
+                    [--dry-run]
 flowkit-start waiting
 flowkit-start found
 flowkit-start next <name> [--confirm <model>/<effort>] [--dry-run]
@@ -707,7 +710,8 @@ from, go to standard error. It looks for `claude` and `tmux` in `~/.local/bin`,
 `/opt/homebrew/bin` and `/usr/local/bin` after the caller's own `PATH`: a program the system
 starts has none of them, and with no `PATH` at all the system's own folders come first, never
 the folder it is called from. An option's value is never a word that starts with `-`: `--confirm
---dry-run` is a wrong call (exit 2), not a start.
+--dry-run` is a wrong call (exit 2), not a start. `--about` is the one whose value is free text, a
+`-` at its start too.
 
 **`workspaces`** prints the list, `default` first and then as `workspaces.conf` has them, read
 only. `target` is `null` for a workspace that names none, and `driver` is the launch driver of
@@ -733,7 +737,11 @@ one, a second start is refused (exit 4, `"refused": "coordinator"`) and `session
 `implementation`, `review`, `docs`, `config`; `plan`, `invest`, `impl` for short): a story's with
 `--story <slug>`, which takes a prompt file, gets the story's reporter where `reporter=on` and may
 be queued by the capacity gate; or a one-off with `--single`. A prompt file whose header carries
-`Kind:`, `Needs:` and `Left:` is counted by the gate as a session's own launch is.
+`Kind:`, `Needs:` and `Left:` is counted by the gate as a session's own launch is. `--about <line>`
+(new in handoff 0.31.0, not yet stable) says what the task is for, the person's own words where
+they handed it over: `flowkit-spawn --about` writes it as the story's `> about` line at the launch
+while the story has none of a launch yet ([The story file's lines](#the-story-files-lines)); a
+one-off writes none, and an empty one is a wrong call.
 
 **`waiting`** prints the sessions that wait for your start, the oldest first, read only. A close
 that drafted the next session's prompt and launched nothing writes `Next: pending <name>` into the
@@ -1289,6 +1297,11 @@ until a release's notes say they stay, and while they do `version` does not coun
   and older give none. Every form and every null case is a case of
   `plugins/handoff/tests/fixtures/launched-by.json`, which the board's tests read too: hold a
   reader of the line of your own to it.
+- `about` on every story (new in board 0.10.0 and handoff 0.31.0, not yet stable): what the task is
+  for, from a `> about` line of its file ([The story file's lines](#the-story-files-lines)): `{"text":
+  "<one line>", "at": <epoch ms>, "by": "<the session its launch started, or to-do-check>"}`, the
+  first line of a launch, else the To Do Check's first; null with neither. A section's links and
+  requests take nothing from it.
 
 - A story's `steps` are cut (new in board 0.6.0): the newest `## Final report`'s list and the steps of each
   section after it (a watch's, a fix's close); every close's where there is no final report.
@@ -1398,7 +1411,16 @@ More verbs, new and not yet stable too (the `board` README has each in full):
   file's lock and reports each one: `applied`, `already`, `gone` (the step as the check saw it is not
   there now: its story's file changed since, and nothing is made for it) or `refused` (a drop of a
   watch's line, which is only ticked, or a title that is no one shorter line). Nothing starts a check
-  by itself.
+  by itself. New in board 0.10.0, and not yet stable: what a task is for. The digest's `stories` each
+  have the story's `about` (null with none), its text says `About: <line>` or `About: none yet.`
+  under each task, and the session writes `about <task>: <line>` for a task with none: `check`
+  prints them in `abouts`, `[{"story", "text"}]`, one a task at most, made one line of at most 200
+  characters (`[]` whatever happened, a failure too; the check's `version` stays 1). `apply` takes
+  `{"do": "about", "story": "<slug>", "text": "<one line>"}` and appends `> about to-do-check · <time> ·
+  <text>` to that story's file while it has no `> about` line at all; its result has `story` where a
+  step's has `key`: `applied`, `already` (the file has one, a launch's or the check's), `gone` (no such
+  story file), or `refused` (`why`: `text`, nothing left of it once made one line; `story`, its file
+  could not be read). An about is no tick: it leaves the ticks' file as it is.
 - `flowkit-board version [--json]` prints the plugin's version, the snapshot's and the ticks'
   file's, and the runtime it found (`bun`, `node` or none). It answers without a runtime: that is
   how a caller learns one is missing. New in board 0.9.0: `check`, the version of the To Do Check's
