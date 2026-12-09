@@ -1815,8 +1815,8 @@ def forge_pass(t, one=False, beat=None):
             for tool in tools or ():
                 try:
                     state = forge_ask(url, tool)
-                except Broken as e:
-                    failed = failed or forge_words(e)
+                except Exception as e:  # whatever fails is this ask's failure: the pass goes on to the next request
+                    failed = failed or forge_words(e if isinstance(e, Broken) else f"{tool}: {type(e).__name__}: {e}")
                     continue
                 entry.update(state=state, answered=t, asked=t, error=None, tool=tool,
                              tries=(entry.get("tries") or 0) + 1 if state == "closed" else 0)
