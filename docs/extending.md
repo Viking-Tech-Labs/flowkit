@@ -168,9 +168,11 @@ per event, each starting with `> `:
 | `> dropped <name> · <time> · by <who>` | `flowkit-capacity drop` took a queued launch of the story out of the queue: nothing starts it. `<who>` as on a `> launched` line |
 | `> autoclosed <name> · <time> · <reason>` | the tick closed a session of the story by its last reply (`autoclose_reply=` in `handoff.conf`, the `handoff` README's "The tmux kit"); `~/.claude/flowkit/autoclosed.log` has the line that takes it up again |
 | `> about <name> · <time> · <line>` | what the task is for, a reminder for whoever comes back to it: `flowkit-spawn --about <line>` (and `flowkit-start session … --about`) writes it after its `> launched` line while the file has no such line of a launch yet, so a task's first launch that says it writes it, once; a queued launch keeps it until it starts. `flowkit-board apply` writes the To Do Check's, `> about to-do-check · <time> · <line>`, for a story with none at all ([The board's JSON](#the-boards-json)). Its text is everything after the second ` · `: one line (white space and control characters one space) of at most 200 characters, cut with `…`; no request link is read from it. The first line of a launch is the story's, else the check's first: the board's export gives it as the story's `about`. New in handoff 0.31.0 and board 0.10.0, and not yet stable |
+| `> told <name> · <time> · <line>` | `flowkit-session tell` typed a line to the session: its text, one line (white space one space) of at most 200 characters, cut with `…`, everything after the second ` · `; no request link is read from it. New in handoff 0.32.0 and board 0.11.0, and not yet stable |
+| `> stopped <name> · <time>` | `flowkit-session stop` (or `tell --stop`) pressed Escape to end the session's turn. New in handoff 0.32.0, and not yet stable |
 
 Stable: the file's place, the section heading, the `Next:` line of a close, and for each line above
-but `> discarded`, `> dropped`, `> autoclosed` and `> about` its first word and that a name follows
+but `> discarded`, `> dropped`, `> autoclosed`, `> about`, `> told` and `> stopped` its first word and that a name follows
 it. The text after that is for people and may be reworded, but for the `· by <who>` that ends a
 `> launched` line and the whole of a `> about` line, which are data, new and not yet stable.
 `> discarded`, `> dropped`, `> autoclosed` and `> about` are new and not yet stable, as what writes
@@ -258,7 +260,26 @@ flowkit-session turns <session> --after <ms> [--json] [--earlier]
                                                 its turns since a time (new in 0.26.0, not yet stable);
                                                 --earlier (new in 0.30.0): those of its name's sessions
                                                 before it too
+flowkit-session stop <session>                  ends its turn with one Escape, only while it works and
+                                                asks nothing (new in 0.32.0, not yet stable)
+flowkit-session tell <session> <text> [--stop]  one line while it runs: queued at work, its next prompt
+                                                when idle; --stop ends the turn first (new in 0.32.0,
+                                                not yet stable)
 ```
+
+`stop` and `tell` are what an app's Stop and its line to a session call. Each reads the session file
+and the screen again right before its key, under a lock of the session's own that it takes without
+waiting (`another stop or line is under way`): `stop` presses only where Claude Code says `busy` and
+the screen shows `esc to interrupt` below the prompt box with no dialog there, and counts the turn
+stopped once the transcript has Claude Code's interrupt from after the press; `tell --stop` types its
+line only after that, as the next prompt, so an Escape never ends a turn that has read it. Both refuse
+once the session's close is recorded (a line would start it again; the close's last steps would be
+cut), and `tell` while a usage limit or an API error has stopped it (flowkit's waiter or `continue`
+types into that box). A line goes into the story file as `> told`, a stop as `> stopped`
+([The story file's lines](#the-story-files-lines)), so its coordinator sees them. Their lines and exit
+codes: `flowkit-session stop --help`, `flowkit-session tell --help`. Seen on Claude Code 2.1.340: a
+line typed while a turn runs is queued (`⎿ Queued`) and taken at the next tool's end within that
+turn; an Escape with a line queued ends the turn and sends the line at once as the next prompt.
 
 `<session>` is a session id, a name as `claude agents` lists it, or a process id (digits alone).
 A hook gets the first as `session_id` on its standard input and the last as `$CLAUDE_PID`.
@@ -1375,6 +1396,12 @@ until a release's notes say they stay, and while they do `version` does not coun
   <session>`. Every case, with that command's answer, is one of
   `plugins/handoff/tests/fixtures/limit-records.json`, which the board's tests read too: hold a
   reader of your own to it.
+- `closedAt` on every session in `stories[].sessions` (new in board 0.11.0, not yet stable), with
+  `handoff` 0.32.0: when its close was recorded in its story file (the newest section of its name,
+  not a final report, at or after the minute it started), epoch milliseconds, `null` while none. A
+  session with one gets neither a line box nor Stop: `flowkit-session tell` and `stop` refuse it on
+  the same rule. Every case is one of `plugins/handoff/tests/fixtures/closed.json`, which the
+  board's tests read too.
 - `dropped`, `title` and `titledAt` on a FOR ME step (new in board 0.9.0, not yet stable), beside
   `ticked` and like it only when the ticks' file is one the board reads: whether its tick is a drop
   (taken off the list as outdated, not done; it is ticked too), the short title `flowkit-board apply`
