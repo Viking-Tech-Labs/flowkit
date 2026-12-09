@@ -2546,7 +2546,8 @@ def session_stop(row, at, found, text=None, stop=True):
     the key. A stop counts once the transcript has Claude Code's interrupt from after the press, and
     `--stop` types its line only then, as the next prompt: an Escape never ends a turn that has read
     the line (a line queued before the press could be taken at a tool's end). (exit code, line)."""
-    sid, name = row["sessionId"], row.get("name") or row["sessionId"]
+    sid = row["sessionId"]
+    name = row["name"] if SAFE.fullmatch(row.get("name") or "") else sid  # one word in the story file's line, else its id
     status = lambda: session_file(row.get("pid"), sid).get("status")
     lock = CLAUDE / "flowkit" / "reach" / f"{sid}.lock"
     lock.parent.mkdir(parents=True, exist_ok=True)
