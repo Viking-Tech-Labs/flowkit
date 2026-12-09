@@ -86,6 +86,10 @@ const strip = (text: string): string => text.replace(EDGES, '')
 // apply` writes the To Do Check's, `> about to-do-check · …`, for a story with none at all. Its text is
 // everything after the second ` · `; no request link is taken from it.
 const ABOUT = /^> about (\S+) · (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) · ([\s\S]*)$/
+// "> told <session> · <YYYY-MM-DD HH:MM> · <line>" and "> stopped <session> · <YYYY-MM-DD HH:MM>": a line
+// `flowkit-session tell` typed to a session, and a turn `stop` ended. The told line is his free text: no
+// request link is taken from it, nor from the stop.
+const REACHED = /^> (?:told \S+ · \d{4}-\d{2}-\d{2} \d{2}:\d{2} · [\s\S]*|stopped \S+ · \d{4}-\d{2}-\d{2} \d{2}:\d{2})$/
 export const ABOUT_CHECK = 'to-do-check'
 export const ABOUT_MAX = 200
 // The first `> about` line of a launch, else the To Do Check's first; none where neither has a text.
@@ -108,6 +112,15 @@ export const aboutOf = (text: string): About | undefined => {
 export const aboutLine = (text: string): string => {
   const chars = [...text.replace(/[\p{Cc}\p{Z}\s]+/gu, ' ').trim()]
   return chars.length <= ABOUT_MAX ? chars.join('') : `${chars.slice(0, ABOUT_MAX - 1).join('').trimEnd()}…`
+}
+
+// When a session's close was recorded: the newest section of its name in its story, not a final
+// report, at or after the minute it started; null while none. handoff's `flowkit-session tell`
+// refuses a line on the same rule (closed_in), both held to tests/fixtures/closed.ts.
+export const closedOf = (story: Story | undefined, c: { name: string; startedAt?: number }): number | null => {
+  const since = Math.floor((c.startedAt ?? 0) / 60000) * 60000
+  const ats = (story?.sections ?? []).filter(s => s.name === c.name && !s.isFinal && s.at >= since).map(s => s.at)
+  return ats.length === 0 ? null : Math.max(...ats)
 }
 
 const creatorOf = (line: string): Creator | undefined => {
@@ -180,7 +193,7 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
     const isUnderHead = isHead
     isHead = false
     // what the task is for (aboutOf): no part of a section, its links none of the section's
-    if (ABOUT.test(line)) continue
+    if (ABOUT.test(line) || REACHED.test(line)) continue
     // As handoff's backend.py reads it (story_workspace): the last such line, its last " · " field.
     if (line.startsWith('> workspace ')) workspace = line.includes(' · ') ? strip(line.slice(line.lastIndexOf(' · ') + 3)) : ''
     const begun = LAUNCHED.exec(line)
@@ -1051,7 +1064,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
           }
         }),
         workspace,
-        sessions: chips.map(c => ({ ...c, workspace, limit: limit(c.id) })),
+        sessions: chips.map(c => ({ ...c, workspace, limit: limit(c.id), closedAt: closedOf(story, c) })),
         forMeFrom: [...(story === undefined ? [] : cutOf(story))].reverse().find(s => s.forMe.length > 0)?.name ?? null,
         members: [
           ...new Set([

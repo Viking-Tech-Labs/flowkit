@@ -135,6 +135,8 @@ PARKED = {"pane": "%21", "tab": "late", "index": "1", "story": "late", "line": "
 ASK_PENDING = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "ask" / "pending.json"
 # Story files and the starts their last close leaves: the board's copy, and handoff's own.
 LAST_CLOSE = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "last-close.json"
+# Story files and when a session's close is recorded in one: the board's copy, and handoff's own.
+CLOSED = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "closed.json"
 # Story files and who launched each: the board's copy, and handoff's own.
 LAUNCHED_BY = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "launched-by.json"
 # Test-queue texts, their lines and whether each waits on the user: the board's copy, and handoff's own.
@@ -218,7 +220,7 @@ class BoardCommand(unittest.TestCase):
                          ("a", "running", "a-s2 working", "a-s1", ["a-report", "a-s1", "a-s2"]))
         self.assertEqual(story["sessions"], [{"id": "x1", "name": "a-s2", "state": "working", "ctx": 34,
                                               "cost": 2.5, "repo": "app", "cwd": "/w/app", "isReporter": False,
-                                              "workspace": "default", "limit": None}])
+                                              "workspace": "default", "limit": None, "closedAt": None}])
         self.assertEqual(story["steps"], [{"key": KEY, "text": "Push main.", "from": "a-s1", "at": STEP_AT, **MARKS, "ticked": False,
                                            "tickedAt": None, "dropped": False, "title": None, "titledAt": None}])
         (self.claude / "flowkit").mkdir()
@@ -298,6 +300,9 @@ class BoardCommand(unittest.TestCase):
 
     def test_the_last_close_cases_are_handoff_s_own_fixture(self):
         self.assertEqual(module("last-close.ts"), json.loads(LAST_CLOSE.read_text(encoding="utf-8")))
+
+    def test_the_closed_cases_are_handoff_s_own_fixture(self):
+        self.assertEqual(module("closed.ts"), json.loads(CLOSED.read_text(encoding="utf-8")))
 
     def test_the_launched_by_cases_are_handoff_s_own_fixture(self):
         self.assertEqual(module("launched-by.ts"), json.loads(LAUNCHED_BY.read_text(encoding="utf-8")))
