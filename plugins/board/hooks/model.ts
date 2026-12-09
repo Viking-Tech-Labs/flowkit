@@ -1178,7 +1178,9 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
     let state = least(states)
     if (requests.length > 0 && (state === 'done' || state === 'open')) {
       const isOpen = requests.some(r => r.state === 'open' || r.state === 'unknown')
-      state = isOpen ? 'open' : state === 'open' ? 'merged' : 'done'
+      // a watch it still waits for: merged once a request has merged, never for one closed without a merge
+      if (state === 'open') state = !isOpen && requests.some(r => r.state === 'merged') ? 'merged' : 'open'
+      else if (isOpen) state = 'open'
     }
     const mine = new Set([...owed.keys(), ...closed])
     const isStep = (card?.steps ?? []).some(s => beside.ticks?.[s.key] !== true && w.sections.some(x => x.name === s.from && x.at === s.at))
