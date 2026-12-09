@@ -65,6 +65,9 @@ export type CapacityStatus = {
     waits?: string
     // put first in the drain's order (`flowkit-capacity start`), which the export's queue does not carry
     first?: boolean
+    // the part of the line it waits in, in the drain's order: watch, first, priority or queue (the rest);
+    // a status.json of handoff 0.33.0 or older has none
+    group?: string
   }[]
   watches: Watch[]
 }

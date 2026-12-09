@@ -487,6 +487,14 @@ test('the capacity block reads the shared status.json fixture: slots, queue, eac
     `simulator: demo-s2 since ${at(1786700000)} (take)`,
     'backend free',
   ])
+  // the next start is the soonest, not the first in line's: one that waits for a tmux server, or whose start lies
+  // before the file was written, is left out
+  const row = STATUS.queue[0] as CapacityStatus['queue'][number]
+  const etas = [{ eta: 1786703100 }, { eta: 1786702000 }, { eta: 1786700500, waits: 'server' }, { eta: 1786699000 }, { eta: null }]
+  expect(capacityParts({ ...STATUS, queue: etas.map((q, n) => ({ ...row, id: n, ...q })) }, STATUS.at * 1000)[1]).toBe(
+    `queued 5 (next ~${at(1786702000)})`,
+  )
+  expect(capacityParts({ ...STATUS, queue: [{ ...row, eta: 1786699000 }] }, STATUS.at * 1000)[1]).toBe('queued 1')
   const later = {
     ...STATUS,
     agents: 'unknown' as const,
@@ -796,6 +804,20 @@ test('the export carries the open watches and the capacity of status.json, each 
   }
 })
 
+test('a hand-over waits in the queue at its place by group: watch launches, those put first, priority, the rest', () => {
+  const first = STATUS.queue[0] as CapacityStatus['queue'][number]
+  const mine = { ...first, id: 31, name: 'queued-s1', story: 'queued', by: 'coord (c0)', eta: 1786700200 }
+  const place = (queue: CapacityStatus['queue']) =>
+    handedExport({ status: { ...STATUS, queue } }).find(h => h.id === 'aaaaaaa1')?.targets[0]?.queuePlace
+  expect(place([mine, { ...first, id: 32, group: 'priority' }])).toBe(2)
+  expect(place([{ ...mine, group: 'priority' }, { ...first, id: 32, group: 'priority' }])).toBe(1)
+  expect(place([{ ...first, id: 30, group: 'queue' }, mine, { ...first, id: 32, group: 'first' }, { ...first, id: 33, group: 'watch' }])).toBe(4)
+  expect(place([mine, { ...first, id: 32, group: 'a group of a later handoff' }])).toBe(1)
+  // a status.json of handoff 0.33.0 or older names no group: a watch's launch, then one put first, then the oldest
+  const { group, ...older } = first
+  expect(place([{ ...older, ...mine, group: undefined }, { ...older, id: 32, first: true }])).toBe(2)
+})
+
 test('a start the user or a coordinator discarded is pending no more, and with none left the story is done', () => {
   const pend = close('p-s1', 5 * HOUR, 'pending p-s2, p-s3')
   const thrown = (name: string, by = 'you'): string => `> discarded ${name} · ${stamp(HOUR)} · by ${by}\n`
@@ -917,7 +939,7 @@ const handedExport = (beside: Parameters<typeof exportOf>[2] = {}, texts = HANDE
   const first = STATUS.queue[0] as CapacityStatus['queue'][number]
   const status = {
     ...STATUS,
-    queue: [{ ...first, id: 31, name: 'queued-s1', story: 'queued', by: 'coord (c0)', eta: 1786700200 }, { ...first, id: 32, by: 'watch' }],
+    queue: [{ ...first, id: 31, name: 'queued-s1', story: 'queued', by: 'coord (c0)', eta: 1786700200 }, { ...first, id: 32, by: 'watch', group: 'watch' }],
     watches: [{ ...(STATUS.watches[0] as CapacityStatus['watches'][number]), name: 'app!7', story: 'merged', phase: 'target', url: `${MRS}/7` }],
   }
   const windows = Object.entries(texts).flatMap(([name, text]) => windowsOf(name, text, NOW - HOUR))
@@ -1528,7 +1550,8 @@ const stubWorld = (on: On, agentsOut: string = JSON.stringify(AGENTS), capacity:
     '/home/n/.claude/stories/draft.md': 'a prompt draft with FOR ME in it, no close section\n',
     '/home/n/.claude/session-stats/s5.json': JSON.stringify({ ctx_pct: 61, cost_usd: 141.2 }),
     '/home/n/.claude/session-stats/s1.json': '{"ctx_pct": 4',
-    '/home/n/.claude/capacity/status.json': JSON.stringify({ ...capacity, at: NOW / 1000 }),
+    // written now, its launch expected ten minutes on
+    '/home/n/.claude/capacity/status.json': JSON.stringify({ ...capacity, at: NOW / 1000, queue: capacity.queue.map(q => ({ ...q, eta: NOW / 1000 + 600 })) }),
     ...(parked === undefined ? {} : { '/home/n/.claude/flowkit/parked.json': parked }),
   }
   const mtimes: Record<string, number> = {

@@ -81,6 +81,7 @@ AUDIT = re.compile(r"^audit\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*=\s*(.+)$")  # a re
 STOP = re.compile(r"^stop\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*=\s*(.+)$")  # the command that stops a resource left free
 WEIGHT = re.compile(r"^weight\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*=\s*(\S+)$")  # the slots a chain of a kind counts
 CAP = re.compile(r"^cap\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*=\s*(\S+)$")  # the most chains of a kind at once
+GROUPS = ("watch", "first", "priority", "queue")  # the parts of the queue's line, in the order the drain takes them
 UNMARKED = re.compile(r"^unmarked\s*=\s*([A-Za-z0-9][A-Za-z0-9._-]*)$")  # the kind a session with no `Kind:` counts as
 IMPLIES = re.compile(r"^kind\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*=\s*([A-Za-z0-9][A-Za-z0-9._-]*)$")  # the kind a resource's holder counts as
 SINCE = re.compile(r"^(\d+(?:\.\d+)?)([dhm])$")  # report --since 7d, 36h, 90m
@@ -848,7 +849,7 @@ def watches():
 
 def status_data(rows, t):
     """The snapshot status.json holds: slots, each kind's cap, chains, resources, the queue, oldest
-    first, and the open watches. A free resource the minute pass stopped, or could not stop, carries that stamp
+    first, each launch with its group (GROUPS), and the open watches. A free resource the minute pass stopped, or could not stop, carries that stamp
     as `stop` until its next lease, or until a session runs a command on it without one."""
     cfg = load_config()
     found = chains(rows, t, cfg=cfg)
@@ -877,7 +878,7 @@ def status_data(rows, t):
             "queue": [{"id": e["id"], "name": e.get("name", ""), "story": e.get("story", ""), "tree": e.get("tree", ""),
                        "needs": sorted(e.get("needs", [])), "left": e.get("left"), "queued": e.get("queued"),
                        "by": e.get("by", ""), "continuation": bool(e.get("continuation")), "why": e.get("why", ""),
-                       "first": bool(e.get("first")), "over_cap": bool(e.get("over_cap")),
+                       "first": bool(e.get("first")), "over_cap": bool(e.get("over_cap")), "group": group(cfg, e, t),
                        "eta": plan[("queue", e["id"])]["start"] or e.get("eta"),
                        **({"waits": e["waits"]} if e.get("waits") else {})} for e in waiting],
             "watches": watches()}
@@ -948,7 +949,7 @@ def status_lines(data):
         else:
             lines.append(f"resource {r['name']} · held by {r['holder'] or r['session']}"
                          f"{' (' + r['story'] + ')' if r['story'] else ''} since {clock(r['since'])} ({r['why']})")
-    for n, q in enumerate(sorted(data["queue"], key=lambda q: (q["by"] != "watch", not q.get("first"))), 1):
+    for n, q in enumerate(sorted(data["queue"], key=lambda q: GROUPS.index(q["group"])), 1):
         lines.append(f"queue #{n} {q['name']}{' (' + q['story'] + ')' if q['story'] else ''} · id={q['id']}"
                      f"{' · first' if q.get('first') else ''} · {q['why']}"
                      f"{' · needs ' + ', '.join(q['needs']) if q['needs'] else ''} · queued {clock(q['queued'])} by {q['by']}"
@@ -1020,10 +1021,22 @@ def entries(flying=False):
     return sorted(out, key=lambda e: e["id"])
 
 
-def in_line(waiting):
-    """Queued launches in the order the drain takes them: a watch's launches, then those `start`
-    put first, then the rest, each in the order given (entries() gives the oldest first)."""
-    return sorted(waiting, key=lambda e: (not e.get("watch"), not e.get("first")))
+def group(cfg, e, t):
+    """The part of the line queued launch e waits in at t (GROUPS): `watch` (a watch's launch),
+    `first` (`start` put it first), `priority` (its own mark says so, or it has waited the wait
+    limit: waited) or `queue`, the rest."""
+    if e.get("watch"):
+        return "watch"
+    if e.get("first"):
+        return "first"
+    return "priority" if e.get("priority") or waited(cfg, e, t) else "queue"
+
+
+def in_line(waiting, cfg, t):
+    """Queued launches in the order the drain takes them at t: by their group (a watch's launches,
+    those `start` put first, priority, the rest), each in the order given (entries() gives the
+    oldest first)."""
+    return sorted(waiting, key=lambda e: GROUPS.index(group(cfg, e, t)))
 
 
 def queued():
@@ -1145,12 +1158,13 @@ def medians(log_events):
 
 def forecast(cfg, found, waiting, items, t, log_events=None):
     """When each queued launch, then each planned item, would start and be ready to test: drain's
-    rules replayed (a watch's launches, then those put first, then the oldest first; a new chain
+    rules replayed (a watch's launches, then those put first, then priority, then the rest; a new chain
     needs room for its weight on the machine and in its repo, a tree already running needs none,
     nor does a continuation; every need free at once; a launch of a kind with a `cap` waits while
     the cap is reached, unless it went over the cap, and holds back nobody else, for a slot or a
     resource (capped); one that fits passes an earlier one that waits for a slot until that one has
-    waited the wait limit (waited); nobody passes an earlier one that wants the same resource) over the running
+    waited the wait limit (waited); nobody passes an earlier one that wants the same resource; the
+    order is the drain's at each moment, in_line) over the running
     chains' remaining slices (`Left:` of their latest start) at per-repo medians, each at the
     weight it counts now; the user's hold counted with a chain counts until the later of the two
     ends. Items are {name, tree, slices, needs} and, optionally, kind. Returns
@@ -1181,8 +1195,8 @@ def forecast(cfg, found, waiting, items, t, log_events=None):
     pending = [{"key": ("queue", e["id"]), "tree": e.get("tree") or "", "story": e.get("story") or "",
                 "needs": set(e.get("needs", [])),
                 "slices": (e.get("left") or 0) + 1, "free": bool(e.get("continuation") or e.get("over_cap")),
-                "over": bool(e.get("over_cap")), "work": e.get("work") or "", "queued": e.get("queued") or t}
-               for e in in_line(waiting)]
+                "over": bool(e.get("over_cap")), "work": e.get("work") or "", "queued": e.get("queued") or t,
+                **{k: e[k] for k in ("watch", "first", "priority") if k in e}} for e in waiting]
     pending += [{"key": ("item", n), "tree": i["tree"], "story": i.get("story") or "", "needs": set(i["needs"]),
                  "slices": max(i["slices"], 1),
                  "free": False, "over": False, "work": i.get("kind") or "", "queued": t} for n, i in enumerate(items)]
@@ -1202,7 +1216,7 @@ def forecast(cfg, found, waiting, items, t, log_events=None):
         running = [r for r in running if r["end"] > at]
         busy = {n for r in running for n in r["needs"]} | {n for n, until in others if until > at}
         slot_wait, wanted = False, set()
-        for p in list(pending):
+        for p in in_line(pending, cfg, at):
             cap = not p["over"] and capped(cfg, running, p["kinds"], p["tree"], p["story"])
             fits = p["free"] or not slot_wait and room(p)
             if not cap and fits and not p["needs"] & (busy | wanted):
@@ -1249,8 +1263,9 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
          waits="", creator="", about=""):
     """flowkit-spawn's gate, before it types anything: (exit code, message). A launch that opens a
     new chain on a machine with no room for its weight (or while liveness is unknown) is queued,
-    as is one whose needs are not all free, or one that would pass an earlier waiter (but one that
-    waits for a slot short of the wait limit, which a launch that fits passes: waited); a chain's own
+    as is one whose needs are not all free, or one that would pass an earlier waiter, in the drain's
+    order (in_line; but one that waits for a slot short of the wait limit, which a launch that fits
+    passes: waited); a chain's own
     next slice never waits for a slot, and --over-cap skips the slot count. A launch of a kind with
     a `cap`, a chain's next slice too, is queued while that many chains of the kind run, unless it
     joins or follows one (capped); --over-cap skips that count as well, and a launch that waits for
@@ -1306,12 +1321,15 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
         waiting = entries()
         leased = leases()
         twin = None if watch or forced else next((
-            e for e in in_line(waiting) if (e.get("story"), e.get("name")) == (story, name)
+            e for e in in_line(waiting, cfg, t) if (e.get("story"), e.get("name")) == (story, name)
             or prompt and e.get("prompt") and os.path.realpath(e["prompt"]) == os.path.realpath(prompt)), None)
         if twin:
             start = forecast(cfg, found, waiting, [], t)[("queue", twin["id"])]["start"] or twin.get("eta") or t
-            return ALREADY, (f"already queued as id={twin['id']} (#{in_line(waiting).index(twin) + 1}, ~{clock(start)}): "
+            return ALREADY, (f"already queued as id={twin['id']} (#{in_line(waiting, cfg, t).index(twin) + 1}, ~{clock(start)}): "
                              f"flowkit-capacity start {twin['id']} launches it now")
+        new = {"tree": tree, "story": story, "queued": t, **({"watch": watch} if watch else {})}
+        line = in_line([*waiting, new], cfg, t)
+        earlier = line[:next(n for n, e in enumerate(line) if e is new)]  # the launches ahead of this one in line
         def on_cap(e):  # a queued launch that waits for its kind's cap now, which holds back nobody (turn)
             return not e.get("over_cap") and found is not None and bool(capped(
                 cfg, found, kinds_of(cfg, e.get("work") or "", e.get("needs", [])), e.get("tree") or "", e.get("story") or ""))
@@ -1326,7 +1344,7 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
             if room is None and found is not None:
                 room = capped(cfg, found, kinds_of(cfg, work, needs), tree, story, sid if cont else None)
             if room is None and not cont and any(not e.get("continuation") and not on_cap(e) and not passable(e)
-                                                 for e in waiting):
+                                                 for e in earlier):
                 room = "behind the queue"  # nobody passes an earlier launch, but one that waits for its kind's cap or a slot
             if room and over_cap:
                 if not dry:
@@ -1335,7 +1353,7 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
             else:
                 why = room
         mine = {n for n, lease in leased.items() if sid and lease["session"] == sid}
-        wanted = {n for e in waiting if not on_cap(e) for n in e.get("needs", [])}
+        wanted = {n for e in earlier if not on_cap(e) for n in e.get("needs", [])}
         busy = {n: leased[n] for n in needs if n in leased and not (cont and n in mine)}
         later = sorted(n for n in needs - set(leased) if n in wanted)
         fixes = {n for e in waiting if e.get("watch") for n in e.get("needs", [])}
@@ -1347,7 +1365,7 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
                                           later and f"{', '.join(later)} wanted by an earlier launch",
                                           first and f"{', '.join(first)} goes to {ahead} first"]))
         if why:
-            position = len(waiting) + 1
+            position = len(earlier) + 1
             start = eta(cfg, found, waiting, {"tree": tree, "story": story, "needs": needs, "left": left, "continuation": cont,
                                               "over_cap": over_cap, "work": work, "watch": watch}, t)
             start = max(start, t + RETRY) if forced else start
@@ -1558,8 +1576,8 @@ def turn(e, t, cfg, found, held, wanted, slot_wait, gap=None):
 
 
 def drain(rows, t=None, ending=()):
-    """Under the lock, in line (a watch's launches, then those `start` put first, then the oldest
-    first): launches every queued entry whose slot (a continuation needs none) and needs are free
+    """Under the lock, in line (a watch's launches, then those `start` put first, then priority, then
+    the rest, each oldest first): launches every queued entry whose slot (a continuation needs none) and needs are free
     (turn), unless a load hold or the restart hold is set. An entry that fits passes an earlier one
     that waits for a slot, until that one has waited the wait limit (waited); it never passes one
     that waits for a resource it needs too. Its marker and leases are written for the
@@ -1580,7 +1598,7 @@ def drain(rows, t=None, ending=()):
         found = chains(rows, t, ending, cfg)
         held = set(leases())
         slot_wait, wanted = False, set()
-        for e in in_line(entries()):
+        for e in in_line(entries(), cfg, t):
             if (e.get("retry") or 0) > t:
                 continue
             pid, room, needs = turn(e, t, cfg, found, held, wanted, slot_wait, gap)
@@ -1662,7 +1680,7 @@ def start(rows, which, me, t=None):
         elif e.get("waits"):
             code, msg = QUEUED, f"{said} waits for its target ({e.get('why', '')}): starts first once it exists"
         else:
-            line = in_line(entries())
+            line = in_line(entries(), cfg, t)
             mine = next(x for x in line if x["id"] == e["id"])
             ahead = [x for x in line[:line.index(mine)] if (x.get("retry") or 0) <= t]
             pid, _, needs = turn(mine, t, cfg, found, set(leased), {n for x in ahead for n in x.get("needs", [])}, False)

@@ -1357,17 +1357,52 @@ class Capacity(unittest.TestCase):
         self.assertEqual(self.plan([], [], [], waiting=waiting), [(100, 150, 3), (50, 100, 2), (0, 50, 1)])
 
     def test_the_status_numbers_the_queue_in_drain_order_with_its_ids(self):
+        """A watch's launches, those `start` put first, priority (by its mark, or by the wait limit), the
+        rest: each in launch order."""
         t = float(int(time.time()))
         queue = self.claude / "capacity" / "queue"
         queue.mkdir(parents=True)
-        for n, more in ((1, {}), (2, {"first": True, "over_cap": True}), (3, {"watch": "lib!9", "by": "watch", "over_cap": True})):
+        for n, more in ((1, {"queued": t - 120 * 60}), (2, {}), (3, {"priority": True}), (4, {"first": True, "over_cap": True}),
+                        (5, {"watch": "lib!9", "by": "watch", "over_cap": True}), (6, {})):
             (queue / f"{n}.json").write_text(json.dumps({
                 "name": f"q{n}-s1", "story": f"q{n}", "tree": str(self.tmp), "prompt": "", "argv": [], "needs": [], "left": 0,
                 "continuation": False, "queued": t, "by": "user", "why": "slots 3/3", "eta": t, **more}))
         data = capacity.status([], t)
-        self.assertEqual([(q["id"], q["first"], q["over_cap"]) for q in data["queue"]], [(1, False, False), (2, True, True), (3, False, True)])
-        self.assertEqual([line.split(" · slots")[0] for line in capacity.status_lines(data) if line.startswith("queue ")],
-                         ["queue #1 q3-s1 (q3) · id=3", "queue #2 q2-s1 (q2) · id=2 · first", "queue #3 q1-s1 (q1) · id=1"])
+        self.assertEqual([(q["id"], q["first"], q["over_cap"], q["group"]) for q in data["queue"]], [
+            (1, False, False, "priority"), (2, False, False, "queue"), (3, False, False, "priority"), (4, True, True, "first"),
+            (5, False, True, "watch"), (6, False, False, "queue")], "1 has waited 120 minutes: it joins priority")
+        self.assertEqual([e["id"] for e in capacity.in_line(capacity.entries(), capacity.load_config(), t)], [5, 4, 1, 3, 2, 6])
+        self.assertEqual([line.split(" · slots")[0] for line in capacity.status_lines(data) if line.startswith("queue ")], [
+            "queue #1 q5-s1 (q5) · id=5", "queue #2 q4-s1 (q4) · id=4 · first", "queue #3 q1-s1 (q1) · id=1",
+            "queue #4 q3-s1 (q3) · id=3", "queue #5 q2-s1 (q2) · id=2", "queue #6 q6-s1 (q6) · id=6"])
+        self.assertEqual(capacity.group(capacity.load_config(), capacity.entries()[1], t + 120 * 60 - 1), "queue",
+                         "2 joins priority at 120 minutes, not before")
+
+    def test_the_forecast_lets_a_launch_of_the_rest_join_priority_at_the_wait_limit(self):
+        f1, a, b = (self.repo(n) for n in ("f1", "a", "b"))
+        cfg = {**capacity.DEFAULTS, "slots": 2, "weights": {"implementation": 2}, "repos": {}}
+        log = [{"t": self.T - 10 * self.M, "event": "launch", "name": "f1-s1", "story": "f1", "tree": str(f1), "left": 0}]
+
+        def starts(queued):  # a of the rest, queued at `queued`, and b of priority, queued now: f1 ends 40 minutes on
+            waiting = [{"id": 1, "tree": str(a), "needs": [], "left": 0, "work": "implementation", "queued": queued},
+                       {"id": 2, "tree": str(b), "needs": [], "left": 0, "work": "implementation", "queued": self.T,
+                        "priority": True}]
+            out = capacity.forecast(cfg, [{**self.running(f1), "weight": 2}], waiting, [], self.T, log)
+            return [round((out[("queue", n)]["start"] - self.T) / self.M) for n in (1, 2)]
+        self.assertEqual(starts(self.T - 30 * self.M), [90, 40], "b goes first")
+        self.assertEqual(starts(self.T - 100 * self.M), [40, 90], "a joins priority 20 minutes on, ahead of b by its launch")
+
+    def test_the_gate_numbers_a_queued_launch_by_its_place_in_line(self):
+        app, rows, _ = self.full_machine()
+        for story in ("a", "b"):
+            self.assertEqual(capacity.gate(rows, str(self.sleeper()), self.repo(story), story, f"{story}-s1", "", [story], {})[0],
+                             capacity.QUEUED)
+        capacity.hold(rows, {"simulator"}, 30)
+        code, msg = capacity.gate(rows, str(self.sleeper()), app, "demo", "demo-fix-1", self.prompt("Needs: simulator"), [], {},
+                                  watch="app!3")
+        self.assertEqual(code, capacity.QUEUED)
+        self.assertRegex(msg, r"^QUEUED #1, ~\d\d:\d\d · id=3 · busy: simulator ", "a watch's launch goes ahead of the two")
+        self.assertEqual([e["id"] for e in capacity.in_line(capacity.entries(), capacity.load_config(), capacity.now())], [3, 1, 2])
 
     def test_drop_takes_a_waiting_launch_out_and_refuses_one_in_flight(self):
         app, rows, _ = self.full_machine()

@@ -114,6 +114,7 @@ export default {
       "why": "slots 2/3",
       "first": false,
       "over_cap": false,
+      "group": "queue",
       "eta": 1786703100.0
     }
   ],
