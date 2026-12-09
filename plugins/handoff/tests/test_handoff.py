@@ -4361,6 +4361,96 @@ esac
             self.assertIsNone(self.record()["typing"], "and so does a tmux that does not answer")
             self.assertEqual(self.sent(0.3), "")
 
+    def test_a_close_since_the_session_started_is_read_as_the_board_reads_it(self):
+        handoff = self.module()
+        for case in json.loads((Path(__file__).parent / "fixtures" / "closed.json").read_text(encoding="utf-8")):
+            started = time.mktime(time.strptime(case["startedAt"], "%Y-%m-%d %H:%M:%S")) * 1000
+            self.assertEqual(handoff.closed_in(case["story"].encode(), case["name"], started), case["closedAt"] or "", case["case"])
+
+    def test_stop_and_tell_look_again_right_before_the_key(self):
+        work = "│ > \n  ⏵⏵ auto mode on · esc to interrupt\n"
+        idle = "│ > \n  ⏵⏵ auto mode on\n"
+        ask = "│ > \n  Enter to confirm · Esc to cancel\n"
+
+        def stage(screen, status="busy", escape=idle, interrupt=True, closes=""):
+            """The pane shows `screen`; Escape makes it show `escape` and, with `interrupt`, the transcript
+            get Claude Code's line of a turn that Escape ended, as 2.1.340 does."""
+            self.retry_setup(story="st", screen=screen, status=status)
+            file = self.tmp / "claude" / "sessions" / f"{self.pid}.json"
+            file.write_text(json.dumps({**json.loads(file.read_text()), "startedAt": int(time.time() - 3600) * 1000}))
+            (self.tmp / "escape").write_text(escape)
+            transcript = self.tmp / "claude" / "projects" / "p" / f"{self.SID}.jsonl"
+            transcript.parent.mkdir(parents=True, exist_ok=True)
+            transcript.write_text("{}\n")
+            line = ('{"type":"user","timestamp":"%s","message":{"content":[{"type":"text","text":'
+                    '"[Request interrupted by user for tool use]"}]}}\\n') if interrupt else ""
+            stub = self.tmp / "bin" / "tmux"
+            stub.write_text(stub.read_text().replace(
+                '*) echo tmux "$@"', f'*) case "$*" in *Escape) cp {self.tmp / "escape"} {self.tmp / "screen"}; '
+                + (f"printf '{line}' \"$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\" >> {transcript};; " if interrupt else ";; ")
+                + 'esac; echo tmux "$@"', 1))
+            stories = self.tmp / "claude" / "stories"
+            stories.mkdir(parents=True, exist_ok=True)
+            (stories / "st.md").write_text(f"# st\n\n> launched s4 · 2026-12-09 07:00 · by you\n{closes}")
+            return stories / "st.md"
+
+        story = stage(work)
+        self.assertEqual(self.said("stop", "s4"), (0, "stopped"))
+        self.assertEqual(self.calls.read_text(), "tmux send-keys -t %7 Escape\n", "one Escape, no other key")
+        self.assertRegex(story.read_text(), r"\n> stopped s4 · \d{4}-\d\d-\d\d \d\d:\d\d\n$")
+        self.assertEqual(self.said("stop", "s4"), (5, "it is not at work, nothing was pressed"), "a second stop: the turn ended")
+        for screen, status in ((work, "waiting"), (ask, "busy")):
+            stage(screen, status)
+            self.assertEqual(self.said("stop", "s4"), (5, "it asks something now, nothing was pressed"))
+            self.assertEqual(self.said("tell", "s4", "and add a test"), (5, "it asks something now, nothing was typed"))
+            self.assertEqual(self.said("tell", "s4", "and add a test", "--stop"), (5, "it asks something now, nothing was typed"))
+            self.assertFalse(self.calls.exists(), "nothing pressed, nothing typed")
+        stage(idle, "idle")
+        self.assertEqual(self.said("stop", "s4"), (5, "it is not at work, nothing was pressed"))
+        stage(work, escape=work, interrupt=False)
+        self.assertEqual(self.said("stop", "s4"), (5, "pressed, and it still works"), "no interrupt in its transcript")
+        stage(work)
+        lock = self.tmp / "claude" / "flowkit" / "reach" / f"{self.SID}.lock"
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        with open(lock, "a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            self.assertEqual((self.said("stop", "s4"), self.said("tell", "s4", "x")), ((5, "another stop or line is under way"),) * 2)
+        self.assertFalse(self.calls.exists())
+
+        story = stage(work)
+        self.assertEqual(self.said("tell", "s4", "and  add\ta test"), (0, "told"), "queued while it works")
+        self.assertEqual(self.calls.read_text(), "tmux send-keys -t %7 -l -- and  add\ta test ; run-shell sleep 0.5 ; "
+                                                 "send-keys -t %7 Enter\n", "typed as `type` types it, nothing pressed")
+        self.assertRegex(story.read_text(), r"\n> told s4 · \d{4}-\d\d-\d\d \d\d:\d\d · and add a test\n$")
+        for when, refused in ((time.strftime("%Y-%m-%d %H:%M", time.localtime(time.time() - 7200)), False),
+                              (time.strftime("%Y-%m-%d %H:%M"), True)):
+            story = stage(work, closes=f"\n## s4 · {when}\n\nNext: none\n")
+            self.assertEqual((self.said("tell", "s4", "one more thing"), self.said("stop", "s4")),
+                             ((5, "its close is recorded, a line now would start it again"), (5, "its close is recorded, it ends by itself"))
+                             if refused else ((0, "told"), (0, "stopped")),
+                             f"a close at {when}: {'since it started' if refused else 'before it started'}")
+            self.assertEqual("> told" in story.read_text(), not refused)
+        stage(idle, "idle")
+        (self.tmp / "claude" / "flowkit" / "retry").mkdir(parents=True, exist_ok=True)
+        (self.tmp / "claude" / "flowkit" / "retry" / f"{self.SID}.json").write_text(json.dumps(
+            {"session": self.SID, "pid": self.pid, "at": time.time() - 60, "kind": "rate_limit"}))
+        self.assertEqual(self.said("tell", "s4", "go on"), (5, "it stopped on the usage limit, nothing was typed"))
+        self.assertFalse(self.calls.exists(), "its waiter or `continue` types into that box")
+
+        story = stage(work)
+        self.assertEqual(self.said("tell", "s4", "and add a test", "--stop"), (0, "told and stopped"))
+        self.assertRegex(self.calls.read_text(), r"^tmux send-keys -t %7 Escape\ntmux send-keys -t %7 -l -- and add a test ;",
+                         "the Escape, its interrupt seen, then the line as the next prompt")
+        self.assertRegex(story.read_text(), r"\n> stopped s4 · [^\n]*\n> told s4 · [^\n]* · and add a test\n$")
+        stage(idle, "idle")
+        self.assertEqual(self.said("tell", "s4", "and add a test", "--stop"), (0, "told"), "not at work: its next prompt")
+        self.assertNotIn("Escape", self.calls.read_text())
+        stage(work, escape=work, interrupt=False)
+        self.assertEqual(self.said("tell", "s4", "and add a test", "--stop"), (5, "told, not stopped: pressed, and it still works"))
+        self.assertIn("send-keys -t %7 -l -- and add a test", self.calls.read_text(), "typed all the same: it reads it at its next pause")
+        stage(work, escape="│ > half a thought\n")
+        self.assertEqual(self.said("tell", "s4", "and add a test", "--stop"), (5, "stopped, not told: draft"))
+
     def test_limit_the_waiter_and_continue_now_at_one_moment_only_one_types(self):
         for n in range(6):  # the press around the reset (0.3 s) and the waiter's continue (0.45 s)
             self.limit_setup(reset=time.time() + 0.3)
