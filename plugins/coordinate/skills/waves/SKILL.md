@@ -76,7 +76,8 @@ Plan: 3 of 7 now (A, B, C) · 2 queued (D ~16:40, E ~18:10) · 2 shed (F, G) · 
 ```
 
 Every time is a forecast and keeps its `~`. Nothing in it is a question: the gate has already
-decided.
+decided. With a `cap` line in `capacity.conf` the slots are followed by its kind's count,
+`slots 5/10 · cap test 2/2`: an item of that kind waits for its cap while the rest start beside it.
 
 ## 4. The test queue
 
@@ -112,7 +113,7 @@ in a gate marks a device test. The file goes when its last line does.
 - **A close with `Next: watching <name>`** is the board's State `watching <name>`: a script
   watches that pipeline (handoff's README, "Watches") and the slot is free already. Never Monitor
   a pipeline.
-- **Status replies** read `<cap> status` (slots, chains, resources, the queue with its ETAs, and
+- **Status replies** read `<cap> status` (slots, each kind's cap, chains, resources, the queue with its ETAs, and
   a `watch` line per open watch: its state, when it was armed, its last answer) and the board.
   Never poll and never sleep on the queue: it drains itself.
 - **A batch added mid-way**: plan it with `waves` the same way; the queue already holds what

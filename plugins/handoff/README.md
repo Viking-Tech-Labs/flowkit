@@ -1290,6 +1290,38 @@ counts; the prompt is the one the launch starts with, your file when it lies in
 
 With no `weight` line every chain counts 1, whatever its `Kind:` says and whatever it holds.
 
+**A kind's cap** (new in 0.33.0). `cap <kind> = <n>` is the most chains of a kind that run at
+once, whatever room the slots leave. Tests that load the machine more than their weight says get
+a number of their own, and the slots stay wide for the rest:
+
+```
+slots = 10
+weight implementation = 2
+weight test = 2
+cap test = 2                # at most 2 test chains at once; without a cap line a kind has none
+```
+
+- A `cap` line is a machine line, above the first section, and names a kind that has a `weight`
+  line (one stderr line otherwise). `0` lets no new chain of the kind start.
+- A chain is of a kind when its sessions' `Kind:` says so or a resource it holds implies it.
+  Every kind it has counts, not only the heaviest one its weight comes from: an implementation
+  that holds the simulator is a test, whatever the two weigh. Your test hold is one chain of its
+  kinds; counted with a story's chain, the two are one.
+- A launch of the kind waits in the queue while `n` chains of it run, `cap test 2/2 (a, b)`: a new
+  chain, and a chain's next slice that would make it one, whose closer gives back what it holds,
+  as when a device it needs is busy. A launch into a chain of the kind already, or the next slice
+  of one, adds no chain and does not wait. `start`, `--over-cap` and a watch's launch go over the
+  cap as over the slots, logged `over-cap`.
+- A launch that waits for its kind's cap holds back no later launch of another kind, as one that
+  waits for a slot does: a review starts beside it. Launches of its kind keep their order.
+- `take` of a resource that would make the session's chain one chain too many of a capped kind
+  is refused with exit 1, as a busy one is: `cap test 2/2 (a, yours): take it again once one of
+  them is done`. A chain of that kind already takes more. Your own `hold` is never refused, and it
+  counts, so the count can run over the cap.
+- `status` prints `cap test 1/2 · a` after the slots line (the stories counted, `yours` for your
+  hold; `?/2` while `claude agents` does not answer), and the `waves` plan line follows its slots
+  with `cap test 1/2`.
+
 Choosing the numbers: `slots` is the budget in units of the lightest kind, and a weight says how
 many of those one chain of a kind stands for, by what it takes of the machine next to the others
 and how fast it spends usage. Start from the most the machine has carried without trouble (the
@@ -1311,8 +1343,8 @@ read high until the chains started that way reach their next slice.
 
 | Command | What it does |
 |---|---|
-| `flowkit-capacity status [--json]` | One line for the slots, then one per repo limit, the restart hold while it is in effect (when, by whom, and that `restart-hold off` lifts it; not in the JSON), chain, resource, queued launch (numbered in the order the drain takes them, with its `id=`, and `first` when `start` put it first) and open watch. |
-| `flowkit-capacity take simulator,backend` | Leases the set to this session, or nothing if any of it is held; refused while the session holds something outside the set (release first: nobody waits for more while holding some). |
+| `flowkit-capacity status [--json]` | One line for the slots, then one per kind's cap (new in 0.33.0, "A kind's cap"), one per repo limit, the restart hold while it is in effect (when, by whom, and that `restart-hold off` lifts it; not in the JSON), chain, resource, queued launch (numbered in the order the drain takes them, with its `id=`, and `first` when `start` put it first) and open watch. |
+| `flowkit-capacity take simulator,backend` | Leases the set to this session, or nothing if any of it is held; refused while the session holds something outside the set (release first: nobody waits for more while holding some), and (new in 0.33.0) when it would make the session's chain one too many of a kind with a `cap`. |
 | `flowkit-capacity release [names]` | Gives back what this session holds, all of it without names. |
 | `flowkit-capacity hold simulator --for me --minutes 60` | Your test hold: no slice takes it until the minutes run out or `release --for me`; run it again to renew. Run from a story's session, it records the story ("Slots by weight"). |
 | `flowkit-capacity drain` | Launches what the queue holds that can start now (it also runs on its own, see below). |
@@ -1500,7 +1532,7 @@ gate, so the hold does not stop it.
 **Waves.** `waves` and every queued ETA replay the drain's rules forward in time: the running
 chains end after their current slice and the `Left:` count of their latest launch, the queue goes
 first, then the batch in order; a new chain waits for a slot (for room for its weight, each running
-chain at the weight it counts now), every item for all its needs at once,
+chain at the weight it counts now), every item for all its needs at once and for its kind's cap,
 and nobody passes an earlier one waiting for a slot or the same resource. A slice lasts its repo's
 median from the log (from a slice's launch to its own gate call for the next one, the minutes that
 call sat in a load hold taken off, spans over 12 hours left out), or `slice_minutes` until a repo
@@ -1513,7 +1545,8 @@ Plan: 1 of 3 now (a) · 1 queued (c ~16:40) · 1 shed (b) · slots 3/3 · 1 wait
 ```
 
 the last part counting the story's test-queue lines whose state says `to test`, less those whose
-gate starts `merges on green`. With `--write`, every item that does not start now gets a
+gate starts `merges on green`. With a `cap` line the slots are followed by the chains of its kind
+once what starts now has started, `slots 3/3 · cap test 1/2`. With `--write`, every item that does not start now gets a
 test-queue line (`queued, wave 2, needs simulator`, its ready time) tied to its launch name.
 
 **The test queue's fields.** A line is `item · MR · device · state · ETA`; a sixth field and on
@@ -1597,7 +1630,9 @@ did `with`, as on the log lines, and, new in 0.26.0, a resource's `stop`: on a f
 minute pass stopped, its stamp's `state` (`stopped` or `failed`), `at` and `code` (`exit 1`,
 `timeout`), until a lease or a command a session runs on it without one (its `.used`, which the
 next minute pass writes into the file), else `null`, and a queued launch's `first` and `over_cap`;
-`../board/tests/fixtures/capacity-status.ts` shows its shape). Every change runs under one lock that is
+new in 0.33.0, `caps`, one per `cap` line with its `kind`, `cap`, `used` (`null` while `claude
+agents` does not answer) and `chains` (the stories counted, `yours` for your test hold), and a
+chain's `kinds`; `../board/tests/fixtures/capacity-status.ts` shows its shape). Every change runs under one lock that is
 tried for 10 seconds and then gone on without, with one stderr line, so a stuck holder never
 stalls the machine. New in 0.20.1: a command reads what is slow to get and needs no lock (every
 story file, the sessions' transcripts' times, what `git` says of a tree) before it asks for the
