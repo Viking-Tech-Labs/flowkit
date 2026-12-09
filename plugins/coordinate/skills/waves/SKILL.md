@@ -106,7 +106,8 @@ repo's `CLAUDE.local.md`, so the next plan reads it there; away, set no gate and
 on the board.
 
 A gate that starts `merges on green` waits on nobody; any other gate, and a line without one,
-counts toward the plan line's "wait on your testing" once its state has `to test` in it. `device`
+counts toward the plan line's "wait on your testing" once its stage (its state's first word) is
+`ready` or `testing`. `device`
 in a gate marks a device test. The file goes when its last line does.
 
 ## 5. The loop

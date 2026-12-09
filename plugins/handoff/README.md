@@ -1632,7 +1632,7 @@ it a chain of its own. The plan line reads
 Plan: 1 of 3 now (a) · 1 queued (c ~16:40) · 1 shed (b) · slots 3/3 · 1 wait on your testing
 ```
 
-the last part counting the story's test-queue lines whose state says `to test`, less those whose
+the last part counting the story's test-queue lines whose stage is `ready` or `testing`, less those whose
 gate starts `merges on green`. With a `cap` line the slots are followed by the chains of its kind
 once what starts now has started, `slots 3/3 · cap test 1/2`. With `--write`, every item that does not start now gets a
 test-queue line (`queued, wave 2, needs simulator`, its ready time) tied to its launch name.
@@ -1677,7 +1677,8 @@ denies and prints nothing; with no `capacity.conf`, or no `audit` line, it costs
 - launch holds (launches that sat in a load hold first) and their minutes;
 - queued launches, the minutes they waited, the median launch ETA error (the queued line's time
   against the drain) and the median ready ETA error (a test-queue line's first ETA against the
-  moment its state first says `to test`). A wait counts when it ended (its `dequeue`) or while
+  moment its stage first turns `ready` or `testing`, or, in a log of 0.32.0 or older, its state first says
+  `to test`). A wait counts when it ended (its `dequeue`) or while
   its entry is still in the queue, to the window's end; a launch that left the queue by hand
   (its `queue/<id>.json` removed) counts nothing and is told beside them, `1 more left the queue
   by hand`;

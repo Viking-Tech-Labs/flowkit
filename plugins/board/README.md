@@ -76,7 +76,7 @@ Settings toggle · !94 · Pixel 8 · building · 15:10 · on the release build �
 | Field | Holds |
 |---|---|
 | item | what to test, in a few words |
-| MR | the merge request, a full link (`!93` is read against the story's links and never asked about), empty before one exists |
+| MR | the merge request, a full link (`!93` is read against the story's links, and asked about where they name one request of that number), empty before one exists |
 | device | where to test it (a phone, a simulator, a browser) |
 | state | a fixed first word, then free words: `building`, `running`, `queued`, `ready`, `testing`, `fixing`, `passed`, `merged` or `dropped` (`ready to test`, `fixing: the e2e job failed`) |
 | ETA | a clock time (`14:30`) when it will be ready to test, empty once it is |

@@ -1363,7 +1363,7 @@ until a release's notes say they stay, and while they do `version` does not coun
   beside a story file or not, with its `story` (null with none of its name) and its `workspace`
   (its story's; else its name where that is a listed workspace; else the one most of its lines'
   tasks are in; else `default`). Each line, there and in a story's `tests`, gains `yours`, whether
-  it waits on you by the rule `handoff`'s reminders apply (a `to test` state and a gate that does
+  it waits on you by the rule `handoff`'s reminders apply (a stage of `ready` or `testing` and a gate that does
   not start `merges on green`), and `story`, the story its item names by its first word (equal, or
   that name and a `-`), else null. Both readers of the lines are held to
   `plugins/handoff/tests/fixtures/test-lines.json`: hold yours to it too.

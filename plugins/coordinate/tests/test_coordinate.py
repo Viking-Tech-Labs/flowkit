@@ -112,5 +112,13 @@ class Coordinate(unittest.TestCase):
         self.assertEqual(self.run_("self", "--growth").returncode, 8)
 
 
+    def test_the_waves_skill_counts_a_test_line_by_its_stage(self):
+        """handoff's test queue counts a line as the user's by its stage, `ready` or `testing`, and `testq set`
+        refuses a state such as `to test`: the skill says so."""
+        skill = " ".join((SCRIPT.parent.parent / "skills" / "waves" / "SKILL.md").read_text().split())
+        self.assertIn("once its stage (its state's first word) is `ready` or `testing`", skill)
+        self.assertNotIn("`to test` in it", skill)
+
+
 if __name__ == "__main__":
     unittest.main()
