@@ -788,16 +788,33 @@ export const limitOf = (record: unknown, pid: number | undefined, now: number, i
 }
 type Retry = { record: unknown; pid: number; isWaiterAlive: boolean; account: unknown }
 
+// capacity/restart-hold, which `flowkit-capacity restart-hold on` writes (handoff's capacity.py, restart_hold):
+// {at, by}, `at` in epoch milliseconds, while the file is there and not older than the last boot (`booted`,
+// epoch milliseconds; unknown, it holds), else null. A file that does not parse counts from its own time.
+export type RestartHold = { at: number; by: string }
+export const restartHoldOf = (text: string | undefined, mtimeMs: number | undefined, booted: number | undefined): RestartHold | null => {
+  if (text === undefined || mtimeMs === undefined) return null
+  let data: unknown = null
+  try {
+    data = JSON.parse(text)
+  } catch {}
+  const file = typeof data === 'object' && data !== null && !Array.isArray(data) ? (data as Record<string, unknown>) : {}
+  const at = typeof file.at === 'number' && Number.isFinite(file.at) ? Math.round(file.at * 1000) : Math.round(mtimeMs)
+  return booted !== undefined && at < booted ? null : { at, by: typeof file.by === 'string' ? file.by : '' }
+}
+
 // What the export reads beside the board's own: the listed workspaces, the sessions' entries,
 // status.json as it was parsed, whatever it holds, requests.json likewise, the pending records of the answer channel, the
 // parked panes, the ticks of a ticks file that could be read, with their times, drops and titles,
-// every test queue, <name>.tests.md, by its name, and the retry record of each live session's process by its id.
+// every test queue, <name>.tests.md, by its name, the retry record of each live session's process by its id,
+// and the restart hold.
 export type Beside = {
   workspaces?: readonly string[]
   filed?: ReadonlyMap<string, string>
   status?: unknown
   forge?: unknown
   retries?: ReadonlyMap<string, Retry>
+  restartHold?: RestartHold | null
   asked?: readonly unknown[]
   parked?: readonly Parked[]
   ticks?: Ticks
@@ -1017,6 +1034,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
     workspaces: [...listed],
     needsYou,
     ...gate,
+    ...(gate.capacity === undefined ? {} : { capacity: { ...gate.capacity, restartHold: beside.restartHold ?? null } }),
   }
 }
 

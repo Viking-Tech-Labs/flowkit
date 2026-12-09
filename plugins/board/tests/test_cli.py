@@ -311,6 +311,23 @@ class BoardCommand(unittest.TestCase):
     def test_the_request_url_cases_are_handoff_s_own_fixture(self):
         self.assertEqual(module("request-urls.ts"), json.loads(REQUEST_URLS.read_text(encoding="utf-8")))
 
+    def test_the_restart_hold_is_its_file_until_the_machine_boots(self):
+        (self.claude / "capacity").mkdir(parents=True)
+        (self.claude / "capacity" / "status.json").write_text(json.dumps(module("capacity-status.ts")))
+        hold = self.claude / "capacity" / "restart-hold"
+
+        def held(boot):
+            self.env["FLOWKIT_CAPACITY_BOOT"] = str(boot)
+            return self.snapshot("--agents", "-", agents=[])["capacity"]["restartHold"]
+
+        self.assertIsNone(held(1786690000), "no hold")
+        hold.write_text(json.dumps({"at": 1786700000.5, "by": "you"}))
+        self.assertEqual(held(1786690000), {"at": 1786700000500, "by": "you"})
+        self.assertIsNone(held(1786700100), "set before the last boot: void")
+        hold.write_text("not json")
+        os.utime(hold, (1786700200, 1786700200))
+        self.assertEqual(held(1786690000), {"at": 1786700200000, "by": ""}, "a file that does not parse counts from its own time")
+
     def test_the_limit_record_cases_are_handoff_s_own_fixture(self):
         self.assertEqual(module("limit-records.ts"), json.loads(LIMIT_RECORDS.read_text(encoding="utf-8")))
 

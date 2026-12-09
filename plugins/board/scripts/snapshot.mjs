@@ -5,7 +5,7 @@
 // check hands them to one session and reads its answer by number; neither writes anything.
 import { execFileSync, spawn } from 'node:child_process'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, uptime } from 'node:os'
 
 import {
   CHECK_ARGS,
@@ -26,6 +26,7 @@ import {
   parkedOf,
   parseStory,
   parseTests,
+  restartHoldOf,
   rolesOf,
   tickTimesOf,
   ticksOf,
@@ -188,6 +189,12 @@ const beside = {
   // what the watch poller last heard from the forge of the requests no watch looks at (handoff's watch.py)
   forge: json(text(`${root}/flowkit/requests.json`)),
   retries,
+  // the restart hold, as handoff's capacity.py reads it: void once the machine has booted since
+  restartHold: restartHoldOf(
+    text(`${root}/capacity/restart-hold`),
+    soft(() => statSync(`${root}/capacity/restart-hold`).mtimeMs),
+    env.FLOWKIT_CAPACITY_BOOT ? Number(env.FLOWKIT_CAPACITY_BOOT) * 1000 : now - uptime() * 1000,
+  ),
   asked,
   parked,
   ticks: marks === undefined ? undefined : { ...marks, ...Object.fromEntries(carried.map(key => [key, true])) },

@@ -288,6 +288,10 @@ in `loose`, in its own entry's workspace, it turns no story's card, and what it 
 `needsYou` item with no story. A story's `members` still name it. The Pane, which reads no
 entries, still shows it under that story.
 
+New in 0.10.0, and not yet stable: `restartHold` in `capacity`, the restart hold `{at, by}` (`at` in
+epoch milliseconds) while `~/.claude/capacity/restart-hold` is set and the machine has not booted
+since, else `null`. It is read from that file, as `handoff`'s gate reads it, not from `status.json`.
+
 New in 0.10.0, and not yet stable: `limit` on every session, in `stories` and in `loose`: why a
 session stopped and what becomes of it, from `handoff`'s record of the stop
 (`~/.claude/flowkit/retry/<session id>.json`, 0.31.0), `null` without one and for a record of
