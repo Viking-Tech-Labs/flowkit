@@ -918,7 +918,8 @@ def clock(t):
 
 def status_lines(data):
     """One line for the slots, then one per kind's cap, repo limit, the restart hold while it is in effect,
-    chain, resource, queued launch (numbered in the drain's order, with its id) and watch. A free
+    chain, resource, queued launch (numbered in the drain's order, with its id, the group of one that is
+    not of the rest, and when one of the rest joins priority) and watch. A free
     resource the minute pass stopped, or could not stop, says so, and the hold's line is read from
     its file, as the stop stamps are: status.json carries neither."""
     left = {n: f" · stopped {clock(m['at'])}" if m.get("state") == "stopped" else
@@ -955,11 +956,12 @@ def status_lines(data):
         else:
             lines.append(f"resource {r['name']} · held by {r['holder'] or r['session']}"
                          f"{' (' + r['story'] + ')' if r['story'] else ''} since {clock(r['since'])} ({r['why']})")
+    wait = load_config()["wait_minutes"] * 60 if data["queue"] else 0
     for n, q in enumerate(sorted(data["queue"], key=lambda q: GROUPS.index(q["group"])), 1):
-        lines.append(f"queue #{n} {q['name']}{' (' + q['story'] + ')' if q['story'] else ''} · id={q['id']}"
-                     f"{' · first' if q.get('first') else ''} · {q['why']}"
+        lines.append(f"queue {'' if q['group'] == 'queue' else q['group'] + ' '}#{n} {q['name']}"
+                     f"{' (' + q['story'] + ')' if q['story'] else ''} · id={q['id']} · {q['why']}"
                      f"{' · needs ' + ', '.join(q['needs']) if q['needs'] else ''} · queued {clock(q['queued'])} by {q['by']}"
-                     f" · ~{clock(q['eta'])}")
+                     f" · ~{clock(q['eta'])}{' · priority from ' + clock(q['queued'] + wait) if q['group'] == 'queue' else ''}")
     for w in data["watches"]:
         more = f"{w['fix']['name']} {w['fix']['state']}" if w["state"] == "fixing" and w["fix"] else \
             w["waits"] or "" if w["state"] == "waiting-base" else \
@@ -1277,7 +1279,7 @@ def continues(me, story, tree):
 
 
 def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=False, t=None, held=0, watch="", forced="",
-         waits="", creator="", about=""):
+         waits="", creator="", about="", priority=None):
     """flowkit-spawn's gate, before it types anything: (exit code, message). A launch that opens a
     new chain on a machine with no room for its weight (or while liveness is unknown) is queued,
     as is one whose needs are not all free, or one that would pass an earlier waiter, in the drain's
@@ -1306,7 +1308,9 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
     kept in a queue entry for the launch the drain starts (spawn()), and so is about: what its task is
     for, for the story's `> about` line (flowkit-spawn --about). A launch whose story and name,
     or whose prompt file, a waiting entry has is refused, exit ALREADY, naming the entry and how
-    `start` launches it now; a watch's launch and a forced one are not. While the restart hold is in
+    `start` launches it now; a watch's launch and a forced one are not. priority: True or False, the
+    launch's own mark for the queue's order (in_line), over its folder's, kept in its entry; a launch
+    refused as queued already changes nothing, and is told what does. While the restart hold is in
     effect (restart_hold) every launch is queued, a continuation and a watch's launch too, with why
     `restart hold` (a forced one keeps its own)."""
     t = now() if t is None else t
@@ -1343,8 +1347,11 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
         if twin:
             start = forecast(cfg, found, waiting, [], t)[("queue", twin["id"])]["start"] or twin.get("eta") or t
             return ALREADY, (f"already queued as id={twin['id']} (#{in_line(waiting, cfg, t).index(twin) + 1}, ~{clock(start)}): "
-                             f"flowkit-capacity start {twin['id']} launches it now")
-        new = {"tree": tree, "story": story, "queued": t, **({"watch": watch} if watch else {})}
+                             f"flowkit-capacity start {twin['id']} launches it now"
+                             + ("" if priority is None else
+                                f"; flowkit-capacity priority {twin['id']} {'on' if priority else 'off'} sets its group"))
+        mark = {} if priority is None else {"priority": priority}
+        new = {"tree": tree, "story": story, "queued": t, **({"watch": watch} if watch else {}), **mark}
         line = in_line([*waiting, new], cfg, t)
         earlier = line[:next(n for n, e in enumerate(line) if e is new)]  # the launches ahead of this one in line
         def on_cap(e):  # a queued launch that waits for its kind's cap now, which holds back nobody (turn)
@@ -1384,7 +1391,7 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
         if why:
             position = len(earlier) + 1
             start = eta(cfg, found, waiting, {"tree": tree, "story": story, "needs": needs, "left": left, "continuation": cont,
-                                              "over_cap": over_cap, "work": work, "watch": watch}, t)
+                                              "over_cap": over_cap, "work": work, "watch": watch, **mark}, t)
             start = max(start, t + RETRY) if forced else start
             if dry:
                 return 0, f"QUEUED #{position}, ~{clock(start)} · {why} (dry run: nothing queued)"
@@ -1403,7 +1410,7 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
                        {"name": name, "story": story, "tree": tree, "prompt": prompt, "argv": argv,
                         "needs": sorted(needs), "left": left, "continuation": cont, "queued": t, "by": by,
                         "over_cap": over_cap, "launcher": me.get("name") or "", "why": why, "eta": start,
-                        "work": work, **({"watch": watch} if watch else {}), **({"creator": creator} if creator else {}),
+                        "work": work, **({"watch": watch} if watch else {}), **({"creator": creator} if creator else {}), **mark,
                         **({"about": about} if about else {}),
                         **({"retry": t + RETRY, **({"waits": waits} if waits else {"tries": 1})} if forced else {})})
             log("queue", t, id=seq, name=name, story=story, tree=tree, needs=sorted(needs), why=why, by=by,
@@ -1718,6 +1725,39 @@ def start(rows, which, me, t=None):
                                      f"{'it frees' if len(parts) == 1 else 'they free'}, ~{clock(when)}")
         write_status(rows, t)
     return code, msg
+
+
+def prioritize(rows, which, on, me, t=None):
+    """`priority <id|name> on|off`: a waiting launch's own mark, over its folder's (prioritized): on,
+    it waits among the priority ones; off, among the rest, which it leaves again once it has waited
+    the wait limit (waited). Under the lock, refused without it, and for an entry in flight, as
+    `drop` is. Logged as `priority`, status.json written; the message gives its place as `status`
+    does. (exit code, message)"""
+    t = now() if t is None else t
+    cfg = load_config()
+    with lock(float(os.environ.get("FLOWKIT_CAPACITY_LOCK_WAIT") or 10)) as got:
+        if not got:
+            return 1, "capacity: the lock stayed busy: nothing was changed; run it again"
+        refresh(rows, t)
+        e, refusal = pick(which)
+        if e is None:
+            return 2, refusal
+        name, story = e.get("name", ""), e.get("story", "")
+        if e.get("flight"):
+            return 1, f"id={e['id']} {name} is launching (flowkit-spawn pid {e['flight'].get('pid')}): not changed"
+        write_json(state_dir() / "queue" / f"{e['id']}.json", {**{k: v for k, v in e.items() if k != "id"}, "priority": on})
+        log("priority", t, id=e["id"], name=name, story=story, on=on, by=runner(me))
+        write_status(rows, t)
+        line = in_line(entries(), cfg, t)
+        n = next(n for n, x in enumerate(line, 1) if x["id"] == e["id"])
+        part = group(cfg, line[n - 1], t)
+    said = (f"id={e['id']} {name}{' (' + story + ')' if story else ''} · priority {'on' if on else 'off'}"
+            f" · queue {'' if part == 'queue' else part + ' '}#{n}")
+    if part == "queue":
+        return 0, said + f" · priority from {clock((e.get('queued') or t) + cfg['wait_minutes'] * 60)}"
+    if part in ("watch", "first"):
+        return 0, said + " · it goes first anyway"
+    return 0, said + ("" if on else f" · it has waited {cfg['wait_minutes']} minutes: priority all the same")
 
 
 def drop(rows, which, me, t=None):
@@ -2835,6 +2875,7 @@ def main(argv=None):
     p.add_argument("--waits", default="", metavar="WHAT", help="with --queue: what the launch waits for, never tried: no try counted")
     p.add_argument("--creator", default="", help="who launched it, kept for its `> launched` line once the queue starts it")
     p.add_argument("--about", default="", help="what its task is for, kept for its `> about` line once the queue starts it")
+    p.add_argument("--priority", choices=["on", "off"], help="the launch's group should it wait: over its folder's")
     p.add_argument("argv", nargs="*", help="after --: flowkit-spawn's arguments for a queued launch")
     p = sub.add_parser("launched", help="after flowkit-spawn: hand its holds to the new session, or give them back")
     p.add_argument("--pid", required=True)
@@ -2848,6 +2889,9 @@ def main(argv=None):
     p.add_argument("which", metavar="ID|NAME", help="its queue id, or the name of the one queued launch so named")
     p = sub.add_parser("drop", help="take a waiting launch out of the queue")
     p.add_argument("which", metavar="ID|NAME", help="its queue id, or the name of the one queued launch so named")
+    p = sub.add_parser("priority", help="put a waiting launch among the priority ones (on) or the rest (off)")
+    p.add_argument("which", metavar="ID|NAME", help="its queue id, or the name of the one queued launch so named")
+    p.add_argument("state", choices=["on", "off"])
     p = sub.add_parser("restart-check", help="whether this machine can restart now: safe (exit 0), after what "
                        "(exit 20), unknown (exit 21); writes nothing")
     p.add_argument("--json", action="store_true", help="print it as JSON (new, not yet stable)")
@@ -2966,11 +3010,17 @@ def main(argv=None):
         code, msg = (start if args.cmd == "start" else drop)(rows, args.which, self_session(rows))
         print(msg, file=sys.stdout if code in (0, QUEUED) else sys.stderr)
         return code
+    if args.cmd == "priority":
+        code, msg = prioritize(rows, args.which, args.state == "on", self_session(rows))
+        print(msg, file=sys.stderr if code else sys.stdout)
+        if not code:
+            drain(rows)  # one it moved up may start now
+        return code
     if args.cmd == "gate":
         code, msg = gate(rows, args.pid, args.tree, args.story, args.name, args.prompt, args.argv,
                          {} if args.from_watch else self_session(rows), args.over_cap, args.dry_run, held=args.held,
                          watch=args.from_watch, forced=args.queue, waits=args.waits, creator=args.creator,
-                         about=args.about)
+                         about=args.about, priority=None if args.priority is None else args.priority == "on")
         print(msg)
         return code
     if args.cmd == "launched":

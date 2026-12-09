@@ -1571,6 +1571,7 @@ const gateRows = (status: CapacityStatus) => ({
       queuedAt: msOf(q.queued),
       eta: msOf(q.eta),
       waits: q.waits ?? null,
+      group: groupOf(q),
     })),
     resources: status.resources.map(r => ({
       name: r.name,

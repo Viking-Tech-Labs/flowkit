@@ -347,10 +347,10 @@ def main(argv):
 
     repo, name, story, model, effort, submodel = os.getcwd(), "", "", "", "", ""
     rc, single, pane, force_new, force, dry, prompt, over_cap, from_queue, from_watch = True, False, "", False, False, False, "", False, "", ""
-    workspace, coord, compact, orders, nowait, about, handover = None, False, "", "", False, None, ""
+    workspace, coord, compact, orders, nowait, about, handover, priority = None, False, "", "", False, None, "", ""
     valued = {"--repo", "--name", "--story", "--model", "--effort", "--subagent-model", "--permission", "--pane",
               "--from-queue", "--from-watch", "--tmux-socket", "--tmux-session", "--target", "--workspace", "--compact",
-              "--orders", "--about", "--handover"}
+              "--orders", "--about", "--handover", "--priority"}
     if "--json" in argv:  # before the first refusal: a wrong option is answered as an object too
         AS_JSON.append(True)
     args = list(argv)
@@ -378,6 +378,7 @@ def main(argv):
             elif arg == "--orders": orders = value
             elif arg == "--about": about = value
             elif arg == "--handover": handover = value
+            elif arg == "--priority": priority = value
         elif arg == "--no-rc": rc = False
         elif arg == "--single": single = True
         elif arg == "--new": force_new = True
@@ -432,7 +433,7 @@ def main(argv):
     try:
         return launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submodel, rc, single, pane, force_new,
                       force, dry, prompt, over_cap, from_queue, from_watch, capacity, owed, lock, workspace, coord, compact,
-                      orders, nowait, about, handover)
+                      orders, nowait, about, handover, priority)
     finally:
         if lock:
             b.unlock(lock.pop())
@@ -442,7 +443,7 @@ def main(argv):
 
 def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submodel, rc, single, pane, force_new, force, dry,
            prompt, over_cap, from_queue, from_watch, capacity, owed, lock, workspace, coord, compact, orders, nowait, about,
-           handover):
+           handover, priority):
     ANSWER.update(driver=driver, model=model or None, effort=effort or None, role="coordinator" if coord else None)
     at = b.driver(driver)
     if at is None:
@@ -458,6 +459,8 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         fail(2, f"--orders names no file: '{orders}'")
     if about is not None and not one_line(about):
         fail(2, "--about takes a line of what the task is for")
+    if priority not in ("", "on", "off"):
+        fail(2, f"--priority takes on or off: '{priority}'")
     if handover and not HANDOVER_ID.fullmatch(handover):
         fail(2, f"--handover takes a hand-over's id, as `flowkit-session hand` printed it: '{handover}'")
     if handover and handover not in {row["id"] for row in handoff().handovers()}:
@@ -773,6 +776,7 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         again += [prompt_copy] if prompt_copy else []
         gate = ["gate", "--pid", str(os.getpid()), "--tree", repo, "--story", slug, "--name", name, "--prompt", prompt_copy]
         gate += ["--over-cap"] if over_cap else []
+        gate += ["--priority", priority] if priority else []
         gate += ["--from-watch", from_watch] if from_watch else []
         gate += ["--creator", by] if by else []
         gate += [f"--about={about}"] if about else []  # one word: a line that starts with a dash is no option of the gate's
