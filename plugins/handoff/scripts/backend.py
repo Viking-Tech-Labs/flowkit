@@ -184,7 +184,6 @@ KEYS = {"enter": ("Enter", "\r"), "escape": ("Escape", "\x1b"), "tab": ("Tab", "
 PAINT = re.compile(r"\x1b\[([\d;:]*)m")  # a change of attributes, its codes
 DIALOG = re.compile(r"enter to (?:confirm|select|continue)|esc to (?!interrupt)\w+|^\s*(?:[❯>]\s*)?\d+\.\s", re.I | re.M)
 AT_WORK = re.compile(r"\besc to interrupt\b", re.I)  # Claude Code's footer while a turn runs
-QUEUED = re.compile(r"^\s*⎿\s+Queued\b")  # the row under a line Claude Code queued while a turn runs
 
 
 def aimed():
@@ -428,11 +427,6 @@ def at_work(found):
         return False
     below = "\n".join(row[0] for row in found[last + 1:])
     return not DIALOG.search(below) and bool(AT_WORK.search(below))
-
-
-def queued(found):
-    """Whether a line typed into a turn that runs waits in Claude Code's queue (`⎿ Queued`, 2.1.340)."""
-    return any(QUEUED.match(row[0]) for row in found)
 
 
 def cleaned():
