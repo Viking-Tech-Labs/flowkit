@@ -2006,7 +2006,7 @@ the [`board`](../board/README.md) plugin reads them there, so a story of two rep
 done while its second watch runs. A line of a story's test queue that names the merge request
 moves with it: `building` with an ETA (the repository's median from registering to green, once
 the log has three), `fixing`, `ready to test`; new, not yet stable, a line that names it by a bare
-`!<iid>` gets its full link then. A line that is `merged` or `dropped` stays as it is, and so does, on
+`!<iid>` gets its full link then (one whose field holds the link keeps the field as written). A line that is `merged` or `dropped` stays as it is, and so does, on
 green, one you are `testing` or `passed`: with `--until merged` that green comes after the merge.
 
 New, and not yet stable: every FOR ME step a watch writes in its own section comes in three parts,

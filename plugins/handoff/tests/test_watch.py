@@ -1354,6 +1354,15 @@ class OnGreen(Launches):
             f"a · {MR} · simulator · testing", f"b · {MR} · simulator · passed", f"c · {MR} · simulator · merged",
             f"d · {MR} · simulator · dropped", f"e · {MR} · simulator · ready to test"])
 
+    def test_a_line_whose_mr_field_holds_the_link_keeps_the_field_as_written(self):
+        """The link goes over a bare !12 alone: a field that names another request beside the link stays as it is,
+        so that request's own watch still finds the line."""
+        self.session()
+        queue, other = self.claude / "stories" / "st.tests.md", "https://gitlab.com/g/q/-/merge_requests/13"
+        queue.write_text(f"both · {MR} + {other} · simulator · planned\n")
+        self.add()
+        self.assertEqual(queue.read_text().split(" · ")[:4], ["both", f"{MR} + {other}", "simulator", "building"])
+
 
 class Timed(Launches):
     """A check that sleeps until its time (--at), then asks every minute for six hours."""
