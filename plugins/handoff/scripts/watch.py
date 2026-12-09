@@ -36,9 +36,11 @@ its six hours count from its first ask.
 The poller also asks GitLab or GitHub, about every ten minutes, about each request that an open FOR
 ME step of a story file writes out by URL and no open watch looks at (decision 127): through
 capacity.conf's `glab =` or `gh =`, else the CLI of the newest watch on that host, the one that last
-answered there, the one on the PATH. What it hears, or why it could not ask, goes to
-flowkit/requests.json, which the board reads. With no watch open it makes one such pass and ends;
-the tick starts it for one once that file is ten minutes old.
+answered there, the one on the PATH. It asks gitlab.com, github.com and the hosts capacity.conf's
+`forge_hosts =` names, no other: a URL in a step's text sends no CLI to a host of its choosing. What
+it hears, or why it could not ask, goes to flowkit/requests.json, which the board reads. With no
+watch open it makes one such pass and ends; the tick starts it for one once that file is ten minutes
+old.
 
 State: ${CLAUDE_CONFIG_DIR:-~/.claude}/flowkit/watches/<name>.json (one arm), <name>.lock, and
 poller.pid, whose mtime is the poller's heartbeat (poller.kinds: the kinds of arm that poller
@@ -1622,6 +1624,7 @@ FORGE_EVERY = 10 * 60  # seconds between two scans of the steps, and between two
 FORGE_MOST = 60 * 60  # a request closed, or not answered, is asked again after FORGE_EVERY, doubling up to this
 FORGE_WAIT = 15  # seconds one ask may take; its whole process group goes then
 FORGE_SAID = 160  # the characters kept of why an ask failed
+FORGE_HOSTS = ("gitlab.com", "github.com")  # the hosts asked unnamed; another only when capacity.conf's forge_hosts names it
 JS_S = "\t\n\v\f\r \xa0  -     　﻿"  # JavaScript's \s, inside a class
 # the board's REF (hooks/model.ts), of which a step's request URLs are the first part
 FORGE_REF = re.compile(rf"(https?://[^{JS_S})>\]`'\"]+/(?:merge_requests|pull)/[0-9]+)"
@@ -1720,10 +1723,15 @@ def forge_due(entry, t):
 def forge_tools(url, data):
     """(the CLI's name, the host, the CLIs to try in order) for a request's forge: capacity.conf's
     `glab =` or `gh =` alone where it is set; else the one of the newest open watch on that host, the
-    one that last answered there, the one on the PATH."""
+    one that last answered there, the one on the PATH. None in the CLIs' place for a host that is not
+    asked: one that is neither GitLab's nor GitHub's own nor named by capacity.conf's `forge_hosts =`.
+    A step's text is no ground to send a CLI, and the token it carries, to a host of the text's choosing."""
     m = FORGE_URL.match(url)
     key, host = ("gh" if m.group(3).lower() == "pull" else "glab"), m.group(1).lower()
-    said = cap.load_config().get(key)
+    cfg = cap.load_config()
+    if host not in (*FORGE_HOSTS, *cfg.get("forge_hosts", ())):
+        return key, host, None
+    said = cfg.get(key)
     if said:
         return key, host, [said]
 
@@ -1803,8 +1811,8 @@ def forge_pass(t, one=False, beat=None):
         for url in due[:1] if one else due:
             entry = data["requests"][url]
             key, host, tools = forge_tools(url, data)
-            failed = ""
-            for tool in tools:
+            failed = "" if tools is not None else forge_words(f"{host} is not asked: capacity.conf's forge_hosts does not name it")
+            for tool in tools or ():
                 try:
                     state = forge_ask(url, tool)
                 except Broken as e:

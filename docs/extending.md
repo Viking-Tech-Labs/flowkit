@@ -1349,7 +1349,10 @@ until a release's notes say they stay, and while they do `version` does not coun
   failed, else `null`: a failed ask newer than an `open` makes `state` `unknown`, never `open`
   (`merged` and `closed` stand), and a reader shows "could not ask: <askError>" in its place. The
   CLI the poller asks through is `capacity.conf`'s `glab =` or `gh =`, else the newest open watch's
-  on that host, the one that last answered there, the one on its `PATH`. The URLs it reads in a
+  on that host, the one that last answered there, the one on its `PATH`. It asks gitlab.com,
+  github.com and the hosts `capacity.conf`'s `forge_hosts =` names (apart by spaces or commas, above
+  the first section), no other: a request on another host has the `askError` `<host> is not asked:
+  capacity.conf's forge_hosts does not name it`. The URLs it reads in a
   step are the cases of `plugins/handoff/tests/fixtures/request-urls.json`, which the board's tests
   read too: hold a reader of your own to it.
 - `restartHold` in `capacity` (new in board 0.10.0, not yet stable): the restart hold, `{"at": <ms>,

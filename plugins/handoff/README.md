@@ -1177,6 +1177,7 @@ coordinator_growth = 300k   # context tokens a coordinator may add per day
 stop_minutes = 20           # how long a resource with a `stop` line sits free before it is stopped
 glab = /Users/me/bin/glab   # optional: what the watch poller asks GitLab through about a request no watch looks at
 gh = /Users/me/bin/gh       # optional: the same for GitHub
+forge_hosts = gitlab.example   # optional: the hosts it asks so beside gitlab.com and github.com
 restore_check = /Users/me/bin/check-tmux-save   # optional: restart-check's word on tmux's save
 
 [/Users/me/app]             # a repo's main checkout; its worktrees inherit the section
@@ -1205,7 +1206,9 @@ branches there, so one works in it at a time: the checkout becomes a resource of
 naming it in `Needs:`. A slice there may still take a device. `check = <command>` is the command a
 watch runs for a merge request of this repository in place of asking GitLab (exit 0 green, 1 red,
 2 still running; see "Watches"). `glab =` and `gh =` (new in 0.31.0) name the CLI the watch poller
-asks a forge through about a request no watch looks at, above the first section (see "Watches").
+asks a forge through about a request no watch looks at, above the first section (see "Watches");
+`forge_hosts =` (new in 0.31.0) names the hosts it asks so beside gitlab.com and github.com, apart
+by spaces or commas, above the first section too.
 `restore_check =` (new in 0.31.0) is a command of yours that `restart-check` runs for tmux's save,
 above the first section; its value is taken whole, a `#` in it included (see "Before a restart").
 
@@ -1814,8 +1817,12 @@ request's state; a failed ask never reads as open there. It asks through `glab a
 CLI that `glab =` or `gh =` of `capacity.conf` names, else the one the newest open watch on that host
 was registered with, the one that last answered on that host, the one on the poller's `PATH`, in that
 order until one answers; an error names the one that failed, so a package manager's CLI found
-before your own is told, not taken for an answer. An ask that does not answer in 15 seconds goes,
-with every process it started. With a watch open the poller makes at most one such ask a pass;
+before your own is told, not taken for an answer. It asks gitlab.com, github.com and the hosts that
+`forge_hosts =` of `capacity.conf` names, and no other: a step's text is written by a session from
+whatever it read, and a URL in it must not send your CLI, and the token it carries, to a host of that
+text's choosing. A request on another host says `could not ask: <host> is not asked: capacity.conf's
+forge_hosts does not name it`; a watch you register on a request asks its host as before. An ask
+that does not answer in 15 seconds goes, with every process it started. With a watch open the poller makes at most one such ask a pass;
 with none, the tick starts it once that file is ten minutes old, it makes one pass over the
 requests and ends. `flowkit-watch requests` makes a pass now and prints each request with what is
 known of it.
