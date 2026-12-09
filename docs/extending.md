@@ -170,9 +170,10 @@ per event, each starting with `> `:
 | `> about <name> · <time> · <line>` | what the task is for, a reminder for whoever comes back to it: `flowkit-spawn --about <line>` (and `flowkit-start session … --about`) writes it after its `> launched` line while the file has no such line of a launch yet, so a task's first launch that says it writes it, once; a queued launch keeps it until it starts. `flowkit-board apply` writes the To Do Check's, `> about to-do-check · <time> · <line>`, for a story with none at all ([The board's JSON](#the-boards-json)). Its text is everything after the second ` · `: one line (white space and control characters one space) of at most 200 characters, cut with `…`; no request link is read from it. The first line of a launch is the story's, else the check's first: the board's export gives it as the story's `about`. New in handoff 0.31.0 and board 0.10.0, and not yet stable |
 | `> told <name> · <time> · <line>` | `flowkit-session tell` typed a line to the session: its text, one line (white space one space) of at most 200 characters, cut with `…`, everything after the second ` · `; no request link is read from it. New in handoff 0.32.0 and board 0.11.0, and not yet stable |
 | `> stopped <name> · <time>` | `flowkit-session stop` (or `tell --stop`) pressed Escape to end the session's turn. New in handoff 0.32.0, and not yet stable |
+| `> handover <id> · <name> · <time>` | where a hand-over of `flowkit-session hand` went: a launch for it, `<name>` the launched session's, written before its `> launched` line (before `> queued` for a launch the gate queues); `into` in place of the name for one sent into a task already running (`flowkit-session hand --into`). The file from it down to the next `> handover` line is that target's window, which the board works its state out from; no request link is read from it. New in handoff 0.32.0 and board 0.11.0, and not yet stable |
 
 Stable: the file's place, the section heading, the `Next:` line of a close, and for each line above
-but `> discarded`, `> dropped`, `> autoclosed`, `> about`, `> told` and `> stopped` its first word and that a name follows
+but `> discarded`, `> dropped`, `> autoclosed`, `> about`, `> told`, `> stopped` and `> handover` its first word and that a name follows
 it. The text after that is for people and may be reworded, but for the `· by <who>` that ends a
 `> launched` line and the whole of a `> about` line, which are data, new and not yet stable.
 `> discarded`, `> dropped`, `> autoclosed` and `> about` are new and not yet stable, as what writes
@@ -265,6 +266,12 @@ flowkit-session stop <session>                  ends its turn with one Escape, o
 flowkit-session tell <session> <text> [--stop]  one line while it runs: queued at work, its next prompt
                                                 when idle; --stop ends the turn first (new in 0.32.0,
                                                 not yet stable)
+flowkit-session hand <session> <text>           hands it a piece of work: typed as `type` types it,
+                                                `[hand-over <id>]` at its end, and recorded (new in
+                                                0.32.0, not yet stable)
+flowkit-session hand --into <story> [--handover <id>]
+                                                a hand-over sent into a task already running: its
+                                                `> handover` line (new in 0.32.0, not yet stable)
 ```
 
 `stop` and `tell` are what an app's Stop and its line to a session call. Each reads the session file
@@ -280,6 +287,22 @@ types into that box). A line goes into the story file as `> told`, a stop as `> 
 codes: `flowkit-session stop --help`, `flowkit-session tell --help`. Seen on Claude Code 2.1.340: a
 line typed while a turn runs is queued (`⎿ Queued`) and taken at the next tool's end within that
 turn; an Escape with a line queued ends the turn and sends the line at once as the next prompt.
+
+`hand` is what an app's Hand over calls. The text is typed as `type --how free` types it, with the
+hand-over's id at its end (`[hand-over <id>]`, eight hexadecimal digits) so that the session can name
+it, and once typed one line goes into `~/.claude/flowkit/handovers.jsonl`: `{"id", "at", "session",
+"name", "workspace", "text"}`, `at` in epoch milliseconds from before the typing, `text` as given,
+without the id. It prints the id; refused as `type` is refused, it writes nothing. A line leaves the
+file at the first hand-over 8 days after its `at`, which writes the file again whole through a
+temporary file. Where the work went is a `> handover` line in each story's file ([The story file's
+lines](#the-story-files-lines)): `flowkit-spawn --handover <id>` writes one for its launch, and
+without the option, the launching session's newest hand-over read since your newest prompt to it, in
+that prompt or in a line queued while it worked (a prompt of a task, of another session or of
+flowkit's own is passed over); `hand --into <story>` writes one for a hand-over sent into a task
+already running, the one `--handover` names, else the calling session's newest read the same way. A
+session that reads two hand-overs in one turn names each with `--handover`: the newest is all the
+fallback finds. The board works each target's state out from there (`handovers` in [The board's
+JSON](#the-boards-json)).
 
 `<session>` is a session id, a name as `claude agents` lists it, or a process id (digits alone).
 A hook gets the first as `session_id` on its standard input and the last as `$CLAUDE_PID`.
@@ -1402,6 +1425,27 @@ until a release's notes say they stay, and while they do `version` does not coun
   session with one gets neither a line box nor Stop: `flowkit-session tell` and `stop` refuse it on
   the same rule. Every case is one of `plugins/handoff/tests/fixtures/closed.json`, which the
   board's tests read too.
+- `handovers` (new in board 0.11.0, not yet stable), with `handoff` 0.32.0: what you handed a
+  session through `flowkit-session hand`, one object each for 7 days from its `at`, whatever its
+  state, the open ones first, then by `at`, oldest first: `id`, `at` (epoch milliseconds),
+  `session`, `name` and `workspace` (the session it was handed to; its workspace as listed, else
+  `default`), `text` (as handed, without the id), `state`, `doneAt` (when it was done: the newest
+  close or merge of its targets, epoch milliseconds; `null` while it is not done) and `targets`,
+  where the work went, oldest first: `story`, `at` (its `> handover` line's time), `how` (`launch`,
+  or `into` a task already running), `name` (the launched session's, `null` for `into`), `state`,
+  `queuePlace` and `eta` (where its launch waits, as `flowkit-capacity status` numbers the queue,
+  and when it is expected to start; `null` when nothing of it waits), `requests` (the merge and pull
+  requests its window names, each the object a step's `requests` holds), `outputs` (the texts
+  `handoff.py save-text` saved beside the story in its window: `name`, `path`, `at`) and `closedAt`
+  (its window's newest close, `null` while none). A target's state comes from its window, the story
+  file from its `> handover` line down to the next one: `queued` (its launch waits), `working`,
+  `needs-you` (a question, a prompt, an unticked FOR ME step of the window, a close whose `Next:`
+  names no session's start), `open` (a request named and not merged, or a watch it waits for),
+  `merged`, `done` (a close whose `Next:` is none, or a final report, with no request open), `ended`
+  (its sessions gone with no close). A session a close of the window started, queued or left pending
+  takes the target with it until its own close stands in the window. The hand-over's `state` is its
+  least advanced target's, in this order: `needs-you`, `ended`, `queued`, `working`, `open`,
+  `merged`, `done`; `sent` while it has none.
 - `dropped`, `title` and `titledAt` on a FOR ME step (new in board 0.9.0, not yet stable), beside
   `ticked` and like it only when the ticks' file is one the board reads: whether its tick is a drop
   (taken off the list as outdated, not done; it is ticked too), the short title `flowkit-board apply`
