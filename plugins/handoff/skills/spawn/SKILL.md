@@ -48,8 +48,13 @@ file:
 2. **Launch**, absolute paths, no `cd`:
    ```sh
    "${CLAUDE_PLUGIN_ROOT}/bin/flowkit-spawn" --repo <repo> --name <name> [--single] \
-     [--story <slug>] [--model <model>] [--effort <effort>] [<saved path>]
+     [--story <slug>] [--about '<what the task is for>'] [--model <model>] [--effort <effort>] [<saved path>]
    ```
+   A story launch carries `--about`: one line of what the task is for, the user's own words where
+   they handed it over (their request, quoted), else the brief's goal; a reminder for whoever comes
+   back to the task, never where it stands. `flowkit-spawn` writes it into the story file at the
+   task's first launch that carries one and leaves a later one's unwritten, so pass it on every
+   story launch. A `single` carries none.
    When `~/.claude/load-hold` exists the launch waits until it is gone, which can outlast any
    timeout: run it with `run_in_background: true` and relay its notification.
 3. **Relay its last line** in plain words: `SPAWNED …` gives the tab, the slot and the Remote
