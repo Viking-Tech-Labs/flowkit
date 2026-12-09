@@ -605,6 +605,53 @@ class Handoff(unittest.TestCase):
         out = spawn("st", 3, "--about", " \n ")
         self.assertEqual((out.returncode, out.stderr), (2, "--about takes a line of what the task is for\n"))
 
+    def test_spawn_writes_the_hand_over_it_launches_for(self):
+        """`> handover <id> · <name> · <time>` before the launch's `> launched` line: the id --handover names, else the
+        launching session's newest hand-over read since the user's newest prompt to it (a prompt, or a line queued while
+        it worked); none where it read none; a queued launch's at its queueing; an id never recorded is refused."""
+        repo, prompt, story = self.spawn_repo(), self.tmp / "p.md", self.tmp / "claude" / "stories" / "st.md"
+        prompt.write_text("hi\n")
+        lead, rows = "1eadbeef-0000-4000-8000-000000000001", self.tmp / "rows.json"
+        stub = self.tmp / "bin" / "claude"
+        stub.write_text(f"#!/bin/sh\nif [ \"$1\" = agents ]; then cat {rows}; else echo 'backgrounded · abc123'; fi\n")
+        rows.write_text(json.dumps([{"id": "abc123", "sessionId": "abc12300-0000-0000-0000-000000000000"},
+                                    {"pid": os.getpid(), "name": "lead", "sessionId": lead}]))
+        at = time.time() - 600
+        file = self.tmp / "claude" / "flowkit" / "handovers.jsonl"
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("".join(json.dumps({"id": hid, "at": int((at + n * 60) * 1000), "session": lead, "name": "lead",
+                                            "workspace": "default", "text": hid}) + "\n" for n, hid in enumerate(("0123abcd", "4567cdef"))))
+
+        def spawn(n, *more, env=None):
+            return subprocess.run([str(SPAWN_BIN), "--no-rc", "--repo", str(repo), "--name", f"s{n}", "--story", "st", *more, str(prompt)],
+                                  capture_output=True, text=True, env=env or self.env)
+
+        def last(n):
+            return story.read_text().split("\n")[-n - 1:-1]
+
+        self.assertEqual(spawn(1, "--handover", "0123abcd").returncode, 0)
+        self.assertRegex("\n".join(last(2)), rf"^> handover 0123abcd · s1 · [\d :-]+\n> launched s1 · [\d :-]+ · by lead \({lead}\)$")
+        self.handover_transcript(lead, ("you", "start it [hand-over 0123abcd]", at + 1), ("queued", "and this [hand-over 4567cdef]", at + 61))
+        self.assertEqual(spawn(2).returncode, 0)
+        self.assertRegex(last(2)[0], r"^> handover 4567cdef · s2 · [\d :-]+$", "a line queued while it worked")
+        self.handover_transcript(lead, ("you", "start it [hand-over 0123abcd]", at + 1))
+        self.assertEqual(spawn(3).returncode, 0)
+        self.assertRegex(last(2)[0], r"^> handover 0123abcd · s3 · [\d :-]+$", "its prompt")
+        self.handover_transcript(lead, ("you", "start it [hand-over 0123abcd]", at + 1), ("you", "and the docs", at + 100))
+        self.assertEqual(spawn(4).returncode, 0)
+        self.assertRegex(last(2)[0], r"^> launched s3 · ", "no hand-over read since the user's newest prompt: no line")
+        for wrong, why in (("fedcba98", "names no hand-over that `flowkit-session hand` recorded"),
+                           ("0123ABCD", "takes a hand-over's id, as `flowkit-session hand` printed it")):
+            out = spawn(5, "--handover", wrong)
+            self.assertEqual((out.returncode, out.stderr), (2, f"--handover {why}: '{wrong}'\n"))
+        self.assertNotIn("s5", story.read_text())
+        hold = self.tmp / "claude" / "capacity" / "restart-hold"  # every launch waits in the queue
+        hold.parent.mkdir(parents=True, exist_ok=True)
+        hold.write_text(json.dumps({"at": time.time(), "by": "you"}))
+        out = spawn(6, "--handover", "4567cdef", env={**self.env, "FLOWKIT_CAPACITY_BOOT": str(time.time() - 86400)})
+        self.assertEqual(out.returncode, 11, out.stderr)
+        self.assertRegex("\n".join(last(2)), r"^> handover 4567cdef · s6 · [\d :-]+\n> queued s6 · [\d :-]+ · #1, ")
+
     def test_spawn_waits_while_the_load_hold_is_set(self):
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
         proc, flag, story = self.held_spawn([now, "free memory 9%"])
@@ -4450,6 +4497,95 @@ esac
         self.assertIn("send-keys -t %7 -l -- and add a test", self.calls.read_text(), "typed all the same: it reads it at its next pause")
         stage(work, escape="│ > half a thought\n")
         self.assertEqual(self.said("tell", "s4", "and add a test", "--stop"), (5, "stopped, not told: draft"))
+
+    def test_hand_types_the_work_with_its_id_and_writes_it_down(self):
+        """`hand`: typed as `type` types it, `[hand-over <id>]` at its end, then one line in handovers.jsonl; refused
+        as `type` is refused, with nothing written; a line 8 days old leaves the file, written again whole."""
+        file = self.tmp / "claude" / "flowkit" / "handovers.jsonl"
+        self.retry_setup(story="st")
+        code, hid = self.said("hand", "s4", "Ship the export ")
+        self.assertEqual(code, 0, hid)
+        self.assertRegex(hid, r"^[0-9a-f]{8}$")
+        self.assertEqual(self.calls.read_text(), f"tmux send-keys -t %7 -l -- Ship the export [hand-over {hid}] ; "
+                                                 "run-shell sleep 0.5 ; send-keys -t %7 Enter\n")
+        row = json.loads(file.read_text())
+        self.assertEqual({k: v for k, v in row.items() if k != "at"},
+                         {"id": hid, "session": self.SID, "name": "s4", "workspace": "default", "text": "Ship the export "})
+        self.assertLess(abs(row["at"] / 1000 - time.time()), 30)
+        for screen in ("│ > half a thought\n", "│ > \n  Enter to confirm · Esc to cancel\n"):
+            self.retry_setup(story="st", screen=screen)
+            code, why = self.said("type", "s4", "x")
+            self.assertEqual((code, self.said("hand", "s4", "x")), (5, (5, why)), screen)
+        self.assertEqual(len(file.read_text().splitlines()), 1, "refused: nothing written")
+        for wrong in (("s4",), ("s4", " \n "), ("s4", "x", "--handover", "0123abcd"), ("s4", "x", "y")):
+            self.assertEqual(self.reach("hand", *wrong).returncode, 2, wrong)
+        old = {"id": "0123abcd", "at": int((time.time() - 9 * 86400) * 1000), "session": "x", "name": "x", "workspace": "default",
+               "text": "old"}
+        file.write_text(json.dumps(old) + "\n" + json.dumps({**old, "id": "4567cdef", "at": old["at"] + 3 * 86400000}) + "\n")
+        inode = file.stat().st_ino
+        self.retry_setup(story="st")
+        code, again = self.said("hand", "s4", "one more")
+        self.assertEqual([json.loads(line)["id"] for line in file.read_text().splitlines()], ["4567cdef", again])
+        self.assertNotEqual(file.stat().st_ino, inode, "written again whole, through a temporary file and os.replace")
+        self.assertEqual(list(file.parent.glob(".handovers.*")), [])
+        inode = file.stat().st_ino
+        self.assertEqual(self.said("hand", "s4", "and another")[0], 0)
+        self.assertEqual((len(file.read_text().splitlines()), file.stat().st_ino), (3, inode), "nothing old: appended")
+
+    def handover_transcript(self, sid, *rows):
+        """A transcript of `sid` with `rows`: (kind, text, epoch) of a prompt of the user's (`you`), a task's
+        notice (`task`), a line queued while it worked (`queued`) and a tool's result (`result`)."""
+        path = self.tmp / "claude" / "projects" / "p" / f"{sid}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lines = []
+        for kind, text, at in rows:
+            stamp = datetime.fromtimestamp(at, timezone.utc).isoformat().replace("+00:00", "Z")
+            if kind == "queued":
+                lines.append({"type": "attachment", "timestamp": stamp, "attachment": {"type": "queued_command", "prompt": text}})
+            elif kind == "result":
+                lines.append({"type": "user", "timestamp": stamp, "message": {"content": [
+                    {"type": "tool_result", "tool_use_id": "t1", "content": text}]}})
+            else:
+                lines.append({"type": "user", "timestamp": stamp, "message": {"content": text},
+                              **({"origin": {"kind": "task-notification"}} if kind == "task" else {})})
+            lines.append({"type": "assistant", "timestamp": stamp, "message": {"content": [{"type": "text", "text": "on it"}]}})
+        path.write_text("".join(json.dumps(line) + "\n" for line in lines))
+
+    def test_hand_into_a_running_task_writes_its_line(self):
+        """`hand --into`: `> handover <id> · into · <time>` in the story's file, the id named, else the calling session's
+        newest hand-over read since the user's newest prompt to it, in that prompt or in a line queued since."""
+        story = self.tmp / "claude" / "stories" / "st.md"
+        story.parent.mkdir(parents=True, exist_ok=True)
+        story.write_text("# st\n> launched s4 · 2026-12-09 07:00 · by you")
+        mine, at = "c00d0000-0000-4000-8000-000000000001", time.time() - 600
+        file = self.tmp / "claude" / "flowkit" / "handovers.jsonl"
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("".join(json.dumps({"id": hid, "at": int((at + n * 60) * 1000), "session": mine, "name": "coord",
+                                            "workspace": "default", "text": hid}) + "\n"
+                                for n, hid in enumerate(("0123abcd", "4567cdef", "89abcdef"))))
+        self.assertEqual(self.said("hand", "--into", "st", "--handover", "0123abcd"), (0, "0123abcd"))
+        self.assertRegex(story.read_text(), r"by you\n> handover 0123abcd · into · \d{4}-\d\d-\d\d \d\d:\d\d\n$")
+        self.assertEqual(self.said("hand", "--into", "st", "--handover", "fedcba98"), (5, "no hand-over fedcba98 is recorded"))
+        self.assertEqual(self.said("hand", "--into", "nope", "--handover", "0123abcd"), (5, "no story file named nope"))
+        for wrong in (("--into", "st", "x"), ("--into", "st", "--handover", "0123ABCD"), ("--into", "../st"), ("--into", "st.notes")):
+            self.assertEqual(self.reach("hand", *wrong).returncode, 2, wrong)
+        none = (5, "no hand-over read since the user's newest prompt: name it with --handover <id>")
+        self.assertEqual(self.said("hand", "--into", "st"), none, "run from no session")
+        me = self.tmp / "claude" / "sessions" / f"{os.getpid()}.json"  # this test's process is the calling session
+        me.parent.mkdir(parents=True, exist_ok=True)
+        me.write_text(json.dumps({"sessionId": mine, "name": "coord", "kind": "interactive", "status": "busy"}))
+        self.addCleanup(me.unlink, missing_ok=True)
+        self.handover_transcript(mine, ("you", "first [hand-over 0123abcd]", at + 1), ("result", "cat: [hand-over 89abcdef]", at + 130),
+                                 ("queued", "then this [hand-over 4567cdef]", at + 70), ("task", "<task-notification>done", at + 80))
+        self.assertEqual(self.said("hand", "--into", "st"), (0, "4567cdef"), "a line queued since, past a task's notice")
+        lines = story.read_text().splitlines()
+        self.assertEqual((lines[-1][:30], len(lines)), ("> handover 4567cdef · into · 2", 4))
+        self.handover_transcript(mine, ("you", "earlier [hand-over 4567cdef]", at + 61), ("you", "and now [hand-over 0123abcd]", at + 70))
+        self.assertEqual(self.said("hand", "--into", "st"), (0, "0123abcd"), "the newest prompt of the user's ends the look")
+        self.handover_transcript(mine, ("you", "first [hand-over 0123abcd]", at - 120))
+        self.assertEqual(self.said("hand", "--into", "st"), none, "read before it was handed over: another text")
+        self.handover_transcript(mine, ("you", "first [hand-over 0123abcd]", at + 1), ("you", "how is it going?", at + 300))
+        self.assertEqual(self.said("hand", "--into", "st"), none, "a prompt of the user's since, with none")
 
     def test_limit_the_waiter_and_continue_now_at_one_moment_only_one_types(self):
         for n in range(6):  # the press around the reset (0.3 s) and the waiter's continue (0.45 s)

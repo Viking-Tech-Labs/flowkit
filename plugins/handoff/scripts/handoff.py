@@ -1572,17 +1572,17 @@ def retry_wait(sid):
         lock.unlink(missing_ok=True)
 
 
-def transcript_tail(path):
-    """The parsed lines of a transcript's end (its last TAIL bytes)."""
+def transcript_tail(path, tail=TAIL):
+    """The parsed lines of a transcript's end (its last `tail` bytes)."""
     try:
         with open(path, "rb") as f:
             size = f.seek(0, os.SEEK_END)
-            f.seek(max(size - TAIL, 0))
+            f.seek(max(size - tail, 0))
             lines = f.read().decode(errors="replace").splitlines()
     except (OSError, TypeError):
         return []
     rows = []
-    for line in lines[size > TAIL:]:  # a cut starts mid-line
+    for line in lines[size > tail:]:  # a cut starts mid-line
         try:
             row = json.loads(line)
         except ValueError:
@@ -2062,6 +2062,8 @@ SESSION = """flowkit-session: a Claude Code session from outside it, for a hook 
   flowkit-session continue <session>
   flowkit-session stop <session>
   flowkit-session tell <session> <text> [--stop]
+  flowkit-session hand <session> <text>
+  flowkit-session hand --into <story> [--handover <id>]
 
 <session> is a session id, a name as `claude agents` lists it, or a process id (digits alone).
 `read`, `watch`, `type`, `key` and `pick` take `--place <id>` in its place: a place of the driver handoff.conf
@@ -2324,6 +2326,25 @@ is), `copy mode`, `no prompt box`, `not typed`; with --stop, `stopped, not told:
 not stopped: pressed, and it still works` (the line typed all the same). Exit 4 for a session no
 terminal shows.
 """,
+    "hand": """flowkit-session hand <session> <text>
+flowkit-session hand --into <story> [--handover <id>]
+
+Hands a session a piece of work, as the app's Hand over does: the text is typed as `type` types it,
+with the hand-over's id at its end, `[hand-over <id>]`, so that the session can name it; once typed,
+one line goes into <config>/flowkit/handovers.jsonl: {"id", "at" (epoch ms, before the typing),
+"session", "name", "workspace" (the session's), "text" (as given, without the id)}. Prints the id
+(exit 0). Refused as `type` is refused, with nothing written. A line leaves the file at the first
+hand-over 8 days after its "at", which writes the file again whole.
+
+Where the work went is a line in each story's file, which the board reads: a launch for it writes
+`> handover <id> · <session name> · <YYYY-MM-DD HH:MM>` (flowkit-spawn --handover <id>, else the
+launching session's newest hand-over read since the user's newest prompt to it, at the launch's
+queueing for a queued one). --into writes `> handover <id> · into · <YYYY-MM-DD HH:MM>` for a
+hand-over sent into a task already running: the one --handover names, else the calling session's
+newest read since the user's newest prompt to it, in that prompt or in a line queued while it
+worked. Prints the id (exit 0); exit 5 with one line: `no story file named <story>`, `no hand-over <id>
+is recorded`, `no hand-over read since the user's newest prompt: name it with --handover <id>`.
+""",
 }
 HOWS = {"free": backend.FREE, "line": backend.LINE, "over": backend.OVER, "escape": backend.ESCAPE,
         "command": backend.COMMAND}
@@ -2341,6 +2362,11 @@ NO_KEY = 6  # `key`'s exit code for a key it does not know
 HEXED = 256  # the most bytes `key --hex` hands over: one key's, a composed character included, not a text
 LOOKS = 0.25  # seconds between two looks of `watch` at a place: about four frames a second
 GONE = 7  # `watch`'s exit code once the place it showed is gone
+HANDOVERS = CLAUDE / "flowkit" / "handovers.jsonl"  # what the user handed a session, a line each (`flowkit-session hand`)
+HANDOVER_KEEP = 8  # days a hand-over's line stays in handovers.jsonl after its "at"; the board shows one for 7
+HANDOVER_ID = re.compile(r"[0-9a-f]{8}\Z")
+HANDOVER_MARK = re.compile(r"\[hand-over ([0-9a-f]{8})\][ \t]*$", re.M)  # a hand-over's id at the end of a line it typed
+HANDOVER_BACK = 8 << 20  # bytes of a transcript's end read back to the user's newest prompt for the hand-overs read since
 
 
 def session_named(word):
@@ -2557,6 +2583,124 @@ def session_stop(row, at, found, text=None, stop=True):
             return 5, f"stopped, not told: {why}" if stopped == "" else ASKS + "typed" if why == "dialog" else str(why)
         reach_note(story, "told", name, text)
         return (5, f"told, not stopped: {stopped}") if stopped else (0, "told and stopped" if stopped == "" else "told")
+
+
+def handovers():
+    """handovers.jsonl's hand-overs, oldest first: {id, at (epoch ms), session, name, workspace, text}; a
+    line of another shape is passed over."""
+    try:
+        lines = HANDOVERS.read_bytes().split(b"\n")
+    except OSError:
+        return []
+    found = []
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and HANDOVER_ID.match(str(row.get("id"))) and isinstance(row.get("at"), int):
+            found.append(row)
+    return found
+
+
+def handover_add(row):
+    """A hand-over's line appended to handovers.jsonl under its lock. A file that holds a line older than
+    HANDOVER_KEEP days is written again without it, through a temporary file and os.replace, so that a
+    reader finds the file whole, before or after."""
+    HANDOVERS.parent.mkdir(parents=True, exist_ok=True)
+    with open(HANDOVERS.with_name("handovers.lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            data = HANDOVERS.read_bytes()
+        except FileNotFoundError:
+            data = b""
+        since = (time.time() - HANDOVER_KEEP * 86400) * 1000
+
+        def old(line):
+            try:
+                at = json.loads(line).get("at")
+            except (ValueError, AttributeError):
+                return False
+            return isinstance(at, (int, float)) and at < since
+        lines = [line for line in data.split(b"\n") if line.strip()]
+        kept = [line for line in lines if not old(line)]
+        new = json.dumps(row, ensure_ascii=False).encode() + b"\n"
+        if len(kept) == len(lines):
+            with open(HANDOVERS, "ab") as f:
+                f.write((b"\n" if data and not data.endswith(b"\n") else b"") + new)
+            return
+        fd, tmp = tempfile.mkstemp(dir=HANDOVERS.parent, prefix=".handovers.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(b"".join(line + b"\n" for line in kept) + new)
+            os.replace(tmp, HANDOVERS)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+
+
+def handover_read(sid):
+    """The newest hand-over to the session `sid` that its transcript shows read since the user's newest
+    prompt to it: its id at a line's end in that prompt, or in a line queued while it worked since
+    (Claude Code's `queued_command`; two queued lines come as one), stamped at or after the hand-over's
+    "at". A prompt of a task, of another session or of flowkit's own is no prompt of the user's: the
+    look goes on past it. None for none."""
+    mine = {r["id"]: r for r in handovers() if r.get("session") == sid}
+    path = next(CLAUDE.glob(f"projects/*/{sid}.jsonl"), None) if mine and SAFE.match(sid) else None
+    read = []
+    for row in reversed(transcript_tail(path, HANDOVER_BACK) if path else []):
+        try:
+            said = [e for e in turn_said(row) if e[0] in ("prompt", "queued")] if not row.get("isSidechain") else []
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+        if not said:
+            continue
+        kind, at, _, by, _ = said[0]
+        content = (row.get("message") if isinstance(row.get("message"), dict) else {}).get("content")
+        text = row["attachment"]["prompt"] if kind == "queued" else content if isinstance(content, str) else \
+            "\n".join(str(b.get("text") or "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+        read += [mine[h] for h in HANDOVER_MARK.findall(text) if h in mine and (at or 0) >= mine[h]["at"] - 1000]
+        if kind == "prompt" and by == "you":
+            break
+    return max(read, key=lambda r: r["at"], default=None)
+
+
+def caller():
+    """The live session this process runs under, as sessions() gives it: the nearest process above this
+    one that is a session's; None for none, or where the processes cannot be listed."""
+    try:
+        above, live = backend.parents(), {info["pid"]: info for info in sessions()}
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    at = os.getpid()
+    for _ in range(32):
+        at = above.get(at)
+        if at is None:
+            return None
+        if at in live:
+            return live[at]
+    return None
+
+
+def handover_into(story, hid):
+    """`flowkit-session hand --into`: `> handover <id> · into · <YYYY-MM-DD HH:MM>` appended to the story's
+    file for a hand-over sent into a task already running: `hid`, else the calling session's newest
+    read since the user's newest prompt to it (handover_read). (exit code, line)."""
+    path = STORIES / f"{story}.md"
+    if not path.is_file():
+        return 5, f"no story file named {story}"
+    if hid is None:
+        row = caller()
+        found = handover_read(row["sessionId"]) if row and row.get("sessionId") else None
+        if found is None:
+            return 5, "no hand-over read since the user's newest prompt: name it with --handover <id>"
+        hid = found["id"]
+    elif hid not in {r["id"] for r in handovers()}:
+        return 5, f"no hand-over {hid} is recorded"
+    data = path.read_bytes()
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(("\n" if data and not data.endswith(b"\n") else "") + f"> handover {hid} · into · {time.strftime('%Y-%m-%d %H:%M')}\n")
+    return 0, hid
 
 
 def session_tag(row, workspace, role):
@@ -2939,7 +3083,8 @@ def session_cmd(argv):
              "key": {"--place": 1, "--hex": 1}, "pick": {"--place": 1}, "last": {"--json": 0},
              "turns": {"--json": 0, "--after": 1, "--earlier": 0},
              "tag": {"--workspace": 1, "--role": 1}, "claim": {"--by": 1, "--for": 1, "--wait": 1},
-             "release": {"--by": 1}, "continue": {}, "stop": {}, "tell": {"--stop": 0}}[verb]
+             "release": {"--by": 1}, "continue": {}, "stop": {}, "tell": {"--stop": 0},
+             "hand": {"--into": 1, "--handover": 1}}[verb]
     opts, words, wrong = {}, [], False
     while args:
         word = args.pop(0)
@@ -2954,10 +3099,20 @@ def session_cmd(argv):
     number = lambda key, whole=False: key not in opts or (  # ASCII digits: others pass isdigit() and break float()
         opts[key].isascii() and (opts[key] if whole else opts[key].replace(".", "", 1)).isdigit())
     placed, hexed = "--place" in opts, "--hex" in opts
+    if verb == "hand" and "--into" in opts:  # no session: a story's file, and the calling session's turn
+        if wrong or words or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", opts["--into"]) \
+                or not HANDOVER_ID.match(opts.get("--handover", "0" * 8)):
+            print(SESSION_HELP[verb], end="", file=sys.stderr)
+            return 2
+        code, said = handover_into(opts["--into"], opts.get("--handover"))
+        print(said)
+        return code
     more = len(words) - (not placed)  # the words after the session: a text, keys
     # an empty --place is a wrong call too: tmux reads an empty target as the pane it is run from
-    if wrong or not (verb in ("type", "key", "tell") and not hexed) <= more <= (KEYED * (not hexed) if verb == "key" else verb in ("type", "tell")) \
-            or opts.get("--how", "free") not in HOWS \
+    if wrong or not (verb in ("type", "key", "tell", "hand") and not hexed) <= more <= \
+            (KEYED * (not hexed) if verb == "key" else verb in ("type", "tell", "hand")) \
+            or opts.get("--how", "free") not in HOWS or "--handover" in opts \
+            or (verb == "hand" and not words[-1].strip()) \
             or opts.get("--place") == "" \
             or (hexed and not re.fullmatch(r"(?:[0-9A-Fa-f]{2}){1,%d}" % HEXED, opts["--hex"])) \
             or ("--above" in opts and ("--rows" in opts or "--box" in opts)) \
@@ -3091,6 +3246,19 @@ def session_cmd(argv):
         elif placed:
             why = at.type(found, words[-1], how)
             place, why = (None, str(why)) if why else (found.id, "")
+        elif verb == "hand":
+            hid, sent = os.urandom(4).hex(), int(time.time() * 1000)
+            while hid in {r["id"] for r in handovers()}:
+                hid = os.urandom(4).hex()
+            place, why = send(row, f"{words[-1].rstrip()} [hand-over {hid}]", how)
+            if not why:
+                entry = backend.kept()["sessions"].get(row["sessionId"]) or {}
+                try:
+                    handover_add({"id": hid, "at": sent, "session": row["sessionId"], "name": row.get("name") or None,
+                                  "workspace": entry.get("workspace") or backend.DEFAULT, "text": words[-1]})
+                    place = hid
+                except OSError as e:
+                    why = f"typed, not recorded: {e}"
         else:
             place, why = send(row, words[-1], how)
     except (OSError, subprocess.SubprocessError) as e:

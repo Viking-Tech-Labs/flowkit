@@ -68,6 +68,12 @@
 #                          `> about` line of a launch yet (the To Do Check's gives way to it). Made one
 #                          line (white space and control characters one space), at most 200 characters
 #                          (cut with `…`); a queued launch keeps it until it starts; a one-off writes none
+#   --handover <id>        the hand-over the launch is for, as `flowkit-session hand` printed it (the id
+#                          at the end of the line it typed, `[hand-over <id>]`): `> handover <id> · <name> ·
+#                          <YYYY-MM-DD HH:MM>` in the story's file, before the launch's `> launched` line,
+#                          or before its `> queued` line where it is queued. Without it, the launching
+#                          session's newest hand-over read since the user's newest prompt to it, where it
+#                          read one. A dry run and a one-off write none
 #   --tmux-socket <name>   the tmux server (tmux -L); needed when not run inside tmux
 #   --tmux-session <name>  the tmux session there (default: the current one, else the first)
 #   --target <word>        where to launch, in the driver's own word: what a queued launch and a
@@ -163,6 +169,9 @@ SOURCES = {"story": "the story's own", "asked": "--workspace", "spawner": "the c
 COORD_NAME = re.compile(r"(?:^|-)coord(?:inator)?(?:-\d+)?$")  # capacity.py's: the names it takes for a coordinator's
 LAUNCHED_BY = "FLOWKIT_LAUNCHED_BY"  # capacity.py's: who launched a queued launch, which the drain hands this
 LAUNCH_ABOUT = "FLOWKIT_LAUNCH_ABOUT"  # capacity.py's: what a queued launch's task is for, which the drain hands this
+HANDOVERS = os.path.join(CLAUDE, "flowkit", "handovers.jsonl")  # handoff.py's: what the user handed a session
+HANDOVER_ID = re.compile(r"[0-9a-f]{8}")
+HANDOFF = []  # scripts/handoff.py, once a launch has loaded it
 # A `> about` line with a text, as the board's aboutOf reads it; `to-do-check`'s is the To Do Check's, not a launch's.
 ABOUT = re.compile(r"^> about (\S+) · [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} · (?=[^\n]*\S)", re.M)
 ABOUT_CHECK, ABOUT_MAX = "to-do-check", 200
@@ -220,6 +229,16 @@ def backend():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def handoff():
+    """The plugin's scripts/handoff.py, which keeps the hand-overs (`flowkit-session hand`), loaded once."""
+    if not HANDOFF:
+        spec = importlib.util.spec_from_file_location("flowkit_handoff", os.path.join(ME, "scripts", "handoff.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        HANDOFF.append(module)
+    return HANDOFF[0]
 
 
 def setting(key):
@@ -323,10 +342,10 @@ def main(argv):
 
     repo, name, story, model, effort, submodel = os.getcwd(), "", "", "", "", ""
     rc, single, pane, force_new, force, dry, prompt, over_cap, from_queue, from_watch = True, False, "", False, False, False, "", False, "", ""
-    workspace, coord, compact, orders, nowait, about = None, False, "", "", False, None
+    workspace, coord, compact, orders, nowait, about, handover = None, False, "", "", False, None, ""
     valued = {"--repo", "--name", "--story", "--model", "--effort", "--subagent-model", "--permission", "--pane",
               "--from-queue", "--from-watch", "--tmux-socket", "--tmux-session", "--target", "--workspace", "--compact",
-              "--orders", "--about"}
+              "--orders", "--about", "--handover"}
     if "--json" in argv:  # before the first refusal: a wrong option is answered as an object too
         AS_JSON.append(True)
     args = list(argv)
@@ -353,6 +372,7 @@ def main(argv):
             elif arg == "--compact": compact = value
             elif arg == "--orders": orders = value
             elif arg == "--about": about = value
+            elif arg == "--handover": handover = value
         elif arg == "--no-rc": rc = False
         elif arg == "--single": single = True
         elif arg == "--new": force_new = True
@@ -407,7 +427,7 @@ def main(argv):
     try:
         return launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submodel, rc, single, pane, force_new,
                       force, dry, prompt, over_cap, from_queue, from_watch, capacity, owed, lock, workspace, coord, compact,
-                      orders, nowait, about)
+                      orders, nowait, about, handover)
     finally:
         if lock:
             b.unlock(lock.pop())
@@ -416,7 +436,8 @@ def main(argv):
 
 
 def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submodel, rc, single, pane, force_new, force, dry,
-           prompt, over_cap, from_queue, from_watch, capacity, owed, lock, workspace, coord, compact, orders, nowait, about):
+           prompt, over_cap, from_queue, from_watch, capacity, owed, lock, workspace, coord, compact, orders, nowait, about,
+           handover):
     ANSWER.update(driver=driver, model=model or None, effort=effort or None, role="coordinator" if coord else None)
     at = b.driver(driver)
     if at is None:
@@ -432,6 +453,10 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         fail(2, f"--orders names no file: '{orders}'")
     if about is not None and not one_line(about):
         fail(2, "--about takes a line of what the task is for")
+    if handover and not HANDOVER_ID.fullmatch(handover):
+        fail(2, f"--handover takes a hand-over's id, as `flowkit-session hand` printed it: '{handover}'")
+    if handover and handover not in {row["id"] for row in handoff().handovers()}:
+        fail(2, f"--handover names no hand-over that `flowkit-session hand` recorded: '{handover}'")
     # what the task is for: a queued launch's was kept in its entry when it was queued
     about = os.environ.get(LAUNCH_ABOUT, "") if from_queue else one_line(about or "")
     if prompt or not single:
@@ -613,6 +638,27 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
     # a watch's launch says so its own way.
     by = os.environ.get(LAUNCHED_BY, "") if from_queue else "" if single or from_watch else creator(b, listed[0])
 
+    handed = []
+
+    def handover_note():
+        """The hand-over the launch is for, once, before its `> launched` or `> queued` line (a launch whose typed
+        line never ran is queued after its `> launched` line): the one --handover names, else the launching
+        session's newest read since the user's newest prompt to it (handoff.py's handover_read)."""
+        if handed:
+            return
+        handed.append(True)
+        hid, sid = handover, re.search(r"\(([0-9A-Za-z-]+)\)$", by)
+        try:
+            with open(HANDOVERS, errors="replace") as f:
+                listed = not hid and sid and sid.group(1) in f.read()
+            hid = (handoff().handover_read(sid.group(1)) or {}).get("id") or "" if listed else hid
+        except FileNotFoundError:
+            pass
+        except Exception as e:  # its line is the board's to read: nothing of it stops a launch
+            say(f"handover: not written ({type(e).__name__}: {e})")
+        if hid:
+            story_note(f"> handover {hid} · {name} · {now()}")
+
     def no_namesake(who):
         """Exit 4 when a session of that name runs or another launch is starting it; run again
         before a second launch is typed. A queued launch refused so is launched: its session runs,
@@ -702,6 +748,7 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         ANSWER.update(result="queued", text=entry.group(4) if entry else why, queue=entry and {
             "id": int(entry.group(3)), "position": int(entry.group(1)), "eta": entry.group(2), "waits": waits or None})
         workspace_note()
+        handover_note()
         story_note(f"> queued {name} · {now()} · {why}")
         b.waited(name)  # it starts by itself now: no longer the user's to start
         watch_poller()
@@ -851,6 +898,8 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
     except b.Refused as e:
         fail(EXITS.get(e.why, 1), str(e), e.why)
     workspace_note()
+    if not from_queue:  # a queued launch's was written at its queueing
+        handover_note()
     story_note(f"> launched {name} · {now()}" + (f" · launched-by: watch {from_watch}" if from_watch else f" · by {by}" if by else ""))
     # what the task is for, while its file has no line of a launch's yet: under the story's lock, so once
     if about and not single:
@@ -863,6 +912,8 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
             story_note(f"> about {name} · {now()} · {about}")
     elif about:
         say("about: not written, a one-off has no story file")
+    if handover and single:
+        say("handover: not written, a one-off has no story file")
 
     # The reporter collects the story's closes from its story file and answers "what is going on".
     if plan.reporter:
