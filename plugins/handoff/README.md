@@ -747,6 +747,10 @@ flowkit-session claim <session> --by <name> [--for <minutes>] [--wait <seconds>]
 flowkit-session release <session> --by <name>
 flowkit-session continue <session>              types its continue now, after a usage limit or an
                                                 API error (new in 0.31.0)
+flowkit-session stop <session>                  ends its turn with one Escape, only while it works and
+                                                asks nothing (new in 0.32.0)
+flowkit-session tell <session> <text> [--stop]  one line while it runs; --stop ends its turn first
+                                                (new in 0.32.0)
 ```
 
 `<session>` is a session id, a name as `claude agents` lists it, or a process id. `locate` prints

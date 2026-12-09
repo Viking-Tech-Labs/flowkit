@@ -144,6 +144,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -2059,6 +2060,8 @@ SESSION = """flowkit-session: a Claude Code session from outside it, for a hook 
   flowkit-session claim <session> --by <name> [--for <minutes>] [--wait <seconds>]
   flowkit-session release <session> --by <name>
   flowkit-session continue <session>
+  flowkit-session stop <session>
+  flowkit-session tell <session> <text> [--stop]
 
 <session> is a session id, a name as `claude agents` lists it, or a process id (digits alone).
 `read`, `watch`, `type`, `key` and `pick` take `--place <id>` in its place: a place of the driver handoff.conf
@@ -2287,6 +2290,40 @@ in the line's way: `not idle`, `not in a tmux pane`, `copy mode`, `no prompt box
 Exit 3 when no stop is recorded for the session's process: the line printed is then the word
 `no-stop`; exit 3 for no session of that name, or two, prints nothing on stdout.
 """,
+    "stop": """flowkit-session stop <session>
+
+Ends the session's turn with one Escape, only where a look in the same call finds it at work and
+asking nothing: Claude Code's own word for it is `busy`, and its screen shows `esc to interrupt`
+below the prompt box with no dialog there. Everything is read again right before the key. Prints
+`stopped` (exit 0) once its transcript has Claude Code's line of a turn that Escape ended, looked for
+up to 5 seconds. A line told before and still queued goes in at once as its next prompt: Claude
+Code's own.
+
+Exit 5 with one line, nothing pressed: `it asks something now, nothing was pressed` (a question or a
+permission prompt), `it is not at work, nothing was pressed`, `its close is recorded, it ends by
+itself`, `another stop or line is under way` (a stop or `tell` of the same session that has not
+ended), `copy mode`, `not typed`; once pressed, `pressed, and it still works`. Exit 4 for a session no
+terminal shows. The story file gets `> stopped <session> · <YYYY-MM-DD HH:MM>` once the key went.
+""",
+    "tell": """flowkit-session tell <session> <text> [--stop]
+
+One line to a session while it runs, typed as `type` types it where nothing is in its way: a session
+at work queues it and reads it at its next pause (the next tool's end, or the turn's), an idle one
+takes it as its next prompt. Prints `told` (exit 0). The story file gets `> told <session> ·
+<YYYY-MM-DD HH:MM> · <line>` (one line, at most 200 characters, cut with `…`).
+
+--stop ("stop and tell"): a session at work is stopped first, as `stop` stops it, and the line is
+typed once the turn has ended, as its next prompt: `told and stopped`. A session not at work takes
+the line as its next prompt, nothing pressed: `told`.
+
+Exit 5 with one line, nothing typed: `its close is recorded, a line now would start it again` (its
+story file has a section of its name since it started), `it stopped on the usage limit, nothing was
+typed` (or `on an API error`: flowkit's waiter or `continue` goes on with it), `it asks something
+now, nothing was typed`, `another stop or line is under way`, `draft` (text in its box, left as it
+is), `copy mode`, `no prompt box`, `not typed`; with --stop, `stopped, not told: <why>`, and `told,
+not stopped: pressed, and it still works` (the line typed all the same). Exit 4 for a session no
+terminal shows.
+""",
 }
 HOWS = {"free": backend.FREE, "line": backend.LINE, "over": backend.OVER, "escape": backend.ESCAPE,
         "command": backend.COMMAND}
@@ -2296,6 +2333,9 @@ ROWS_MOST = 10000  # more rows than a place shows
 CLAIM_WAIT = 5  # seconds `claim` waits for the stop's record: the claimer's hook and flowkit's run side by side
 NO_STOP = "no-stop"  # the first line `claim` prints, with exit 3, where no usage-limit stop is recorded
 TYPING = 180  # seconds a waiter's word that it is typing counts: more than its slowest continue takes
+REACHING = 5  # seconds `stop` looks for the transcript's line of the turn its Escape ended
+TOLD_MAX = 200  # characters of a told line in its `> told` line, as a `> about` line's
+ASKS = "it asks something now, nothing was "
 KEYED = 8  # the most keys one `key` presses: half a second apart they stay well inside the time tmux is given
 NO_KEY = 6  # `key`'s exit code for a key it does not know
 HEXED = 256  # the most bytes `key --hex` hands over: one key's, a composed character included, not a text
@@ -2425,6 +2465,98 @@ def session_continue(row):
         return 5, continue_refusal({"handled": at, "at": at, "state": "moved"}, time.time())
     retry_update(sid, lambda r: r and {**r, "typing": None})
     return 5, "not in a tmux pane" if why == "unreachable" else why
+
+
+def closed_in(data, name, started):
+    """When a session's close was recorded in a story file's bytes, "" while none: the newest section
+    of its name, not a final report, at or after the minute it started (`started`, epoch ms), as the
+    board's closedOf gives it (tests/fixtures/closed.json)."""
+    since = time.strftime("%Y-%m-%d %H:%M", time.localtime((started or 0) / 1000))
+    return max((s["at"] for s in (story_read(data) or {}).get("sections", [])
+                if s["name"] == name and not s["final"] and s["at"] >= since), default="")
+
+
+def closed_at(row, story):
+    """closed_in for a session's own story file."""
+    try:
+        data = (STORIES / f"{story}.md").read_bytes() if story and row.get("name") else b""
+    except OSError:
+        data = b""
+    return closed_in(data, row.get("name"), row.get("startedAt"))
+
+
+def reach_note(story, word, name, text=None):
+    """`> <word> <session> · <YYYY-MM-DD HH:MM>`, and ` · <line>` for a told line, appended to the
+    story file where it exists."""
+    path = STORIES / f"{story}.md"
+    if not story or not path.is_file():
+        return
+    line = " ".join("".join(" " if unicodedata.category(c) == "Cc" else c for c in text or "").split())
+    line = line if len(line) <= TOLD_MAX else line[:TOLD_MAX - 1].rstrip() + "…"
+    data = path.read_bytes()
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(("\n" if data and not data.endswith(b"\n") else "")
+                + f"> {word} {name} · {time.strftime('%Y-%m-%d %H:%M')}" + (f" · {line}" if text is not None else "") + "\n")
+
+
+def interrupted(sid, since):
+    """Whether the session's transcript has Claude Code's line of a turn that Escape ended, stamped at
+    or after `since` (an epoch, less a second for the stamp's rounding)."""
+    path = next(CLAUDE.glob(f"projects/*/{sid}.jsonl"), None) if SAFE.match(sid) else None
+    for row in transcript_tail(path) if path else []:
+        content = (row.get("message") if isinstance(row.get("message"), dict) else {}).get("content")
+        text = content if isinstance(content, str) else \
+            "".join(str(b.get("text") or "") for b in content if isinstance(b, dict)) if isinstance(content, list) else ""
+        if row.get("type") == "user" and text.startswith(INTERRUPTED) and (stamp(row) or 0) >= since - 1:
+            return True
+    return False
+
+
+def session_stop(row, at, found, text=None, stop=True):
+    """`flowkit-session stop` (no text), `tell` (a text) and `tell --stop` (both): under the session's
+    reach lock, taken without waiting, the session file and the screen are read again right before
+    the key. A stop counts once the transcript has Claude Code's interrupt from after the press, and
+    `--stop` types its line only then, as the next prompt: an Escape never ends a turn that has read
+    the line (a line queued before the press could be taken at a tool's end). (exit code, line)."""
+    sid, name = row["sessionId"], row.get("name") or row["sessionId"]
+    status = lambda: session_file(row.get("pid"), sid).get("status")
+    lock = CLAUDE / "flowkit" / "reach" / f"{sid}.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock, "a") as held:
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:  # a second Escape on the turn the first ended, or on the line told after it
+            return 5, "another stop or line is under way"
+        story = at.story(found) or ""
+        if closed_at(row, story):
+            return 5, "its close is recorded, " + ("a line now would start it again" if text is not None else "it ends by itself")
+        rec = retry_record(sid) if text is not None else None
+        if rec and rec.get("pid") == row.get("pid") and "at" in rec and rec.get("handled") != rec["at"]:
+            return 5, f"it stopped on {'the usage limit' if rec.get('kind') == 'rate_limit' else 'an API error'}, nothing was typed"
+        if status() == "waiting" or backend.stuck(at.screen(found)) == "dialog":
+            return 5, ASKS + ("pressed" if text is None else "typed")
+        stopped = None  # None: nothing pressed; "": the turn ended; else why it did not
+        if stop and status() == "busy" and backend.at_work(at.screen(found)):
+            pressed = time.time()
+            why = at.key(found, ["escape"])
+            if why:
+                return 5, str(why)
+            reach_note(story, "stopped", name)
+            stopped = "pressed, and it still works"
+            while time.time() < pressed + REACHING:
+                if interrupted(sid, pressed):
+                    stopped = ""
+                    break
+                time.sleep(0.25)
+        elif text is None:
+            return 5, "copy mode" if found.copy else "it is not at work, nothing was pressed"
+        if text is None:
+            return (5, stopped) if stopped else (0, "stopped")
+        why = at.type(found, text, backend.FREE)
+        if why:
+            return 5, f"stopped, not told: {why}" if stopped == "" else ASKS + "typed" if why == "dialog" else str(why)
+        reach_note(story, "told", name, text)
+        return (5, f"told, not stopped: {stopped}") if stopped else (0, "told and stopped" if stopped == "" else "told")
 
 
 def session_tag(row, workspace, role):
@@ -2807,7 +2939,7 @@ def session_cmd(argv):
              "key": {"--place": 1, "--hex": 1}, "pick": {"--place": 1}, "last": {"--json": 0},
              "turns": {"--json": 0, "--after": 1, "--earlier": 0},
              "tag": {"--workspace": 1, "--role": 1}, "claim": {"--by": 1, "--for": 1, "--wait": 1},
-             "release": {"--by": 1}, "continue": {}}[verb]
+             "release": {"--by": 1}, "continue": {}, "stop": {}, "tell": {"--stop": 0}}[verb]
     opts, words, wrong = {}, [], False
     while args:
         word = args.pop(0)
@@ -2824,7 +2956,7 @@ def session_cmd(argv):
     placed, hexed = "--place" in opts, "--hex" in opts
     more = len(words) - (not placed)  # the words after the session: a text, keys
     # an empty --place is a wrong call too: tmux reads an empty target as the pane it is run from
-    if wrong or not (verb in ("type", "key") and not hexed) <= more <= (KEYED * (not hexed) if verb == "key" else verb == "type") \
+    if wrong or not (verb in ("type", "key", "tell") and not hexed) <= more <= (KEYED * (not hexed) if verb == "key" else verb in ("type", "tell")) \
             or opts.get("--how", "free") not in HOWS \
             or opts.get("--place") == "" \
             or (hexed and not re.fullmatch(r"(?:[0-9A-Fa-f]{2}){1,%d}" % HEXED, opts["--hex"])) \
@@ -2926,7 +3058,7 @@ def session_cmd(argv):
         if found is None:
             print(f"flowkit-session: {row.get('name') or row['sessionId']} runs in no place of {at.name}", file=sys.stderr)
             return 4
-        if verb in ("key", "pick") and at in (BACKGROUND, backend.REMOTE):
+        if verb in ("key", "pick", "stop", "tell") and at in (BACKGROUND, backend.REMOTE):
             print(f"flowkit-session: {row.get('name') or row['sessionId']} is a {at.name} session: no terminal shows it",
                   file=sys.stderr)
             return 4
@@ -2946,6 +3078,10 @@ def session_cmd(argv):
                 shown.pop()
             print("\n".join(shown[-int(opts["--rows"]):] if "--rows" in opts else shown) if shown else "no screen")
             return 0 if shown else 5
+        if verb in ("stop", "tell"):
+            code, said = session_stop(row, at, found, words[-1] if verb == "tell" else None, verb == "stop" or "--stop" in opts)
+            print(said)
+            return code
         how = HOWS[opts.get("--how", "free")]
         if verb == "key":
             place, why = found.id, at.raw(found, bytes.fromhex(opts["--hex"])) if hexed else at.key(found, words[-more:])
