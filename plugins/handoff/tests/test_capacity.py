@@ -947,6 +947,27 @@ class Capacity(unittest.TestCase):
         self.assertEqual(self.mark(), "free", "the hold run out, its free spell's clock starts")
         self.assertEqual(out.read_text(), "down\n")
 
+    def test_the_users_hold_on_a_stopped_mark_starts_its_clock_once_it_ends_with_no_command_run(self):
+        """Started by his own hands under his hold, it saw no session's command: once the hold ends, the pass counts
+        its free spell and stops it again, as after any lease."""
+        app, out = self.stops(f"echo down >> {self.tmp / 'stopped'}")
+        a = "a" * 8 + "-8888-8888-8888-" + "8" * 12
+        rows = [self.row("demo-s1", a, app)]
+        self.agents(rows)
+        t = int(time.time())
+        capacity.take(rows, a, {"simulator"}, t=t)
+        capacity.idle(rows, t + 60)
+        capacity.release(rows, a, t=t + 120)
+        capacity.idle(rows, t + 180)
+        self.assertEqual(len(capacity.idle(rows, t + 180 + 20 * 60)), 1)
+        capacity.hold(rows, {"simulator"}, 60, t=t + 1500)
+        capacity.idle(rows, t + 1560)
+        self.assertEqual(self.mark(), "stopped", "his hold keeps the mark")
+        capacity.idle(rows, t + 1500 + 3601)
+        self.assertEqual(self.mark(), "free", "the hold run out: its clock starts")
+        self.assertEqual(len(capacity.idle(rows, t + 1500 + 3601 + 20 * 60)), 1)
+        self.assertEqual(out.read_text(), "down\ndown\n")
+
     def test_a_watch_that_opens_or_goes_rewrites_its_part_of_status_json(self):
         path = self.claude / "capacity" / "status.json"
         t = time.time()
