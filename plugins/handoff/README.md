@@ -1161,6 +1161,8 @@ slots = 3                   # chains at once on this machine
 slice_minutes = 50          # ETA fallback until the log has history
 coordinator_growth = 300k   # context tokens a coordinator may add per day
 stop_minutes = 20           # how long a resource with a `stop` line sits free before it is stopped
+glab = /Users/me/bin/glab   # optional: what the watch poller asks GitLab through about a request no watch looks at
+gh = /Users/me/bin/gh       # optional: the same for GitHub
 
 [/Users/me/app]             # a repo's main checkout; its worktrees inherit the section
 slots = 2                   # optional: at most 2 of the machine's slots for this repo
@@ -1187,7 +1189,8 @@ branches there, so one works in it at a time: the checkout becomes a resource of
 `<repo dir>-checkout` (`app-checkout`), which every launch into the main checkout takes without
 naming it in `Needs:`. A slice there may still take a device. `check = <command>` is the command a
 watch runs for a merge request of this repository in place of asking GitLab (exit 0 green, 1 red,
-2 still running; see "Watches").
+2 still running; see "Watches"). `glab =` and `gh =` (new in 0.31.0) name the CLI the watch poller
+asks a forge through about a request no watch looks at, above the first section (see "Watches").
 
 **Slots are counted, never leased.** A slot is a story with a live session in a working tree, read
 from `claude agents --json --all` and the story files each time it is asked, so a crashed or resumed
@@ -1571,6 +1574,7 @@ flowkit-watch add --story <slug> --check '<command>' --name <n> [--at 'YYYY-MM-D
     any of them: [--on-green-run '<command>'] [--on-green <prompt> [--repo <tree>] [--on-green-name <n>]]
 flowkit-watch list [--json]
 flowkit-watch drop <name>
+flowkit-watch requests
 ```
 
 New in 0.19.0: a merge that takes days no longer loses its watch. `--until merged` waits up to seven
@@ -1772,6 +1776,23 @@ which stands for no promise.
 - `flowkit-watch drop <name>` ends a watch with a section of its own (`Watch: dropped`); one with an
   `--on-green` prompt discards that start with it (above).
 
+**A request no watch looks at** (new in 0.31.0, and not yet stable). A request you merge or close by
+hand, with no watch on it or after its watch ended, used to keep the state the watches last saw,
+and its FOR ME step stayed under "Review and merge". Now the poller asks GitLab or GitHub about it:
+each request whose URL an open FOR ME step writes out (a step not ticked on the board, in any story
+file) and no open watch looks at, about every ten minutes; a merged one never again, a closed one
+and one it could not ask after ten minutes, doubling, at most an hour. What it hears, or why it could
+not ask, goes to `flowkit/requests.json`, which the [`board`](../board/README.md) reads into each
+request's state; a failed ask never reads as open there. It asks through `glab api` or `gh api`: the
+CLI that `glab =` or `gh =` of `capacity.conf` names, else the one the newest open watch on that host
+was registered with, the one that last answered on that host, the one on the poller's `PATH`, in that
+order until one answers; an error names the one that failed, so a package manager's CLI found
+before your own is told, not taken for an answer. An ask that does not answer in 15 seconds goes,
+with every process it started. With a watch open the poller makes at most one such ask a pass;
+with none, the tick starts it once that file is ten minutes old, it makes one pass over the
+requests and ends. `flowkit-watch requests` makes a pass now and prints each request with what is
+known of it.
+
 **What reads `Next: watching`.** It is a promise like `started`: the story is not complete until
 the name has its own section. The tmux kit shows the story's tab as `watching` while nothing in it
 is more urgent, closes the pane of the slice that registered the watch, and does not ring the
@@ -1785,7 +1806,9 @@ the log has three), `fixing`, `ready to test`.
 
 State lives under `${CLAUDE_CONFIG_DIR:-~/.claude}/flowkit/watches/`: `<name>.json` (one watch;
 the file goes once its last section is recorded), `<name>.lock`, `poller.pid`, `poller.kinds` and
-`launched/<session>.log` (the output of a launch the watch made). Events go to capacity's
+`launched/<session>.log` (the output of a launch the watch made), and beside it
+`flowkit/requests.json`, what the forge answered about the requests no watch looks at (flowkit's
+own: read it if you must, never write it). Events go to capacity's
 `log.jsonl` as `watch` with an `op`: add, arm, wake, retarget, green, red, fix, report, blocked,
 merged, error, deadline, done (how it ended, and its minutes).
 

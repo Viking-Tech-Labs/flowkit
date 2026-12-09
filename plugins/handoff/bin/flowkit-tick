@@ -6,7 +6,9 @@
                             - drains the capacity queue (`capacity.py drain`), which also
                               removes a restart hold set before the last boot;
                             - stops a resource left free for its minutes (`capacity.py idle`);
-                            - starts again the watch poller that went (`watch.py run`);
+                            - starts again the watch poller that went (`watch.py run`), and
+                              one for a pass over the requests no watch looks at every
+                              ten minutes;
                             - starts again the waiter of a session stopped on a usage limit;
                             - when the account of a login changes, brings Remote Control back to
                               the sessions that lost it (`handoff.py reconnect`);
@@ -139,13 +141,20 @@ def idle():
 def watch():
     """An open watch needs its poller (scripts/watch.py): when its process is gone or its heartbeat,
     poller.pid's mtime, is older than three minutes, `watch.py run` starts detached, at most once a
-    minute; a poller that still runs makes that one exit. No watch costs one directory read."""
+    minute; a poller that still runs makes that one exit. With no watch open it starts the same way
+    once flowkit/requests.json is ten minutes old or missing, for one pass over the requests no watch
+    looks at, after which it ends. No watch and a fresh file cost a directory read and a stat."""
     state = CLAUDE / "flowkit" / "watches"
     try:
-        if not any(e.name.endswith(".json") for e in os.scandir(state)):
-            return
+        armed = any(e.name.endswith(".json") for e in os.scandir(state))
     except OSError:
-        return
+        armed = False
+    if not armed:
+        try:
+            if time.time() - (CLAUDE / "flowkit" / "requests.json").stat().st_mtime < 600:
+                return
+        except OSError:
+            pass
     try:
         os.kill(int((state / "poller.pid").read_text()), 0)
         if time.time() - (state / "poller.pid").stat().st_mtime < 180:
@@ -158,6 +167,7 @@ def watch():
     except OSError:
         pass
     try:
+        state.mkdir(parents=True, exist_ok=True)
         (state / ".tick").touch()
         subprocess.Popen([sys.executable, str(plugin_root() / "scripts" / "watch.py"), "run"],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

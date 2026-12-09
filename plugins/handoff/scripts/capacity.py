@@ -68,6 +68,7 @@ SECTION = re.compile(r"^\[(.+)\]$")
 RESOURCE = re.compile(r"^resource\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*=\s*(.*)$")
 SETTING = re.compile(r"^([a-z_]+)\s*=\s*(\S+)$")
 CHECK = re.compile(r"^check\s*=\s*(.+)$")  # a repo's own answer for the watches on its MRs (watch.py)
+FORGE_CLI = re.compile(r"^(glab|gh)\s*=\s*(.+)$")  # the CLI the watch poller asks a forge through about a request no watch looks at
 AUDIT = re.compile(r"^audit\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*=\s*(.+)$")  # a resource's commands, for the audit hook
 STOP = re.compile(r"^stop\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*=\s*(.+)$")  # the command that stops a resource left free
 WEIGHT = re.compile(r"^weight\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*=\s*(\S+)$")  # the slots a chain of a kind counts
@@ -135,6 +136,11 @@ def load_config(path=None):
                 print(f"capacity.conf:{n}: a check belongs under a [<repo path>] section", file=sys.stderr)
             else:
                 section["check"] = m.group(1).strip()
+        elif m := FORGE_CLI.match(line):
+            if section is not None:
+                print(f"capacity.conf:{n}: {m.group(1)} belongs above the first [<repo path>] section", file=sys.stderr)
+            else:
+                cfg[m.group(1)] = os.path.expanduser(m.group(2).strip())
         elif m := WEIGHT.match(line):
             if section is not None:
                 print(f"capacity.conf:{n}: a weight belongs above the first [<repo path>] section", file=sys.stderr)

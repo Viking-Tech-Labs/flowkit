@@ -35,6 +35,7 @@ class Tick(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         for sub in ("flowkit/retry",):
             (self.tmp / sub).mkdir(parents=True)
+        (self.tmp / "flowkit" / "requests.json").write_text("{}")  # the requests were asked about lately: no pass due
         self.tk = load()
         self.tk.CLAUDE = self.tmp
         self.tk.CONFIG = self.tmp  # never the user's handoff.conf: with remind=on there a pass would start a real one
@@ -142,7 +143,7 @@ class Jobs(Tick):
         gone.wait()
         with mock.patch.object(self.tk.subprocess, "Popen") as popen:
             self.tk.tick()
-            self.assertEqual(popen.call_count, 0, "no watch is open: one directory read")
+            self.assertEqual(popen.call_count, 0, "no watch is open and the requests were asked about lately")
             (state / "repo!12.json").write_text("{}")
             (state / "poller.pid").write_text(str(os.getpid()))
             self.tk.watch()
@@ -157,6 +158,23 @@ class Jobs(Tick):
             os.utime(state / ".tick", (0, 0))
             self.tk.watch()
             self.assertEqual(popen.call_count, 2, "a fresh heartbeat of a process that is gone")
+
+    def test_with_no_watch_open_the_tick_starts_a_poller_for_the_requests_every_ten_minutes(self):
+        asked = self.tmp / "flowkit" / "requests.json"
+        asked.unlink()
+        with mock.patch.object(self.tk.subprocess, "Popen") as popen:
+            self.tk.watch()
+            self.assertEqual(popen.call_args[0][0][1:], [str(PLUGIN / "scripts" / "watch.py"), "run"],
+                             "no requests.json yet: a pass is due, the watches' folder made for its stamp")
+            self.tk.watch()
+            self.assertEqual(popen.call_count, 1, "at most once a minute")
+            asked.write_text("{}")
+            os.utime(self.tmp / "flowkit" / "watches" / ".tick", (0, 0))
+            self.tk.watch()
+            self.assertEqual(popen.call_count, 1, "a pass in the last ten minutes")
+            os.utime(asked, (time.time() - 600, time.time() - 600))
+            self.tk.watch()
+            self.assertEqual(popen.call_count, 2, "ten minutes since")
 
     def test_the_tick_starts_a_limit_waiter_that_went(self):
         state = self.tmp / "flowkit" / "retry"
@@ -381,7 +399,7 @@ class Pass(Tick):
                 self.line = "⚑ 1 needs you "
                 self.assertEqual((self.bar(), self.marked), ("⚑ 1 needs you ", 1))
         self.assertEqual(json.loads(old.read_text())["line"], "an old line", "left as it was")
-        self.assertEqual(sorted(p.name for p in (self.tmp / "flowkit").iterdir() if p.is_file()), ["tick.json", "tick.lock"])
+        self.assertEqual(sorted(p.name for p in (self.tmp / "flowkit").iterdir() if p.is_file()), ["requests.json", "tick.json", "tick.lock"])
 
     def test_status_says_who_keeps_the_tick(self):
         out, code = self.printed(self.tk.status)
