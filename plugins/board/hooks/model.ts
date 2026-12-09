@@ -180,7 +180,7 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
     const isUnderHead = isHead
     isHead = false
     // what the task is for (aboutOf): no part of a section, its links none of the section's
-    if (line.startsWith('> about ')) continue
+    if (ABOUT.test(line)) continue
     // As handoff's backend.py reads it (story_workspace): the last such line, its last " · " field.
     if (line.startsWith('> workspace ')) workspace = line.includes(' · ') ? strip(line.slice(line.lastIndexOf(' · ') + 3)) : ''
     const begun = LAUNCHED.exec(line)

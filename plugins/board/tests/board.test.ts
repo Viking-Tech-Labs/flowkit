@@ -848,11 +848,13 @@ test('what a task is for is its first launch\'s `> about` line, else the To Do C
     '> about a-s2 · 2026-12-02 09:00 · Ship the reminder, as https://gitlab.com/g/p/-/merge_requests/77 began it\r',
     '> about a-s3 · 2026-12-03 09:00 · A later launch',
     '> about a-s4 · 2026-12-04 · no time',
+    '> about to merge: https://gitlab.com/g/p/-/merge_requests/78',
     '',
   ].join('\n')
   const story = parseStory('a', text, 0)
   expect(story?.about).toEqual({ text: 'Ship the reminder, as https://gitlab.com/g/p/-/merge_requests/77 began it', at: at('2026-12-02 09:00'), by: 'a-s2' })
-  expect([story?.sections[0]?.links, story?.sections[0]?.forMe]).toEqual([[], ['Merge it.']])
+  // a quoted line that only begins with the word is the section's own, its link too
+  expect([story?.sections[0]?.links, story?.sections[0]?.forMe]).toEqual([['https://gitlab.com/g/p/-/merge_requests/78'], ['Merge it.']])
   expect(aboutOf('> about to-do-check · 2026-12-01 09:00 · From the check\n> about a-s2 · 2026-12-02 09:00 ·   \n')).toEqual({
     text: 'From the check',
     at: at('2026-12-01 09:00'),
