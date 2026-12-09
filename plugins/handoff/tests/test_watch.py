@@ -1652,6 +1652,26 @@ class Forge(Watch):
         self.assertEqual(out.stdout, f"merged · {MR}\n", "no conf: the one that last answered there, before the PATH's")
         self.assertEqual(out.stderr, "capacity.conf:2: glab belongs above the first [<repo path>] section\n")
 
+    def test_a_host_a_step_names_is_asked_only_when_it_is_a_forge_s_own_or_the_conf_names_it(self):
+        other = "https://gitlab.example/g/p/-/merge_requests/3"
+        why = "gitlab.example is not asked: capacity.conf's forge_hosts does not name it"
+        self.steps(f"Review {other}.")
+        self.assertEqual(self.asked(T0), f"could not ask: {why} · {other}\n")
+        self.assertEqual(self.calls(), [], "no CLI, and no token it carries, goes to a host that only a step's text names")
+        self.assertEqual(self.file()["requests"][other],
+                         {"asked": T0, "error": why, "tool": None, "tries": 1, "state": None, "answered": None})
+        conf = self.tmp / "xdg" / "flowkit" / "capacity.conf"
+        conf.parent.mkdir(parents=True)
+        conf.write_text("forge_hosts = forge.example, Gitlab.Example\n")
+        self.says({"state": "opened"})
+        self.assertEqual(self.asked(T0 + 600), f"open · {other}\n")
+        self.assertEqual(self.asks(), ["api --hostname gitlab.example projects/g%2Fp/merge_requests/3"])
+        conf.write_text(f"[{self.repo}]\nforge_hosts = gitlab.example\n")
+        out = self.watch("requests", at=T0 + 1200)
+        self.assertEqual((out.stdout, out.stderr), (f"could not ask: {why} · {other}\n",
+                                                    "capacity.conf:2: forge_hosts belongs above the first [<repo path>] section\n"))
+        self.assertEqual(len(self.calls()), 1)
+
     def test_with_no_watch_open_the_poller_makes_one_pass_and_ends(self):
         (self.dir / "poller.pid").unlink()
         self.steps(f"Merge {MR}.")
