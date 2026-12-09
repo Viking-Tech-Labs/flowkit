@@ -1111,7 +1111,7 @@ refusal a start would get, or `up` as the start itself would.
 | `name`, `story`, `workspace`, `role`, `repo`, `driver` | the session's name, its story's slug (`null` for a one-off and a coordinator), the workspace it is filed under (a story's own wins over the one asked for), `coordinator` or `null`, its folder, the launch driver |
 | `session` | what was started: `name`, `id` (Claude Code's session id, `null` when it had not listed the session within 15 seconds), `backend`, `place` (as `flowkit-session locate` prints it), `rc` (the Remote Control link, `null` while there is none), `listed`, `parked` (the first line of a start-up dialog it sits at). For the refusal `coordinator`: the one the workspace has. For `new --take`: the session taken |
 | `reporter` | the same for a reporter the launch started |
-| `queue` | for a queued launch: `id` (a number, the queue entry's own: the `queueId` of [the board's](#the-boards-json) `launch` item), `position`, `eta` (`HH:MM`) and `waits` (`server` or `restore` when it waits for tmux, else `null`) |
+| `queue` | for a queued launch: `id` (a number, the queue entry's own: the `queueId` of [the board's](#the-boards-json) `launch` item), `position` (its place in the whole line, as `flowkit-capacity status` numbers it), `eta` (`HH:MM`) and `waits` (`server` or `restore` when it waits for tmux, else `null`) |
 | `plan` | for a dry run: `would` (`start`, `queue`, or `refuse` for a coordinator or a one-off that cannot start now and is never queued, with `text` saying why), `gate` (the capacity gate's own words), `waits`, `target` (where it goes, in the driver's word) and `where` (the tab or the command line, for a person) |
 | `tmux` | in the answer of `tmux` alone, every answer of it: `server`, `session`, `runs`, `since` (the server's start, in seconds), `settled`, `sessions`, `there`, `command` (`tmux_cmd` as it is set); `null` before a target is known |
 | `new` | in the answer of `new` alone: `file` (the list's path), `created` (the file was made), `written`, `lines` (what is or would be appended), `target` (`null`: none written), `folders`, `shared` (those of its folders another workspace's overlap), `stories` (those filed, or to be); `null` where the call or one of its values is refused (`usage`, `exists`, `folder`, `story`) |
@@ -1316,6 +1316,10 @@ until a release's notes say they stay, and while they do `version` does not coun
   `waiting-at` until then and `pending` from its first ask on) and `says` (the event it waits for,
   in plain words), each null where the watch has none and where `handoff` 0.25.0 or older wrote
   `status.json`, whose version stays 3. Take a `state` you do not know as a watch that is open.
+  New in board 0.12.0 and `handoff` 0.34.0, and not yet stable: a `queue` row's `group`, the part
+  of the line it waits in, `watch`, `first`, `priority` or `queue` (the rest), in the drain's
+  order; the rows stay oldest first, and sorted by `group` in that order, then by `id`, they are
+  in the order `flowkit-capacity status` numbers them. Take a group you do not know as `queue`.
 
 - `workspaces` at the top: the listed names, `default` first, also those nothing is in.
 - `needsYou` at the top: everything that waits for you, each with its `kind`, `story`, `workspace`,
