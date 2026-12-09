@@ -80,6 +80,7 @@ RESTORE = re.compile(r"^\s*restore_check\s*=\s*(\S.*?)\s*$")  # restart-check's 
 AUDIT = re.compile(r"^audit\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*=\s*(.+)$")  # a resource's commands, for the audit hook
 STOP = re.compile(r"^stop\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*=\s*(.+)$")  # the command that stops a resource left free
 WEIGHT = re.compile(r"^weight\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*=\s*(\S+)$")  # the slots a chain of a kind counts
+CAP = re.compile(r"^cap\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*=\s*(\S+)$")  # the most chains of a kind at once
 UNMARKED = re.compile(r"^unmarked\s*=\s*([A-Za-z0-9][A-Za-z0-9._-]*)$")  # the kind a session with no `Kind:` counts as
 IMPLIES = re.compile(r"^kind\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*=\s*([A-Za-z0-9][A-Za-z0-9._-]*)$")  # the kind a resource's holder counts as
 SINCE = re.compile(r"^(\d+(?:\.\d+)?)([dhm])$")  # report --since 7d, 36h, 90m
@@ -101,17 +102,18 @@ def number(text):
 
 
 def load_config(path=None):
-    """Machine keys, a `weight` per kind of work and the kind an `unmarked` session counts as, and a
+    """Machine keys, a `weight` per kind of work, a `cap` on how many chains of a kind run at once
+    and the kind an `unmarked` session counts as, and a
     `[<repo path>]` section per repo with its own `slots`, its resources, the kind each one's
     holder counts as and the command that stops one left free (`stops`, by name: names are
     machine-wide). A line that does not parse is skipped with one stderr line, so a typo never
     stops a launch."""
-    cfg = {**DEFAULTS, "weights": {}, "unmarked": "", "repos": {}, "stops": {}}
+    cfg = {**DEFAULTS, "weights": {}, "caps": {}, "unmarked": "", "repos": {}, "stops": {}}
     try:
         lines = (path or config_path()).read_text().splitlines()
     except OSError:
         return cfg
-    section, unmarked = None, None
+    section, unmarked, caps = None, None, {}
     for n, raw in enumerate(lines, 1):
         if m := RESTORE.match(raw):  # a command, whose `#` is no comment
             if section is not None:
@@ -172,6 +174,18 @@ def load_config(path=None):
                 print(f"capacity.conf:{n}: not a weight: {m.group(2)}", file=sys.stderr)
             else:
                 cfg["weights"][m.group(1).lower()] = weight
+        elif m := CAP.match(line):
+            if section is not None:
+                print(f"capacity.conf:{n}: a cap belongs above the first [<repo path>] section", file=sys.stderr)
+                continue
+            try:
+                cap = number(m.group(2))
+            except ValueError:
+                cap = -1
+            if cap < 0:
+                print(f"capacity.conf:{n}: not a cap: {m.group(2)}", file=sys.stderr)
+            else:
+                caps[m.group(1).lower()] = n, cap
         elif m := UNMARKED.match(line):
             if section is not None:
                 print(f"capacity.conf:{n}: unmarked belongs above the first [<repo path>] section", file=sys.stderr)
@@ -195,6 +209,11 @@ def load_config(path=None):
         cfg["unmarked"] = unmarked[1]
     elif unmarked:
         print(f"capacity.conf:{unmarked[0]}: no weight line for kind {unmarked[1]}", file=sys.stderr)
+    for kind, (n, cap) in caps.items():
+        if kind in cfg["weights"]:
+            cfg["caps"][kind] = cap
+        else:
+            print(f"capacity.conf:{n}: no weight line for kind {kind}", file=sys.stderr)
     for repo, section in cfg["repos"].items():
         if section.get("checkouts") == 1:
             section["checkout"] = re.sub(r"[^A-Za-z0-9._-]", "-", os.path.basename(repo)).lstrip("-._") + "-checkout"
@@ -284,13 +303,49 @@ def implied(cfg, names):
     return sorted({k for section in cfg["repos"].values() for n, k in section.get("kinds", {}).items() if n in names})
 
 
+def kinds_of(cfg, kind="", names=()):
+    """The kinds a chain of kind holding names is: its own (one with no `weight` line, or none, is
+    the `unmarked` line's, "" without that line) and the kinds the resources in names imply."""
+    return [kind if kind in (cfg.get("weights") or {}) else cfg.get("unmarked") or "", *implied(cfg, names)]
+
+
 def weigh(cfg, kind="", names=()):
-    """What a chain counts toward the slots, as (kind, weight): the heavier of its own kind (one
-    with no `weight` line, or none, is the `unmarked` line's; without that line it counts 1) and
-    the kinds the resources in names imply. With no `weight` line every chain counts 1."""
+    """What a chain counts toward the slots, as (kind, weight): the heaviest of its kinds (kinds_of;
+    the "" of an unmarked one counts 1). With no `weight` line every chain counts 1."""
     weights = cfg.get("weights") or {}
-    kinds = [kind if kind in weights else cfg.get("unmarked") or "", *implied(cfg, names)]
-    return max(((k, weights.get(k, 1)) for k in kinds), key=lambda kw: kw[1])
+    return max(((k, weights.get(k, 1)) for k in kinds_of(cfg, kind, names)), key=lambda kw: kw[1])
+
+
+def capped(cfg, found, kinds, tree, story, session=None):
+    """Why one more chain of kinds, in tree for story, has no room under a kind's `cap`, or None: as
+    many counted chains as the cap are of that kind already. Left out of that count is what it joins
+    or follows: story's chain in tree, the chain of session (a continuation's closer, a session that
+    takes a resource) and your test hold counted with one of those. When one of them is of the kind
+    already, it adds no chain of that kind."""
+    caps = cfg.get("caps") or {}
+    counted = [c for c in found if c.get("state") != "stalled"]
+    own = [c for c in counted if (c.get("tree"), c.get("story")) == (tree, story)
+           or session and any(s.get("session") == session for s in c.get("sessions", ()))]
+    own += [c for c in counted if c.get("state") == "hold" and any(o.get("with") == "yours" for o in own)]
+    for kind in sorted(set(kinds) & set(caps)):
+        if any(kind in c.get("kinds", ()) for c in own):
+            continue
+        used = [c for c in counted if kind in c.get("kinds", ()) and all(c is not o for o in own)]
+        if len(used) >= caps[kind]:
+            return (f"cap {kind} {len(used)}/{caps[kind]} "
+                    f"({', '.join('yours' if c.get('state') == 'hold' else c.get('story') or '-' for c in used)})")
+    return None
+
+
+def cap_counts(cfg, found):
+    """Per `cap` line, by kind: its cap, the counted chains of that kind (None while liveness is
+    unknown) and their stories, your test hold as `yours`."""
+    out = []
+    for kind, cap in sorted((cfg.get("caps") or {}).items()):
+        of = [c for c in found or [] if c["state"] != "stalled" and kind in c.get("kinds", ())]
+        out.append({"kind": kind, "cap": cap, "used": None if found is None else len(of),
+                    "chains": ["yours" if c["state"] == "hold" else c["story"] or "-" for c in of]})
+    return out
 
 
 def within(used, weight, allowed):
@@ -483,12 +538,13 @@ def chains(rows, t=None, ending=(), cfg=None):
     sharing a tree (a review beside the next slice) share its slot; sessions of other stories in the
     same tree (a main checkout several stories read in) are chains of their own. Each chain
     carries the `kind` and `weight` it counts with (weigh): the heaviest of its sessions' kinds (a session's latest start in the log, a
-    marker's own; unmarked in neither) and of what the resources it holds imply. The user's test
+    marker's own; unmarked in neither) and of what the resources it holds imply; and all of those
+    kinds, as `kinds`, which a kind's `cap` counts (capped). The user's test
     hold on a resource that implies a kind is one more entry, `hold`, with no tree: it counts
     that weight once, until the hold runs out. A hold that records a story on such a resource
     (placed from a session of it) is one test with that story's heaviest counted chain: the hold
-    carries the heavier weight, in the chain's repo, `with` the story, and the chain counts 0,
-    `with` `yours`."""
+    carries the heavier weight and both one's kinds, in the chain's repo, `with` the story, and the
+    chain counts 0 and no kind, `with` `yours`."""
     if rows is None:
         return None
     t = now() if t is None else t
@@ -528,13 +584,14 @@ def chains(rows, t=None, ending=(), cfg=None):
         own = [works.get(s["name"], "") for s in chain["sessions"]] or [launching[(chain["tree"], chain["story"])]]
         chain["kind"], chain["weight"] = max((weigh(cfg, work, held_by(chain, held)) for work in own),
                                              key=lambda kw: kw[1])
+        chain["kinds"] = sorted({k for work in own for k in kinds_of(cfg, work, held_by(chain, held)) if k})
     found = sorted(trees.values(), key=lambda c: (c["tree"], c["story"]))
     mine = {n: lease.get("until") or 0 for n, lease in held.items()
             if lease["session"] == ME and (lease.get("until") or 0) > t and implied(cfg, [n])}
     if mine:
         kind = max(implied(cfg, mine), key=cfg["weights"].get)
         hold = {"tree": "", "repo": "", "story": "", "sessions": [], "pid": None, "state": "hold",
-                "kind": kind, "weight": cfg["weights"][kind], "until": max(mine.values())}
+                "kind": kind, "weight": cfg["weights"][kind], "kinds": implied(cfg, mine), "until": max(mine.values())}
         story = max(((until, held[n]["story"]) for n, until in mine.items() if held[n].get("story")),
                     default=(0, ""))[1]
         joined = max((c for c in found if story and c["story"] == story and c["state"] != "stalled"),
@@ -542,8 +599,8 @@ def chains(rows, t=None, ending=(), cfg=None):
         if joined:
             if joined["weight"] > hold["weight"]:
                 hold["kind"], hold["weight"] = joined["kind"], joined["weight"]
-            hold.update({"repo": joined["repo"], "with": story})
-            joined.update({"weight": 0, "with": "yours"})
+            hold.update({"repo": joined["repo"], "with": story, "kinds": sorted({*hold["kinds"], *joined["kinds"]})})
+            joined.update({"weight": 0, "kinds": [], "with": "yours"})
         found.append(hold)
     return found
 
@@ -692,20 +749,28 @@ def busy_line(held):
 
 def take(rows, sid, names, why="take", t=None):
     """All of names for sid, or none of them: (exit code, message). Refused while sid holds anything
-    outside names, so a session never waits for more while holding some (no hold-and-wait)."""
+    outside names, so a session never waits for more while holding some (no hold-and-wait), and
+    when what names imply would make sid's chain one chain too many of a kind with a `cap` (capped)."""
     t = now() if t is None else t
     who = holder(rows, sid)
+    cfg = load_config()
     with lock():
         refresh(rows, t)
         held = leases()
         mine = {n for n, lease in held.items() if lease["session"] == sid}
-        mine -= {section.get("checkout") for section in load_config()["repos"].values()}  # its launch took it for it
+        mine -= {section.get("checkout") for section in cfg["repos"].values()}  # its launch took it for it
         if mine - names:
             return 3, (f"holding {', '.join(sorted(mine - names))} outside the set: release it first, "
                        f"then take {','.join(sorted(mine | names))} holding nothing")
         others = {n: lease for n, lease in held.items() if n in names and lease["session"] != sid}
         if others:
             return 1, f"busy: {busy_line(others)}"
+        if set(implied(cfg, names - mine)) & set(cfg["caps"]):
+            found = chains(rows, t, cfg=cfg)
+            chain = next((c for c in found or [] if any(s["session"] == sid for s in c["sessions"])), None)
+            room = chain and capped(cfg, found, implied(cfg, names), chain["tree"], chain["story"], sid)
+            if room:
+                return 1, f"{room}: take it again once one of them is done"
         for name in sorted(names - mine):
             write_json(state_dir() / "resources" / f"{name}.json",
                        {"session": sid, **who, "taken": t, "why": why})
@@ -775,8 +840,8 @@ def watches():
 
 
 def status_data(rows, t):
-    """The snapshot status.json holds: slots, chains, resources, the queue, oldest first, and the
-    open watches. A free resource the minute pass stopped, or could not stop, carries that stamp
+    """The snapshot status.json holds: slots, each kind's cap, chains, resources, the queue, oldest
+    first, and the open watches. A free resource the minute pass stopped, or could not stop, carries that stamp
     as `stop` until its next lease, or until a session runs a command on it without one."""
     cfg = load_config()
     found = chains(rows, t, cfg=cfg)
@@ -799,7 +864,7 @@ def status_data(rows, t):
     waiting = entries()
     plan = forecast(cfg, found, waiting, [], t) if waiting else {}
     return {"version": STATUS_VERSION, "at": t, "agents": "unknown" if rows is None else "known",
-            "slots": cfg["slots"], "used": used and used["used"],
+            "slots": cfg["slots"], "used": used and used["used"], "caps": cap_counts(cfg, found),
             "repos": [{"path": path, **counts} for path, counts in sorted(used["repos"].items())] if used else [],
             "chains": found or [], "resources": resources,
             "queue": [{"id": e["id"], "name": e.get("name", ""), "story": e.get("story", ""), "tree": e.get("tree", ""),
@@ -838,7 +903,7 @@ def clock(t):
 
 
 def status_lines(data):
-    """One line for the slots, then one per repo limit, the restart hold while it is in effect,
+    """One line for the slots, then one per kind's cap, repo limit, the restart hold while it is in effect,
     chain, resource, queued launch (numbered in the drain's order, with its id) and watch. A free
     resource the minute pass stopped, or could not stop, says so, and the hold's line is read from
     its file, as the stop stamps are: status.json carries neither."""
@@ -849,6 +914,8 @@ def status_lines(data):
         lines = [f"slots ?/{data['slots']} · claude agents did not answer: nothing is reclaimed, no new chain starts"]
     else:
         lines = [f"slots {data['used']}/{data['slots']}"]
+    lines += [f"cap {c['kind']} {'?' if c['used'] is None else c['used']}/{c['cap']}"
+              + (f" · {', '.join(c['chains'])}" if c["chains"] else "") for c in data["caps"]]
     lines += [f"repo {r['path']} · {r['used']}/{r['slots']}" for r in data["repos"]]
     hold = restart_hold()
     if hold:
@@ -1067,7 +1134,8 @@ def forecast(cfg, found, waiting, items, t, log_events=None):
     """When each queued launch, then each planned item, would start and be ready to test: drain's
     rules replayed (a watch's launches, then those put first, then the oldest first; a new chain
     needs room for its weight on the machine and in its repo, a tree already running needs none,
-    nor does a continuation; every need free at once;
+    nor does a continuation; every need free at once; a launch of a kind with a `cap` waits while
+    the cap is reached, unless it went over the cap, and holds back nobody else for a slot (capped);
     nobody passes an earlier one that waits for a slot or wants the same resource) over the running
     chains' remaining slices (`Left:` of their latest start) at per-repo medians, each at the
     weight it counts now; the user's hold counted with a chain counts until the later of the two
@@ -1093,18 +1161,20 @@ def forecast(cfg, found, waiting, items, t, log_events=None):
         needs = held_by(c, held)
         claimed |= needs
         running.append({"end": end, "tree": c["tree"], "story": c.get("story", ""), "repo": c["repo"], "needs": needs,
-                        "weight": c.get("weight", 1)})
+                        "weight": c.get("weight", 1), "kinds": c.get("kinds", []), "state": c["state"],
+                        "with": c.get("with")})
     others = [(n, lease.get("until") or t + cfg["slice_minutes"] * 60) for n, lease in held.items() if n not in claimed]
     pending = [{"key": ("queue", e["id"]), "tree": e.get("tree") or "", "story": e.get("story") or "",
                 "needs": set(e.get("needs", [])),
                 "slices": (e.get("left") or 0) + 1, "free": bool(e.get("continuation") or e.get("over_cap")),
-                "work": e.get("work") or ""} for e in in_line(waiting)]
+                "over": bool(e.get("over_cap")), "work": e.get("work") or ""} for e in in_line(waiting)]
     pending += [{"key": ("item", n), "tree": i["tree"], "story": i.get("story") or "", "needs": set(i["needs"]),
                  "slices": max(i["slices"], 1),
-                 "free": False, "work": i.get("kind") or ""} for n, i in enumerate(items)]
+                 "free": False, "over": False, "work": i.get("kind") or ""} for n, i in enumerate(items)]
     for p in pending:
         p["repo"] = repo_of(p["tree"])
         p["weight"] = weigh(cfg, p["work"], p["needs"])[1]
+        p["kinds"] = kinds_of(cfg, p["work"], p["needs"])
 
     def room(p):
         if p["free"] or any((r["tree"], r["story"]) == (p["tree"], p["story"]) for r in running):
@@ -1118,18 +1188,19 @@ def forecast(cfg, found, waiting, items, t, log_events=None):
         busy = {n for r in running for n in r["needs"]} | {n for n, until in others if until > at}
         slot_wait, wanted = False, set()
         for p in list(pending):
+            cap = not p["over"] and capped(cfg, running, p["kinds"], p["tree"], p["story"])
             fits = p["free"] or not slot_wait and room(p)
-            if fits and not p["needs"] & (busy | wanted):
+            if not cap and fits and not p["needs"] & (busy | wanted):
                 ready = at + p["slices"] * per(p["repo"])
                 running.append({"end": ready, "tree": p["tree"], "story": p["story"], "repo": p["repo"], "needs": p["needs"],
-                                "weight": p["weight"]})
+                                "weight": p["weight"], "kinds": p["kinds"]})
                 busy |= p["needs"]
                 if at not in waves:
                     waves.append(at)
                 out[p["key"]] = {"start": at, "ready": ready, "wave": waves.index(at) + 1}
                 pending.remove(p)
             else:
-                slot_wait = slot_wait or not fits
+                slot_wait = slot_wait or not (fits or cap)
                 wanted |= p["needs"]
         later = [r["end"] for r in running if r["end"] > at] + [u for _, u in others if u > at]
         if not pending or not later:
@@ -1164,7 +1235,10 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
     """flowkit-spawn's gate, before it types anything: (exit code, message). A launch that opens a
     new chain on a machine with no room for its weight (or while liveness is unknown) is queued,
     as is one whose needs are not all free, or one that would pass an earlier waiter; a chain's own
-    next slice never waits for a slot, and --over-cap skips the slot count. The launch counts as
+    next slice never waits for a slot, and --over-cap skips the slot count. A launch of a kind with
+    a `cap`, a chain's next slice too, is queued while that many chains of the kind run, unless it
+    joins or follows one (capped); --over-cap skips that count as well, and a launch that waits for
+    its kind's cap holds back no later one that does not. The launch counts as
     its prompt's `Kind:` and what its needs imply (weigh); the kind goes on the log line, the
     marker and the queue entry as `work`. A `queue` and an `over-cap` log line name the chains
     counted then (holders). Resources are taken all or none, for
@@ -1223,10 +1297,16 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
             return ALREADY, (f"already queued as id={twin['id']} (#{in_line(waiting).index(twin) + 1}, ~{clock(start)}): "
                              f"flowkit-capacity start {twin['id']} launches it now")
         why = forced or ("restart hold" if restart_hold() else None)
-        if not cont and not why:
-            room = "claude agents did not answer" if found is None else full(cfg, found, tree, story, *weigh(cfg, work, needs))
-            if room is None and any(not e.get("continuation") for e in waiting):
-                room = "behind the queue"
+        if not why:
+            room = None
+            if not cont:
+                room = "claude agents did not answer" if found is None else full(cfg, found, tree, story, *weigh(cfg, work, needs))
+            if room is None and found is not None:
+                room = capped(cfg, found, kinds_of(cfg, work, needs), tree, story, sid if cont else None)
+            if room is None and not cont and any(not e.get("continuation") and (e.get("over_cap") or not capped(
+                    cfg, found, kinds_of(cfg, e.get("work") or "", e.get("needs", [])), e.get("tree") or "",
+                    e.get("story") or "")) for e in waiting):
+                room = "behind the queue"  # nobody passes an earlier launch, but one that waits for its kind's cap
             if room and over_cap:
                 if not dry:
                     log("over-cap", t, name=name, story=story, tree=tree, why=room, chains=holders(found, leased),
@@ -1416,14 +1496,19 @@ def spawn(entry):
 def turn(e, t, cfg, found, held, wanted, slot_wait, gap=None):
     """The drain's step for one queued entry, under the lock, which `start` takes too: the entry
     starts when it has room (a continuation and an entry over the cap need none; another needs a
-    slot, and no earlier entry waiting for one) and none of its needs is held or wanted by an
+    slot, and no earlier entry waiting for one), its kind's `cap` is not reached (capped; an entry
+    over the cap skips it) and none of its needs is held or wanted by an
     earlier entry. It then runs as a detached flowkit-spawn, its entry kept in flight under that pid
     (`at` saying since when), its marker and leases written for the pid, a tied test-queue line set
-    running, and found counting it. Returns (the pid, None while it waits; its room; its needs)."""
+    running, and found counting it. Returns (the pid, None while it waits; its room, true while it
+    waits for its kind's cap, which holds back nobody for a slot; its needs)."""
     needs = set(e.get("needs", []))
     # the kind as the prompt says it now, a line added or changed since the gate included
     work = prompt_kind(e["prompt"]) if os.path.isfile(e.get("prompt") or "") else e.get("work") or ""
     kind, weight = weigh(cfg, work, needs)
+    kinds = kinds_of(cfg, work, needs)
+    if not e.get("over_cap") and found is not None and capped(cfg, found, kinds, e["tree"], e.get("story", "")):
+        return None, True, needs
     room = e.get("continuation") or e.get("over_cap") or (
         found is not None and not slot_wait and full(cfg, found, e["tree"], e.get("story", ""), kind, weight) is None)
     if not room or needs & (held | wanted):
@@ -1446,7 +1531,7 @@ def turn(e, t, cfg, found, held, wanted, slot_wait, gap=None):
         tie_launch(e["name"], None)
     if found is not None:
         found.append({"tree": e["tree"], "repo": main_checkout(e["tree"]), "story": e.get("story", ""),
-                      "state": "launching", "weight": weight})
+                      "state": "launching", "weight": weight, "kinds": kinds})
     return pid, room, needs
 
 
@@ -1514,7 +1599,7 @@ def start(rows, which, me, t=None):
     or a `waits` stands in the way it launches nothing and says what it waits for and when, exit
     QUEUED: it starts first once that is gone. An entry already in flight gets the two marks in its
     file, so a requeue keeps them, and says since when it launches. Logged as `start`, and as
-    `over-cap` with the chains counted when it had no slot. (exit code, message)."""
+    `over-cap` with the chains counted when it had no slot or its kind's cap was reached. (exit code, message)."""
     t = now() if t is None else t
     cfg = load_config()
     with lock(float(os.environ.get("FLOWKIT_CAPACITY_LOCK_WAIT") or 10)) as got:
@@ -1526,11 +1611,14 @@ def start(rows, which, me, t=None):
             return 2, refusal
         name, story, flight = e.get("name", ""), e.get("story", ""), e.get("flight")
         found, leased = chains(rows, t, cfg=cfg), leases()
-        room = None  # why it has no slot, when it had to have one
-        if not (flight or e.get("continuation") or e.get("over_cap")):
+        room = None  # why it has no slot, or no room under its kind's cap, when it had to have them
+        if not (flight or e.get("over_cap")):
             work = prompt_kind(e["prompt"]) if os.path.isfile(e.get("prompt") or "") else e.get("work") or ""
-            room = "claude agents did not answer" if found is None else \
-                full(cfg, found, e["tree"], story, *weigh(cfg, work, set(e.get("needs", []))))
+            if not e.get("continuation"):
+                room = "claude agents did not answer" if found is None else \
+                    full(cfg, found, e["tree"], story, *weigh(cfg, work, set(e.get("needs", []))))
+            if not room and found is not None:
+                room = capped(cfg, found, kinds_of(cfg, work, e.get("needs", [])), e["tree"], story)
         write_json(state_dir() / "queue" / f"{e['id']}.json",
                    {**{k: v for k, v in e.items() if k != "id" and (k != "retry" or flight)}, "first": True, "over_cap": True})
         log("start", t, id=e["id"], name=name, story=story, by=runner(me))
@@ -2065,7 +2153,8 @@ def limit(repo, delta, hours, t):
 def waves(rows, specs, story="", write=False, t=None):
     """A batch's plan: one line per item (wave, start, ready, slices, needs; an item that needs no
     resource is shed to a chain of its own; every item counts as a chain of its own, also beside
-    another in its tree) and the coordinator's plan line. specs are
+    another in its tree) and the coordinator's plan line, which counts the slots and each kind's
+    `cap` once what starts now has started. specs are
     `NAME=TREE[:SLICES[:NEEDS[:KIND]]]`, NEEDS joined by `+` or `,`, in launch order; KIND is the
     kind of work the item counts as (unmarked without one). With story, the
     plan line counts that story's test-queue lines waiting on the user's testing; with write,
@@ -2112,10 +2201,12 @@ def waves(rows, specs, story="", write=False, t=None):
                     f", needs {', '.join(sorted(item['needs']))}" if item["needs"] else ""))
                 tie_launch(item["name"], {"story": story, "item": item["name"]})
     used = {(c["tree"], c["story"]): c["weight"] for c in found or [] if c["state"] != "stalled"}
+    of = {(c["tree"], c["story"]): set(c["kinds"]) for c in found or [] if c["state"] != "stalled"}
     for key, work, names in [((e["tree"], e.get("story") or ""), e.get("work") or "", e.get("needs", [])) for e in waiting
                              if plan[("queue", e["id"])]["start"] == t] + [
             ((i["tree"], i["story"]), i["kind"], i["needs"]) for n, i in enumerate(items) if plan[("item", n)]["start"] == t]:
         used[key] = max(used.get(key, 0), weigh(cfg, work, names)[1])
+        of.setdefault(key, set()).update(kinds_of(cfg, work, names))
     parts = [f"Plan: {len(now_)} of {len(items)} now ({', '.join(now_) or '-'})"]
     if later:
         parts.append(f"{len(later)} queued ({', '.join(later)})")
@@ -2124,6 +2215,8 @@ def waves(rows, specs, story="", write=False, t=None):
     if lost:
         parts.append(f"{len(lost)} not placed ({', '.join(lost)})")
     parts.append(f"slots {'?' if found is None else sum(used.values())}/{cfg['slots']}")
+    parts += [f"cap {kind} {'?' if found is None else sum(kind in kinds for kinds in of.values())}/{cap}"
+              for kind, cap in sorted(cfg["caps"].items())]
     if story:
         parts.append(f"{sum(is_yours(x) for x in read_tests(story)[1])} wait on your testing")
     if found is None:
