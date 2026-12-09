@@ -2585,8 +2585,8 @@ def idle(rows, t=None):
     whose lease ended and that sat free for `stop_minutes` is stopped, once per free spell. The
     pass alone keeps the clock: under a lock it really got (else it leaves this minute out) it
     drops the leases that are over, marks a leased resource `held` (one it stopped stays `stopped`
-    under the user's test hold until a session runs a command on it), starts the clock of a held one
-    that is free now, and counts it from the last command a session ran on it without a lease
+    under the user's test hold until a session runs a command on it, the mark noting the hold), starts
+    the clock of a held one that is free now, and counts it from the last command a session ran on it without a lease
     since (the audit hook's stamp). A resource nobody ever leased has no clock; one a queued
     launch waits for is left up. For a clock that ran out it takes the resource as
     launch:<its own pid>, which every reader keeps while that pid lives, so nothing takes it
@@ -2609,10 +2609,12 @@ def idle(rows, t=None):
             mark, lease = marks.get(name) or {}, held.get(name)
             if lease:
                 kept = lease["session"] == ME and mark.get("state") == "stopped" and not used_since(name, mark)
-                if lease.get("why") != STOPPING and mark.get("state") != "held" and not kept:
+                if kept and not mark.get("hold"):
+                    write_json(folder / f"{name}.json", {**mark, "hold": True})
+                elif lease.get("why") != STOPPING and mark.get("state") != "held" and not kept:
                     write_json(folder / f"{name}.json", {"state": "held"})
                 continue
-            if mark.get("state") == "held":
+            if mark.get("state") == "held" or mark.get("hold"):  # a hold of the user's that kept the mark is a lease too
                 mark = {"state": "free", "since": t, "tries": 0}
                 write_json(folder / f"{name}.json", mark)
             if mark.get("state") != "free":

@@ -1434,7 +1434,8 @@ for `stop_minutes` (20):
 - New, not yet stable: your own hold is the lease that keeps the mark. A resource stopped while
   free and then held for you stays `stopped 14:20` under your hold (`held for you until 15:30 ·
   stopped 14:20`, and `hold` says so), so the session you tell still starts it; a command a session
-  runs on it (an `audit` match) ends the mark, as it does on a free one. A `take` or a `hold` that
+  runs on it (an `audit` match) ends the mark, as it does on a free one. Once your hold ends, its
+  free spell's clock starts as after any lease, so one you started by hand is stopped again. A `take` or a `hold` that
   comes while the pass is stopping the resource is told `busy: simulator is being stopped, free for
   20 min since 14:00: ask again in a minute` in place of the stop's holder.
 
