@@ -22,6 +22,12 @@ PLUGIN = Path(__file__).resolve().parent.parent
 WATCH = PLUGIN / "scripts" / "watch.py"
 MR = "https://gitlab.com/g/p/-/merge_requests/12"
 PIPELINE = "https://gitlab.com/g/p/-/pipelines/7"
+PART = re.compile(r"^   (?:What happened|Why you|What to do): .*\n?", re.M)  # a FOR ME step's three parts, which Lines holds
+
+
+def bare(said):
+    """A section's text, or its lines, without its steps' three parts: what these tests look at is each step's one line."""
+    return PART.sub("", said) if isinstance(said, str) else [line for line in said if not PART.match(line)]
 JOBS = [{"id": 31, "name": "rspec", "stage": "test", "web_url": "https://gitlab.com/g/p/-/jobs/31"},
         {"id": 32, "name": "lint", "stage": "test", "web_url": "https://gitlab.com/g/p/-/jobs/32"}]
 SID = "11111111-1111-1111-1111-111111111111"
@@ -394,7 +400,7 @@ class Answers(Watch):
             with self.subTest(what):
                 self.assertEqual(name, "repo!12" if n == 1 else f"repo!12#{n}")
                 self.assertIn(f"\nWatch: {what} ", self.story().split("## ")[-1])
-                self.assertIn(f"\nDONE - nothing new\nFOR ME - 1. {what}: {where}\nOPEN - {what}\n", self.story().split("## ")[-1])
+                self.assertIn(f"\nDONE - nothing new\nFOR ME - 1. {what}: {where}\nOPEN - {what}\n", bare(self.story()).split("## ")[-1])
                 self.assertEqual(self.ops(name), ["add", op, "done"])
         self.add()
         self.poll(T0 + 60, self.mr("success", state="merged"))
@@ -613,7 +619,7 @@ class Green(Watch):
         self.assertEqual((self.arm()["answer"], self.story()), ("merge blocked: conflict", ""),
                          "the moment between green and the merge looks the same")
         self.poll(T0 + 180, conflict)
-        self.assertEqual(self.story(), "\n".join([
+        self.assertEqual(bare(self.story()), "\n".join([
             "# st", "", f"## repo!12 · {self.stamp(T0 + 180)}",
             f"Watch: merge blocked: conflict {self.stamp(T0 + 180, '%H:%M')} · sha {self.pushed[:7]} · 3 min · {MR}",
             "Next: watching repo!12#2", "DONE - nothing new", f"FOR ME - 1. merge blocked: conflict: {MR}",
@@ -1090,7 +1096,7 @@ class Launch(Launches):
             self.spawns(said, code)
             self.red(name=name)
             with self.subTest(code):
-                lines = self.section(name)
+                lines = bare(self.section(name))
                 what = (f"pipeline red; the fix slice did not start (flowkit-spawn exit {code}, {why}; its output: "
                         f"{self.dir / 'launched' / f'st-fix-{n}.log'})")
                 self.assertEqual(lines[2:6], ["Next: none", "DONE - nothing new", f"FOR ME - 1. {what}: {PIPELINE}", f"OPEN - {what}"])
@@ -1131,7 +1137,7 @@ class Red(Launches):
         self.assertEqual((name, arm["sha"], arm["ready"], arm["on_green"]["run"]), ("repo!12#2", sha, True, "echo moved"),
                          "pushed once more: the same arm, and it still keeps them")
         self.poll(T0 + 660, self.mr("failed", sha=sha), JOBS, name=name)
-        self.assertEqual(self.story().split("\n## ")[-1].splitlines()[1:6], [
+        self.assertEqual(bare(self.story()).split("\n## ")[-1].splitlines()[1:6], [
             f"Watch: red again after one fix: rspec, lint {self.clock(T0 + 660)} · sha {sha[:7]} · 1 min · {MR}", "Next: none",
             "DONE - nothing new", f"FOR ME - 1. red again after one fix: rspec, lint: {PIPELINE}; to watch it again: `flowkit-watch add "
             f"--story st --mr {MR} --name 'repo!12' --tree {self.repo} --ready --on-green-run 'echo moved' --session {SID}`",
@@ -1268,7 +1274,7 @@ class OnGreen(Launches):
         self.add("--mr", MR, "--on-green-run", run, "--on-green", str(prompt), "--repo", str(other))
         self.spawns("repo has uncommitted changes; commit them first (or --force):", 6)
         self.poll(T0 + 60, self.mr("success"))
-        self.assertEqual(self.section()[2:7], [
+        self.assertEqual(bare(self.section())[2:7], [
             "Next: none", f"DONE - pipeline green; `{run}` exit 3: no such state", "FOR ME",
             f"1. the on-green command failed, see DONE: `{run}`",
             "2. start st-pin, the watch could not (flowkit-spawn exit 6, the tree has uncommitted changes; its output: "
@@ -1461,7 +1467,7 @@ class Timed(Launches):
                 for answer, after in polls:
                     code.write_text(answer)
                     self.poll(at + after)
-                self.assertEqual(self.section(name)[1:9], [
+                self.assertEqual(bare(self.section(name))[1:9], [
                     f"Watch: {what} {self.clock(at + polls[-1][1])} · sha {self.pushed[:7]} · {round(polls[-1][1] / 60)} min",
                     "Next: pending st-rerun", f"Prompt: {prompt} — launch: {launch}",
                     f"Waits: the watch for {says} ended with no green: {what}", "DONE - nothing new",

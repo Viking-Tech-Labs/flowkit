@@ -605,6 +605,37 @@ class Handoff(unittest.TestCase):
         out = spawn("st", 3, "--about", " \n ")
         self.assertEqual((out.returncode, out.stderr), (2, "--about takes a line of what the task is for\n"))
 
+    def test_spawn_writes_who_asked_before_its_launch(self):
+        """--asked-by: `> asked <name> · <time> · <who>` before the launch's `> launched` line, at every launch that
+        carries it; made one line, refused empty or past 100 characters; a dry run and a one-off write none."""
+        repo, prompt, stories = self.spawn_repo(), self.tmp / "p.md", self.tmp / "claude" / "stories"
+        prompt.write_text("hi\n")
+        stub = self.tmp / "bin" / "claude"
+        stub.write_text("#!/bin/sh\nif [ \"$1\" = agents ]; then echo '[{\"id\":\"abc123\",\"sessionId\":\"abc12300-0000-0000-0000-000000000000\"}]'; "
+                        "else echo 'backgrounded · abc123'; fi\n")
+
+        def spawn(story, n, *more):
+            return subprocess.run([str(SPAWN_BIN), "--no-rc", "--repo", str(repo), "--name", f"{story}-s{n}", "--story", story, *more,
+                                   str(prompt)], capture_output=True, text=True, env=self.env)
+        out = spawn("st", 1, "--asked-by", "Dana,\n Slack")
+        self.assertEqual((out.returncode, out.stderr), (0, ""))
+        self.assertRegex((stories / "st.md").read_text(), r"^# st\n> asked st-s1 · \d{4}-\d\d-\d\d \d\d:\d\d · Dana, Slack\n"
+                         r"> launched st-s1 · [\d :-]+ · by you\n$")
+        self.assertEqual(spawn("st", 2).returncode, 0)
+        self.assertEqual(spawn("st", 3, "--asked-by", "-Sam").returncode, 0, "a dash passes the capacity gate as any other")
+        self.assertRegex((stories / "st.md").read_text(), r"\n> launched st-s2 · [^\n]*\n> asked st-s3 · [\d :-]+ · -Sam\n> launched st-s3 ",
+                         "a launch without it writes none: the mark is no line of the story's for good")
+        self.assertEqual(subprocess.run([str(SPAWN_BIN), "--dry-run", "--repo", str(repo), "--name", "dry-s1", "--story", "dry",
+                                         "--asked-by", "Sam", str(prompt)], capture_output=True, env=self.env).returncode, 0)
+        self.assertFalse((stories / "dry.md").exists())
+        out = subprocess.run([str(SPAWN_BIN), "--no-rc", "--single", "--repo", str(repo), "--name", "one", "--asked-by", "Sam"],
+                             capture_output=True, text=True, env=self.env)
+        self.assertEqual((out.returncode, out.stderr), (0, "asked-by: not written, a one-off has no story file\n"))
+        for who in (" \n ", "x" * 101):
+            out = spawn("st", 4, "--asked-by", who)
+            self.assertEqual((out.returncode, out.stderr), (2, '--asked-by takes who asked, "<name>, <where>", in at most 100 characters\n'))
+        self.assertEqual(spawn("st", 4, "--asked-by", "x" * 100).returncode, 0)
+
     def test_spawn_writes_the_hand_over_it_launches_for(self):
         """`> handover <id> · <name> · <time>` before the launch's `> launched` line: the id --handover names, else the
         launching session's newest hand-over read in the turn it is in (the prompt that began it, or a line queued
@@ -1138,8 +1169,8 @@ class Handoff(unittest.TestCase):
         prompt = self.tmp / "p.md"
         prompt.write_text("Repo: /r   Session: demo-s1\nNeeds: simulator\n\nToday: x\n")
         out = subprocess.run([str(SPAWN_BIN), "--tmux-socket", sock, "--tmux-session", "main", "--no-rc", "--repo", str(repo),
-                              "--name", "demo-s1", "--story", "demo", "--about", "Bill by usage", "--priority", "on", str(prompt)],
-                             capture_output=True, text=True, env=env)
+                              "--name", "demo-s1", "--story", "demo", "--about", "Bill by usage", "--priority", "on",
+                              "--asked-by", "Dana, Slack", str(prompt)], capture_output=True, text=True, env=env)
         self.assertEqual(out.returncode, 11, out.stderr)
         self.assertRegex(out.stdout, r"^QUEUED #1, ~\d\d:\d\d · id=1 · slots 1/1\n$")
         self.assertEqual(self.capacity_state()[:2], ({}, []), "a queued launch holds nothing")
@@ -1148,6 +1179,8 @@ class Handoff(unittest.TestCase):
         self.assertEqual((entry["creator"], "--creator" in entry["argv"]), ("you", False), "an older drainer's spawn knows no such option")
         self.assertEqual((entry["about"], "--about" in entry["argv"]), ("Bill by usage", False))
         self.assertEqual((entry["priority"], "--priority" in entry["argv"]), (True, False), "the gate keeps it; the drain needs it not")
+        self.assertEqual((entry["asked"], "--asked-by" in entry["argv"]), ("Dana, Slack", False))
+        self.assertNotIn("> asked", (stories / "demo.md").read_text(), "a queued launch keeps its mark until it starts")
         self.assertNotIn("--tmux-socket", entry["argv"])
         self.assertEqual(list((fake).glob("live-*")), [], "nothing launched")
         close = f"## other-s1 · 2026-11-13 15:00\nSession: {sid}\n\nDONE\n- landed\n"
@@ -1168,9 +1201,9 @@ class Handoff(unittest.TestCase):
         self.assertEqual((held, launching), ({"simulator": new["sessionId"]}, []), "handed to the new session")
         self.assertEqual(events, ["queue", "take", "dequeue", "repoint"])
         story = (stories / "demo.md").read_text()
-        self.assertRegex(story, r"> queued demo-s1 · [\d :-]+ · #1, ~\d\d:\d\d · id=1 · slots 1/1\n> launched demo-s1 · [\d :-]+ · by you\n"
-                         r"> about demo-s1 · [\d :-]+ · Bill by usage\n",
-                         "who launched it and what its task is for are the queued launch's, kept in its entry until it starts")
+        self.assertRegex(story, r"> queued demo-s1 · [\d :-]+ · #1, ~\d\d:\d\d · id=1 · slots 1/1\n> asked demo-s1 · [\d :-]+ · Dana, Slack\n"
+                         r"> launched demo-s1 · [\d :-]+ · by you\n> about demo-s1 · [\d :-]+ · Bill by usage\n",
+                         "who launched it, who asked for it and what its task is for are the queued launch's, kept in its entry until it starts")
         self.assertEqual(list((self.tmp / "claude" / "capacity" / "queue").glob("*.json")), [], "in flight until its session was up")
 
     def workspace_world(self, conf):

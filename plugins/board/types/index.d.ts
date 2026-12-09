@@ -64,6 +64,10 @@ export type CapacityStatus = {
     until: number | null
     // the minute pass's stop of a free resource, until its next lease: a status.json of handoff 0.25.0 or older has none
     stop?: { state: 'stopped' | 'failed'; at: number; code: string | null } | null
+    // what to call it, the kind its holder counts as and the build a session left on it: a status.json of handoff 0.32.0 or older has none
+    label?: string | null
+    kind?: string | null
+    left?: { text: string; at: number; by: string } | null
   }[]
   queue: {
     id: number
@@ -76,6 +80,8 @@ export type CapacityStatus = {
     why: string
     eta: number | null
     waits?: string
+    // who asked for it, kept until it starts (flowkit-spawn --asked-by): a status.json of handoff 0.32.0 or older has none
+    asked?: string | null
     // put first in the drain's order (`flowkit-capacity start`), which the export's queue does not carry
     first?: boolean
     // the part of the line it waits in, in the drain's order: watch, first, priority or queue (the rest);

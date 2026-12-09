@@ -17,7 +17,8 @@ BOARD = Path(__file__).resolve().parent.parent / "bin" / "flowkit-board"
 STORY = "## a-s1 · 2026-10-16 10:00\nNext: started a-s2\n\nFOR ME\n1. Push main.\n"
 KEY = "a|a-s1|push main."  # that step's key
 STEP_AT = 1792144800000  # and its close's time, read in UTC
-MARKS = {"requests": [], "asksOnly": None, "watch": None, "later": []}  # what the board reads in it: nothing
+MARKS = {"requests": [], "asksOnly": None, "watch": None, "later": [], "askedBy": None, "message": None,
+         "parts": None}  # what the board reads in it: nothing
 AGENTS = [{"kind": "interactive", "status": "busy", "name": "a-s2", "sessionId": "x1", "cwd": "/w/app"}]
 
 # One whole export, every key of it: what the command prints for the small world below, with `at`
@@ -222,7 +223,7 @@ class BoardCommand(unittest.TestCase):
                                               "cost": 2.5, "repo": "app", "cwd": "/w/app", "isReporter": False,
                                               "workspace": "default", "limit": None, "closedAt": None}])
         self.assertEqual(story["steps"], [{"key": KEY, "text": "Push main.", "from": "a-s1", "at": STEP_AT, **MARKS, "ticked": False,
-                                           "tickedAt": None, "dropped": False, "title": None, "titledAt": None}])
+                                           "tickedAt": None, "dropped": False, "title": None, "titledAt": None, "sentAt": None}])
         (self.claude / "flowkit").mkdir()
         (self.claude / "flowkit" / "parked.json").write_text(json.dumps(
             {"at": time.time(), "panes": [{"story": "a", "line": "Trust this folder?"}]}))
@@ -876,6 +877,57 @@ class ToDoCheck(unittest.TestCase):
             self.assertEqual((out.returncode, out.stdout), (2, ""), stdin)
         self.assertEqual(self.board("apply").returncode, 2)
         self.assertEqual(ticks.read_text(), before, "a wrong call writes nothing")
+
+    def test_apply_gives_an_older_step_its_parts_and_notes_a_send_which_the_export_gives(self):
+        """A step whose text has no labels gets the To Do Check's three parts (`parts`, `unparts`), one with labels keeps
+        its own; `sent` ticks a step and notes the send, which an untick takes with it."""
+        self.world()
+        notes = self.claude / "stories" / "notes.md"
+        notes.write_text(notes.read_text() + "\n## notes-s3 · 2026-12-07 12:00\nNext: none\n\nFOR ME\n"
+                         "1. Send Sam the question (message to Sam): /Users/me/.claude/stories/notes.sam.md\n"
+                         "   What happened: the copy stopped.\n   Why you: she answers you.\n   What to do: paste it.\n")
+        ticks = self.claude / "flowkit" / "board-ticks.json"
+        labelled = "notes|notes-s3|send sam the question (message to sam): /users/me/.claude/stories/notes.sam.md"
+
+        def results(changes):
+            out = self.run_json("apply", "-", stdin=json.dumps(changes))
+            self.assertEqual(out["file"], json.loads(ticks.read_text()), "it prints the file as it is after")
+            return [(r["result"], r["why"]) for r in out["results"]]
+
+        def step(key):
+            (found,) = [s for st in self.snapshot("--agents", "-", agents=[])["stories"] for s in st["steps"] if s["key"] == key]
+            return found
+
+        self.assertEqual(step(labelled)["parts"], {"head": "Send Sam the question (message to Sam): /Users/me/.claude/stories/notes.sam.md",
+                                                   "happened": "the copy stopped.", "why": "she answers you.", "todo": "paste it.",
+                                                   "by": "notes-s3"})
+        self.assertEqual((step(labelled)["message"], step(TICK)["message"], step(TICK)["parts"]), ({"to": "Sam"}, None, None))
+        long = "x " * 150
+        self.assertEqual(results([{"key": TICK, "do": "parts", "happened": "notes-s1 asked\nfor a tick.", "why": None, "todo": long},
+                                  {"key": TICK, "do": "parts", "happened": "notes-s1 asked for a tick.", "todo": long},
+                                  {"key": LATER, "do": "parts", "happened": " ", "why": ""},
+                                  {"key": labelled, "do": "parts", "happened": "x"},
+                                  {"key": "notes|nosuch|x", "do": "parts", "happened": "x"},
+                                  {"key": labelled, "do": "sent"}, {"key": labelled, "do": "sent"}, {"key": BY_HAND, "do": "sent"}]),
+                         [("applied", None), ("already", None), ("refused", "parts"), ("refused", "labelled"), ("gone", None),
+                          ("applied", None), ("already", None), ("applied", None)])
+        file = json.loads(ticks.read_text())
+        cut = ("x " * 100)[:199].rstrip() + "…"
+        self.assertEqual(file["parts"], {TICK: {"happened": "notes-s1 asked for a tick.", "why": None, "todo": cut, "at": file["parts"][TICK]["at"]}})
+        self.assertEqual((sorted(file["sent"]), file["sent"][labelled] == file["at"][labelled], BY_HAND in file["at"]),
+                         (sorted([BY_HAND, labelled]), True, False), "a send is a tick that notes it; one ticked before is noted now")
+        self.assertEqual(step(TICK)["parts"], {"head": "Tick this one.", "happened": "notes-s1 asked for a tick.", "why": None,
+                                               "todo": cut, "by": "to-do-check"})
+        self.assertEqual((step(labelled)["sentAt"], step(TICK)["sentAt"]), (file["sent"][labelled], None))
+        # the way back: an untick takes the send with the tick, a plain untick too; unparts needs no step
+        self.assertEqual(results([{"key": labelled, "do": "untick"}, {"key": TICK, "do": "unparts"}, {"key": TICK, "do": "unparts"}]),
+                         [("applied", None), ("applied", None), ("already", None)])
+        self.assertEqual(self.board("untick", BY_HAND).returncode, 0)
+        file = json.loads(ticks.read_text())
+        self.assertEqual((file["sent"], file["parts"], step(TICK)["parts"], step(labelled)["sentAt"]), ({}, {}, None, None))
+        for stdin in (json.dumps([{"key": TICK, "do": "parts", "why": 3}]), json.dumps([{"key": TICK, "do": "sends"}])):
+            out = self.board("apply", "-", stdin=stdin)
+            self.assertEqual((out.returncode, out.stdout), (2, ""), stdin)
 
     def test_a_task_without_an_about_line_gets_the_check_s_and_a_launch_s_line_comes_before_it(self):
         """What a task is for: its launch's `> about` line, else the To Do Check's, which the check's session writes for a

@@ -74,6 +74,7 @@ PROMISED = re.compile(r"^Next: (?:spawned|started|watching) (.*)$", re.M)  # the
 LAUNCHED = re.compile(r"^> launched (\S+)", re.M)  # flowkit-spawn's line for every story launch
 LAUNCHED_BY = "FLOWKIT_LAUNCHED_BY"  # who launched a queued launch, for that line: what the drain hands its flowkit-spawn
 LAUNCH_ABOUT = "FLOWKIT_LAUNCH_ABOUT"  # what a queued launch's task is for, for its `> about` line: the same
+LAUNCH_ASKED = "FLOWKIT_LAUNCH_ASKED"  # who asked for a queued launch, for its `> asked` line: the same
 COORDINATOR = re.compile(r"^Coordinator: (\S+)", re.M)  # a coordination board names its coordinator
 COORD_NAME = re.compile(r"(?:^|-)coord(?:inator)?(?:-\d+)?$")  # coord-1, story-coord, story-coordinator
 SECTION = re.compile(r"^\[(.+)\]$")
@@ -91,6 +92,8 @@ GROUPS = ("watch", "first", "priority", "queue")  # the parts of the queue's lin
 PRIORITY = re.compile(r"^priority\s*=\s*(.+)$")  # a folder whose launches wait among the priority ones
 UNMARKED = re.compile(r"^unmarked\s*=\s*([A-Za-z0-9][A-Za-z0-9._-]*)$")  # the kind a session with no `Kind:` counts as
 IMPLIES = re.compile(r"^kind\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*=\s*([A-Za-z0-9][A-Za-z0-9._-]*)$")  # the kind a resource's holder counts as
+LABEL = re.compile(r"^label\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*=\s*(.+)$")  # what status and the board call a resource
+BRACKET = re.compile(r"\(([^()]*)\)")  # a resource line's first bracket: its first comma-separated part is its label without a label line
 SINCE = re.compile(r"^(\d+(?:\.\d+)?)([dhm])$")  # report --since 7d, 36h, 90m
 DAY = 24 * 3600
 NIGHT_FROM, NIGHT_TO = 22, 8  # the report's night, local hours
@@ -116,10 +119,10 @@ def load_config(path=None):
     """Machine keys, a `weight` per kind of work, a `cap` on how many chains of a kind run at once,
     the kind an `unmarked` session counts as and the folders whose launches are `priority`, and a
     `[<repo path>]` section per repo with its own `slots`, its resources, the kind each one's
-    holder counts as and the command that stops one left free (`stops`, by name: names are
-    machine-wide). A line that does not parse is skipped with one stderr line, so a typo never
+    holder counts as, the command that stops one left free (`stops`) and what to call one
+    (`labels`), by name: names are machine-wide. A line that does not parse is skipped with one stderr line, so a typo never
     stops a launch."""
-    cfg = {**DEFAULTS, "weights": {}, "caps": {}, "unmarked": "", "repos": {}, "stops": {}, "priority": []}
+    cfg = {**DEFAULTS, "weights": {}, "caps": {}, "unmarked": "", "repos": {}, "stops": {}, "priority": [], "labels": {}}
     try:
         lines = (path or config_path()).read_text().splitlines()
     except OSError:
@@ -158,6 +161,11 @@ def load_config(path=None):
                 print(f"capacity.conf:{n}: a stop line belongs under a [<repo path>] section", file=sys.stderr)
             elif cfg["stops"].setdefault(m.group(1), m.group(2).strip()) != m.group(2).strip():
                 print(f"capacity.conf:{n}: {m.group(1)} already has another stop line", file=sys.stderr)
+        elif m := LABEL.match(line):
+            if section is None:
+                print(f"capacity.conf:{n}: a label line belongs under a [<repo path>] section", file=sys.stderr)
+            else:
+                cfg["labels"][m.group(1)] = m.group(2).strip()
         elif m := CHECK.match(line):
             if section is None:
                 print(f"capacity.conf:{n}: a check belongs under a [<repo path>] section", file=sys.stderr)
@@ -323,6 +331,16 @@ def kinds_of(cfg, kind="", names=()):
     """The kinds a chain of kind holding names is: its own (one with no `weight` line, or none, is
     the `unmarked` line's, "" without that line) and the kinds the resources in names imply."""
     return [kind if kind in (cfg.get("weights") or {}) else cfg.get("unmarked") or "", *implied(cfg, names)]
+
+
+def label_of(cfg, name):
+    """What to call a resource: its `label` line's words, else the first comma-separated part of
+    the first bracket in its `resource` line's words (`(Pixel 8, USB)` is `Pixel 8`); None without."""
+    if cfg["labels"].get(name):
+        return cfg["labels"][name]
+    words = next((s["resources"][name] for s in cfg["repos"].values() if name in s["resources"]), "")
+    m = BRACKET.search(words)
+    return m and m.group(1).split(",")[0].strip() or None
 
 
 def weigh(cfg, kind="", names=()):
@@ -561,7 +579,9 @@ def chains(rows, t=None, ending=(), cfg=None):
     that weight once, until the hold runs out. A hold that records a story on such a resource
     (placed from a session of it) is one test with that story's heaviest counted chain: the hold
     carries the heavier weight and both one's kinds, in the chain's repo, `with` the story, and the
-    chain counts 0 and no kind, `with` `yours`."""
+    chain counts 0 and no kind, `with` `yours`; while that story has no counted chain, a hold whose
+    every resource records a story counts 0 and no kind, `with` the story (the user's test of a task
+    is no test chain of its own)."""
     if rows is None:
         return None
     t = now() if t is None else t
@@ -621,6 +641,8 @@ def chains(rows, t=None, ending=(), cfg=None):
                 hold["kind"], hold["weight"] = joined["kind"], joined["weight"]
             hold.update({"repo": joined["repo"], "with": story, "kinds": sorted({*hold["kinds"], *joined["kinds"]})})
             joined.update({"weight": 0, "kinds": [], "with": "yours"})
+        elif story and all(held[n].get("story") for n in mine):
+            hold.update({"weight": 0, "kinds": [], "with": story})
         found.append(hold)
     return found
 
@@ -763,8 +785,36 @@ def holder(rows, sid):
 
 
 def busy_line(held):
-    return "; ".join(f"{n} is held by {l.get('name') or l['session']} since "
+    """Who holds each of held, or that the minute pass is stopping it (its lease says since when it sat free)."""
+    return "; ".join((f"{n} is being stopped, free for {round((l.get('taken', 0) - l['free']) / 60)} min since "
+                      f"{clock(l['free'])}: ask again in a minute" if isinstance(l.get("free"), (int, float)) else
+                      f"{n} is being stopped: ask again in a minute") if l.get("why") == STOPPING else
+                     f"{n} is held by {l.get('name') or l['session']} since "
                      f"{time.strftime('%H:%M', time.localtime(l.get('taken', 0)))}" for n, l in sorted(held.items()))
+
+
+def builds():
+    """capacity/left/<name>.json, by name: the build a session left on a resource (`release --left`),
+    {text, at, by}, until a session's next lease of it or a command a session runs on it without one."""
+    out = {}
+    for path in sorted((state_dir() / "left").glob("*.json")):
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and isinstance(data.get("text"), str):
+            out[path.stem] = {"text": data["text"], "at": data.get("at"), "by": data.get("by") or ""}
+    return out
+
+
+def unleave(names):
+    """The build notes of names removed: those that were there."""
+    gone = []
+    for name in sorted(names):
+        with contextlib.suppress(FileNotFoundError):
+            (state_dir() / "left" / f"{name}.json").unlink()
+            gone.append(name)
+    return gone
 
 
 def take(rows, sid, names, why="take", t=None):
@@ -795,15 +845,18 @@ def take(rows, sid, names, why="take", t=None):
             write_json(state_dir() / "resources" / f"{name}.json",
                        {"session": sid, **who, "taken": t, "why": why})
             log("take", t, resource=name, session=sid, holder=who["name"], why=why)
+        unleave(names - mine)
         write_status(rows, t)
         down = "".join(f"; {n} was stopped at {clock(m['at'])}, left free: start it first"
                        for n, m in sorted(stamps().items()) if n in names - mine and m.get("state") == "stopped")
     return 0, f"took {', '.join(sorted(names))}{down}"
 
 
-def release(rows, sid, names=None, t=None):
-    """Give back what sid holds (all of it without names): (exit code, message)."""
+def release(rows, sid, names=None, t=None, left=""):
+    """Give back what sid holds (all of it without names): (exit code, message). left: the build
+    sid leaves on names (`--left "<item> <request>"`), noted on each that no other session holds."""
     t = now() if t is None else t
+    me = left and (holder(rows, sid)["name"] or sid)  # read before the lock, as take's
     with lock():
         refresh(rows, t)
         held = leases()
@@ -812,14 +865,21 @@ def release(rows, sid, names=None, t=None):
             lease = held[name]
             (state_dir() / "resources" / f"{name}.json").unlink(missing_ok=True)
             log("release", t, resource=name, session=sid, holder=lease.get("name", ""), since=lease.get("taken"))
+        noted = sorted(n for n in names or () if left and held.get(n, {}).get("session") in (None, sid, ME))
+        by = next((held[n].get("name") for n in gone if held[n].get("name")), "") or me
+        for name in noted:
+            write_json(state_dir() / "left" / f"{name}.json", {"text": left, "at": t, "by": by})
+            log("left", t, resource=name, session=sid, holder=by, text=left[:200])
         write_status(rows, t)
-    return 0, f"released {', '.join(gone)}" if gone else "held nothing"
+    return 0, (f"released {', '.join(gone)}" if gone else "held nothing") + (
+        f"; noted the build on {', '.join(noted)}" if noted else "")
 
 
 def hold(rows, names, minutes, t=None, story=""):
     """The user's test hold: names for `me` for minutes from now, all or none; a hold already the
-    user's is renewed. Each lease records story, the story of the session placing it; with none
-    (a shell, a coordinator) a renewed lease keeps the story it has."""
+    user's is renewed. Each lease records story (`--story`, else the story of the session placing
+    it); with none (a shell, a coordinator) a renewed lease keeps the story it has. It says which of
+    names the minute pass stopped while free, for the session the user tells to start."""
     t = now() if t is None else t
     with lock():
         refresh(rows, t)
@@ -834,7 +894,9 @@ def hold(rows, names, minutes, t=None, story=""):
                         "taken": held.get(name, {}).get("taken", t), "why": "test hold", "until": t + minutes * 60})
             log("hold", t, resource=name, minutes=minutes, **({"story": recorded} if recorded else {}))
         write_status(rows, t)
-    return 0, f"held {', '.join(sorted(names))} for you until {time.strftime('%H:%M', time.localtime(t + minutes * 60))}"
+        down = "".join(f"; {n} was stopped at {clock(m['at'])}: the session you tell starts it"
+                       for n, m in sorted(stamps().items()) if n in names and m.get("state") == "stopped" and not used_since(n, m))
+    return 0, f"held {', '.join(sorted(names))} for you until {time.strftime('%H:%M', time.localtime(t + minutes * 60))}{down}"
 
 
 def watches():
@@ -862,25 +924,25 @@ def watches():
 def status_data(rows, t):
     """The snapshot status.json holds: slots, each kind's cap, chains, resources, the queue, oldest
     first, each launch with its group (GROUPS), and the open watches. A free resource the minute pass stopped, or could not stop, carries that stamp
-    as `stop` until its next lease, or until a session runs a command on it without one."""
+    as `stop` until its next lease, or until a session runs a command on it without one; one it
+    stopped carries it under the user's test hold too. A resource has its label, the kind its
+    holder counts as and the build a session left on it."""
     cfg = load_config()
     found = chains(rows, t, cfg=cfg)
     used = slots(cfg, found)
-    held, marks = leases(), stamps()
+    held, marks, notes = leases(), stamps(), builds()
     resources = []
     for name in sorted(declared(cfg) | set(held)):
         lease, mark = held.get(name), marks.get(name) or {}
-        try:
-            touched = float((state_dir() / "idle" / f"{name}.used").read_text())
-        except (OSError, ValueError):
-            touched = None
-        stop = not lease and mark.get("state") in ("stopped", "failed") and (touched is None or touched <= mark.get("at", 0))
+        stop = not used_since(name, mark) and (mark.get("state") in ("stopped", "failed") if not lease else
+                                               lease["session"] == ME and mark.get("state") == "stopped")
         resources.append({"name": name, "session": lease and lease["session"], "holder": lease and lease.get("name"),
                           "story": lease and lease.get("story"), "since": lease and lease.get("taken"),
                           "why": lease and lease.get("why"), "until": lease and lease.get("until"),
                           "stop": {"state": mark["state"], "at": mark.get("at"),
                                    "code": code_text(mark.get("code")) if mark["state"] == "failed" else None}
-                          if stop else None})
+                          if stop else None,
+                          "label": label_of(cfg, name), "kind": (implied(cfg, [name]) or [None])[0], "left": notes.get(name)})
     waiting = entries()
     plan = forecast(cfg, found, waiting, [], t) if waiting else {}
     return {"version": STATUS_VERSION, "at": t, "agents": "unknown" if rows is None else "known",
@@ -891,6 +953,7 @@ def status_data(rows, t):
                        "needs": sorted(e.get("needs", [])), "left": e.get("left"), "queued": e.get("queued"),
                        "by": e.get("by", ""), "continuation": bool(e.get("continuation")), "why": e.get("why", ""),
                        "first": bool(e.get("first")), "over_cap": bool(e.get("over_cap")), "group": group(cfg, e, t),
+                       "asked": e.get("asked") or None,
                        "eta": plan[("queue", e["id"])]["start"] or e.get("eta"),
                        **({"waits": e["waits"]} if e.get("waits") else {})} for e in waiting],
             "watches": watches()}
@@ -945,6 +1008,9 @@ def status_lines(data):
                      f"flowkit-capacity restart-hold off lifts it")
     for c in data["chains"]:
         counts = f" · {c['kind']} {c['weight']}" if c["kind"] else ""
+        if c["state"] == "hold" and c.get("with") and not c["weight"]:
+            lines.append(f"chain yours · test hold until {clock(c['until'])} · with {c['with']}, counts 0")
+            continue
         if c["state"] == "hold":
             lines.append(f"chain yours · test hold until {clock(c['until'])}{counts}"
                          + (f" · with {c['with']}" if c.get("with") else ""))
@@ -955,14 +1021,18 @@ def status_lines(data):
         lines.append(f"chain {c['story'] or '-'} · {c['state']} · {c['tree']}" +
                      (f" · {who}" if who else f" · flowkit-spawn pid {c['pid']}") + counts)
     for r in data["resources"]:
+        called = ", ".join(filter(None, [r.get("label"), r.get("kind")]))
+        name = f"{r['name']} ({called})" if called else r["name"]
+        build = f" · left by {r['left']['by']} at {clock(r['left']['at'])}: {r['left']['text']}" if r.get("left") else ""
         if not r["session"]:
-            lines.append(f"resource {r['name']} · free{left.get(r['name'], '')}")
+            lines.append(f"resource {name} · free{left.get(r['name'], '')}{build}")
         elif r["session"] == ME:
-            lines.append(f"resource {r['name']} · held for you until {clock(r['until'])} (test hold)")
+            stop = f" · stopped {clock(r['stop']['at'])}" if r.get("stop") else ""
+            lines.append(f"resource {name} · held for you until {clock(r['until'])} (test hold){stop}{build}")
         else:
-            lines.append(f"resource {r['name']} · held by {r['holder'] or r['session']}"
-                         f"{' (' + r['story'] + ')' if r['story'] else ''} since {clock(r['since'])} ({r['why']})")
-    wait = load_config()["wait_minutes"] * 60 if data["queue"] else 0
+            lines.append(f"resource {name} · held by {r['holder'] or r['session']}"
+                         f"{' (' + r['story'] + ')' if r['story'] else ''} since {clock(r['since'])} ({r['why']}){build}")
+    wait =load_config()["wait_minutes"] * 60 if data["queue"] else 0
     for n, q in enumerate(sorted(data["queue"], key=lambda q: GROUPS.index(q["group"])), 1):
         lines.append(f"queue {'' if q['group'] == 'queue' else q['group'] + ' '}#{n} {q['name']}"
                      f"{' (' + q['story'] + ')' if q['story'] else ''} · id={q['id']} · {q['why']}"
@@ -1286,7 +1356,7 @@ def continues(me, story, tree):
 
 
 def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=False, t=None, held=0, watch="", forced="",
-         waits="", creator="", about="", priority=None):
+         waits="", creator="", about="", priority=None, asked=""):
     """flowkit-spawn's gate, before it types anything: (exit code, message). A launch that opens a
     new chain on a machine with no room for its weight (or while liveness is unknown) is queued,
     as is one whose needs are not all free, or one that would pass an earlier waiter, in the drain's
@@ -1418,7 +1488,7 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
                         "needs": sorted(needs), "left": left, "continuation": cont, "queued": t, "by": by,
                         "over_cap": over_cap, "launcher": me.get("name") or "", "why": why, "eta": start,
                         "work": work, **({"watch": watch} if watch else {}), **({"creator": creator} if creator else {}), **mark,
-                        **({"about": about} if about else {}),
+                        **({"about": about} if about else {}), **({"asked": asked} if asked else {}),
                         **({"retry": t + RETRY, **({"waits": waits} if waits else {"tries": 1})} if forced else {})})
             log("queue", t, id=seq, name=name, story=story, tree=tree, needs=sorted(needs), why=why, by=by,
                 repo=repo_of(tree), left=left, launcher=me.get("name") or "", held=held, eta=start, work=work,
@@ -1438,13 +1508,14 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
 
 def reserve(pid, tree, story, name, needs, t, closer=None, work=""):
     """Under the lock: the launching/<pid>.json marker (with the launch's kind of work), and needs
-    leased to launch:<pid> (the closer's own leases among them handed over)."""
+    leased to launch:<pid> (the closer's own leases among them handed over), their build notes gone."""
     write_json(state_dir() / "launching" / f"{pid}.json", {"tree": tree, "story": story, "name": name, "work": work})
     for n in sorted(needs):
         write_json(state_dir() / "resources" / f"{n}.json",
                    {"session": f"{LAUNCH}{pid}", "name": name, "story": story, "tree": tree, "taken": t, "why": "launch"})
         log("take", t, resource=n, session=f"{LAUNCH}{pid}", holder=name, why="launch",
             **({"from": closer} if closer else {}))
+    unleave(needs)
 
 
 def launched(rows, pid, name=None, t=None, queued=None, waits=None):
@@ -1545,16 +1616,18 @@ def story_note(story, line):
 def spawn(entry):
     """Launches a queued entry as a detached flowkit-spawn with its argv; its output goes to
     capacity/launched/<id>.log. Who launched it (the entry's `creator`) goes in LAUNCHED_BY and what
-    its task is for (`about`) in LAUNCH_ABOUT, which a flowkit-spawn of a release before reads past,
-    as it would not an option. Returns the pid."""
+    its task is for (`about`) in LAUNCH_ABOUT, and who asked for it (`asked`) in LAUNCH_ASKED, which
+    a flowkit-spawn of a release before reads past, as it would not an option. Returns the pid."""
     out = state_dir() / "launched" / f"{entry['id']}.log"
     out.parent.mkdir(parents=True, exist_ok=True)
     tool = Path(__file__).resolve().parent.parent / "bin" / "flowkit-spawn"
-    env = {k: v for k, v in os.environ.items() if k not in (LAUNCHED_BY, LAUNCH_ABOUT)}
+    env = {k: v for k, v in os.environ.items() if k not in (LAUNCHED_BY, LAUNCH_ABOUT, LAUNCH_ASKED)}
     if entry.get("creator"):
         env[LAUNCHED_BY] = entry["creator"]
     if entry.get("about"):
         env[LAUNCH_ABOUT] = entry["about"]
+    if entry.get("asked"):
+        env[LAUNCH_ASKED] = entry["asked"]
     with open(out, "a") as f:
         proc = subprocess.Popen([str(tool), "--from-queue", str(entry["id"]), *entry["argv"]],
                                 stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT,
@@ -2384,8 +2457,9 @@ def note(kind, text, t=None):
 
 def audit(payload, t=None):
     """The PreToolUse audit (decision 7): a Bash command matching a resource's `audit` pattern, from
-    a session that does not hold that resource, is logged as `audit`. Patterns are machine-wide, as
-    resource names are. Never denies and prints nothing; returns the resources logged."""
+    a session that does not hold that resource, is logged as `audit`, and ends the build note a
+    session left there. Patterns are machine-wide, as resource names are. Never denies and prints
+    nothing; returns the resources logged."""
     patterns, cfg = {}, load_config()
     for section in cfg["repos"].values():
         patterns.update(section.get("audit", {}))
@@ -2402,10 +2476,25 @@ def audit(payload, t=None):
             continue
         log("audit", t, resource=name, session=sid, holder=lease and (lease.get("name") or lease["session"]),
             command=command[:200], cwd=payload.get("cwd") or "")
-        if not lease and name in cfg["stops"]:
+        if (not lease or lease["session"] == ME) and name in cfg["stops"]:
             write_json(state_dir() / "idle" / f"{name}.used", now() if t is None else t)
         out.append(name)
+    unsaid(unleave(out))
     return out
+
+
+def unsaid(names):
+    """status.json, which the board reads, without the build notes of names, at once: the audit
+    that removed them writes no status. A lock not got within a second leaves it to the next write."""
+    if not names:
+        return
+    path = state_dir() / "status.json"
+    with lock(1) as got:
+        with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
+            data = json.loads(path.read_text()) if got else {}
+            if any(r.get("left") and r.get("name") in names for r in data.get("resources") or []):
+                write_json(path, {**data, "resources": [{**r, "left": None} if r.get("name") in names else r
+                                                        for r in data["resources"]]})
 
 
 def stamps():
@@ -2425,6 +2514,14 @@ def stamps():
 
 def code_text(code):
     return code if isinstance(code, str) else f"exit {code}"
+
+
+def used_since(name, mark):
+    """Whether a session ran a command on name without its lease (the audit's stamp) after mark's time."""
+    try:
+        return float((state_dir() / "idle" / f"{name}.used").read_text()) > mark.get("at", 0)
+    except (OSError, ValueError, TypeError):
+        return False
 
 
 def run_stop(command):
@@ -2487,7 +2584,8 @@ def idle(rows, t=None):
     """The minute pass (`flowkit-capacity idle`, the tmux tick's): a resource with a `stop` line
     whose lease ended and that sat free for `stop_minutes` is stopped, once per free spell. The
     pass alone keeps the clock: under a lock it really got (else it leaves this minute out) it
-    drops the leases that are over, marks a leased resource `held`, starts the clock of a held one
+    drops the leases that are over, marks a leased resource `held` (one it stopped stays `stopped`
+    under the user's test hold until a session runs a command on it), starts the clock of a held one
     that is free now, and counts it from the last command a session ran on it without a lease
     since (the audit hook's stamp). A resource nobody ever leased has no clock; one a queued
     launch waits for is left up. For a clock that ran out it takes the resource as
@@ -2510,7 +2608,8 @@ def idle(rows, t=None):
         for name, command in sorted(cfg["stops"].items()):
             mark, lease = marks.get(name) or {}, held.get(name)
             if lease:
-                if lease.get("why") != STOPPING and mark.get("state") != "held":
+                kept = lease["session"] == ME and mark.get("state") == "stopped" and not used_since(name, mark)
+                if lease.get("why") != STOPPING and mark.get("state") != "held" and not kept:
                     write_json(folder / f"{name}.json", {"state": "held"})
                 continue
             if mark.get("state") == "held":
@@ -2525,7 +2624,7 @@ def idle(rows, t=None):
             if name not in wanted and t - since >= cfg["stop_minutes"] * 60:
                 write_json(state_dir() / "resources" / f"{name}.json",
                            {"session": me, "name": "idle stop", "story": "", "tree": "", "taken": t,
-                            "why": STOPPING, "until": t + STOP_TIMEOUT})
+                            "why": STOPPING, "until": t + STOP_TIMEOUT, "free": since})
                 due.append((name, command, mark, since))
         if rows is not None:
             write_status(rows, t)
@@ -2909,6 +3008,7 @@ def main(argv=None):
     p.add_argument("--why", default="take")
     p = sub.add_parser("release", help="give back resources this session holds (all without names)")
     p.add_argument("names", nargs="*")
+    p.add_argument("--left", metavar="BUILD", help='with names: the build it leaves on them, "<item> <request>"')
     who = p.add_mutually_exclusive_group()
     who.add_argument("--session")
     who.add_argument("--for", dest="for_", choices=[ME], help="give back the user's test hold")
@@ -2916,6 +3016,7 @@ def main(argv=None):
     p.add_argument("names", nargs="+")
     p.add_argument("--for", dest="for_", choices=[ME], required=True)
     p.add_argument("--minutes", type=int, default=60)
+    p.add_argument("--story", default="", help="the story whose test it is (default: the story of this session's chain)")
     p = sub.add_parser("gate", help="flowkit-spawn's gate: launch, queue (exit 11), or refuse a launch queued already (exit 19)")
     p.add_argument("--pid", required=True, help="the flowkit-spawn pid the launch holds for")
     p.add_argument("--tree", required=True)
@@ -2931,6 +3032,7 @@ def main(argv=None):
     p.add_argument("--creator", default="", help="who launched it, kept for its `> launched` line once the queue starts it")
     p.add_argument("--about", default="", help="what its task is for, kept for its `> about` line once the queue starts it")
     p.add_argument("--priority", choices=["on", "off"], help="the launch's group should it wait: over its folder's")
+    p.add_argument("--asked-by", default="", help="who asked for it, kept for its `> asked` line once the queue starts it")
     p.add_argument("argv", nargs="*", help="after --: flowkit-spawn's arguments for a queued launch")
     p = sub.add_parser("launched", help="after flowkit-spawn: hand its holds to the new session, or give them back")
     p.add_argument("--pid", required=True)
@@ -3080,7 +3182,8 @@ def main(argv=None):
         code, msg = gate(rows, args.pid, args.tree, args.story, args.name, args.prompt, args.argv,
                          {} if args.from_watch else self_session(rows), args.over_cap, args.dry_run, held=args.held,
                          watch=args.from_watch, forced=args.queue, waits=args.waits, creator=args.creator,
-                         about=args.about, priority=None if args.priority is None else args.priority == "on")
+                         about=args.about, priority=None if args.priority is None else args.priority == "on",
+                         asked=args.asked_by)
         print(msg)
         return code
     if args.cmd == "launched":
@@ -3101,18 +3204,21 @@ def main(argv=None):
         print(json.dumps(data, indent=2) if args.json else "\n".join(status_lines(data)))
         return 0
     names = names_arg(getattr(args, "names", []))
+    if args.cmd == "release" and args.left is not None and (not names or not args.left.strip()):
+        print("release --left takes the names of what it gives back and the build it leaves there", file=sys.stderr)
+        return 2
     undeclared = names - declared(load_config())
     if undeclared:
         print(f"not declared in {config_path()}: {', '.join(sorted(undeclared))}", file=sys.stderr)
         return 2
     if args.cmd == "hold":
-        code, msg = hold(rows, names, args.minutes, story=chain_story(rows, self_session(rows)["sessionId"]))
+        code, msg = hold(rows, names, args.minutes, story=args.story or chain_story(rows, self_session(rows)["sessionId"]))
     else:
         sid = ME if getattr(args, "for_", None) else args.session or resolve_session(rows)
         if not sid:
             print("this session is not listed by `claude agents`; pass --session <id>", file=sys.stderr)
             return 4
-        code, msg = take(rows, sid, names, args.why) if args.cmd == "take" else release(rows, sid, names)
+        code, msg = take(rows, sid, names, args.why) if args.cmd == "take" else release(rows, sid, names, left=args.left or "")
     print(msg, file=sys.stderr if code else sys.stdout)
     if args.cmd == "release":
         drain(rows)

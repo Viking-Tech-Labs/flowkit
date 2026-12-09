@@ -44,6 +44,9 @@ export type About = { text: string; at: number; by: string }
 // no section, the sessions its `> launched` lines name. discarded: the names its `> discarded`
 // lines name, each with the number of closes above its line. creator: who its first `> launched`
 // line says launched it, where no section stands above that line. about: what it is for (aboutOf).
+// asks: its `> asked` lines (a launch marked as a person's request), each with the number of sections
+// above its line.
+export type Mark = { launch: string; at: number; name: string; where: string | null; after: number }
 export type Story = {
   name: string
   mtimeMs: number
@@ -54,6 +57,7 @@ export type Story = {
   discarded?: { name: string; after: number }[]
   creator?: Creator
   about?: About
+  asks?: Mark[]
 }
 
 // The sections of a story file: "## <name> · <YYYY-MM-DD HH:MM>", as the handoff close writes them.
@@ -95,6 +99,13 @@ const REACHED = /^> (?:told \S+ · \d{4}-\d{2}-\d{2} \d{2}:\d{2} · [\s\S]*|stop
 // --into`). No part of a section, and no request link is taken from it; its window (windowsOf) is the file from it
 // down to the next such line.
 const HANDOVER = /^> handover ([0-9a-f]{8}) · (into|[A-Za-z0-9][A-Za-z0-9._-]*) · (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/
+// `> asked <session> · <time> · <name>, <where>` (flowkit-spawn --asked-by): no part of a section either
+const ASKED = /^> asked (\S+) · (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) · ([\s\S]*)$/
+// who asked, "<name>, <where>": `where` is what follows the first comma, null without one
+export const whoOf = (text: string): { name: string; where: string | null } => {
+  const at = text.indexOf(',')
+  return at < 0 ? { name: strip(text), where: null } : { name: strip(text.slice(0, at)), where: strip(text.slice(at + 1)) || null }
+}
 export const ABOUT_CHECK = 'to-do-check'
 export const ABOUT_MAX = 200
 // The first `> about` line of a launch, else the To Do Check's first; none where neither has a text.
@@ -194,11 +205,18 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
   let steps: string[] | undefined
   let isInBlock = false
   let isHead = false
+  const asks: Mark[] = []
   for (const line of text.split('\n')) {
     const isUnderHead = isHead
     isHead = false
     // what the task is for (aboutOf): no part of a section, its links none of the section's
     if (ABOUT.test(line) || REACHED.test(line) || HANDOVER.test(line)) continue
+    if (line.startsWith('> asked ')) {
+      const [, launch = '', y, mo, d, h, mi, who = ''] = ASKED.exec(line) ?? []
+      const at = new Date(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi)).getTime()
+      if (launch !== '' && strip(who) !== '') asks.push({ launch, at, ...whoOf(who), after: sections.length })
+      continue
+    }
     // As handoff's backend.py reads it (story_workspace): the last such line, its last " · " field.
     if (line.startsWith('> workspace ')) workspace = line.includes(' · ') ? strip(line.slice(line.lastIndexOf(' · ') + 3)) : ''
     const begun = LAUNCHED.exec(line)
@@ -279,6 +297,7 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
     ...(discarded.length === 0 ? {} : { discarded }),
     ...(creator === undefined ? {} : { creator }),
     ...(about === undefined ? {} : { about }),
+    ...(asks.length === 0 ? {} : { asks }),
   }
 }
 
@@ -446,7 +465,9 @@ const urlsOf = (story: Story | undefined): string[] =>
 const cutOf = (story: Story): Section[] => story.sections.slice(Math.max(0, story.sections.map(s => s.isFinal).lastIndexOf(true)))
 
 // The steps of those sections, newest first, a repeat folded into its newest section, whose name
-// and time it carries. A step is one tick key: story, the section it was listed in, its text.
+// and time it carries. A step is one tick key: story, the section it was listed in, its text (its
+// head, the words before its first label: headOf below), so a step listed again with its parts
+// reworded is the same step.
 // handoff's handoff.py (story_steps), by which its record checks a close's FOR ME against the ticks,
 // reads the same steps and keys, held to the same cases: handoff's tests/fixtures/for-me.json, the
 // board's copy beside its tests.
@@ -454,7 +475,7 @@ const stepsIn = (story: Story, from: readonly Section[]): Step[] => {
   const seen = new Map<string, Step>()
   for (const s of [...from].reverse()) {
     for (const text of s.forMe) {
-      const id = normal(text)
+      const id = normal(headOf(text))
       if (!seen.has(id)) seen.set(id, { key: `${story.name}|${s.name}|${id}`, text, from: s.name, at: s.at })
     }
   }
@@ -464,9 +485,57 @@ const stepsIn = (story: Story, from: readonly Section[]): Step[] => {
 // The steps of a story: those of its cut, so a final report's list stands for every close before it.
 export const stepsOf = (story: Story): Step[] => stepsIn(story, cutOf(story))
 
+// A step's head: the words before its first label (What happened:, Why you:, What to do:), wherever
+// that stands in its text (a close writes each part on a line of its own, which the step's text joins
+// with a space); its whole text without one.
+const LABEL = /(?:^|\s)(What happened|Why you|What to do):/
+export const headOf = (text: string): string => {
+  const m = LABEL.exec(text)
+  return m === null ? text : text.slice(0, m.index).trim()
+}
+
+// A step in three parts, from its labels: the words after each up to the next label (null where its
+// label is missing; the first of a label repeated), and its head; null for a step with no label.
+export type Parts = { head: string; happened: string | null; why: string | null; todo: string | null }
+export const stepPartsOf = (text: string): Parts | null => {
+  const found = [...text.matchAll(new RegExp(LABEL.source, 'g'))]
+  if (found.length === 0) return null
+  const part = (label: string): string | null => {
+    const k = found.findIndex(m => m[1] === label)
+    const m = found[k]
+    if (m === undefined) return null
+    return text.slice((m.index ?? 0) + m[0].length, found[k + 1]?.index ?? text.length).trim() || null
+  }
+  return { head: headOf(text), happened: part('What happened'), why: part('Why you'), todo: part('What to do') }
+}
+
+// The person a step asks you to send a text: its head's "(message to <Name>)", as written.
+const MESSAGE = /\(message to ([^()]*[^()\s][^()]*)\)/i
+export const messageOf = (head: string): { to: string } | null => {
+  const m = MESSAGE.exec(head)
+  return m === null ? null : { to: (m[1] ?? '').trim() }
+}
+
+// The chains a story's `> asked` lines mark, newest first: each mark, the names its chain owes by name
+// alone (its launch and the names the `Next:` lines of its sections carry, a watch's and its fix
+// slice's among them) and its sections, those below its line of those names, and any Final report
+// there. A section of another chain written between them is none of it.
+export type Chain = Mark & { names: Set<string>; sections: Section[] }
+export const chainsOf = (story: Story | undefined): Chain[] =>
+  [...(story?.asks ?? [])].reverse().map(m => {
+    const names = new Set([m.launch])
+    const sections = (story?.sections ?? []).slice(m.after).filter(s => {
+      if (s.isFinal) return true
+      if (!names.has(s.name)) return false
+      for (const n of s.next.names) names.add(n)
+      return true
+    })
+    return { ...m, names, sections }
+  })
+
 // The section that lists a step, as stepsIn folds it: the newest of the cut of its name with its text.
 export const sectionOf = (story: Story, step: Step): Section | undefined =>
-  [...cutOf(story)].reverse().find(s => s.name === step.from && s.forMe.some(t => normal(t) === normal(step.text)))
+  [...cutOf(story)].reverse().find(s => s.name === step.from && s.forMe.some(t => normal(headOf(t)) === normal(headOf(step.text))))
 
 // The carry, once per ticks file (`flowkit-board carry`): the keys the cut newly shows on each story
 // that showed no open step by the rule before it (the final report's list only while it was the
@@ -994,6 +1063,8 @@ export type Beside = {
   tickedAt?: TickTimes
   drops?: Ticks
   titles?: Titles
+  parts?: CheckedParts
+  sent?: TickTimes
   queues?: readonly { name: string; tests: readonly TestLine[] }[]
   handed?: readonly Handed[]
   windows?: readonly Window[]
@@ -1037,17 +1108,26 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
     const head = item.split(/\s/)[0] ?? ''
     return (stories ?? []).map(s => s.name).filter(n => head === n || head.startsWith(`${n}-`)).sort((a, b) => b.length - a.length)[0] ?? null
   }
-  // A line's request, read against its task's links as a step's is (its queue's story where its item names no task).
+  // The person a chain works for, by its mark: the newest chain of the story that holds the one sought.
+  const chains = new Map((stories ?? []).map(s => [s.name, chainsOf(s)]))
+  const markOf = (story: string | null | undefined, holds: (c: Chain) => boolean) => {
+    const c = (chains.get(story ?? '') ?? []).find(holds)
+    return c === undefined ? null : { name: c.name, where: c.where }
+  }
+  // A line's request, read against its task's links as a step's is (its queue's story where its item
+  // names no task); its askedBy, the mark of a chain one of whose sections names that request.
   const linesOf = (tests: readonly TestLine[], queue?: string) =>
     tests.map(t => {
       const story = taskOf(t.item)
       const ref = refsOf(t.mr, urlsOf(stories?.find(s => s.name === (story ?? queue))), watchNames)[0]
+      const url = ref?.url ?? null
       return {
         ...t,
         yours: isYours(t),
         story,
         readyAt: t.stage === 'ready' || t.stage === 'testing' ? t.since : null,
         request: ref === undefined ? null : request(ref),
+        askedBy: url === null ? null : markOf(story ?? queue, c => c.sections.some(s => !s.isFinal && s.links.some(l => canonical(l) === url))),
       }
     })
   // A queue's workspace: its story's; with none of its name, the one its name is, else the one most
@@ -1155,11 +1235,13 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
     const urls = urlsOf(story)
     return (step: Step) => {
       const refs = refsOf(step.text, urls, watchNames)
+      const head = headOf(step.text)
       const from = story === undefined ? undefined : sectionOf(story, step)
       const about = from?.watch?.url ?? null
       return {
         requests: refs.map(request),
-        asksOnly: asksOnlyOf(step.text, refs),
+        // of a step with parts, what its head says: its key's words
+        asksOnly: asksOnlyOf(head, head === step.text ? refs : refsOf(head, urls, watchNames)),
         watch:
           from?.watch === undefined
             ? null
@@ -1169,7 +1251,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
                 // a watch of a branch or a command has no request whose newer line or merge makes its line old
                 alarm: about === null || isAlarm(step.text),
               },
-        later: laterOf(step.text),
+        later: laterOf(head),
       }
     }
   }
@@ -1227,11 +1309,13 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
     const isAsked = chips.some(c => (mine.has(c.name) || (w.how === 'into' && card?.chips.includes(c) === true)) && asking(c))
     if (isStep || isAsked) state = 'needs-you'
     const waiting = [...owed.keys()].map(waits).find(q => q !== undefined)
+    const its = w.name === null ? w.sections.filter(s => !s.isFinal).map(s => s.name) : [w.name]
     return {
       story: w.story,
       at: w.at,
       how: w.how,
       name: w.name,
+      askedBy: markOf(w.story, c => its.some(n => c.names.has(n))),
       state,
       queuePlace: waiting === undefined ? null : drain.indexOf(waiting.id) + 1 || null,
       eta: waiting?.eta ?? null,
@@ -1266,7 +1350,16 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
         ...card,
         tests: linesOf(card.tests, card.story),
         steps: card.steps.map(s => {
-          const step = { ...s, ...marks(s) }
+          // the mark of a chain one of whose sections listed it, the same words before its first label, while it is open
+          const head = normal(headOf(s.text))
+          const askedBy =
+            beside.ticks?.[s.key] === true ? null : markOf(card.story, c => c.sections.some(x => !x.isFinal && x.forMe.some(t => normal(headOf(t)) === head)))
+          // its parts: its labels', written by the section that lists it, else those the To Do Check gave it
+          const own = stepPartsOf(s.text)
+          const checked = beside.parts?.[s.key]
+          const parts =
+            own !== null ? { ...own, by: s.from } : checked === undefined ? null : { head: s.text, happened: checked.happened, why: checked.why, todo: checked.todo, by: ABOUT_CHECK }
+          const step = { ...s, ...marks(s), askedBy, message: messageOf(headOf(s.text)), parts }
           if (beside.ticks === undefined) return step
           const ticked = beside.ticks[s.key] === true
           const title = beside.titles?.[s.key]
@@ -1277,6 +1370,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
             dropped: ticked && beside.drops?.[s.key] === true,
             title: title?.title ?? null,
             titledAt: title?.at ?? null,
+            sentAt: ticked ? (beside.sent?.[s.key] ?? null) : null,
           }
         }),
         workspace,
@@ -1291,6 +1385,14 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
         ],
         creator: story?.creator ?? null,
         about: story?.about ?? null,
+        // each chain a launch's mark began, its state worked out as a hand-over's target's is
+        asks: (chains.get(card.story) ?? []).map(c => ({
+          launch: c.launch,
+          at: c.at,
+          name: c.name,
+          where: c.where,
+          state: targetOf({ id: '', story: card.story, how: 'launch', name: c.launch, at: c.at, until: null, startedAt: c.at, sections: c.sections, launched: [], discarded: (story?.discarded ?? []).map(d => d.name) }).state,
+        })),
       }
     }),
     loose: snap.loose.map(c => ({ ...c, workspace: named(beside.filed?.get(c.id)), limit: limit(c.id) })),
@@ -1303,7 +1405,19 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
     needsYou,
     handovers,
     ...gate,
-    ...(gate.capacity === undefined ? {} : { capacity: { ...gate.capacity, restartHold: beside.restartHold ?? null } }),
+    ...(gate.capacity === undefined
+      ? {}
+      : {
+          capacity: {
+            ...gate.capacity,
+            // a queued launch's mark: the one it keeps until it starts (--asked-by), else that of the chain that queued it
+            queue: gate.capacity.queue.map(q => {
+              const kept = (beside.status as CapacityStatus).queue.find(r => r.id === q.id)?.asked
+              return { ...q, askedBy: typeof kept === 'string' && strip(kept) !== '' ? whoOf(kept) : markOf(q.story, c => c.names.has(q.name)) }
+            }),
+            restartHold: beside.restartHold ?? null,
+          },
+        }),
   }
 }
 
@@ -1366,6 +1480,26 @@ export const dropsOf = (text: string | undefined): Ticks => {
 // The titles beside the ticks (board 0.9.0, `flowkit-board apply`): a short line kept over a step's text,
 // ticked or not, with when it was set (null where the file has no time).
 export type Titles = Readonly<Record<string, { title: string; at: number | null }>>
+// The parts the To Do Check gave a step whose text has none (`apply`'s parts), by key; and when a
+// step was marked sent (`apply`'s sent), by key.
+export type CheckedParts = Readonly<Record<string, { happened: string | null; why: string | null; todo: string | null; at: number | null }>>
+const mapOf = (text: string | undefined, field: string): Record<string, unknown> => {
+  if (text === undefined || ticksOf(text) === undefined) return {}
+  const map = (JSON.parse(text) as Record<string, unknown>)[field]
+  return map === null || typeof map !== 'object' || Array.isArray(map) ? {} : (map as Record<string, unknown>)
+}
+export const checkedPartsOf = (text: string | undefined): CheckedParts => {
+  const kept: Record<string, { happened: string | null; why: string | null; todo: string | null; at: number | null }> = {}
+  for (const [key, value] of Object.entries(mapOf(text, 'parts'))) {
+    const { happened, why, todo, at } = (value ?? {}) as Record<string, unknown>
+    const line = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v : null)
+    if ([happened, why, todo].some(v => line(v) !== null))
+      kept[key] = { happened: line(happened), why: line(why), todo: line(todo), at: typeof at === 'number' && Number.isFinite(at) ? at : null }
+  }
+  return kept
+}
+export const sentOf = (text: string | undefined): TickTimes =>
+  Object.fromEntries(Object.entries(mapOf(text, 'sent')).filter((e): e is [string, number] => typeof e[1] === 'number' && Number.isFinite(e[1])))
 export const titlesOf = (text: string | undefined): Titles => {
   if (text === undefined || ticksOf(text) === undefined) return {}
   const titles = (JSON.parse(text) as { titles?: unknown }).titles
@@ -1622,6 +1756,9 @@ const gateRows = (status: CapacityStatus) => ({
       since: msOf(r.since),
       until: msOf(r.until),
       stop: r.stop == null ? null : { state: r.stop.state, at: msOf(r.stop.at), code: r.stop.code ?? null },
+      label: r.label ?? null,
+      kind: r.kind ?? null,
+      left: r.left == null ? null : { text: r.left.text, at: msOf(r.left.at), by: r.left.by },
     })),
     stalled: status.chains.flatMap(c => c.sessions.filter(s => s.stalled).map(s => s.name)),
   },

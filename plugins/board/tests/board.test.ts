@@ -35,6 +35,10 @@ import {
   parseStory,
   parseTests,
   pendingOf,
+  whoOf,
+  stepPartsOf,
+  messageOf,
+  headOf,
   pruneTicks,
   restartHoldOf,
   rolesOf,
@@ -444,7 +448,7 @@ test('every test queue is exported, each line with whether it waits on you and t
     ['loose', null, 'default', [['Nothing named', true, null]]],
   ])
   expect(Object.keys(out.testQueues[1]?.tests[0] ?? {}).sort()).toEqual(
-    ['afterMerge', 'device', 'eta', 'gate', 'item', 'mr', 'notes', 'readyAt', 'request', 'since', 'stage', 'state', 'story', 'yours'],
+    ['afterMerge', 'askedBy', 'device', 'eta', 'gate', 'item', 'mr', 'notes', 'readyAt', 'request', 'since', 'stage', 'state', 'story', 'yours'],
   )
 })
 
@@ -602,7 +606,7 @@ test('the export for scripts names each card\'s sessions, the section of its new
   expect(out.stories.map(s => s.story)).toEqual(snap().cards.map(c => c.story))
   const needy = out.stories.find(s => s.story === 'needy')
   expect(Object.keys(needy ?? {}).sort()).toEqual(
-    ['about', 'closes', 'creator', 'forMeFrom', 'links', 'members', 'next', 'sessions', 'state', 'steps', 'story', 'tests', 'touchedMs', 'why', 'workspace'].sort(),
+    ['about', 'asks', 'closes', 'creator', 'forMeFrom', 'links', 'members', 'next', 'sessions', 'state', 'steps', 'story', 'tests', 'touchedMs', 'why', 'workspace'].sort(),
   )
   expect(needy).toMatchObject({ state: 'needs-you', why: 'n-s2 waits (permission prompt)', closes: 1, forMeFrom: null })
   expect(needy?.members).toEqual(['needy-report', 'n-s1', 'n-s2'])
@@ -758,7 +762,7 @@ test('a session with a role is one of no story in the export: in its entry\'s wo
 test('the export carries the open watches and the capacity of status.json, each time in milliseconds', () => {
   const first = STATUS.queue[0] as CapacityStatus['queue'][number]
   const why = "no tmux server 'default' runs: start tmux, and the launch goes to its session 'studio'"
-  const waiting = { ...first, id: 8, name: 'w-s1', story: 'w', needs: [], queued: 1786700200, why, eta: null, waits: 'server' }
+  const waiting = { ...first, id: 8, name: 'w-s1', story: 'w', needs: [], queued: 1786700200, why, eta: null, waits: 'server', asked: null }
   const out = exportOf(stories(), snap(), { status: { ...STATUS, queue: [first, waiting] } })
   const watch = { phase: 'pipeline', fix: null, waits: null, starts: null, at: null, says: null }
   expect(out.watches).toEqual([
@@ -778,15 +782,28 @@ test('the export carries the open watches and the capacity of status.json, each 
     slots: 3,
     used: 2,
     queue: [
-      { ...queued, id: 7, name: 'next-s1', story: 'next', needs: ['simulator'], why: 'slots 2/3', queuedAt: 1786700100000, eta: 1786703100000, waits: null, group: 'queue' },
+      // who asked for it, kept until it starts
+      { ...queued, id: 7, name: 'next-s1', story: 'next', needs: ['simulator'], why: 'slots 2/3', queuedAt: 1786700100000, eta: 1786703100000, waits: null, group: 'queue', askedBy: { name: 'Dana', where: 'Slack' } },
       // a launch that waits for a tmux server: its why is the sentence to show
-      { ...queued, id: 8, name: 'w-s1', story: 'w', needs: [], why, queuedAt: 1786700200000, eta: null, waits: 'server', group: 'queue' },
+      { ...queued, id: 8, name: 'w-s1', story: 'w', needs: [], why, queuedAt: 1786700200000, eta: null, waits: 'server', group: 'queue', askedBy: null },
     ],
     resources: [
-      { name: 'emulator', session: 'me', holder: 'me', story: '', why: 'test hold', since: 1786700000000, until: 1786701800000, stop: null },
-      { name: 'simulator', session: 'aaaaaaaa-5555-5555-5555-555555555555', holder: 'demo-s2', story: 'demo', why: 'take', since: 1786700000000, until: null, stop: null },
-      // free, and stopped by the minute pass at that time
-      { name: 'backend', session: null, holder: null, story: null, why: null, since: null, until: null, stop: { state: 'stopped', at: 1786699200000, code: null } },
+      { name: 'emulator', session: 'me', holder: 'me', story: '', why: 'test hold', since: 1786700000000, until: 1786701800000, stop: null, label: null, kind: null, left: null },
+      { name: 'simulator', session: 'aaaaaaaa-5555-5555-5555-555555555555', holder: 'demo-s2', story: 'demo', why: 'take', since: 1786700000000, until: null, stop: null, label: null, kind: null, left: null },
+      // free, stopped by the minute pass at that time, and the build a session left on it
+      {
+        name: 'backend',
+        session: null,
+        holder: null,
+        story: null,
+        why: null,
+        since: null,
+        until: null,
+        stop: { state: 'stopped', at: 1786699200000, code: null },
+        label: null,
+        kind: null,
+        left: { text: 's1 seed !3', at: 1786698900000, by: 'demo-s1' },
+      },
     ],
     stalled: [],
     restartHold: null,
@@ -811,6 +828,15 @@ test('the export carries the open watches and the capacity of status.json, each 
   expect(exportOf(stories(), snap(), { status: { ...STATUS, resources: [failed, ...unstamped] } }).capacity?.resources.map(r => r.stop)).toEqual([
     { state: 'failed', at: 1786699200000, code: 'timeout' },
     null,
+  ])
+  // a device's label and kind; a status.json of handoff 0.32.0 or older has none of label, kind and left: null
+  const phone = { ...(STATUS.resources[1] as CapacityStatus['resources'][number]), label: 'Pixel 8', kind: 'test' }
+  const unlabelled = STATUS.resources.slice(2).map(({ label, kind, left, ...r }) => r)
+  expect(
+    exportOf(stories(), snap(), { status: { ...STATUS, resources: [phone, ...unlabelled] } }).capacity?.resources.map(r => [r.label, r.kind, r.left]),
+  ).toEqual([
+    ['Pixel 8', 'test', null],
+    [null, null, null],
   ])
   const uncounted = { ...STATUS, agents: 'unknown', chains: [{ story: 'demo', sessions: [{ name: 'demo-s2', stalled: true }] }] }
   const later = exportOf(stories(), snap(), { status: uncounted }).capacity
@@ -991,7 +1017,7 @@ test('each target\'s state is worked out from its window, and a hand-over with n
     state: 'queued',
     doneAt: null,
     targets: [
-      { story: 'queued', at: NOW - 5 * HOUR, how: 'launch', name: 'queued-s1', state: 'queued', queuePlace: 2, eta: 1786700200000, requests: [], outputs: [], closedAt: null },
+      { story: 'queued', at: NOW - 5 * HOUR, how: 'launch', name: 'queued-s1', askedBy: null, state: 'queued', queuePlace: 2, eta: 1786700200000, requests: [], outputs: [], closedAt: null },
     ],
   })
   expect(out.find(h => h.id === 'aaaaaaa6')?.targets[0]?.requests.map(r => [r.url, r.state])).toEqual([[`${MRS}/6`, 'unknown']])
@@ -1005,6 +1031,90 @@ test('each target\'s state is worked out from its window, and a hand-over with n
   const windows = Object.entries(HANDED).flatMap(([name, text]) => windowsOf(name, text, NOW - HOUR))
   const handed = [{ id: 'aaaaaaa3', at: NOW - HOUR, session: null, name: null, workspace: 'nowhere', text: 'x' }]
   expect(exportOf(all, buildSnapshot(all, undefined, new Map(), NOW), { handed, windows }).handovers.map(h => [h.state, h.workspace])).toEqual([['working', 'default']])
+})
+
+test('a launch marked as a person\'s request: its chain by names alone, the steps it listed, the tests of its requests, its queue and asks', () => {
+  expect([whoOf('Dana, Slack'), whoOf(' Sam '), whoOf('Dana, Slack, DM'), whoOf('Sam,')]).toEqual([
+    { name: 'Dana', where: 'Slack' },
+    { name: 'Sam', where: null },
+    { name: 'Dana', where: 'Slack, DM' },
+    { name: 'Sam', where: null },
+  ])
+  const text = [
+    '# ask',
+    handOver('cccccc01', 'ask-s1', 6).trimEnd(),
+    `> asked ask-s1 · ${stamp(6 * HOUR)} · Dana, Slack`,
+    `> launched ask-s1 · ${stamp(6 * HOUR)} · by you`,
+    `> launched side-s1 · ${stamp(6 * HOUR)} · by you`,
+    close('ask-s1', 5 * HOUR, 'started ask-s2', `FOR ME\n1. Approve the copy: ${MRS}/94\n   What happened: the copy is in.\n`),
+    // a parallel chain, not asked, writes between the chain's sections
+    close('side-s1', 4.5 * HOUR, 'queued side-s2', `FOR ME\n1. Review the side change: ${MRS}/95\n`),
+    close('ask-s2', 4 * HOUR, 'queued ask-s3', `FOR ME\n1. approve the  copy: ${MRS}/94\n   What happened: reworded.\n2. Send Sam the copy question (message to Sam)\n`),
+    // a mark with no comma, of a launch with no close yet
+    `> asked late-s1 · ${stamp(HOUR)} · Sam`,
+    `> launched late-s1 · ${stamp(HOUR)} · by you`,
+  ].join('\n')
+  const all = [parseStory('ask', text, NOW - HOUR, true) as Story]
+  expect(all[0]?.asks?.map(m => [m.launch, m.name, m.where, m.after])).toEqual([
+    ['ask-s1', 'Dana', 'Slack', 0],
+    ['late-s1', 'Sam', null, 3],
+  ])
+  expect(all[0]?.sections.flatMap(s => s.links)).toEqual([`${MRS}/94`, `${MRS}/95`, `${MRS}/94`])
+  const first = STATUS.queue[0] as CapacityStatus['queue'][number]
+  const status = { ...STATUS, queue: [{ ...first, id: 41, name: 'ask-s3', story: 'ask', asked: null }, { ...first, id: 42, name: 'side-s2', story: 'ask', asked: null }] }
+  const queues = [{ name: 'ask', tests: parseTests(`ask-s1 copy · ${MRS}/94 · Pixel 8 · ready\nside-s1 change · !95 · Pixel 8 · ready\nask-s2 old · !80 · Pixel 8 · testing\n`) }]
+  const windows = windowsOf('ask', text, NOW - HOUR)
+  const handed = [{ id: 'cccccc01', at: NOW - 6 * HOUR, session: 'c0', name: 'coord', workspace: 'default', text: 'from Dana' }]
+  const build = (ticks: Record<string, true>) => exportOf(all, buildSnapshot(all, [], new Map(), NOW), { status, queues, windows, handed, ticks })
+  const out = build({})
+  const story = out.stories[0]
+  expect(story?.steps.map(s => [s.text.split(':')[0], s.askedBy])).toEqual([
+    ['approve the  copy', { name: 'Dana', where: 'Slack' }],
+    ['Send Sam the copy question (message to Sam)', { name: 'Dana', where: 'Slack' }],
+    ['Review the side change', null],
+  ])
+  expect(out.testQueues[0]?.tests.map(t => [t.item, t.askedBy])).toEqual([
+    ['ask-s1 copy', { name: 'Dana', where: 'Slack' }],
+    ['side-s1 change', null],
+    ['ask-s2 old', null],
+  ])
+  expect(out.capacity?.queue.map(q => [q.name, q.askedBy])).toEqual([
+    ['ask-s3', { name: 'Dana', where: 'Slack' }],
+    ['side-s2', null],
+  ])
+  expect(out.handovers[0]?.targets.map(t => [t.name, t.askedBy])).toEqual([['ask-s1', { name: 'Dana', where: 'Slack' }]])
+  expect(story?.asks).toEqual([
+    { launch: 'late-s1', at: NOW - HOUR, name: 'Sam', where: null, state: 'ended' },
+    { launch: 'ask-s1', at: NOW - 6 * HOUR, name: 'Dana', where: 'Slack', state: 'needs-you' },
+  ])
+  // a ticked step carries no mark; with every step of the chain ticked, its ask waits on its queued launch
+  const keys = Object.fromEntries((story?.steps ?? []).map(s => [s.key, true as const]))
+  const ticked = build(keys).stories[0]
+  expect(ticked?.steps.map(s => s.askedBy)).toEqual([null, null, null])
+  expect(ticked?.asks.map(a => a.state)).toEqual(['ended', 'queued'])
+})
+
+test('a step in three parts: its labels wherever they stand, its key, asksOnly and later from its head, its message', () => {
+  const said = 'Send Sam the copy (message to Sam): /p.md What happened: it stopped. Why you: she answers you. What to do: paste it.'
+  expect(stepPartsOf(said)).toEqual({ head: 'Send Sam the copy (message to Sam): /p.md', happened: 'it stopped.', why: 'she answers you.', todo: 'paste it.' })
+  expect(stepPartsOf('Run it. What to do: once. What to do: twice.')).toEqual({ head: 'Run it.', happened: null, why: null, todo: 'once.' })
+  expect([stepPartsOf('Run the migration.'), stepPartsOf('Ask why you: no label'), headOf('Run the migration.')]).toEqual([null, null, 'Run the migration.'])
+  expect([messageOf(headOf(said)), messageOf('Send both (Message to Sam and Dana) now'), messageOf('Send it (message to )')]).toEqual([
+    { to: 'Sam' },
+    { to: 'Sam and Dana' },
+    null,
+  ])
+  const body = `FOR ME\n1. Merge ${MRS}/12\n   What happened: the pipeline went green.\n   Why you: a merge is yours.\n   What to do: merge it once the release is cut.\n`
+  const story = parseStory('p', `# p\n\n${close('p-s1', HOUR, 'none', body)}`, NOW) as Story
+  const [merge] = exportOf([story], buildSnapshot([story], [], new Map(), NOW)).stories[0]?.steps ?? []
+  expect([merge?.key, merge?.asksOnly, merge?.later, merge?.requests.map(r => r.url), merge?.message]).toEqual([
+    `p|p-s1|merge ${MRS}/12`,
+    `${MRS}/12`,
+    [],
+    [`${MRS}/12`],
+    null,
+  ])
+  expect(merge?.parts).toEqual({ head: `Merge ${MRS}/12`, happened: 'the pipeline went green.', why: 'a merge is yours.', todo: 'merge it once the release is cut.', by: 'p-s1' })
 })
 
 test('two targets show the least advanced; a second hand-over\'s line ends the first\'s window, but for the closes it owes', () => {
@@ -1475,13 +1585,13 @@ test('the ticks file is read by its version, and a step of the export says wheth
   const steps = (ticks?: Record<string, true>, tickedAt?: Record<string, number>) =>
     exportOf(stories(), snap(), { ticks, tickedAt }).stories.find(s => s.story === 'chain')?.steps ?? []
   const [first, second] = steps()
-  expect(Object.keys(first ?? {})).toEqual(['key', 'text', 'from', 'at', 'requests', 'asksOnly', 'watch', 'later'])
+  expect(Object.keys(first ?? {})).toEqual(['key', 'text', 'from', 'at', 'requests', 'asksOnly', 'watch', 'later', 'askedBy', 'message', 'parts'])
   expect(steps({ [second?.key ?? '']: true, 'gone|s|x': true }).map(s => [s.key === second?.key, 'ticked' in s && s.ticked])).toEqual([
     [false, false],
     [true, true],
     [false, false],
   ])
-  expect(steps({}).every(s => 'ticked' in s && s.ticked === false && s.tickedAt === null)).toBe(true)
+  expect(steps({}).every(s => 'ticked' in s && s.ticked === false && s.tickedAt === null && s.sentAt === null)).toBe(true)
   // the time of a tick: of a key that is ticked alone, null for one board 0.4.0 set
   const both = { [second?.key ?? '']: 5, [first?.key ?? '']: 6 }
   expect(steps({ [second?.key ?? '']: true }, both).map(s => 'tickedAt' in s && s.tickedAt)).toEqual([null, 5, null])
