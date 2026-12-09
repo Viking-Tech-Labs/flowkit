@@ -593,6 +593,9 @@ class Handoff(unittest.TestCase):
         self.assertEqual(spawn("old", 2, "--about", "x" * 250).returncode, 0)
         self.assertRegex((stories / "old.md").read_text(), r"\n> about to-do-check · [^\n]*\n> launched old-s2 · [^\n]*\n"
                          rf"> about old-s2 · [\d :-]+ · {'x' * 199}…\n$", "the check's line gives way to a launch's")
+        out = spawn("dash", 1, "--about", "-how the board reads a step")
+        self.assertEqual((out.returncode, out.stderr), (0, ""), "a line that starts with a dash passes the capacity gate as any other")
+        self.assertRegex((stories / "dash.md").read_text(), r"\n> about dash-s1 · [\d :-]+ · -how the board reads a step\n$")
         self.assertEqual(subprocess.run([str(SPAWN_BIN), "--dry-run", "--repo", str(repo), "--name", "dry-s1", "--story", "dry",
                                          "--about", "x", str(prompt)], capture_output=True, env=self.env).returncode, 0)
         self.assertFalse((stories / "dry.md").exists())

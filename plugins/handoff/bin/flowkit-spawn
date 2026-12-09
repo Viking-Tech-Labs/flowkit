@@ -723,7 +723,7 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         gate += ["--over-cap"] if over_cap else []
         gate += ["--from-watch", from_watch] if from_watch else []
         gate += ["--creator", by] if by else []
-        gate += ["--about", about] if about else []
+        gate += [f"--about={about}"] if about else []  # one word: a line that starts with a dash is no option of the gate's
         gate += ["--held", str(int(time.time()) - held_at)] if held else []
         gate += ["--dry-run"] if dry else []
         asked_gate = capacity(*gate, "--", *again, stdout=subprocess.PIPE, text=True)
