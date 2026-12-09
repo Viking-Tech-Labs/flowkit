@@ -1469,6 +1469,21 @@ class Capacity(unittest.TestCase):
         self.assertEqual(starts(self.T - 30 * self.M), [90, 40], "b goes first")
         self.assertEqual(starts(self.T - 100 * self.M), [40, 90], "a joins priority 20 minutes on, ahead of b by its launch")
 
+    def test_the_forecast_starts_a_launch_at_the_wait_limit_when_joining_priority_lets_it_start(self):
+        """q of the rest fits beside f1 and f2 but waits for the simulator that p, a priority launch that waits
+        for room, wants; at q's limit it goes ahead of p and starts, as the drain's tick starts it, not when
+        the next chain ends."""
+        f1, f2, q, p = (self.repo(n) for n in ("f1", "f2", "q", "p"))
+        cfg = {**capacity.DEFAULTS, "slots": 3, "weights": {"light": 1, "implementation": 2}, "repos": {}}
+        log = [{"t": self.T - 10 * self.M, "event": "launch", "name": f"{n}-s1", "story": n, "tree": str(t), "left": 0}
+               for n, t in (("f1", f1), ("f2", f2))]
+        waiting = [{"id": 1, "tree": str(q), "needs": ["simulator"], "left": 0, "work": "light", "queued": self.T - 110 * self.M},
+                   {"id": 2, "tree": str(p), "needs": ["simulator"], "left": 0, "work": "implementation",
+                    "queued": self.T - 5 * self.M, "priority": True}]
+        out = capacity.forecast(cfg, [{**self.running(f1), "weight": 1}, {**self.running(f2), "weight": 1}], waiting, [], self.T, log)
+        self.assertEqual([round((out[("queue", n)]["start"] - self.T) / self.M) for n in (1, 2)], [10, 60],
+                         "q at its limit, 10 minutes on; p once q gives the simulator back")
+
     def test_the_gate_numbers_a_queued_launch_by_its_place_in_line(self):
         app, rows, _ = self.full_machine()
         for story in ("a", "b"):
