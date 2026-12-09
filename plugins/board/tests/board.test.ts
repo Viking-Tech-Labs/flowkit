@@ -1034,6 +1034,16 @@ test('a session a close left pending is the user\'s only until it runs', () => {
   ])
 })
 
+test('a request closed without a merge is not merged: its target waits for the watch as open', () => {
+  const texts = { shut: `# shut\n${handOver('00000012', 'shut-s1', 5)}${close('shut-s1', 4 * HOUR, 'watching app!9', `MR: ${MRS}/9\n`)}` }
+  const forge = { version: 1, requests: { [`${MRS}/9`]: { state: 'closed', answered: (NOW - HOUR) / 1000, asked: (NOW - HOUR) / 1000, error: null } } }
+  const out = handedExport({ forge }, texts)
+  expect(out.map(h => [h.id, h.state, h.targets.map(t => t.requests.map(r => r.state))])).toEqual([
+    ['00000012', 'open', [['closed']]],
+    ['bbbbbbb1', 'sent', []],
+  ])
+})
+
 test('a hand-over is in the export for 7 days from its at, and its outputs are the texts saved in a window', () => {
   const outputs = new Map([['done', [
     { name: 'reply', path: '/me/.claude/stories/done.reply.md', at: NOW - 4 * HOUR },
