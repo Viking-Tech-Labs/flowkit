@@ -256,6 +256,7 @@ const check = async () => {
     kept: [],
     unanswered: [],
     unread: [],
+    abouts: [],
     skipped: digest?.skipped ?? [],
     session: null,
     error: null,
@@ -284,7 +285,7 @@ const check = async () => {
     const why = typeof said.result === 'string' && said.result.trim() !== '' ? said.result.trim() : typeof said.subtype === 'string' ? said.subtype : last || 'no result'
     return fail('failed', `the session failed: ${why}`)
   }
-  const read = answersOf(said.result, digest.steps)
+  const read = answersOf(said.result, digest.steps, digest.stories)
   if (read.kept.length + read.proposals.length === 0) {
     return fail('answer', `the session's answer names none of the ${digest.steps.length} steps`, { unanswered: read.unanswered, unread: read.unread })
   }

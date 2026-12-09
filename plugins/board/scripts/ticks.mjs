@@ -1,11 +1,12 @@
 // flowkit-board tick, untick, carry and apply: the one writer of flowkit/board-ticks.json, the FOR ME
 // ticks (README "The ticks' file"). A call takes the lock, reads the file, changes it, writes it whole
 // and prints it as it is after. Beside the ticks it keeps when each was set, what the carry ticked, and
-// the drops and titles apply makes (README "The To Do Check").
-import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+// the drops and titles apply makes (README "The To Do Check"), and appends the check's `> about` line of a
+// task to its story's file.
+import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 
-import { TICKS_VERSION, carryOf, isCarryDue, isKey, isStoryFile, parseStory, sectionOf, stepsOf, ticksOf, titlesOf } from '../hooks/model.ts'
+import { TICKS_VERSION, aboutLine, aboutNote, aboutOf, carryOf, isCarryDue, isKey, isStoryFile, parseStory, sectionOf, stepsOf, ticksOf, titlesOf } from '../hooks/model.ts'
 
 const USAGE = `flowkit-board tick <key>... | untick <key>... | carry | apply -
 
@@ -18,11 +19,15 @@ shows on a story that showed no open step before it, and keeps those keys in \`c
 runs it; a file a tick creates is born carried.
 apply: the changes read from stdin as a JSON list, each {"key": "<key>", "do": "tick" | "drop" |
 "title" | "untick" | "untitle"}, a title's with "title": "<one line>", and any with "at": <the
-step's at as the check saw it>. Prints {"results": [{"key", "do", "result", "why"}], "file": ...}.`
+step's at as the check saw it>; or {"do": "about", "story": "<slug>", "text": "<one line>"}, which
+appends \`> about to-do-check · <time> · <text>\` to a story file with no \`> about\` line. Prints
+{"results": [{"key", "do", "result", "why"}], "file": ...}, an about's result with "story" for "key".`
 
 // What apply can be asked to do; the first three to a step the story files list now.
 const CHANGES = new Set(['tick', 'drop', 'title', 'untick', 'untitle'])
 const TO_STEP = new Set(['tick', 'drop', 'title'])
+// The story an `about` names: its file's name without .md, as isStoryFile takes one.
+const STORY = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
 
 // A writer holds the lock for milliseconds, so one this old was left by a writer that was killed.
 // Two waiters that take such a lock away in the same instant can both go on: one's change is then
@@ -44,10 +49,12 @@ const isApply = verb === 'apply' && named.length === 1 && named[0] === '-'
 const isChange = c =>
   c !== null &&
   typeof c === 'object' &&
-  isKey(c.key) &&
-  CHANGES.has(c.do) &&
-  (c.do !== 'title' || typeof c.title === 'string') &&
-  (c.at === undefined || Number.isFinite(c.at))
+  (c.do === 'about'
+    ? typeof c.story === 'string' && STORY.test(c.story) && typeof c.text === 'string'
+    : isKey(c.key) &&
+      CHANGES.has(c.do) &&
+      (c.do !== 'title' || typeof c.title === 'string') &&
+      (c.at === undefined || Number.isFinite(c.at)))
 const changes = isApply ? keys : []
 if (isApply ? !Array.isArray(changes) || changes.length === 0 || !changes.every(isChange) : !isCarry && ((verb !== 'tick' && verb !== 'untick') || !Array.isArray(keys) || keys.length === 0 || !keys.every(isKey))) {
   console.error(USAGE)
@@ -109,6 +116,24 @@ const isTitle = (title, text) => {
   return line !== '' && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(line) && line.length < text.length
 }
 
+// apply's `about`: the To Do Check's line of what a task is for, appended to its story's file while that file has
+// no `> about` line, a launch's or the check's; under the ticks' file's lock, so that two applies never both write one.
+const about = c => {
+  const done = (result, why = null) => ({ story: c.story, do: c.do, result, why })
+  const path = `${root}/stories/${c.story}.md`
+  let body
+  try {
+    body = readFileSync(path, 'utf8')
+  } catch (e) {
+    return e?.code === 'ENOENT' ? done('gone') : done('refused', 'story')
+  }
+  const text = aboutLine(c.text)
+  if (text === '') return done('refused', 'text')
+  if (aboutOf(body) !== undefined) return done('already')
+  appendFileSync(path, `${body === '' || body.endsWith('\n') ? '' : '\n'}${aboutNote(text, Date.now())}\n`)
+  return done('applied')
+}
+
 const locked = work => {
   mkdirSync(dir, { recursive: true })
   const until = Date.now() + WAIT_MS
@@ -154,6 +179,7 @@ try {
     const dropped = new Set()
     const unticked = new Set()
     const results = changes.map(c => {
+      if (c.do === 'about') return about(c)
       const step = steps.get(c.key)
       const done = (result, why = null) => ({ key: c.key, do: c.do, result, why })
       if (TO_STEP.has(c.do) && step === undefined) return done('gone')
@@ -203,7 +229,7 @@ try {
       Object.keys(next).length !== Object.keys(ticks).length ||
       (isTimed && JSON.stringify(at) !== JSON.stringify(before.at)) ||
       (hasDrops && JSON.stringify(drops) !== JSON.stringify(before.drops)) ||
-      results.some(r => r.result === 'applied')
+      results.some(r => r.result === 'applied' && r.do !== 'about')
     // What a later release keeps beside the ticks stays. A carry keeps the keys it ticked; a file
     // this call creates had no ticks to carry and is born carried.
     const mark =

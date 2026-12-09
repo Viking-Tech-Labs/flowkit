@@ -37,15 +37,18 @@ WORKSPACES = "[billing]\ntarget = default/billing\nfolder = /Users/me/app\n\n[no
 # newly shown step is carried (no carry has run on the ticks' file yet), reworked's had one open.
 # Who made each, by its first launch: billing's coordinator demo and rerun, you side and smoke, a watch
 # next, a session whose name is not one word fresh; held's line is from before, plan's comes after a
-# close, late has none.
+# close, late has none. What each is for: demo's from its launch (its link no request of demo's), side's
+# from the To Do Check, written below a section; the rest have none.
 WORLD = {
     "demo": ("> workspace demo-s1 · 2026-08-13 09:00 · billing\n> launched demo-s1 · 2026-08-13 09:00 · by billing-coord "
              "(66666666-5555-5555-5555-555555555555)\n"
+             f"> about demo-s1 · 2026-08-13 09:00 · Bill by usage: the invoice runs from the meter, as {MR}/77 began it\n"
              "## demo-s1 · 2026-08-13 10:00\nNext: started demo-s2, demo-review\n\n"
              f"FOR ME\n1. Merge {MR}/12 once it is green.\n2. Say which of the two names stays.\n\n"
              "> launched demo-s2 · 2026-08-13 10:01\n", 1786699000),
     "side": (f"> launched side-s1 · 2026-08-12 14:59 · by you\n## side-s1 · 2026-08-12 15:00\nNext: watching lib!9 ({MR}/9)\n\n"
-             "## lib!9 · 2026-08-12 16:00\nWatch: pipeline red\nNext: started side-fix-1\n\n", 1786698000),
+             "## lib!9 · 2026-08-12 16:00\nWatch: pipeline red\nNext: started side-fix-1\n\n"
+             "> about to-do-check · 2026-08-12 17:00 · Move the side job onto the new library\n", 1786698000),
     "next": ("> workspace next-s0 · 2026-08-11 11:00 · archive\n> launched next-s0 · 2026-08-11 11:00 · launched-by: watch lib!7\n"
              "## next-s0 · 2026-08-11 12:00\nNext: queued next-s1\n\n", 1786697000),
     "fresh": ("> workspace fresh-s1 · 2026-08-13 08:00 · notes\n"
@@ -864,6 +867,51 @@ class ToDoCheck(unittest.TestCase):
             self.assertEqual((out.returncode, out.stdout), (2, ""), stdin)
         self.assertEqual(self.board("apply").returncode, 2)
         self.assertEqual(ticks.read_text(), before, "a wrong call writes nothing")
+
+    def test_a_task_without_an_about_line_gets_the_check_s_and_a_launch_s_line_comes_before_it(self):
+        """What a task is for: its launch's `> about` line, else the To Do Check's, which the check's session writes for a
+        task with none and apply appends; a launch's line written after it comes first, and no link of one is a request."""
+        self.world()
+        shop, notes = self.claude / "stories" / "shop.md", self.claude / "stories" / "notes.md"
+        shop.write_text(f"> launched shop-s1 · 2026-12-07 09:50 · by you\n> about shop-s1 · 2026-12-07 09:50 · Ship the export screen, "
+                        f"as {MR}/77 began it\n" + shop.read_text(), encoding="utf-8")
+        self.fake(self.said(""))
+        digest = self.run_json("digest")
+        self.assertEqual({t["story"]: t["about"] for t in digest["stories"]}, {"notes": None, "shop": {
+            "text": f"Ship the export screen, as {MR}/77 began it", "at": 1796637000000, "by": "shop-s1"}})
+        self.assertIn("\nTask notes · workspace default · needs-you: launch pending: notes-s2 · 1 close\nAbout: none yet.\n", digest["text"])
+        self.assertIn(f" · 5 closes\nAbout: Ship the export screen, as {MR}/77 began it\n", digest["text"])
+        about = lambda: {s["story"]: s["about"] for s in self.snapshot("--agents", "-", agents=[])["stories"]}
+        (shown,) = [s for s in self.snapshot("--agents", "-", agents=[])["stories"] if s["story"] == "shop"]
+        self.assertEqual([link for link in shown["links"] if link.endswith("/77")], [], "its link is none of the task's")
+        # the check's session writes one for the task with none, once; a line for another task, or with no text, is passed over
+        self.fake(self.said("1 keep\nabout shop: Something else\nabout notes:\n- **about `notes`:** \"Keep the notes\x1bapp in sync\"\n"
+                            "about notes: A second line\nabout nosuch: x\n"))
+        out = self.run_json("check")
+        self.assertEqual((out["abouts"], out["kept"]), ([{"story": "notes", "text": "Keep the notes app in sync"}], [1]))
+        self.fake("not json")
+        self.assertEqual(self.run_json("check", code=1)["abouts"], [], "there whatever happened")
+        # apply appends it to a task with none, and only there
+        ticks = self.claude / "flowkit" / "board-ticks.json"
+        before = ticks.read_text()
+        out = self.run_json("apply", "-", stdin=json.dumps([
+            {"do": "about", "story": "notes", "text": " \t\n "}, {"do": "about", "story": "notes", "text": "Keep the notes app\nin sync"},
+            {"do": "about", "story": "notes", "text": "again"}, {"do": "about", "story": "shop", "text": "x"},
+            {"do": "about", "story": "gone", "text": "x"}]))
+        self.assertEqual([(r["story"], r["do"], r["result"], r["why"]) for r in out["results"]], [
+            ("notes", "about", "refused", "text"), ("notes", "about", "applied", None), ("notes", "about", "already", None),
+            ("shop", "about", "already", None), ("gone", "about", "gone", None)])
+        self.assertEqual(ticks.read_text(), before, "an about is no tick: the ticks' file stays as it was")
+        self.assertRegex(notes.read_text(), r"\n3\. Done by hand\.\n> about to-do-check · \d{4}-\d\d-\d\d \d\d:\d\d · Keep the notes app in sync\n$")
+        self.assertEqual((about()["notes"]["by"], about()["notes"]["text"]), ("to-do-check", "Keep the notes app in sync"))
+        # a launch's line written after it comes first
+        with notes.open("a", encoding="utf-8") as f:
+            f.write("> launched notes-s2 · 2026-12-09 10:00 · by you\n> about notes-s2 · 2026-12-09 10:00 · Notes in sync, as handed over\n")
+        self.assertEqual(about()["notes"], {"text": "Notes in sync, as handed over", "at": 1796810400000, "by": "notes-s2"})
+        for change in ({"do": "about", "story": "a/b", "text": "x"}, {"do": "about", "story": "notes"}, {"do": "about", "text": "x"},
+                       {"do": "about", "story": "notes.tests", "text": "x"}):
+            out = self.board("apply", "-", stdin=json.dumps([change]))
+            self.assertEqual((out.returncode, out.stdout), (2, ""), change)
 
     def test_a_drop_counts_while_its_key_is_ticked_at_its_time(self):
         self.world({"version": 1, "ticks": {LOOK: True}, "at": {LOOK: 5}, "drops": {LOOK: 5, MERGE: 5}})

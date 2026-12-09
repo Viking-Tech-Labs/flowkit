@@ -51,6 +51,11 @@
         "kind": "you",
         "name": null,
         "session": null
+      },
+      "about": {
+        "text": "Move the side job onto the new library",
+        "at": 1786554000000,
+        "by": "to-do-check"
       }
     },
     {
@@ -71,7 +76,8 @@
         "late-s1",
         "late-s2"
       ],
-      "creator": null
+      "creator": null,
+      "about": null
     },
     {
       "story": "held",
@@ -107,7 +113,8 @@
         "held-s1",
         "held-s2"
       ],
-      "creator": null
+      "creator": null,
+      "about": null
     },
     {
       "story": "fresh",
@@ -142,7 +149,8 @@
         "kind": "session",
         "name": null,
         "session": "12121212-5555-5555-5555-555555555555"
-      }
+      },
+      "about": null
     },
     {
       "story": "demo",
@@ -299,6 +307,11 @@
         "kind": "session",
         "name": "billing-coord",
         "session": "66666666-5555-5555-5555-555555555555"
+      },
+      "about": {
+        "text": "Bill by usage: the invoice runs from the meter, as https://gitlab.com/g/p/-/merge_requests/77 began it",
+        "at": 1786611600000,
+        "by": "demo-s1"
       }
     },
     {
@@ -323,7 +336,8 @@
         "kind": "session",
         "name": "billing-coord",
         "session": "66666666-5555-5555-5555-555555555555"
-      }
+      },
+      "about": null
     },
     {
       "story": "next",
@@ -347,7 +361,8 @@
         "kind": "watch",
         "name": "lib!7",
         "session": null
-      }
+      },
+      "about": null
     },
     {
       "story": "smoke",
@@ -371,7 +386,8 @@
         "kind": "you",
         "name": null,
         "session": null
-      }
+      },
+      "about": null
     },
     {
       "story": "plan",
@@ -390,7 +406,8 @@
         "plan-report",
         "billing-coord"
       ],
-      "creator": null
+      "creator": null,
+      "about": null
     },
     {
       "story": "shipped",
@@ -426,7 +443,8 @@
         "sh-s1",
         "lib!11"
       ],
-      "creator": null
+      "creator": null,
+      "about": null
     },
     {
       "story": "reworked",
@@ -477,7 +495,8 @@
         "rw-s1",
         "rw-fix-1"
       ],
-      "creator": null
+      "creator": null,
+      "about": null
     }
   ],
   "loose": [
