@@ -72,8 +72,9 @@
 #                          at the end of the line it typed, `[hand-over <id>]`): `> handover <id> · <name> ·
 #                          <YYYY-MM-DD HH:MM>` in the story's file, before the launch's `> launched` line,
 #                          or before its `> queued` line where it is queued. Without it, the launching
-#                          session's newest hand-over read since the user's newest prompt to it, where it
-#                          read one. A dry run and a one-off write none
+#                          session's newest hand-over read in the turn it is in (the prompt that began the
+#                          turn, a line queued since), where it read one: a launch in a later turn names
+#                          its hand-over. A dry run and a one-off write none
 #   --tmux-socket <name>   the tmux server (tmux -L); needed when not run inside tmux
 #   --tmux-session <name>  the tmux session there (default: the current one, else the first)
 #   --target <word>        where to launch, in the driver's own word: what a queued launch and a
@@ -643,7 +644,7 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
     def handover_note():
         """The hand-over the launch is for, once, before its `> launched` or `> queued` line (a launch whose typed
         line never ran is queued after its `> launched` line): the one --handover names, else the launching
-        session's newest read since the user's newest prompt to it (handoff.py's handover_read)."""
+        session's newest read in the turn it is in (handoff.py's handover_read)."""
         if handed:
             return
         handed.append(True)

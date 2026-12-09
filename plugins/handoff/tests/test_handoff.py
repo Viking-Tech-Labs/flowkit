@@ -607,8 +607,9 @@ class Handoff(unittest.TestCase):
 
     def test_spawn_writes_the_hand_over_it_launches_for(self):
         """`> handover <id> · <name> · <time>` before the launch's `> launched` line: the id --handover names, else the
-        launching session's newest hand-over read since the user's newest prompt to it (a prompt, or a line queued while
-        it worked); none where it read none; a queued launch's at its queueing; an id never recorded is refused."""
+        launching session's newest hand-over read in the turn it is in (the prompt that began it, or a line queued
+        while it worked); none where it read none, nor in a later turn that another session's message began; a queued
+        launch's at its queueing; an id never recorded is refused."""
         repo, prompt, story = self.spawn_repo(), self.tmp / "p.md", self.tmp / "claude" / "stories" / "st.md"
         prompt.write_text("hi\n")
         lead, rows = "1eadbeef-0000-4000-8000-000000000001", self.tmp / "rows.json"
@@ -639,7 +640,10 @@ class Handoff(unittest.TestCase):
         self.assertRegex(last(2)[0], r"^> handover 0123abcd · s3 · [\d :-]+$", "its prompt")
         self.handover_transcript(lead, ("you", "start it [hand-over 0123abcd]", at + 1), ("you", "and the docs", at + 100))
         self.assertEqual(spawn(4).returncode, 0)
-        self.assertRegex(last(2)[0], r"^> launched s3 · ", "no hand-over read since the user's newest prompt: no line")
+        self.assertRegex(last(2)[0], r"^> launched s3 · ", "the turn's prompt has none: no line")
+        self.handover_transcript(lead, ("you", "start it [hand-over 0123abcd]", at + 1), ("session", "s1 closed", at + 100))
+        self.assertEqual(spawn(7).returncode, 0)
+        self.assertRegex(last(2)[0], r"^> launched s4 · ", "a later turn, which another session's message began: no line")
         for wrong, why in (("fedcba98", "names no hand-over that `flowkit-session hand` recorded"),
                            ("0123ABCD", "takes a hand-over's id, as `flowkit-session hand` printed it")):
             out = spawn(5, "--handover", wrong)
@@ -4534,7 +4538,8 @@ esac
 
     def handover_transcript(self, sid, *rows):
         """A transcript of `sid` with `rows`: (kind, text, epoch) of a prompt of the user's (`you`), a task's
-        notice (`task`), a line queued while it worked (`queued`) and a tool's result (`result`)."""
+        notice (`task`), another session's message (`session`), a /command of the user's (`command`), a line queued
+        while it worked (`queued`) and a tool's result (`result`)."""
         path = self.tmp / "claude" / "projects" / "p" / f"{sid}.jsonl"
         path.parent.mkdir(parents=True, exist_ok=True)
         lines = []
@@ -4546,14 +4551,16 @@ esac
                 lines.append({"type": "user", "timestamp": stamp, "message": {"content": [
                     {"type": "tool_result", "tool_use_id": "t1", "content": text}]}})
             else:
-                lines.append({"type": "user", "timestamp": stamp, "message": {"content": text},
-                              **({"origin": {"kind": "task-notification"}} if kind == "task" else {})})
+                lines.append({"type": "user", "timestamp": stamp,
+                              "message": {"content": f"<command-name>{text}</command-name>" if kind == "command" else text},
+                              **({"origin": {"kind": {"task": "task-notification", "session": "peer"}[kind]}}
+                                 if kind in ("task", "session") else {})})
             lines.append({"type": "assistant", "timestamp": stamp, "message": {"content": [{"type": "text", "text": "on it"}]}})
         path.write_text("".join(json.dumps(line) + "\n" for line in lines))
 
     def test_hand_into_a_running_task_writes_its_line(self):
         """`hand --into`: `> handover <id> · into · <time>` in the story's file, the id named, else the calling session's
-        newest hand-over read since the user's newest prompt to it, in that prompt or in a line queued since."""
+        newest hand-over read in the turn it is in: in the prompt that began it, whoever's, or in a line queued since."""
         story = self.tmp / "claude" / "stories" / "st.md"
         story.parent.mkdir(parents=True, exist_ok=True)
         story.write_text("# st\n> launched s4 · 2026-12-09 07:00 · by you")
@@ -4569,19 +4576,22 @@ esac
         self.assertEqual(self.said("hand", "--into", "nope", "--handover", "0123abcd"), (5, "no story file named nope"))
         for wrong in (("--into", "st", "x"), ("--into", "st", "--handover", "0123ABCD"), ("--into", "../st"), ("--into", "st.notes")):
             self.assertEqual(self.reach("hand", *wrong).returncode, 2, wrong)
-        none = (5, "no hand-over read since the user's newest prompt: name it with --handover <id>")
+        none = (5, "no hand-over read in this turn: name it with --handover <id>")
         self.assertEqual(self.said("hand", "--into", "st"), none, "run from no session")
         me = self.tmp / "claude" / "sessions" / f"{os.getpid()}.json"  # this test's process is the calling session
         me.parent.mkdir(parents=True, exist_ok=True)
         me.write_text(json.dumps({"sessionId": mine, "name": "coord", "kind": "interactive", "status": "busy"}))
         self.addCleanup(me.unlink, missing_ok=True)
-        self.handover_transcript(mine, ("you", "first [hand-over 0123abcd]", at + 1), ("result", "cat: [hand-over 89abcdef]", at + 130),
-                                 ("queued", "then this [hand-over 4567cdef]", at + 70), ("task", "<task-notification>done", at + 80))
-        self.assertEqual(self.said("hand", "--into", "st"), (0, "4567cdef"), "a line queued since, past a task's notice")
+        self.handover_transcript(mine, ("you", "first [hand-over 0123abcd]", at + 1), ("task", "<task-notification>done", at + 65),
+                                 ("result", "cat: [hand-over 89abcdef]", at + 130), ("queued", "then this [hand-over 4567cdef]", at + 70))
+        self.assertEqual(self.said("hand", "--into", "st"), (0, "4567cdef"), "a line queued in a turn that a task's notice began")
         lines = story.read_text().splitlines()
         self.assertEqual((lines[-1][:30], len(lines)), ("> handover 4567cdef · into · 2", 4))
+        for began in (("task", "<task-notification>done"), ("session", "s4 closed"), ("command", "/handoff:spawn")):
+            self.handover_transcript(mine, ("you", "first [hand-over 0123abcd]", at + 1), (*began, at + 80))
+            self.assertEqual(self.said("hand", "--into", "st"), none, f"a later turn, which a {began[0]} began, has read none")
         self.handover_transcript(mine, ("you", "earlier [hand-over 4567cdef]", at + 61), ("you", "and now [hand-over 0123abcd]", at + 70))
-        self.assertEqual(self.said("hand", "--into", "st"), (0, "0123abcd"), "the newest prompt of the user's ends the look")
+        self.assertEqual(self.said("hand", "--into", "st"), (0, "0123abcd"), "the prompt that began the turn ends the look")
         self.handover_transcript(mine, ("you", "first [hand-over 0123abcd]", at - 120))
         self.assertEqual(self.said("hand", "--into", "st"), none, "read before it was handed over: another text")
         self.handover_transcript(mine, ("you", "first [hand-over 0123abcd]", at + 1), ("you", "how is it going?", at + 300))
