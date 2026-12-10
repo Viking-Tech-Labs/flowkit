@@ -1195,6 +1195,20 @@ test('a final report asked early is read as one, its words after its time or bef
   expect([stepsOf(after).map(s => s.key), other.sections.map(x => x.name)]).toEqual([['p|Final report|merge !12.'], ['p-s1']])
 })
 
+test('a final report asked early ends no story: its card reads as its watches and closes say', () => {
+  const card = (heading: string) => {
+    const text = `${close('w-s1', 3 * HOUR, `watching app!7 (${MR}/7)`)}## ${heading}\nFOR ME\n1. Merge !7.\n`
+    return buildSnapshot([parseStory('w', text, NOW - HOUR) as Story], [], new Map(), NOW).cards[0]
+  }
+  const early = [`Final report · ${stamp(2 * HOUR)} (asked early)`, `Final report (asked early) · ${stamp(2 * HOUR)}`].map(card)
+  expect(early.map(c => [c?.state, c?.why, c?.steps.map(s => s.key)])).toEqual([
+    ['running', 'watching app!7', ['w|Final report|merge !7.']],
+    ['running', 'watching app!7', ['w|Final report|merge !7.']],
+  ])
+  const plain = card(`Final report · ${stamp(2 * HOUR)}`)
+  expect([plain?.state, plain?.why]).toEqual(['done', 'final report'])
+})
+
 test('the To Do walkthrough started last: its state, the task it is at and its order, from its file', () => {
   const start = (more = {}) => JSON.stringify({ op: 'start', name: 'todo-walk-0814-123000', at: NOW - 10 * 60_000, workspace: 'default', order: ['shop', ' ', 7], result: 'started', ...more })
   const at = JSON.stringify({ op: 'at', name: 'todo-walk-0814-123000', task: 'shop', at: NOW - 5 * 60_000 })

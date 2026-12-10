@@ -30,6 +30,8 @@ export type Section = {
   name: string
   at: number
   isFinal: boolean
+  // a final report asked early (its heading says so): its list is the cut, and it ends no story
+  isEarly?: true
   next: Next
   forMe: string[]
   links: string[]
@@ -281,6 +283,7 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
           name: title.replace(/\s*\(.*\)\s*$/, ''),
           at: new Date(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi)).getTime(),
           isFinal: title === 'Final report' || title === 'Final report (asked early)',
+          ...(title === 'Final report (asked early)' || EARLY.test(line) ? { isEarly: true as const } : {}),
           next: { kind: 'none', names: [], text: '' },
           forMe: [],
           links: [],
@@ -743,7 +746,7 @@ const cardOf = (story: Story, chips: readonly Chip[], now: number, arms: readonl
   } else if (working.length > 0) {
     state = 'running'
     why = `${list(working.map(c => c.name))} working${isUnclosed ? ', no close yet' : ''}`
-  } else if (last?.isFinal === true) {
+  } else if (last?.isFinal === true && last.isEarly !== true) {
     state = 'done'
     why = 'final report'
   } else if (stalls.length > 0) {
@@ -1633,7 +1636,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
       if (kind === 'watching') return 'open' as const
       return kind === 'pending' && named.length === 0 && waits(n) === undefined ? ('needs-you' as const) : stateOf(named, n)
     })
-    if (last?.isFinal === true) states.splice(0, states.length, 'done')
+    if (last?.isFinal === true && last.isEarly !== true) states.splice(0, states.length, 'done')
     else if (states.length === 0)
       states.push(last === undefined ? stateOf((card?.chips ?? []).filter(c => !c.isReporter && c.state !== 'ended'), null) : last.next.kind === 'other' ? 'needs-you' : 'done')
     const urls = [...new Set(w.sections.flatMap(s => s.links.map(canonical)).filter((u): u is string => u !== null))]

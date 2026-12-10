@@ -16,7 +16,7 @@ useful with that plugin; a file in the same format from anywhere else works too.
 | **NEEDS YOU** | a session of the story waits on you (a question, a permission), or a pane of its tab sits at a start-up prompt (`parked at a start-up prompt: <its first line>`: no session exists yet, so none is listed), or the last close left a launch pending (`Next: pending <name>`, until `flowkit-start discard` ends it with a `> discarded <name>` line below that close) or a free-text `Next:` |
 | **STALLED** | no session of the story is working or waiting, and a session any close promised (`Next: started …`) never wrote its own close: it never came up, ended, or sits idle at its prompt. A new session gets 10 minutes to come up first; a stalled story nobody touches for seven days folds into the "more" line |
 | **running** | a session of the story is working, or the promised one is still starting, or the last close queued its successor (`Next: queued <name>`: it waits for a slot, not for you, until a session of that name comes up; one that then ends without a close stalls the story), or a watch of the story is open (`watching <name>`: a script polls a pipeline and no session waits, see "Watches") |
-| **done** | a `## Final report` newer than the last close, or the last close says `Next: none` with nothing working, or every launch it left pending was discarded (`launch discarded: <names>`; new in 0.4.0) |
+| **done** | a `## Final report` newer than the last close (not one asked early), or the last close says `Next: none` with nothing working, or every launch it left pending was discarded (`launch discarded: <names>`; new in 0.4.0) |
 
 A story's sessions are the names in its file: every close's section name and every name a `Next:`
 line gives, plus `<story>-report`. Sessions idle at their prompt do not hold a story open. A
@@ -549,7 +549,9 @@ lines that make them and the export they give, as `checked.json` does, and the `
   early)`, as a reporter heads a report you asked for before the story ended, or `## Final report
   (asked early) · <YYYY-MM-DD HH:MM>`, is a final report like one under the plain heading: its
   list is the story's cut. Before, the first was no section at all and the second no final report,
-  so a story could keep an older report's list. No other heading takes words after its time.
+  so a story could keep an older report's list. No other heading takes words after its time. It
+  ends no story: the card's `state` and `why` read as its sessions, watches and last close say,
+  never `done` for that report alone.
 - **Ticked under an earlier key.** A final report copies a step whole from the section that wrote
   it, so the step's head is that section's. Such a step is `ticked` when the newest section before
   that report that lists the same words before its first label (case and spacing aside) has it
