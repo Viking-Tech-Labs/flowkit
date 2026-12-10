@@ -19,6 +19,8 @@ export default {
       "pane": "main:@1.%2",
       "restorable": true,
       "tried": true,
+      "role": "slice",
+      "story": "b",
       "as": null,
       "status": null
     },
@@ -29,6 +31,8 @@ export default {
       "pane": "main:@1.%3",
       "restorable": true,
       "tried": false,
+      "role": "coordinator",
+      "story": null,
       "as": null,
       "status": "busy"
     }

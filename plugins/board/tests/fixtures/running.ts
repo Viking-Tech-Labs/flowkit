@@ -3,7 +3,7 @@
 // and checks its version and shape against a real pass; test_backend.py reads it with backend.watches().
 // coord-1 runs again in this boot, busy with only a Monitor; before the boot a-s1 ran in a tmux pane and is
 // missing, b-s1 was tried by the last restore (restore.ts), and d-s1's close is recorded. The boot's first pass
-// turned the file (`before.turned`) a minute after the boot.
+// turned the file (`before.turned`) a minute after the boot, and gave each its role: three slices and coord-1.
 export default {
   "version": 1,
   "at": 1786700000.0,
@@ -54,7 +54,9 @@ export default {
         "pane": "main:@1.%1",
         "seen": 1786698900.0,
         "until": 1786785400.0,
-        "carried": false
+        "carried": false,
+        "role": "slice",
+        "story": "a"
       },
       {
         "id": "00000000-0000-4000-8000-000000000002",
@@ -64,7 +66,9 @@ export default {
         "pane": "main:@1.%2",
         "seen": 1786698900.0,
         "until": 1786785400.0,
-        "carried": false
+        "carried": false,
+        "role": "slice",
+        "story": "b"
       },
       {
         "id": "00000000-0000-4000-8000-000000000003",
@@ -74,7 +78,9 @@ export default {
         "pane": "main:@1.%3",
         "seen": 1786698900.0,
         "until": 1786785400.0,
-        "carried": false
+        "carried": false,
+        "role": "coordinator",
+        "story": null
       },
       {
         "id": "00000000-0000-4000-8000-000000000004",
@@ -84,7 +90,9 @@ export default {
         "pane": "main:@1.%4",
         "seen": 1786698900.0,
         "until": 1786785400.0,
-        "carried": false
+        "carried": false,
+        "role": "slice",
+        "story": "d"
       }
     ]
   },

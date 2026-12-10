@@ -3198,6 +3198,40 @@ class Capacity(unittest.TestCase):
                          "yet, each looked for a day after its own boot")
         self.assertEqual([s["name"] for s in capacity.missing(data, [], T + 600 + 86400 + 1)], ["idle-1", "coord-1"])
 
+    def test_the_turn_gives_each_session_from_before_the_boot_its_role_and_a_slice_its_story(self):
+        rows = self.sessions_world()
+        rows[3]["name"] = "demo-report"
+        rows.append({**rows[5], "id": sid("9")[:8], "sessionId": sid("9"), "name": "", "cwd": "/w/loose", "pid": 52009})
+        capacity.pass_running(rows, T)
+        self.story("demo", "> launched coord-1 · 2026-12-10 03:00 · by you\n> launched slice-1 · 2026-12-10 03:05 · by coord-1\n"
+                           "> launched demo-report · 2026-12-10 03:00 · by coord-1\n")
+        board = self.claude / "coordination" / "epic.md"
+        board.parent.mkdir()
+        board.write_text("# epic\nCoordinator: `work-1` · 2026-12-10\nCoordinator: `` · 2026-12-10\n")
+        self.assertEqual(capacity.coordinators(), {"work-1", ""}, "a board's line with no name holds the empty one")
+        with self.booting(2, T + 600):
+            data = capacity.pass_running([], T + 700)
+        self.assertEqual({s["name"]: (s["role"], s["story"]) for s in data["before"]["sessions"]}, {
+            "coord-1": ("coordinator", None), "slice-1": ("slice", "demo"), "work-1": ("coordinator", None),
+            "demo-report": ("reporter", None), "idle-1": ("one-off", None), "": ("one-off", None)},
+            "a coordinator a story file names stays one; a reporter too; an empty name is a one-off whatever a board says")
+        self.assertEqual({s["name"]: s["kind"] for s in capacity.restart_check(rows, {}, t=T)["sessions"]}, {
+            "coord-1": "coordinator", "slice-1": "slice", "work-1": "coordinator", "demo-report": "reporter", "bg-1": "one-off",
+            "idle-1": "one-off", sid("9")[:8]: "one-off"}, "restart-check's rule is the same")
+        (self.claude / "stories" / "demo.md").unlink()
+        board.unlink()
+        data["before"]["sessions"] = [{k: v for k, v in s.items() if k not in ("role", "story")} if s["name"] == "work-1" else s
+                                      for s in data["before"]["sessions"]]  # as a turn of 0.37.0 wrote it
+        capacity.write_json(capacity.running_path(), data)
+        with self.booting(3, T + 2000):
+            data = capacity.pass_running([], T + 2100)
+            gone = capacity.missing(data, [], T + 2100)
+        self.assertEqual({s["name"]: (s["carried"], s["role"], s["story"]) for s in data["before"]["sessions"]
+                          if s["name"] in ("slice-1", "work-1")}, {"slice-1": (True, "slice", "demo"), "work-1": (True, "one-off", None)},
+                         "a carried session keeps the role its own turn gave it; one with none gets one now")
+        self.assertEqual([(s["name"], s["role"], s["story"]) for s in map(capacity.restore_view, gone) if s["name"] in ("slice-1", "coord-1")],
+                         [("coord-1", "coordinator", None), ("slice-1", "slice", "demo")], "restore tells them as the turn gave them")
+
     def test_the_boards_running_fixture_is_what_the_pass_writes(self):
         rows = self.sessions_world()
         live = lambda *names: [r for r in rows if r["name"] in names]
@@ -3326,10 +3360,10 @@ class Capacity(unittest.TestCase):
         self.assertLess(took, 8)
         self.assertEqual((done["state"], done["result"], done["started"], done["ended"]), ("done", "partly", T + 700, T + 730))
         self.assertEqual(done["sessions"], [
-            {"id": sid("5"), "name": "slice-1", "cwd": "/w/app", "pane": "main:@1.%2", "restorable": True, "tried": False, "as": None,
-             "status": "busy"},
-            {"id": sid("6"), "name": "work-1", "cwd": "/w/app", "pane": "main:@1.%3", "restorable": True, "tried": True, "as": None,
-             "status": None}])
+            {"id": sid("5"), "name": "slice-1", "cwd": "/w/app", "pane": "main:@1.%2", "restorable": True, "tried": False,
+             "role": "one-off", "story": None, "as": None, "status": "busy"},
+            {"id": sid("6"), "name": "work-1", "cwd": "/w/app", "pane": "main:@1.%3", "restorable": True, "tried": True,
+             "role": "one-off", "story": None, "as": None, "status": None}])
         self.assertEqual(done["ran"], {"code": 0, "why": "one pane was gone", "lines": ["restored 1 window"], "said": "restored 1 window"})
         board = fixture(RESTORE_FIXTURE)
         self.assertEqual(board["version"], capacity.RESTORE_VERSION)
