@@ -16,6 +16,7 @@ the words of its warnings.
 | [The flag files](#the-flag-files) | tell every session that you are away, or out but reachable | stable |
 | [The launch hold](#the-launch-hold) | make every launch wait while the machine is short of something | stable |
 | [Before a restart](#before-a-restart-restart-check-and-the-restart-hold) | ask whether this machine can restart now, as text or JSON, and make every launch wait until it has | new, not yet stable |
+| [After a restart](#after-a-restart-restore) | bring back the sessions that ran before the last restart and are missing, by a command of yours, and read how it went, as text or JSON | new, not yet stable |
 | [The story file's lines](#the-story-files-lines) | read what happened in a story, and add a line of your own | stable |
 | [The sessions file](#the-sessions-file) | read where each session runs and which story it is filed under | stable to read, never to write |
 | [`flowkit-session`](#flowkit-session-a-session-from-outside) | find a session, read its screen, watch it as frames, type a line into it, press a key, turn the terminal to it, read its last text | stable; `watch`, `key`, `pick`, `last`, `read --above` and a text of several lines not yet |
@@ -145,6 +146,48 @@ a chain's next slice and a watch's launch too, with why `restart hold`; the drai
 `flowkit-capacity start` exits 11. Once the machine has booted again it counts no more, and the
 first tick removes it. Read the file to know that a restart is planned; write it only through the
 command. Full text: the `handoff` README, "Before a restart".
+
+## After a restart: `restore`
+
+New in `handoff` 0.37.0, and not yet stable: the command, its lines, its exit codes and the JSON.
+`flowkit-capacity restore` brings back the sessions that ran before the last restart and are
+missing (not seen since the boot, not live now, of no recorded close, within 24 hours of the boot)
+by `capacity.conf`'s `restore_cmd`, a command of yours ([Workspaces](#workspaces) has what it should
+do about tmux). A detached worker runs it from your home folder, with no terminal and an allowlisted
+environment, its process group gone after 120 seconds, then waits for the missing sessions that
+ran in a tmux pane (`restorable`) to be listed again: until all are back, 30 seconds pass with none
+new, or 120 seconds. It runs nothing when none is restorable, and refuses a run while another's
+worker lives. With `--detach` it returns as soon as the worker has its job; without, once the run
+is over.
+
+| Exit | `result` | Means |
+|---|---|---|
+| 0 | `done`, `nothing`, `started` | all back; nothing to bring back; with `--detach`, the worker has its job |
+| 22 | `partly` | not all came back: the rest are `tried` |
+| 23 | `refused` | not run; `why` says why: `no-command` (no `restore_cmd`), `running` (a run is at work), `unknown` (`claude agents` did not answer) |
+| 24 | `unknown` | `claude agents` did not answer at the end, or the worker ended with no result |
+
+A crash exits 1 and a usage error 2, as with any command. `--json` prints one object always, with
+the same exit code:
+
+```json
+{"version": 1, "result": "partly", "why": null, "state": "done", "pid": 48211, "bootId": "boot-2",
+ "started": 1786699700.0, "ended": 1786699760.0,
+ "sessions": [{"id": "00000000-0000-4000-8000-000000000002", "name": "b-s1", "cwd": "/Users/me/notes",
+               "pane": "main:@1.%2", "restorable": true, "tried": true, "as": null, "status": null}],
+ "ran": {"code": 0, "why": null, "lines": ["restored 1 window"]}}
+```
+
+`why` is set with `refused` alone; `state` is `running` or `done`; times are epoch seconds. A session
+is `id`, `name` (else its folder, else the start of its id), `cwd`, `pane`, `restorable`, `tried`,
+and once back `as` (the id it runs as, when that is another) and `status`, both null while it is
+not; `ran` is what the command did (`code`, `why`, `lines`), null before it ran. Pass over a key or
+a word you do not know. The run is kept in `~/.claude/capacity/restore.json` (under
+`$CLAUDE_CONFIG_DIR` when that is set), the same fields, written `running` before the worker starts
+and `done` by it: read it as you like, never write it. A reader takes `state: running` only while
+its `pid` lives and its `bootId` is this boot's: else that run ended with no result.
+`plugins/board/tests/fixtures/restore.ts` is one such file, which handoff's tests hold to the writer.
+Full text: the `handoff` README, "After a restart".
 
 ## The story file's lines
 
@@ -1464,6 +1507,20 @@ until a release's notes say they stay, and while they do `version` does not coun
   own close stands there; one left pending is `needs-you` only until it runs or waits in the queue.
   The hand-over's `state` is its least advanced target's, in this order: `needs-you`, `ended`,
   `queued`, `working`, `open`, `merged`, `done`; `sent` while it has none.
+- `watches` on every session, in `stories[].sessions` and in `loose` (new in board 0.14.0, not yet
+  stable), with `handoff` 0.37.0: how many watches (Monitors, crons, wakeups) alone keep busy a
+  session whose turn is over, read from `capacity/running.json` and Claude Code's record of its
+  process, which must still say `shell` at the time the tick's pass saw. Such a session is `state:
+  idle` here, though the board keeps it `working` on its cards and lists; `watches` is `null` on
+  every other session. `plugins/board/tests/fixtures/running.ts` is that file as handoff writes it.
+  The `board` README has it in full ("`flowkit-board snapshot`: the stories as JSON").
+- `restore` at the top (new in board 0.14.0, not yet stable), with `handoff` 0.37.0: the sessions
+  that ran before the last restart and are missing, and the last restore, `{before, missing,
+  command, run}`, read from `capacity/running.json` and `capacity/restore.json` as `flowkit-capacity
+  restore` reads them ([After a restart](#after-a-restart-restore)); `null` when nothing is missing
+  and no run is known. A button that brings them back runs `flowkit-capacity restore --detach`.
+  `plugins/board/tests/fixtures/running.ts` and `restore.ts` are the two files as handoff writes
+  them. The `board` README has it in full ("`flowkit-board snapshot`: the stories as JSON").
 - `dropped`, `title` and `titledAt` on a FOR ME step (new in board 0.9.0, not yet stable), beside
   `ticked` and like it only when the ticks' file is one the board reads: whether its tick is a drop
   (taken off the list as outdated, not done; it is ticked too), the short title `flowkit-board apply`
