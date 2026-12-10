@@ -1,0 +1,41 @@
+// capacity/restore.json as handoff's capacity.py writes it (restore, its worker's restore_run): a run of
+// this boot done `partly`, b-s1 tried and not back, coord-1 back. The board reads it (restoreOf) beside
+// running.ts, and handoff's test_capacity.py parses what follows `export default` as JSON and checks its
+// version and shape against a real run.
+export default {
+  "version": 1,
+  "result": "partly",
+  "why": null,
+  "state": "done",
+  "pid": 48211,
+  "bootId": "boot-2",
+  "started": 1786699700.0,
+  "ended": 1786699760.0,
+  "sessions": [
+    {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "name": "b-s1",
+      "cwd": "/Users/me/notes",
+      "pane": "main:@1.%2",
+      "restorable": true,
+      "tried": true,
+      "as": null,
+      "status": null
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "name": "coord-1",
+      "cwd": "/Users/me/repo",
+      "pane": "main:@1.%3",
+      "restorable": true,
+      "tried": false,
+      "as": null,
+      "status": "busy"
+    }
+  ],
+  "ran": {
+    "code": 0,
+    "why": null,
+    "lines": ["restored 1 window"]
+  }
+}

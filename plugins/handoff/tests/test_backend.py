@@ -22,6 +22,7 @@ PANES = "tmux list-panes -a -F #{pane_pid} #{pane_id} #{pane_in_mode}"
 RULE = "─" * 20
 SEP = "<|fk|>"
 SID = "0a1b2c3d-0000-4000-8000-000000000001"
+RUNNING = PLUGIN.parent / "board" / "tests" / "fixtures" / "running.ts"  # running.json, held to capacity.py's pass by test_capacity.py
 
 
 def load():
@@ -528,6 +529,21 @@ class Both(Case):
                           ({"kind": "background", "state": "blocked"}, "waiting"),
                           ({"kind": "background", "state": "done"}, "idle"), ({"kind": "background"}, "idle")):
             self.assertEqual(self.b.mode(row), want, row)
+
+    def test_watches_reads_running_json_as_the_pass_writes_it(self):
+        data = json.loads(RUNNING.read_text().split("\nexport default ", 1)[1])
+        self.b.RUNNING = self.tmp / "claude" / "capacity" / "running.json"
+        self.b.RUNNING.parent.mkdir(parents=True)
+        self.b.RUNNING.write_text(json.dumps(data))
+        (self.tmp / "claude" / "sessions").mkdir()
+        (pid, entry), = data["background"].items()
+        record = lambda at: (self.tmp / "claude" / "sessions" / f"{pid}.json").write_text(json.dumps(
+            {"pid": int(pid), "sessionId": entry["session"], "status": "shell", "statusUpdatedAt": at}))
+        row = {"name": "coord-1", "kind": "interactive", "status": "busy", "sessionId": entry["session"], "pid": int(pid)}
+        record(entry["statusAt"])
+        self.assertEqual(self.b.watches(row, data["at"]), 1, "busy with only a Monitor")
+        record(entry["statusAt"] + 1)
+        self.assertEqual(self.b.watches(row, data["at"]), 0, "its record moved since the pass: a turn")
 
     def test_agents_is_claudes_own_list(self):
         self.agents([{"name": "s1"}])

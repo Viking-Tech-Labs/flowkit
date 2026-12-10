@@ -10,6 +10,8 @@ import closedCases from './fixtures/closed'
 import launchedBy from './fixtures/launched-by'
 import limitRecords from './fixtures/limit-records'
 import requestUrls from './fixtures/request-urls'
+import restoreFile from './fixtures/restore'
+import runningFile from './fixtures/running'
 import testLineCases from './fixtures/test-lines'
 import watchLineCases from './fixtures/watch-lines'
 import {
@@ -1548,6 +1550,27 @@ test('a running.json written before the boot is turned as the pass would turn it
   expect(now(false)).toEqual({ state: 'done', started: NOW - 30_000, ended: null, result: null })
   expect(restoreLine({ before: null, missing: [], command: true, run: now(false) ?? null })).toMatch(/^last restore \d\d:\d\d ended with no result$/)
   expect(restoreLine({ before: null, missing: [], command: true, run: now(true) ?? null })).toMatch(/^restore running since \d\d:\d\d$/)
+})
+
+test('running.json and restore.json as handoff writes them (running, restore): one free with its Monitor, two missing, one tried', () => {
+  const running = JSON.stringify(runningFile)
+  const now = runningFile.at * 1000 + MIN
+  const [[pid, entry]] = Object.entries(runningFile.background)
+  const coord: Agent = { kind: 'interactive', status: 'busy', name: 'coord-1', sessionId: entry.session, cwd: '/Users/me/repo', pid: Number(pid) }
+  const record = (at: number) => JSON.stringify({ pid: Number(pid), sessionId: entry.session, status: 'shell', statusUpdatedAt: at })
+  expect(freeWatchesOf(running, record(entry.statusAt), coord, now)).toBe(1)
+  expect(freeWatchesOf(running, record(entry.statusAt + 1), coord, now)).toBe(0)
+  const closed = new Set(['00000000-0000-4000-8000-000000000004'])
+  const said = restoreOf(running, JSON.stringify(restoreFile), [coord], closed, now, runningFile.boot * 1000, () => false)
+  expect(said).toEqual({
+    before: { at: runningFile.before.at * 1000 },
+    missing: [
+      { id: '00000000-0000-4000-8000-000000000001', name: 'a-s1', cwd: '/Users/me/repo', pane: 'main:@1.%1', restorable: true, tried: false },
+      { id: '00000000-0000-4000-8000-000000000002', name: 'b-s1', cwd: '/Users/me/notes', pane: 'main:@1.%2', restorable: true, tried: true },
+    ],
+    command: true,
+    run: { state: 'done', started: restoreFile.started * 1000, ended: restoreFile.ended * 1000, result: 'partly' },
+  })
 })
 
 test("a session's limit is the retry record of its live process, as handoff wrote it (limit-records)", () => {
