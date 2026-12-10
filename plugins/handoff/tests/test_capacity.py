@@ -3324,12 +3324,12 @@ class Capacity(unittest.TestCase):
         self.assertEqual(capacity.restore_lines(done), [
             "Restore: 1 of 2 came back", f"came back: slice-1 (as {sid('e')[:8]})", "did not come back: work-1",
             "in no tmux pane: loose", "restore_cmd: exit 0"])
-        done, took = ran(*[[row("6", "work-1")], []] * 200, most=0.8)
-        self.assertEqual((done["result"], round(took, 1) >= 0.8, took < 5), ("partly", True, True),
+        done, took = ran(*[[row("6", "work-1")], []] * 60, quiet=1.5, most=2)
+        self.assertEqual((done["result"], took >= 2, took < 8), ("partly", True, True),
                          "work-1 listed at every other look: new each time, so the wait went on to its most")
-        done, took = ran([row("5", "slice-1"), row("6", "work-1")])
-        self.assertEqual((done["result"], [s["tried"] for s in done["sessions"]], took < 0.4), ("done", [False, False, False], True),
-                         "both back at two looks: over at once")
+        done, took = ran([row("5", "slice-1"), row("6", "work-1")], quiet=5)
+        self.assertEqual((done["result"], [s["tried"] for s in done["sessions"]], took < 4), ("done", [False, False, False], True),
+                         "both back at two looks: over then, long before a quiet spell")
         done, took = ran(None)
         self.assertEqual((done["result"], [s["tried"] for s in done["sessions"]]), ("unknown", [False, True, False]),
                          "claude agents never answered: nobody counts as tried anew")
