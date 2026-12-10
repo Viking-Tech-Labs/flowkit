@@ -2740,7 +2740,9 @@ export const askTextOf = (ask: {
   ]
   if (step.requests.length > 0) lines.push(`Requests: ${step.requests.map(requestWords).join('; ')}`)
   if (ask.sessions.length > 0) lines.push(`Sessions: ${ask.sessions.map(sessionWords).join('; ')}`)
-  const from = `\n${ask.file}`.indexOf(`\n## ${step.origin.name} · ${stampOf(step.origin.at)}`)
+  // its heading as parseStory reads one: a close's name may have an aside after it ("## s3 (re-pointed …) · stamp")
+  const name = step.origin.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const from = new RegExp(`^## ${name}(?:\\s*\\(.*\\)\\s*)? · ${stampOf(step.origin.at)}\\s*$`, 'm').exec(ask.file)?.index ?? -1
   const told = ask.file.slice(Math.max(0, from)).trimEnd()
   const shown =
     told.length <= ASK_STORY_MAX
