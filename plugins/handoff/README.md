@@ -1997,7 +1997,9 @@ LEFT - <the registering close's LEFT>
 The board and `handoff.py` then read no start as left there, and list no FOR ME step of a watch's
 section that a later watch's section of its name follows. What a green left (a Draft the watch could
 not lift, an on-green command that failed, a start it could not make) is not taken over, nor is a
-start the new watch does not make. A check still ends red when it exits 1, its FOR ME step says so,
+start the new watch does not make, nor a request's end after its merge (`merged; …`, reported and
+never fixed), nor one whose step says how to add it again (`to watch it again: …`) by a watch that
+lacks one of that line's `--ready`, `--until merged` and on-green: a bare add would drop them. A check still ends red when it exits 1, its FOR ME step says so,
 with the 2 of a check whose event has not happened yet, and that adding the watch again takes the
 step off your list.
 

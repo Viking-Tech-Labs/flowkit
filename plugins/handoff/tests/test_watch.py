@@ -1648,6 +1648,25 @@ class Timed(Launches):
             f"repo!12 (re-armed as repo!12#2) · {self.stamp(T0 + 20 * 60)}",
             f"Watch: re-armed as repo!12#2 {self.clock(T0 + 20 * 60)} · sha {self.pushed[:7]}", "Next: watching repo!12#2"])
 
+    def test_a_request_added_again_takes_over_only_with_the_flags_its_step_names_and_before_its_merge(self):
+        self.add("--mr", MR, "--ready")
+        self.poll(T0 + 16 * 60, self.mr(), name="repo!12")
+        self.assertIn(f"; to watch it again: `flowkit-watch add --story st --mr {MR} --name 'repo!12'", "\n".join(self.section()))
+        out = self.watch("add", "--story", "st", "--mr", MR, at=T0 + 20 * 60)
+        self.assertEqual(out.stdout, f"watching repo!12#2 · sha {self.pushed[:7]} · until green\n", "a bare add would lose --ready")
+        out = self.watch("add", "--story", "st", "--mr", MR, "--ready", at=T0 + 21 * 60)
+        self.assertEqual(out.stdout.splitlines()[1:], [f"took over what repo!12 left you at {self.clock(T0 + 16 * 60)} (no pipeline "
+                                                       f"for {self.pushed[:7]} after 15 min): its FOR ME steps are the watch's again"])
+        # what a request's target branch does after the merge is reported, never fixed: no watch takes it over
+        url = "https://gitlab.com/g/p/-/merge_requests/3"
+        with (self.claude / "stories" / "st.md").open("a") as f:
+            f.write(f"\n## lib!3 · {self.stamp(T0)}\nWatch: merged; main pipeline red {self.clock(T0)} · sha {self.pushed[:7]} · 5 min · "
+                    f"{url}\nNext: none\nDONE - nothing new\nFOR ME - 1. merged; main pipeline red: {url}\nOPEN - nothing\nLEFT - nothing left\n")
+        with (self.claude / "capacity" / "log.jsonl").open("a") as f:
+            f.write(json.dumps({"t": T0, "event": "watch", "op": "done", "name": "lib!3", "story": "st", "end": "report"}) + "\n")
+        out = self.watch("add", "--story", "st", "--mr", url, "--name", "lib!3", at=T0 + 22 * 60)
+        self.assertEqual(out.stdout, f"watching lib!3#2 · sha {self.pushed[:7]} · until green\n")
+
 
 WATCH_LINES = PLUGIN / "tests" / "fixtures" / "watch-lines.json"
 
