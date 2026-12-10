@@ -4785,7 +4785,8 @@ def story_read(data):
     `> launched` line: {"creator" (its first `> launched` line's, with no section's heading above
     it, as the board's `creatorOf` gives it), "launched" ([(name, "YYYY-MM-DD HH:MM" or None)]),
     "sections" ([{"name", "at" ("YYYY-MM-DD HH:MM"), "final", "watch" (a `Watch:` line right under
-    its heading), "next": (kind, names), "forMe" ([its FOR ME steps' texts])}]), "discarded"
+    its heading), "next": (kind, names), "forMe" ([its FOR ME steps' texts]), "early" (a Final report
+    asked early)}]), "discarded"
     ([(name, closes before it)])}. A line ends at a line feed alone."""
     found = {"creator": None, "launched": [], "sections": [], "discarded": []}
     past = launch = block = under = False
@@ -4810,7 +4811,8 @@ def story_read(data):
             past, cur, block = True, None, False
             if not head.group(1).endswith(" — findings"):
                 cur = {"name": re.sub(rf"{JS_S}*\({JS_DOT}*\){JS_S}*\Z", "", head.group(1)), "at": head.group(2),
-                       "final": head.group(1) in FINAL_NAMES, "watch": False, "next": ("none", []), "forMe": []}
+                       "final": head.group(1) in FINAL_NAMES, "watch": False, "next": ("none", []), "forMe": [],
+                       "early": head.group(1) == FINAL_NAMES[1] or bool(STORY_EARLY.match(line))}
                 found["sections"].append(cur)
                 closes += not cur["final"]
                 under = True
@@ -4886,12 +4888,12 @@ def story_steps(slug, story):
 def story_over(slug, story, running, arms):
     """Whether the board's card of the story is done by what its file says, the names of the
     sessions that run (`running`) and of its open watches (`arms`) given: its last section is a
-    Final report, else no session it started is missing a close, no watch is open, and its last
-    close's Next: is none, or names only starts that were discarded."""
+    Final report not asked early, else no session it started is missing a close, no watch is open,
+    and its last close's Next: is none, or names only starts that were discarded."""
     sections = story["sections"]
     if not sections:
         return False  # launched, no close yet
-    if sections[-1]["final"]:
+    if sections[-1]["final"] and not sections[-1]["early"]:
         return True
     closes = [s for s in sections if not s["final"]]
     have = {s["name"] for s in closes}
