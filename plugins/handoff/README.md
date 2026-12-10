@@ -1506,7 +1506,8 @@ and the rest, and a launch that fits starts ahead of one that waits for slots:
   nothing waits without end while work keeps coming; a launch set `off` joins too. The wait counts
   from when it was queued, a restart hold, a load hold or a wait for a tmux server included, so
   after a long hold the launches queued before it are all priority, in launch order.
-  `wait_minutes = 0` puts every launch in one line in launch order that nobody passes, as before.
+  `wait_minutes = 0` puts every launch in one line in launch order that nobody passes for a slot,
+  as before, and a launch that waits for slots wants none of its needs (new in 0.36.0).
 - A launch that fits starts ahead of earlier ones that wait for slots, the machine's or its
   repo's, whatever their group: a light one starts while a heavier one waits for room, a light
   launch of the rest beside a priority one too, inside the slots, never over them. Once a launch
