@@ -69,9 +69,11 @@
 #   --orders <file>        a file added to the end of the session's system prompt
 #   --about <line>         what the task is for: `> about <name> · <YYYY-MM-DD HH:MM> · <line>` in the
 #                          story's file, after the launch's `> launched` line, while that file has no
-#                          `> about` line of a launch yet (the To Do Check's gives way to it). Made one
-#                          line (white space and control characters one space), at most 200 characters
-#                          (cut with `…`); a queued launch keeps it until it starts; a one-off writes none
+#                          `> about` line of a launch yet (a To Do Check's is none); the board takes it as
+#                          the task's goal where this launch starts the story, until the check's `apply`
+#                          writes one. Made one line (white space and control characters one space), at
+#                          most 200 characters (cut with `…`); a queued launch keeps it until it starts;
+#                          a one-off writes none
 #   --asked-by <who>       a person's request, on the user's word: "<name>, <where>" (`Dana, Slack`), at
 #                          most 100 characters: `> asked <name> · <YYYY-MM-DD HH:MM> · <who>` in the story's
 #                          file, before the launch's `> launched` line; it rides the launch's chain and the
