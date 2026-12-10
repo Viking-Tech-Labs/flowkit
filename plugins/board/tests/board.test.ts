@@ -2000,6 +2000,26 @@ test('the pane says which working session only keeps watches, and who from befor
   expect(all).toMatch(/RESTORE 4 sessions from before the restart missing · 3 in a tmux pane \(1 tried\) · `flowkit-capacity restore` brings them back · last restore \d\d:\d\d partly/)
 })
 
+test('the pane has no RESTORE line once nobody is missing and no restore runs, whatever the last run was', async ($, on) => {
+  const { files } = stubWorld(on)
+  files['/home/n/.claude/capacity/running.json'] = JSON.stringify(RUNNING)
+  files['/home/n/.claude/capacity/restore.json'] = JSON.stringify(RUN)
+  await $.session.start({ cwd: '/w/app', surface: 'terminal', isInteractive: true })
+  await $.command.run({ ...run, command: 'board' })
+  const ui = await $.ui.mount({
+    plugin: 'board',
+    surface: 'terminal',
+    component: 'Pane',
+    requestId: 'board',
+    props: { title: 'Board', isFocused: false, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
+    viewport: { columns: 100, rows: 40, isFullscreen: true },
+  })
+  const all = (await ui.findAll({ type: 'Text' })).map(t => t.text).join('\n')
+  expect(all).toContain('CAPACITY')
+  expect(all).not.toContain('RESTORE')
+  expect(all).toContain('c-s3 · working · 20m')
+})
+
 for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
   test(`the pane draws a card per story on ${surface} and a tick persists`, async ($, on) => {
     const { store } = stubWorld(on)

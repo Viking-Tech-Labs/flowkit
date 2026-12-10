@@ -53,10 +53,11 @@ a step of theirs is still open), fold into one line that unfolds.
   0.14.0): `handoff`'s tick pass and `flowkit-capacity restore` (0.37.0) write them; with them
   Claude Code's own record of each busy session's process, `~/.claude/sessions/<pid>.json`, never a
   transcript. The Pane says `free, N watches only` beside a working session that only keeps
-  watches, and a RESTORE line under CAPACITY: how many sessions from before the restart are missing,
-  how many in a tmux pane (and tried), whether `flowkit-capacity restore` can bring them back, and
-  the last restore's run. To know the boot and whether a run's worker lives, it asks the system
-  (`sysctl kern.boottime`, `/proc/stat`) while either file is there.
+  watches, and, while sessions from before the restart are missing or a restore runs, a RESTORE
+  line under CAPACITY: how many are missing, how many in a tmux pane (and tried), whether
+  `flowkit-capacity restore` can bring them back, and the last restore's run. To know the boot
+  (once) and whether a run's worker lives, it asks the system (`sysctl kern.boottime`,
+  `/proc/stat`, `kill -0`) while either file is there.
 - `~/.claude/flowkit/parked.json`, when it exists: the panes the `handoff` tmux kit found parked
   at a start-up prompt (its README's "Start-up prompts"), by story. The kit rewrites the file
   every few seconds while a pane waits and removes it after, so the card goes back once the
@@ -348,7 +349,9 @@ whether `capacity.conf` names a `restore_cmd`, and `run` the last restore, `{sta
 result}` (`state` `running` or `done`; `result` `done`, `partly`, `unknown` or `null`), else `null`. A
 `running.json` written before this boot is turned as the tick's pass would turn it, by the boot
 time: the board has no boot id. A run that says `running` while its worker is gone, or that began
-before this boot, is `done` with `ended` and `result` `null`: it ended with no result.
+before this boot, is `done` with `ended` and `result` `null`: it ended with no result. While
+`isAgentsKnown` is `false`, `missing` is what the files say alone: a session back since the last
+pass may be in it.
 
 New in 0.11.0, and not yet stable: `closedAt` on every session in `stories`: when its close was
 recorded in its story file (the newest section of its name, not a final report, at or after the
