@@ -25,6 +25,7 @@ import {
   closedOf,
   capacityLines,
   capacityParts,
+  checksOf,
   exportOf,
   factsOf,
   filedOf,
@@ -1290,6 +1291,16 @@ test('a task\'s goal is its first launch\'s `> about` line, replaced by the line
   expect(aboutOf('# a\n> launched a-s1 · 2026-12-01 09:00 · by you\n')).toBeUndefined()
   expect(aboutLine(` one\n\ttwo\u2028three\x1b ${'x'.repeat(250)}`)).toBe(`one two three ${'x'.repeat(185)}…`)
   expect([...aboutLine('é'.repeat(201))].length).toBe(200)
+  // the automatic run's goal is proposed until a line of apply's after its digest, one of the digest's own minute too
+  const proposed = (file: string, ms: number) => {
+    const s = parseStory('a', file, 0) as Story
+    const checks = checksOf(JSON.stringify({ version: 1, at: ms, state: 'done', stories: { a: { text: 'Ship it', at: ms } } }))
+    return exportOf([s], buildSnapshot([s], [], new Map(), NOW), { checks }).stories[0]?.aboutProposed
+  }
+  const run = at('2026-12-04 09:00') + 20_000
+  expect(proposed(close, run)).toEqual({ text: 'Ship it', at: run })
+  expect(proposed(close + off('2026-12-04 09:00'), run)).toBeNull()
+  expect(proposed(close + off('2026-12-04 09:00'), run + 40_000)).toEqual({ text: 'Ship it', at: run + 40_000 })
 })
 
 test("the check's answer gives a step with no parts its three, each made one line, after its answer's proposal", () => {

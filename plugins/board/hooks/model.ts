@@ -1635,9 +1635,10 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
         ],
         creator: story?.creator ?? null,
         about: story?.about ?? null,
-        // the automatic run's proposal, while the task has no goal and none of apply's lines came after the run
+        // the automatic run's proposal, while the task has no goal and none of apply's lines came after the run: a line
+        // keeps its minute alone, so one of the run's own minute counts as after it
         aboutProposed: ((p): { text: string; at: number } | null =>
-          story?.about === undefined && p !== undefined && p.at > (story?.keptAt ?? -Infinity) ? p : null)(beside.checks?.stories[card.story]),
+          story?.about === undefined && p !== undefined && p.at >= (story?.keptAt ?? -Infinity) + 60_000 ? p : null)(beside.checks?.stories[card.story]),
         // each chain a launch's mark began, its state worked out as a hand-over's target's is
         asks: (chains.get(card.story) ?? []).map(c => ({
           launch: c.launch,
