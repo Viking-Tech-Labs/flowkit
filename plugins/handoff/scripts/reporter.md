@@ -29,6 +29,9 @@ started as `Next: started <name>`, or what it reports to the user) and rings you
 A watch that waits for a merge which a conflict or a switched-off auto-merge blocks writes that
 as a section too, with a FOR ME and `Next: watching <name>#2`: the watch goes on under that name,
 a promise like the first.
+A section headed `<name> (re-armed as <new>)` says the watch was added again and took over what its
+end `<name>` left: that end's FOR ME steps and its `Next: pending` start give no item in your report,
+and `<new>` is a promise like the first.
 `flowkit-watch list` prints the watches still open.
 
 **On a message.** Read the file and print one line per section you have not reported yet:
