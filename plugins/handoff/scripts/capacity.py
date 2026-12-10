@@ -2450,18 +2450,18 @@ def running_now(rows, t):
 def running_read(rows, t):
     """running.json as at `t` with no pass and nothing written: the file, turned as a pass would turn
     it when it is of an older boot than this one; `rows` None is nobody live. Such a turn's
-    `before.turned` is `t` once the tick has started a pass in this boot (capacity/.running, the
-    tick's stamp, at or after the boot), which writes it soon; else null: no tick, no first pass."""
+    `before.turned` is the boot's time once the tick has started a pass in this boot (capacity/.running,
+    the tick's stamp, at or after the boot), which writes it soon, so a pass that never writes holds
+    no longer than BOOT_HOLD after the boot; else null: no tick, no first pass, or the boot's time unknown."""
     data, ident = read_running(), boot_id()
     if ident is not None and data.get("bootId") not in (None, ident):
         boot = booted()
         data = {**data, "bootId": ident, **turned(data, ident, boot, [r for r in rows or [] if in_terminal(r)], t)}
         try:
-            ticked = boot is None or (state_dir() / ".running").stat().st_mtime >= boot
+            ticked = boot is not None and (state_dir() / ".running").stat().st_mtime >= boot
         except OSError:
             ticked = False
-        if not ticked:
-            data["before"]["turned"] = None
+        data["before"]["turned"] = boot if ticked else None
     return data
 
 
@@ -2485,7 +2485,8 @@ def boot_hold(rows, t):
     a tmux pane just before this boot are missing (missing(), restorable and not carried), launches
     wait until they are back, a restore run of this boot has ended (restore.json of this boot's id
     that says done, but declined, or running with its pid gone), BOOT_HOLD seconds after the boot's
-    first pass (running.json's before.turned; a turn of 0.37.0 has none and holds nothing), or
+    first pass (running.json's before.turned, the boot's time in a reader's own turn before that pass;
+    a turn of 0.37.0 has none and holds nothing), or
     `restart-hold off` lifted it in this boot (hold_lifted). Read only (running_read); with `claude
     agents` unknown (rows None) the pass's `back` alone says who is back. {until, names} while it
     holds, else None."""
