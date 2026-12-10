@@ -516,8 +516,9 @@ def own_command(key, kept):
 def last_call(by, stamp):
     """`away`'s last call: one line typed into every idle coordinator in a tmux pane (a name on a
     coordination board's `Coordinator:` line, or with `coord` at its start or after a `-`), only into
-    a free prompt box; never into a reporter, the setter, or a session that is busy or waits. Who got
-    none is kept (LAST_CALL) for the waiter to try again until the flag takes effect."""
+    a free prompt box; never into a reporter, the setter, or a session that is busy or waits. One that
+    `claude agents` calls busy while only its watches run, its turn over (backend.watches()), is idle
+    here. Who got none is kept (LAST_CALL) for the waiter to try again until the flag takes effect."""
     try:
         rows = [r for r in backend.agents() if isinstance(r, dict)]
     except (OSError, subprocess.TimeoutExpired, ValueError):
@@ -534,7 +535,7 @@ def last_call(by, stamp):
         name = str(row.get("name") or "")
         if label(name) == by or name.endswith("-report") or not (name in boards or COORD_NAME.search(name)):
             continue
-        if backend.mode(row) != "idle":
+        if backend.mode(row) != "idle" and not backend.watches(row):
             none[name] = backend.mode(row)
             print(f"no last call {name}: {none[name]}")
             continue
@@ -591,7 +592,7 @@ def last_call_again(text):
             row = rows.get(name)
             if row is None:
                 none[name] = "no longer runs"
-            elif backend.mode(row) != "idle":
+            elif backend.mode(row) != "idle" and not backend.watches(row):
                 none[name] = backend.mode(row)
             else:
                 flag = away_flag()
