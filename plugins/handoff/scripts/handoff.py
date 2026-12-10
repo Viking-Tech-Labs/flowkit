@@ -2658,13 +2658,15 @@ def handover_read(sid):
     session's message) is not counted to a hand-over it read before. None for none."""
     mine = {r["id"]: r for r in handovers() if r.get("session") == sid}
     path = next(CLAUDE.glob(f"projects/*/{sid}.jsonl"), None) if mine and SAFE.match(sid) else None
-    return max(turn_handovers(transcript_tail(path, HANDOVER_BACK) if path else [], mine), key=lambda r: r["at"], default=None)
+    return max(turn_handovers(transcript_tail(path, HANDOVER_BACK) if path else [], mine)[0], key=lambda r: r["at"], default=None)
 
 
 def turn_handovers(rows, mine):
-    """Of the hand-overs `mine` (by id), those that the last turn in `rows`, a transcript's end, read (handover_read's rule)."""
+    """Of the hand-overs `mine` (by id), those that the last turn in `rows`, a transcript's end, read (handover_read's rule),
+    and the index of the row that began that turn (0 where `rows` hold no such row)."""
     read = []
-    for row in reversed(rows):
+    for n in range(len(rows) - 1, -1, -1):
+        row = rows[n]
         try:
             said = [e for e in turn_said(row) if e[0] in ("prompt", "queued", "asked")] if not row.get("isSidechain") else []
         except (ValueError, KeyError, TypeError, AttributeError):
@@ -2674,15 +2676,15 @@ def turn_handovers(rows, mine):
         kind, at, _, by, _ = said[0]
         if kind == "asked":  # a /command of the user's began the turn; a line Claude Code wrote itself is passed over
             if by == "you":
-                break
+                return read, n
             continue
         content = (row.get("message") if isinstance(row.get("message"), dict) else {}).get("content")
         text = row["attachment"]["prompt"] if kind == "queued" else content if isinstance(content, str) else \
             "\n".join(str(b.get("text") or "") for b in content if isinstance(b, dict) and b.get("type") == "text")
         read += [mine[h] for h in HANDOVER_MARK.findall(text) if h in mine and (at or 0) >= mine[h]["at"] - 1000]
         if kind == "prompt":
-            break
-    return read
+            return read, n
+    return read, 0
 
 
 def handover_replies():
@@ -2699,13 +2701,14 @@ def handover_replies():
 
 
 def last_text(rows):
-    """The newest text of the session's own in `rows` (a transcript's end), a subagent's aside, and when it was
-    written (epoch ms): its message's text blocks together, as Claude Code writes one row a block. ("", None) for none."""
+    """The newest text of the session's own in `rows` (a transcript's end), a subagent's aside and a line Claude Code
+    wrote itself (<synthetic>) too, and when it was written (epoch ms): its message's text blocks together, as Claude
+    Code writes one row a block. ("", None) for none."""
     for n in range(len(rows) - 1, -1, -1):
         row = rows[n]
-        if row.get("type") != "assistant" or row.get("isSidechain") or row.get("isApiErrorMessage"):
-            continue
         message = row.get("message") if isinstance(row.get("message"), dict) else {}
+        if row.get("type") != "assistant" or row.get("isSidechain") or row.get("isApiErrorMessage") or message.get("model") == "<synthetic>":
+            continue
         blocks = message.get("content") if isinstance(message.get("content"), list) else []
         if not any(isinstance(b, dict) and b.get("type") == "text" and str(b.get("text") or "").strip() for b in blocks):
             continue
@@ -2730,8 +2733,9 @@ def handover_reply(sid):
     mine = {r["id"]: r for r in handovers() if r.get("session") == sid and r["id"] not in kept}
     path = next(CLAUDE.glob(f"projects/*/{sid}.jsonl"), None) if mine and SAFE.match(sid) else None
     rows = transcript_tail(path, HANDOVER_BACK) if path else []
-    read = {r["id"]: r for r in turn_handovers(rows, mine)}
-    text, at = last_text(rows) if read else ("", None)
+    found, start = turn_handovers(rows, mine)
+    read = {r["id"]: r for r in found}
+    text, at = last_text(rows[start:]) if read else ("", None)  # that turn's own: none where it said nothing
     if not text or at is None:
         return
     said = text if len(text) <= REPLY_MAX else text[:REPLY_MAX - 1].rstrip() + "…"
