@@ -3232,18 +3232,19 @@ class Capacity(unittest.TestCase):
         capacity.write_json(capacity.restore_path(), {"version": 1, "bootId": "boot-1", "sessions": [{"id": sid("d"), "tried": True}]})
         self.assertFalse([s for s in capacity.missing(data, [], T + 700) if s["tried"]], "a restore in another boot tried none")
 
-    def restore_world(self, command=None):
-        """slice-1 and work-1 ran before the boot and do not run, coord-1, deep-1 and idle-1 run again; the
-        conf names a script that lists slice-1 again as a restore would, says what it saw and prints a line."""
-        rows = self.sessions_world()
+    def restore_world(self, command=None, back=("slice-1",)):
+        """slice-1 and work-1 ran before the boot and do not run, coord-1, deep-1 and idle-1 run again;
+        the conf names a script that lists `back` again as a restore would, says what it was given and
+        prints a line."""
+        rows = self.world = self.sessions_world()
         capacity.pass_running(rows, T)
         seen = self.tmp / "seen.txt"
         script = self.tmp / "restore.sh"
         again = [r for r in rows if r["name"] in ("coord-1", "deep-1", "idle-1")]
-        (self.tmp / "after.json").write_text(json.dumps(again + [r for r in rows if r["name"] == "slice-1"]))
-        script.write_text(f"#!/bin/sh\necho \"$(pwd) ${{CLAUDECODE:-none}} ${{FLOWKIT_OWN_COMMAND:-none}} ${{FLOWKIT_ROLE:-none}} "
-                          f"${{PATH%%:*}}\" > {seen}\ncp {self.tmp / 'after.json'} {self.tmp / 'agents.json'}\n"
-                          "echo restored 1 window\necho one pane was gone >&2\n")
+        (self.tmp / "after.json").write_text(json.dumps(again + [r for r in rows if r["name"] in back]))
+        given = " ".join(f"${{{name}:-none}}" for name in self.GIVEN)
+        script.write_text(f"#!/bin/sh\necho \"$(pwd) ${{PATH%%:*}} {given}\" > {seen}\ncp {self.tmp / 'after.json'} "
+                          f"{self.tmp / 'agents.json'}\necho restored 1 window\necho one pane was gone >&2\n")
         script.chmod(0o755)
         if command is not False:
             self.conf.write_text(f"restore_cmd = {script}   # the save of tonight\n")
@@ -3251,43 +3252,187 @@ class Capacity(unittest.TestCase):
         os.environ.update({"FLOWKIT_CAPACITY_BOOT": str(T + 600), "FLOWKIT_CAPACITY_BOOT_ID": "boot-2"})
         return again, seen
 
-    def test_restore_runs_the_users_command_and_says_who_came_back(self):
-        rows, seen = self.restore_world()
-        self.assertEqual(capacity.load_config()["restore_cmd"], f"{self.tmp / 'restore.sh'}   # the save of tonight")
-        env = {"CLAUDECODE": "1", "FLOWKIT_OWN_COMMAND": "away_cmd", "FLOWKIT_ROLE": "coordinator"}
-        with mock.patch.dict(os.environ, env), mock.patch.object(capacity, "RESTORE_SETTLE", 2), \
-                mock.patch.object(capacity, "RESTORE_LOOK", 0.2):
-            code, data = capacity.restore(rows, T + 700)
-        self.assertEqual(seen.read_text().split(), [str(Path.home()), "none", "none", "none", str(Path.home() / ".local" / "bin")],
-                         "from home, with nothing of the session that asked: a tmux server it starts hands it to every pane")
-        self.assertEqual((code, data["verdict"], [s["name"] for s in data["back"]], [s["name"] for s in data["missing"]]),
-                         (capacity.RESTORE_PARTLY, "partly", ["slice-1"], ["work-1"]))
-        self.assertEqual(data["command"], {"code": 0, "why": "one pane was gone", "lines": ["restored 1 window"]})
-        self.assertEqual(capacity.restore_lines(code, data), [
-            "Restore: 1 of 2 came back", "came back: slice-1", "did not come back: work-1", "restore_cmd: exit 0",
-            "note · restored 1 window"])
-        self.assertEqual(self.log_events()[-1]["event"], "restore")
+    GIVEN = ("CLAUDECODE", "FLOWKIT_OWN_COMMAND", "FLOWKIT_ROLE", "FLOWKIT_TARGET", "FLOWKIT_CAPACITY_NOW", "XDG_CONFIG_HOME", "LANG")
 
-    def test_restore_runs_nothing_without_a_command_with_one_at_work_or_with_nobody_missing(self):
+    def short(self, **times):
+        """restore's times, cut short: run, quiet, most, look."""
+        return mock.patch.multiple(capacity, **{f"RESTORE_{k.upper()}": v for k, v in times.items()})
+
+    def looks(self, *listings):
+        """The stub `claude agents` answers each of `listings` in turn, one a call, then the last again;
+        None fails."""
+        folder = self.tmp / "looks"
+        folder.mkdir()
+        for n, rows in enumerate(listings):
+            (folder / f"{n}.json").write_text("" if rows is None else json.dumps(rows))
+        (folder / "n").write_text("0")
+        stub = self.tmp / "bin" / "claude"
+        stub.write_text(f"#!/bin/sh\n[ \"$1\" = agents ] || exit 0\nn=$(cat {folder}/n)\n[ -e {folder}/$n.json ] || "
+                        f"n={len(listings) - 1}\necho $((n + 1)) > {folder}/n\n[ -s {folder}/$n.json ] || exit 1\n"
+                        f"cat {folder}/$n.json\n")
+        stub.chmod(0o755)
+
+    def test_restore_runs_the_users_command_and_waits_for_the_sessions_it_brings_back(self):
+        rows, seen = self.restore_world()
+        gone = capacity.missing(capacity.running_now(rows, T + 700), rows, T + 700)
+        self.assertEqual([(s["name"], s["restorable"], s["tried"]) for s in gone], [("slice-1", True, False), ("work-1", True, False)])
+        self.assertEqual(capacity.load_config()["restore_cmd"], f"{self.tmp / 'restore.sh'}   # the save of tonight")
+        run = {"version": 1, "result": None, "why": None, "state": "running", "pid": 1, "bootId": "boot-2", "started": T + 700,
+               "ended": None, "sessions": [], "ran": None}
+        env = {"CLAUDECODE": "1", "FLOWKIT_OWN_COMMAND": "away_cmd", "FLOWKIT_ROLE": "coordinator", "FLOWKIT_TARGET": "main",
+               "FLOWKIT_CAPACITY_NOW": str(T + 730), "LANG": "xx_XX.UTF-8"}
+        with mock.patch.dict(os.environ, env), self.short(quiet=0.6, most=10, look=0.1):
+            started = time.monotonic()
+            done = capacity.restore_run(capacity.load_config()["restore_cmd"], gone, run)
+            took = time.monotonic() - started
+        self.assertEqual(seen.read_text().split(), [str(Path.home()), str(Path.home() / ".local" / "bin"), "none", "none", "none",
+                                                    "none", "none", str(self.tmp / "xdg"), "xx_XX.UTF-8"],
+                         "from home, with nothing of the session that asked: a tmux server it starts hands it to every pane")
+        self.assertGreaterEqual(took, 0.6, "work-1 never came: the wait went on until 0.6 s passed with none new")
+        self.assertLess(took, 8)
+        self.assertEqual((done["state"], done["result"], done["started"], done["ended"]), ("done", "partly", T + 700, T + 730))
+        self.assertEqual(done["sessions"], [
+            {"id": sid("5"), "name": "slice-1", "cwd": "/w/app", "pane": "main:@1.%2", "restorable": True, "tried": False, "as": None,
+             "status": "busy"},
+            {"id": sid("6"), "name": "work-1", "cwd": "/w/app", "pane": "main:@1.%3", "restorable": True, "tried": True, "as": None,
+             "status": None}])
+        self.assertEqual(done["ran"], {"code": 0, "why": "one pane was gone", "lines": ["restored 1 window"]})
+        self.assertEqual(capacity.restore_lines(done), ["Restore: 1 of 2 came back", "came back: slice-1", "did not come back: work-1",
+                                                        "restore_cmd: exit 0", "note · restored 1 window"])
+        self.assertEqual(self.log_events()[-1], {"t": T + 730, "event": "restore", "result": "partly", "code": 0, "back": 1,
+                                                 "missing": 1})
+
+    def test_restores_wait_counts_a_session_back_at_two_looks_and_ends_quiet_at_most_or_unknown(self):
+        gone = [{"id": sid("5"), "name": "slice-1", "cwd": "/w/app", "pane": "main:@1.%2", "restorable": True, "tried": False},
+                {"id": sid("6"), "name": "work-1", "cwd": "/w/app", "pane": "main:@1.%3", "restorable": True, "tried": True},
+                {"id": sid("8"), "name": "", "cwd": "/w/loose/", "pane": None, "restorable": False, "tried": False}]
+        row = lambda c, name, status="idle": {"sessionId": sid(c), "name": name, "cwd": "/w/app", "kind": "interactive", "pid": 1,
+                                              "status": status}
+        run = lambda **times: self.short(**{"quiet": 0.4, "most": 10, "look": 0.05, **times})
+
+        def ran(*listings, **times):
+            shutil.rmtree(self.tmp / "looks", ignore_errors=True)
+            self.looks(*listings)
+            with run(**times):
+                started = time.monotonic()
+                done = capacity.restore_run("true", gone, {"version": 1})
+            return done, time.monotonic() - started
+        done, took = ran([row("5", "slice-1")], [], [row("e", "slice-1")], [row("e", "slice-1", "waiting")])
+        self.assertEqual([(s["name"], s["status"], s["as"], s["tried"]) for s in done["sessions"]],
+                         [("slice-1", "waiting", sid("e"), False), ("work-1", None, None, True), ("loose", None, None, False)],
+                         "listed once is not back; slice-1 started anew in its place is, at two looks; loose was never waited for")
+        self.assertEqual(capacity.restore_lines(done), [
+            "Restore: 1 of 2 came back", f"came back: slice-1 (as {sid('e')[:8]})", "did not come back: work-1",
+            "in no tmux pane: loose", "restore_cmd: exit 0"])
+        done, took = ran(*[[row("6", "work-1")], []] * 200, most=0.8)
+        self.assertEqual((done["result"], round(took, 1) >= 0.8, took < 5), ("partly", True, True),
+                         "work-1 listed at every other look: new each time, so the wait went on to its most")
+        done, took = ran([row("5", "slice-1"), row("6", "work-1")])
+        self.assertEqual((done["result"], [s["tried"] for s in done["sessions"]], took < 0.4), ("done", [False, False, False], True),
+                         "both back at two looks: over at once")
+        done, took = ran(None)
+        self.assertEqual((done["result"], [s["tried"] for s in done["sessions"]]), ("unknown", [False, True, False]),
+                         "claude agents never answered: nobody counts as tried anew")
+        self.assertEqual(capacity.restore_lines(done)[:2], ["Restore: 0 of 2 came back; claude agents did not answer at the end",
+                                                            "not seen back: slice-1, work-1"])
+
+    def test_restore_waits_for_its_commands_process_not_its_output_and_ends_its_group_at_its_time(self):
+        left = self.tmp / "left.pid"
+        started = time.monotonic()
+        ran = capacity.run_restore(f"sleep 30 & echo $! > {left}; echo started")
+        self.assertLess(time.monotonic() - started, 10, "a process it left behind holds nothing of ours open")
+        self.assertEqual(ran, {"code": 0, "why": "", "lines": ["started"]})
+        os.kill(int(left.read_text()), signal.SIGKILL)
+        with mock.patch.object(capacity, "RESTORE_RUN", 0.5):
+            ran = capacity.run_restore(f"sleep 30 & echo $! > {left}; wait")
+        self.assertEqual(ran, {"code": None, "why": "it did not end in 0.5 s", "lines": []})
+        deadline = time.time() + 5
+        while time.time() < deadline and capacity.pid_alive(int(left.read_text())):
+            time.sleep(0.05)
+        self.assertFalse(capacity.pid_alive(int(left.read_text())), "its whole process group went")
+        self.assertEqual(capacity.run_restore("echo oops >&2; exit 3"), {"code": 3, "why": "oops", "lines": []})
+
+    def test_restore_hands_its_command_an_allowlisted_environment_and_a_locale(self):
+        env = {"HOME": "/Users/me", "USER": "me", "PATH": "/x/bin:/usr/bin:/Users/me/.claude/plugins/cache/flowkit/handoff/0.3.0/bin",
+               "CLAUDECODE": "1", "CLAUDE_CONFIG_DIR": "/Users/me/.claude", "XDG_DATA_HOME": "/x", "LC_TIME": "C",
+               "NODE_OPTIONS": "--x", "FLOWKIT_TARGET": "t", "TMUX": "/tmp/tmux-1/default,1,0", "TERM": "xterm"}
+        head = "/Users/me/.local/bin:/opt/homebrew/bin:/usr/local/bin"
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(capacity, "region_locale", return_value="en_BG.UTF-8"):
+            with mock.patch.object(capacity.sys, "platform", "darwin"):
+                self.assertEqual(capacity.restore_env(), {
+                    "HOME": "/Users/me", "USER": "me", "CLAUDE_CONFIG_DIR": "/Users/me/.claude", "XDG_DATA_HOME": "/x", "LC_TIME": "C",
+                    "PATH": f"{head}:/x/bin:/usr/bin", "LANG": "en_BG.UTF-8"})
+                os.environ["LC_ALL"] = "de_AT.UTF-8"
+                self.assertNotIn("LANG", capacity.restore_env(), "a locale of the caller's stands")
+            with mock.patch.object(capacity.sys, "platform", "linux"):
+                del os.environ["LC_ALL"]
+                self.assertNotIn("LANG", capacity.restore_env(), "only macOS's terminal sets one")
+                del os.environ["PATH"]
+                self.assertEqual(capacity.restore_env()["PATH"], f"{head}:{os.defpath}")
+        listed = "C\nPOSIX\nen_US.UTF-8\nde_AT.UTF-8\n"
+        for region, want in (("en_BG", "en_US.UTF-8"), ("de_AT@rg=atzzzz", "de_AT.UTF-8"), ("", "en_US.UTF-8")):
+            answer = lambda argv, **kw: mock.Mock(stdout=f"{region}\n" if argv[0] == "defaults" else listed)
+            with mock.patch.object(capacity.subprocess, "run", side_effect=answer):
+                self.assertEqual(capacity.region_locale(), want, region)
+        with mock.patch.object(capacity.subprocess, "run", side_effect=OSError):
+            self.assertEqual(capacity.region_locale(), "en_US.UTF-8")
+
+    def test_restore_runs_nothing_without_a_command_while_one_runs_with_claude_agents_unknown_or_none_to_restore(self):
         rows, seen = self.restore_world(command=False)
-        code, data = capacity.restore(rows, T + 700)
-        self.assertEqual((code, data["why"], [s["name"] for s in data["missing"]]),
-                         (capacity.RESTORE_REFUSED, "capacity.conf names no restore_cmd", ["slice-1", "work-1"]))
-        self.assertEqual(capacity.restore_lines(code, data),
-                         ["Restore: not run: capacity.conf names no restore_cmd", "not running: slice-1, work-1"])
+        code, data = capacity.restore(rows, t=T + 700)
+        self.assertEqual((code, data["result"], data["why"], [s["name"] for s in data["sessions"]]),
+                         (capacity.RESTORE_REFUSED, "refused", "no-command", ["slice-1", "work-1"]))
+        self.assertEqual(sorted(data), ["bootId", "ended", "pid", "ran", "result", "sessions", "started", "state", "version", "why"])
+        self.assertEqual(capacity.restore_lines(data), ["Restore: not run: capacity.conf names no restore_cmd",
+                                                        "not running: slice-1, work-1"])
         self.conf.write_text(f"restore_cmd = {self.tmp / 'restore.sh'}\n")
+        capacity.write_json(capacity.restore_path(), {"version": 1, "state": "running", "pid": 4321, "bootId": "boot-2",
+                                                      "started": T + 650, "sessions": data["sessions"][:1]})
         with open(capacity.state_dir() / "restore.lock", "w") as held:
             capacity.fcntl.flock(held, capacity.fcntl.LOCK_EX)
-            self.assertEqual(capacity.restore(rows, T + 700)[1]["why"], "a restore runs already")
+            code, data = capacity.restore(rows, t=T + 700)
+        self.assertEqual((code, data["why"], data["pid"], data["started"]), (capacity.RESTORE_REFUSED, "running", 4321, T + 650))
+        self.assertEqual(capacity.restore_lines(data), ["Restore: not run: a restore runs already (pid 4321)", "waits for: slice-1"])
+        code, data = capacity.restore(None, t=T + 700)
+        self.assertEqual((code, data["why"], capacity.restore_lines(data)),
+                         (capacity.RESTORE_REFUSED, "unknown", ["Restore: not run: claude agents did not answer"]))
         self.assertFalse(seen.exists(), "nothing was run")
-        self.assertEqual(capacity.restore(None, T + 700)[0], capacity.RESTORE_REFUSED)
-        self.agents([])
-        capacity.running_path().unlink()
-        out = self.cli("restore", "--json", at=T + 700)
-        self.assertEqual((out.returncode, json.loads(out.stdout)["verdict"]), (0, "none"), "no pass before the boot: nothing to bring back")
-        out = self.cli("restore", at=T + 700)
-        self.assertEqual((out.returncode, out.stdout.splitlines()[0]), (0, "Restore: nothing to bring back: every session that "
-                                                                         "ran before the restart runs, or has run since"))
+        data = capacity.read_running()
+        data["before"]["sessions"] = [{**s, "pane": None} if s["name"] == "work-1" else s for s in data["before"]["sessions"]]
+        capacity.write_json(capacity.running_path(), data)
+        code, data = capacity.restore(rows + [r for r in self.world if r["name"] == "slice-1"], t=T + 700)
+        self.assertEqual((code, data["result"], [(s["name"], s["restorable"]) for s in data["sessions"]]),
+                         (0, "nothing", [("work-1", False)]), "work-1 ran in no tmux pane: a restore cannot bring it back")
+        self.assertEqual(capacity.restore_lines(data), ["Restore: nothing to bring back", "in no tmux pane: work-1"])
+        self.assertFalse(seen.exists())
+
+    def test_restore_from_a_shell_runs_detached_refuses_a_second_meanwhile_and_waits_when_asked(self):
+        self.restore_world(back=("slice-1", "work-1"))
+        script = self.tmp / "restore.sh"
+        script.write_text(script.read_text().replace("#!/bin/sh\n", "#!/bin/sh\nsleep 1\n", 1))
+        out = self.cli("restore", "--detach", "--json", at=T + 700)
+        data = json.loads(out.stdout)
+        self.assertEqual((out.returncode, data["result"], data["state"], data["started"], [s["name"] for s in data["sessions"]]),
+                         (0, "started", "running", T + 700, ["slice-1", "work-1"]), out.stderr)
+        self.assertEqual(capacity.read_restore()["pid"], data["pid"])
+        out = self.cli("restore", "--json", at=T + 705)
+        self.assertEqual((out.returncode, json.loads(out.stdout)["why"], json.loads(out.stdout)["pid"]),
+                         (capacity.RESTORE_REFUSED, "running", data["pid"]), "its worker lives on after the call that started it")
+        deadline = time.time() + 30
+        while capacity.read_restore().get("state") != "done" and time.time() < deadline:
+            time.sleep(0.2)
+        done = capacity.read_restore()
+        self.assertEqual((done["result"], done["pid"], [(s["name"], s["status"]) for s in done["sessions"]]),
+                         ("done", data["pid"], [("slice-1", "busy"), ("work-1", "busy")]))
+        out = self.cli("restore", at=T + 760)
+        self.assertEqual((out.returncode, out.stdout.splitlines()), (0, ["Restore: nothing to bring back"]), out.stderr)
+        self.agents([])  # a new boot, and nobody runs
+        with self.booting(3, T + 800):
+            out = self.cli("restore", "--json", at=T + 900)
+        data = json.loads(out.stdout)
+        self.assertEqual((out.returncode, data["result"], data["state"], data["ended"]), (0, "done", "done", T + 900), out.stderr)
+        self.assertEqual([(s["name"], s["status"]) for s in data["sessions"]], [
+            ("coord-1", "busy"), ("deep-1", "busy"), ("idle-1", "idle"), ("slice-1", "busy"), ("work-1", "busy")])
 
     def test_the_restart_hold_queues_a_continuation_and_a_watchs_launch_and_launches_nothing(self):
         self.restart_env()
