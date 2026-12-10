@@ -1896,3 +1896,17 @@ class Lines(Watch):
         if os.environ.get("FLOWKIT_RENEW_FIXTURES") == "1":
             WATCH_LINES.write_text(json.dumps(found, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         self.assertEqual(found, json.loads(WATCH_LINES.read_text(encoding="utf-8")))
+
+    def test_a_line_keeps_one_full_stop_and_the_words_after_a_path(self):
+        self.add("--mr", MR, "--until", "merged")
+        request = self.arm()
+        spec = importlib.util.spec_from_file_location("flowkit_watch_plain", WATCH)
+        watch = importlib.util.module_from_spec(spec)
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.claude), "HOME": str(self.tmp)}):
+            spec.loader.exec_module(watch)
+            heads = [watch.section({**request, "state": "closing", "did": [], "next": "", "unstarted": "", "ready_error": "",
+                                    "outcome": {"kind": "report", "what": what, "at": T0 + 2700, "link": ""}}, T0 + 2760)
+                     .split("\nFOR ME - 1. ", 1)[1].split("\n", 1)[0]
+                     for what in ("merge blocked: conflict.", "watch broken: glab: open /tmp/x/config.yml: permission denied")]
+        self.assertEqual(heads, [f"Look at {request['base']}: merge blocked: conflict.",
+                                 f"Look at {request['base']}: watch broken: glab: open: permission denied."])
