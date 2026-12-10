@@ -4471,6 +4471,9 @@ START = """flowkit-start: a session started by a program of yours, with no termi
                     [--story <slug>…] (--take <session> | [<prompt file>] [--confirm <model>/<effort>])
                     [--dry-run]
   flowkit-start discard (<name> [--story <slug>] | --story <slug>) [--why <text>] [--dry-run]
+  flowkit-start todo-walk [<workspace>] [--repo <folder>] [--order <task>[,<task>…]]
+                          [--confirm <model>/<effort>] [--dry-run]
+  flowkit-start todo-walk --name <its name> (--at <task> | --end)
 
 workspaces  the list of workspaces.conf, `default` first: {"file": <the list's path>, "driver":
             <the launch driver>, "workspaces": [{"name", "target" (null without one), "folders"}]}.
@@ -4533,6 +4536,18 @@ discard     a start that waits, ended by hand: `> discarded <name> · <time> · 
             story); --story alone ends every start its last close leaves. From inside a Claude
             Code session --why <text> is required: the line keeps it and the session's name.
             Nothing is started, so no gate applies. The saved prompt stays.
+todo-walk   the walkthrough of the To Do list (an app's Walk Me Through): a one-off of session
+            (--kind investigation --single) named todo-walk-<MMDD>-<HHMMSS>, whose brief is the
+            plugin's scripts/todo-walk.md with that name in it and, with --order, the tasks in that
+            order as its last line, saved as ~/.claude/spawned/<name>.md. <workspace> is, without
+            one, the first workspaces.conf lists with a folder, else default. One at a time: while
+            the one started last has not ended (it said so, or its session is gone and its launch
+            is not queued; one not listed yet runs for two minutes; with no list from `claude
+            agents` it runs), a start is refused, exit 4, `running`, with its name. --at and --end,
+            with its name, are the walkthrough's own lines: they pass no gate and answer `noted`,
+            exit 16 (`gone`) unless the name is the one started last and it has not ended. Each
+            line, a start's once it started or was queued, goes into ~/.claude/flowkit/todo-walk.jsonl,
+            which the board reads (its `todoWalk`).
 
 <workspace> is `default` or a workspace of workspaces.conf. The folder is --repo, else the first
 folder the workspace lists. The rung is found as flowkit-launch finds it (rung_cmd= of
@@ -4567,10 +4582,12 @@ The answer is one JSON object on stdout, every key there whatever the answer (nu
 nothing to say); what flowkit-spawn prints goes to stderr with the lines about the rung.
 
   result    started, queued, refused or dry-run; from tmux also up (a server runs: nothing done),
-            from new --take also taken, from discard also discarded
+            from new --take also taken, from discard also discarded, from todo-walk --at and --end
+            also noted
   exit      the exit code
   refused   why not, one word: usage, workspace (not listed), folder, away, rung, conf, effort,
-            gone (next, discard: no session of that name waits), inside, exists (new: the name is
+            gone (next, discard: no session of that name waits; todo-walk: not the walkthrough
+            started last), inside, exists (new: the name is
             listed), story (new, discard: no such story), session (new --take: no running session
             answers),
             and flowkit-spawn's: driver, outside, nowhere, running, coordinator, busy, dirty,
@@ -4609,7 +4626,8 @@ Exit codes are flowkit-spawn's, and six of its own (12, 13, 14, 16, 17 and 18):
       handoff.conf that cannot be used (tmux: no tmux_cmd= line), or (new, discard) no such story
   3   no place to launch in: not inside tmux and the workspace has no `target`
   4   a session of that name runs, or the workspace has a coordinator (new --take: the session is
-      another workspace's; discard: a session of that name runs, so it waits for no start)
+      another workspace's; discard: a session of that name runs, so it waits for no start;
+      todo-walk: a walkthrough runs)
   5 to 10  flowkit-spawn's: a busy place, uncommitted changes, no driver, a folder not trusted,
       a start that failed, a session that exited twice
   11  queued
@@ -4617,7 +4635,8 @@ Exit codes are flowkit-spawn's, and six of its own (12, 13, 14, 16, 17 and 18):
   13  the effort needs --confirm, or cannot be confirmed here
   14  rung_cmd is set and gave no rung
   15  a launch hold is set
-  16  no session of that name waits (next, discard)
+  16  no session of that name waits (next, discard); todo-walk --at and --end: the name is not the
+      walkthrough started last, or it ended
   17  tmux is not started from inside a Claude Code session
   18  new --take: no running session answers to the word, or more than one does
   19  flowkit-spawn's: the launch waits in the queue already (refused `queued`); `text` names its
@@ -5139,6 +5158,8 @@ def start(argv):
             {**entry, "workspace": entry["workspace"] if entry["workspace"] in listed
              else backend.workspace(entry["story"] or "", "", "", entry["repo"] or "", listed)[0]} for entry in waiting()]}))
         return 0
+    if verb == "todo-walk":
+        return start_todo_walk(args, say, refuse, out, known)
     takes = {"--dry-run": 0, **({} if verb in ("tmux", "discard") else {"--confirm": 1}),
              **({"--repo": 1} if verb in ("coord", "session") else {}),
              **({"--kind": 1, "--story": 1, "--single": 0, "--name": 1, "--about": 1} if verb == "session" else {}),
@@ -5169,7 +5190,8 @@ def start(argv):
                       "<workspace> --kind <kind> (--story <slug> | --single) [--name <name>] [--about <line>] [<prompt file>] | next "
                       "<name> | tmux "
                       "<workspace> | new <name> --folder <path>… [--target <server>/<session>] [--story <slug>…] (--take <session> "
-                      "| [<prompt file>]) | discard (<name> [--story <slug>] | --story <slug>) [--why <text>], with [--repo "
+                      "| [<prompt file>]) | discard (<name> [--story <slug>] | --story <slug>) [--why <text>] | todo-walk [<workspace>] "
+                      "[--order <task>,…] | todo-walk --name <name> (--at <task> | --end), with [--repo "
                       "<folder>] for coord and session, [--confirm <model>/<effort>] for all that start a session and [--dry-run] "
                       "for each that starts or discards (flowkit-start --help)")
     dry, listed, story = "--dry-run" in opts, backend.workspaces(say), opts.get("--story") if verb == "session" else None
@@ -5380,6 +5402,163 @@ def start_discard(name, opts, dry, listed, refuse, out):
         return refuse(1, "failed", f"{'an entry was not removed' if discard['written'] or not lines else home_short(file) + ' was not written'}: "
                       f"{e}", **fields)
     return out(0, result="discarded", **fields)
+
+
+TODO_WALK = CLAUDE / "flowkit" / "todo-walk.jsonl"  # the To Do walkthrough's lines: its start, where it is, its end (the board's todoWalkOf)
+TODO_WALK_BRIEF = Path(__file__).resolve().parent / "todo-walk.md"  # its one fixed brief
+TODO_WALK_STARTING = 120  # seconds a start counts as running before its session is listed (the board's WALK_STARTING_MS)
+TODO_WALK_WAIT = 120  # seconds a start waits for the lock another start holds
+
+
+def todo_walk_last():
+    """The walkthrough started last, as the board's todoWalkOf reads todo-walk.jsonl: {"start" (its newest `start`
+    line), "end" (the newest `end` line of its name from then on, else None), "task" (the task its newest `at`
+    line names, else None)}; None while the file holds no start. A line that is no object with a name and a time
+    is passed over."""
+    rows = []
+    with contextlib.suppress(OSError):
+        for line in TODO_WALK.read_bytes().decode("utf-8", errors="replace").split("\n"):
+            with contextlib.suppress(ValueError):
+                row = json.loads(line)
+                if isinstance(row, dict) and isinstance(row.get("name"), str) and row["name"] and \
+                        type(row.get("at")) in (int, float) and math.isfinite(row["at"]):
+                    rows.append(row)
+    starts = [row for row in rows if row.get("op") == "start"]
+    if not starts:
+        return None
+    mine = [row for row in rows if row["name"] == starts[-1]["name"] and row["at"] >= starts[-1]["at"]]
+    ends = [row for row in mine if row.get("op") == "end"]
+    tasks = [row["task"].strip() for row in mine if row.get("op") == "at" and isinstance(row.get("task"), str) and row["task"].strip()]
+    return {"start": starts[-1], "end": ends[-1] if ends else None, "task": tasks[-1] if tasks else None}
+
+
+def todo_walk_running(walk):
+    """The state of the walkthrough started last while it runs, as the board's todoWalkOf reads it, or None once it
+    ended: `queued` (its launch waits in the capacity queue), its session's (`working`, `needs-you`, `idle`, as
+    `claude agents` lists it), `starting` (two minutes from its start), `unknown` (`claude agents` gave no list).
+    It ended once it said so (`--end`), or once its session is gone and its launch is not queued."""
+    if walk is None or walk["end"]:
+        return None
+    name = walk["start"]["name"]
+    with contextlib.suppress(OSError):
+        for path in (CLAUDE / "capacity" / "queue").glob("*.json"):
+            with contextlib.suppress(OSError, ValueError, AttributeError):
+                if json.loads(path.read_text()).get("name") == name:
+                    return "queued"
+    try:
+        rows = backend.agents()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        rows = None
+    for row in rows if isinstance(rows, list) else []:
+        if isinstance(row, dict) and row.get("name") == name:
+            if row.get("kind") == "background" and row.get("status") is None:  # the board's stateOf
+                state = {"blocked": "needs-you", "working": "working"}.get(row.get("state"))
+            else:
+                state = {"waiting": "needs-you", "busy": "working"}.get(row.get("status"), "idle")
+            if state:
+                return state
+    if time.time() - walk["start"]["at"] / 1000 < TODO_WALK_STARTING:
+        return "starting"
+    return "unknown" if not isinstance(rows, list) else None
+
+
+def start_todo_walk(args, say, refuse, out, known):
+    """`flowkit-start todo-walk`: an app's Walk Me Through, one session that takes the person through the To Do
+    list a task at a time. The start is `session <workspace> --kind investigation --single` with the brief
+    scripts/todo-walk.md, its name and the --order line put in, saved as ~/.claude/spawned/<name>.md; one runs at a
+    time, a start refused (exit 4, `running`) while the one started last has not ended, the look and the start's
+    line under todo-walk.lock. `--name <name> --at <task>` and `--name <name> --end` are the walkthrough's own lines,
+    which pass no gate: exit 16, `gone`, unless the name is the one started last and it has not ended."""
+    takes = {"--repo": 1, "--order": 1, "--confirm": 1, "--name": 1, "--at": 1, "--dry-run": 0, "--end": 0}
+    opts, words, wrong = {}, [], False
+    while args:
+        word = args.pop(0)
+        if word in takes and word not in opts and (not takes[word] or args and not args[0].startswith("-")):
+            opts[word] = args.pop(0) if takes[word] else True
+        elif word.startswith("-"):
+            wrong = True
+        else:
+            words.append(word)
+    note = "--at" in opts or "--end" in opts
+    order = [task.strip() for task in opts.get("--order", "").split(",") if task.strip()]
+    if wrong or note != ("--name" in opts) or "--at" in opts and "--end" in opts or len(words) > (0 if note else 1) \
+            or note and any(key in opts for key in ("--repo", "--order", "--confirm", "--dry-run")) \
+            or any(not opts[key].strip() for key in ("--repo", "--confirm") if key in opts) \
+            or not all(SAFE.match(task) for task in [*order, *([opts["--at"]] if "--at" in opts else [])]) \
+            or "--order" in opts and not order or "--name" in opts and not SAFE.match(opts["--name"]):
+        return refuse(2, "usage", "called wrongly: flowkit-start todo-walk [<workspace>] [--repo <folder>] [--order <task>[,<task>…]] "
+                      "[--confirm <model>/<effort>] [--dry-run] | todo-walk --name <its name> (--at <task> | --end), a task "
+                      "being a story's name (flowkit-start --help)")
+    walk = todo_walk_last()
+    if note:
+        name = opts["--name"]
+        known.update(name=name)
+        if walk is None or walk["start"]["name"] != name or walk["end"]:
+            last = walk and walk["start"]["name"]
+            return refuse(16, "gone", f"{name} is not the walkthrough started last, or it ended: nothing is noted"
+                          + (f" (the last is {last}, {'ended' if walk['end'] else 'not ended'})" if last and last != name else ""))
+        row = {"op": "at", "name": name, "task": opts["--at"]} if "--at" in opts else {"op": "end", "name": name}
+        try:
+            with TODO_WALK.open("a") as f:
+                f.write(json.dumps({**row, "at": round(time.time() * 1000)}) + "\n")
+        except OSError as e:
+            return refuse(1, "failed", f"{home_short(TODO_WALK)} was not written: {e}")
+        return out(0, result="noted")
+    now, dry = time.time(), "--dry-run" in opts
+    name = time.strftime("todo-walk-%m%d-%H%M%S", time.localtime(now))
+    listed = backend.workspaces(say)
+    wanted = words[0] if words else next((w for w, place in listed.items() if place["folders"]), backend.DEFAULT)
+    known.update(kind="investigation", name=name, workspace=wanted)
+    rest = [*(["--repo", opts["--repo"]] if "--repo" in opts else []), *(["--confirm", opts["--confirm"]] if "--confirm" in opts else [])]
+
+    def look():
+        """The refusal while the walkthrough started last runs, else None."""
+        state = todo_walk_running(walk)
+        if state is None:
+            return None
+        other = walk["start"]["name"]
+        return refuse(4, "running", f"a walkthrough runs: {other}, " + (
+            "whether its session runs is unknown, since `claude agents` gave no list" if state == "unknown" else state)
+            + (f", at {walk['task']}" if walk["task"] else "") + f"; `flowkit-start todo-walk --name {other} --end` ends it",
+            name=other)
+
+    if dry:  # read only: no lock, no brief (a one-off's dry run needs none)
+        return look() or start(["session", wanted, "--kind", "investigation", "--single", "--name", name, *rest, "--dry-run"])
+    try:
+        TODO_WALK.parent.mkdir(parents=True, exist_ok=True)
+        lock = open(TODO_WALK.with_suffix(".lock"), "a")
+    except OSError as e:
+        return refuse(1, "failed", f"{home_short(TODO_WALK.with_suffix('.lock'))} cannot be held: {e}")
+    with lock:
+        until = time.time() + TODO_WALK_WAIT
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.time() > until:
+                    return refuse(4, "running", f"another start of a walkthrough holds {home_short(Path(lock.name))}: one is "
+                                  "being started")
+                time.sleep(0.2)
+        walk = todo_walk_last()  # as it is now that the lock is held
+        refused = look()
+        if refused is not None:
+            return refused
+        brief = SPAWNED / f"{name}.md"
+        try:
+            SPAWNED.mkdir(parents=True, exist_ok=True)
+            brief.write_text(TODO_WALK_BRIEF.read_text().replace("<name>", name).rstrip("\n") + "\n"
+                             + (f"\nOrder: {', '.join(order)}\n" if order else ""))
+        except OSError as e:
+            return refuse(1, "failed", f"the walkthrough's brief was not written: {e}")
+        code = start(["session", wanted, "--kind", "investigation", "--single", "--name", name, *rest, str(brief)])
+        if code in (0, 11):  # started or queued: the board reads it from this line on
+            repo = opts.get("--repo") or ((listed.get(wanted) or {}).get("folders") or [""])[0]
+            with contextlib.suppress(OSError), TODO_WALK.open("a") as f:
+                f.write(json.dumps({"op": "start", "name": name, "at": round(now * 1000), "workspace": wanted,
+                                    "repo": os.path.abspath(os.path.expanduser(repo)) if repo else None, "order": order,
+                                    "result": "started" if code == 0 else "queued"}) + "\n")
+        return code
 
 
 def start_tmux(wanted, target, dry, away, refuse, out):

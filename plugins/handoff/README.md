@@ -2437,8 +2437,8 @@ task and `--end` once you stop or the list is through. Each is a line of
 `~/.claude/flowkit/todo-walk.jsonl`, as the start's is: `{"op": "start", "name", "at", "workspace",
 "repo", "order", "result"}` (written once flowkit-spawn started or queued it; a refusal and a dry
 run write none), `{"op": "at", "name", "task", "at"}`, `{"op": "end", "name", "at"}`. They start
-nothing and pass no gate; exit 16, `gone`, unless the name is the walkthrough started last and it
-has not ended, so a walkthrough left over from before can never end or move a newer one. The
+nothing, pass no gate and answer `noted`; exit 16, `gone`, unless the name is the walkthrough
+started last and it has not ended, so a walkthrough left over from before can never end or move a newer one. The
 board's export gives it as `todoWalk` (its README), for a page's head line: its session, its state
 and the task it is at.
 
