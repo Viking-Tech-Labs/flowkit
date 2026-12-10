@@ -3,6 +3,7 @@ config folder of the test's own and a stub `claude`. Skipped where neither bun n
 TypeScript is on PATH, but for `version`, which answers without one; what the JSON holds is tested in
 board.test.ts, and one whole export is the fixture tests/fixtures/snapshot.json. The ticks' file is
 written here by the command itself."""
+import hashlib
 import json
 import os
 import shlex
@@ -959,7 +960,9 @@ class ToDoCheck(unittest.TestCase):
 
     def test_the_check_proposes_three_parts_for_a_step_that_has_none_which_apply_keeps(self):
         """A step whose text has no labels and that no check gave parts is `Parts: none yet.` in the digest; the session's
-        `<n> parts: … | … | …` line is a proposal after its answer's, for apply as it is. A step with parts gets none."""
+        `<n> parts: … | … | …` line is a proposal after its answer's, for apply as it is. A step with parts gets none, nor
+        does a line of a watch, and the parts of a step answered done or outdated are passed over. A person line is who
+        waits on a step."""
         self.world()
         notes = self.claude / "stories" / "notes.md"
         notes.write_text(notes.read_text() + "\n## notes-s3 · 2026-12-07 12:00\nNext: none\n\nFOR ME\n"
@@ -976,7 +979,7 @@ class ToDoCheck(unittest.TestCase):
         text = digest["text"]
         self.assertIn(f"\n{n[LATER]}. (from notes-s1, 2026-12-06 09:00) Start notes-s2 once shop-fix-1 has closed.\n   Parts: none yet.\n", text)
         self.assertIn(f"\n{n[TICK]}. (from notes-s1, 2026-12-06 09:00) Tick this one.\n\n", text, "a step with parts is asked for none")
-        self.assertEqual(text.count("   Parts: none yet.\n"), len(n) - 2)
+        self.assertEqual(text.count("   Parts: none yet.\n"), len(n) - 4, "nor a line of a watch")
         self.fake(self.said(f"{n[LATER]} keep\n"
                             f"{n[LATER]} parts: notes-s1 left it for later | only you start a session | \"start notes-s2\"\n"
                             f"- **{n[MERGE]} parts:** !12 waits for green | a merge is yours\n"
@@ -986,19 +989,23 @@ class ToDoCheck(unittest.TestCase):
                             f"{n[labelled]} parts: x\n"                   # its labels stand
                             f"{n[LOOK]} parts:  |  | \n"                  # no word in any part
                             f"{n[START]} parts: a | b | c | d\n"          # more than three
+                            f"{n[NOTICE]} parts: a | b | c\n"             # a line of a watch
+                            f"{n[LOOK]} person: **Sam**\n"
+                            f"{n[LOOK]} person: Alex\n"                   # a second
                             "99 parts: x\n"))
         out = self.run_json("check")
         self.assertIn("<n> parts: <what happened> | <why it needs the user> | <what to do>",
                       (self.tmp / "args").read_text().split("\0")[14])
         self.assertEqual([(p["n"], p["key"], p["answer"], p["do"], p["parts"]) for p in out["proposals"]], [
-            (n[MERGE], MERGE, "done", "tick", None),
-            (n[MERGE], MERGE, "parts", "parts", {"happened": "!12 waits for green", "why": "a merge is yours", "todo": None}),
+            (n[MERGE], MERGE, "done", "tick", None),  # its parts passed over: it is done
             (n[LATER], LATER, "parts", "parts", {"happened": "notes-s1 left it for later", "why": "only you start a session", "todo": "start notes-s2"})])
+        self.assertEqual(out["people"], [{"n": n[LOOK], "key": LOOK, "story": "shop", "at": 1796644800000, "person": "Sam"}])
         self.assertEqual(out["kept"], [n[LATER]])
         self.assertEqual(sorted(out["unanswered"]), sorted(k for key, k in n.items() if key not in (LATER, MERGE)), "a parts line is no answer")
         self.assertEqual([(u["line"], u["why"]) for u in out["unread"]],
                          [(f"{n[MERGE]} parts: again", "again"), (f"{n[TICK]} parts: x | y | z", "parts"), (f"{n[labelled]} parts: x", "parts"),
-                          (f"{n[LOOK]} parts:  |  |", "parts"), (f"{n[START]} parts: a | b | c | d", "parts"), ("99 parts: x", "number")])
+                          (f"{n[LOOK]} parts:  |  |", "parts"), (f"{n[START]} parts: a | b | c | d", "parts"), (f"{n[NOTICE]} parts: a | b | c", "parts"),
+                          (f"{n[LOOK]} person: Alex", "again"), ("99 parts: x", "number")])
         # apply takes a proposal's parts as they are, with its step's time
         (lp,) = [p for p in out["proposals"] if p["key"] == LATER]
         applied = self.run_json("apply", "-", stdin=json.dumps([{"key": lp["key"], "do": "parts", "at": lp["at"], **lp["parts"]}]))
@@ -1041,6 +1048,116 @@ class ToDoCheck(unittest.TestCase):
         for args, stdin in ((["check", "no bars"], None), (["digest", "-"], "[]"), (["digest", "-"], "{}"), (["check", KEY, "-"], None)):
             out = self.board(*args, stdin=stdin)
             self.assertEqual((out.returncode, out.stdout), (2, ""), args)
+
+    def test_the_automatic_run_checks_when_something_changed_and_keeps_what_it_said_in_its_file(self):
+        """`check --auto`: a look, and a check of every open step when the digest holds a fact its last run that
+        answered was not given; its file is the README's table, written whole; the snapshot reads it."""
+        shop_s1 = 1796637600000  # shop-s1's close, 10:00 UTC
+        self.world({"version": 1, "ticks": {BY_HAND: True}, "unticked": {START: shop_s1 + 60_000}})
+        n = {s["key"]: s["n"] for s in self.run_json("digest")["steps"]}
+        self.fake(self.said(f"{n[MERGE]} done: !12 merged\n{n[ALARM]} keep\n{n[NOTICE]} keep\n"
+                            f"{n[LOOK]} shorter: Pick a name\n{n[LOOK]} person: Sam\n"     # no titles: a shorter is keep
+                            f"{n[START]} outdated: shop-s3 closed\n"                       # unticked after its at: keep
+                            f"{n[LATER]} keep\n{n[LATER]} parts: notes-s1 left it | you start it | start notes-s2\n"
+                            f"{n[TICK]} unsure: no word of it\nabout notes: Keep the notes in one place\n"))
+        out = self.run_json("check", "--auto")
+        args = (self.tmp / "args").read_text().split("\0")[:-1]
+        self.assertEqual((args[13], "<n> shorter:" in args[14], "<n> person: <their name>" in args[14]), ("--system-prompt", False, True))
+        self.assertEqual({k: out[k] for k in ("news", "count", "kept", "unanswered", "error")},
+                         {"news": True, "count": 7, "kept": sorted([n[ALARM], n[NOTICE], n[LOOK], n[START], n[LATER]]), "unanswered": [], "error": None})
+        self.assertEqual([(p["key"], p["answer"]) for p in out["proposals"]], sorted(
+            [(MERGE, "done"), (LATER, "parts"), (TICK, "unsure")], key=lambda p: n[p[0]]))
+        self.assertEqual(out["people"], [{"n": n[LOOK], "key": LOOK, "story": "shop", "at": shop_s1 + 7_200_000, "person": "Sam"}])
+        path = self.claude / "flowkit" / "board-check.json"
+        store = json.loads(path.read_text())
+        self.assertEqual(list(store), ["version", "at", "state", "error", "text", "next", "session", "checking", "facts", "steps", "stories"])
+        self.assertEqual({k: store[k] for k in ("version", "at", "state", "error", "text", "next", "checking")},
+                         {"version": 1, "at": out["at"], "state": "done", "error": None, "text": None, "next": out["at"] + 15 * 60_000, "checking": None})
+        self.assertEqual(store["session"], {"model": "sonnet", "effort": "high", "id": "c0ffee", "costUsd": 0.03, "ms": 4200})
+        entry = lambda key, answer, why=None, parts=None, person=None: {
+            "answer": answer, "why": why, "at": next(s["at"] for s in out_steps if s["key"] == key), "parts": parts, "person": person, "checkedAt": out["at"]}
+        out_steps = self.run_json("digest")["steps"]
+        self.assertEqual(store["steps"], {
+            MERGE: entry(MERGE, "done", "!12 merged"), ALARM: entry(ALARM, "keep"), NOTICE: entry(NOTICE, "keep"),
+            LOOK: entry(LOOK, "keep", person="Sam"), START: entry(START, "keep"),
+            LATER: entry(LATER, "keep", parts={"happened": "notes-s1 left it", "why": "you start it", "todo": "start notes-s2"}),
+            TICK: entry(TICK, "unsure", "no word of it")})
+        self.assertEqual(store["stories"], {"notes": {"text": "Keep the notes in one place", "at": out["at"]}})
+        sha = lambda fact: hashlib.sha1(fact.encode()).hexdigest()[:12]
+        self.assertTrue({sha(f"step|{MERGE}|{shop_s1}"), sha(f"req|{MERGE}|{MR}/12|merged"), sha(f"ses|{START}|shop-s3|closed"),
+                         sha(f"ses|{LATER}|shop-fix-1|live"), sha(f"ses|{LATER}|notes-s2|pending"), sha("sec|shop|shop-s3|1796659200000"),
+                         sha("sec|notes|notes-s1|1796547600000")} <= set(store["facts"]), store["facts"])
+        self.assertFalse((self.claude / "flowkit" / "board-check.lock").exists(), "the lock goes with the run")
+        snap = self.snapshot("--agents", "-", agents=[])
+        self.assertEqual(snap["todoCheck"], {k: store[k] for k in ("at", "state", "error", "text", "next")})
+        checked = {s["key"]: s["checked"] for st in snap["stories"] for s in st["steps"]}
+        self.assertEqual((checked[MERGE]["answer"], checked[LOOK]["person"]), ("done", "Sam"))
+        self.assertEqual([st["aboutProposed"] for st in snap["stories"] if st["story"] == "notes"], [store["stories"]["notes"]])
+
+        # nothing changed: a look, no session; only `at` and `next` move
+        (self.tmp / "args").unlink()
+        again = self.run_json("check", "--auto")
+        self.assertEqual({k: again[k] for k in ("news", "count", "session", "proposals", "kept", "people", "skipped")},
+                         {"news": False, "count": 0, "session": None, "proposals": [], "kept": [], "people": [], "skipped": []})
+        self.assertFalse((self.tmp / "args").exists(), "no session")
+        looked = json.loads(path.read_text())
+        self.assertEqual({**looked, "at": store["at"], "next": store["next"]}, store)
+        self.assertEqual(looked["next"], looked["at"] + 15 * 60_000)
+
+        # a newer section: a run, whose session answers two steps; the rest keep their entries and of their facts those
+        # the run before had, so a fact of theirs that changed is news to the next look (notes-s2 is no longer the start
+        # notes' last close leaves to you), and one that did not is none
+        notes = self.claude / "stories" / "notes.md"
+        notes.write_text(notes.read_text() + "\n## notes-s3 · 2026-12-08 09:00\nNext: none\n")
+        n = {s["key"]: s["n"] for s in self.run_json("digest")["steps"]}  # notes changed last: numbered first now
+        self.fake(self.said(f"{n[MERGE]} done: merged at 14:00\n{n[TICK]} done: ticked by hand\n"))
+        self.run_json("check", "--auto")
+        third = json.loads(path.read_text())
+        self.assertEqual((third["steps"][MERGE]["why"], third["steps"][TICK]["answer"], third["steps"][LATER], third["stories"]),
+                         ("merged at 14:00", "done", store["steps"][LATER], {}))
+        self.assertTrue({sha("sec|notes|notes-s3|1796720400000"), sha(f"step|{LATER}|1796547600000")} <= set(third["facts"]))
+        self.assertNotIn(sha(f"ses|{LATER}|notes-s2|named"), third["facts"])
+        self.fake(self.said(f"{n[LATER]} keep\n"))
+        self.assertTrue(self.run_json("check", "--auto")["news"], "a changed fact of a step left unanswered")
+        (self.tmp / "args").unlink()
+        self.assertFalse(self.run_json("check", "--auto")["news"], "a step left unanswered is no news while its facts stand")
+
+        # a failure: `failed`, why, and an hour; what the last run that answered kept stays
+        notes.write_text(notes.read_text() + "\nFOR ME\n1. Say which goes first.\n")
+        self.fake(self.said("Invalid API key", is_error=True), 1)
+        before = json.loads(path.read_text())
+        failed = self.run_json("check", "--auto", code=1)
+        self.assertEqual((failed["news"], failed["error"]), (True, "failed"))
+        after = json.loads(path.read_text())
+        self.assertEqual({k: after[k] for k in ("state", "error", "text")}, {"state": "failed", "error": "failed", "text": failed["text"]})
+        self.assertAlmostEqual(after["next"], time.time() * 1000 + 3_600_000, delta=60_000)
+        self.assertEqual({k: after[k] for k in ("at", "facts", "steps", "stories", "session", "checking")},
+                         {k: before[k] for k in ("at", "facts", "steps", "stories", "session", "checking")})
+        for word in ("--auto x", "--auto -"):
+            self.assertEqual(self.board("check", *word.split()).returncode, 2, word)
+
+    def test_one_automatic_run_at_a_time_and_its_file_says_checking_for_ten_minutes(self):
+        self.world()
+        self.fake(self.said("1 keep"))
+        lock = self.claude / "flowkit" / "board-check.lock"
+        now = int(time.time() * 1000)
+        lock.write_text(json.dumps({"pid": os.getpid(), "at": now}))
+        out = self.board("check", "--auto")
+        self.assertEqual((out.returncode, out.stdout), (3, ""), "held by a run that lives")
+        self.assertFalse((self.tmp / "args").exists())
+        self.assertFalse((self.claude / "flowkit" / "board-check.json").exists(), "it wrote nothing")
+        for held in ({"pid": gone(), "at": now}, {"pid": os.getpid(), "at": now - 11 * 60_000}, {"pid": os.getpid(), "at": now},):
+            if held["at"] == now and held["pid"] == os.getpid():  # from before the boot
+                self.env["FLOWKIT_CAPACITY_BOOT"] = str(now // 1000 + 1)
+            lock.write_text(json.dumps(held))
+            self.run_json("check", "--auto")
+            self.assertFalse(lock.exists(), held)
+        self.env.pop("FLOWKIT_CAPACITY_BOOT")
+        path = self.claude / "flowkit" / "board-check.json"
+        store = json.loads(path.read_text())
+        for began, state in ((now, "checking"), (now - 11 * 60_000, "done")):
+            path.write_text(json.dumps({**store, "checking": {"pid": os.getpid(), "at": began}}))
+            self.assertEqual(self.snapshot("--agents", "-", agents=[])["todoCheck"]["state"], state, began)
 
     def test_apply_makes_each_change_and_reports_each_step_it_no_longer_finds(self):
         self.world()
