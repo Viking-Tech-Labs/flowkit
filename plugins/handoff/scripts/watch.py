@@ -1063,7 +1063,7 @@ def parts(happened, why, todo, expect):
 def plain(what):
     """What the watch saw, for a step's one line: no aside in brackets, no path, and after a `; ` no reason
     behind a `: ` (What happened keeps it whole)."""
-    what = re.sub(r"(?: in)? (?:/|~/)\S*", "", re.sub(r" *[(][^()]*[)]", "", what))
+    what = re.sub(r"(?: in)? (?:/|~/)\S*?(?=[.,:;]?(?:\s|$))", "", re.sub(r" *[(][^()]*[)]", "", what))
     first, said, rest = what.partition("; ")
     return first + said + rest.split(": ", 1)[0]
 
@@ -1133,7 +1133,7 @@ def section(arm, t):
                   if out["kind"] == "blocked" else "nothing more comes from this watch" if arm["phase"] == "target"
                   else "this watch has ended and writes nothing more"
                   + ("; armed again, it writes its own section when that pipeline ends" if "to watch it again" in again else ""))
-        for_me.append(f"Look at {arm['base']}: {plain(out['what'])}." + parts(
+        for_me.append(f"Look at {arm['base']}: {plain(out['what'])}".rstrip(".") + "." + parts(
             f"{out['what']} at {clock(out['at'])}" + (f", for {arm['url']}" if arm.get("url") and arm["url"] != link else ""),
             "the request has merged, and what its target branch does after is reported, never fixed" if arm["phase"] == "target"
             else WHY_YOU.get(out["kind"], WHY_YOU["report"]),
