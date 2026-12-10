@@ -571,6 +571,41 @@ test('a registered watch is no session: the card runs while its name has no sect
   expect(of(red + close('w-fix-1', HOUR, `watching app!7#2 (${MR}/7)`))?.why).toBe('watching app!7#2')
 })
 
+test('a watch added again takes over what its end left: no step of that end, no launch pending, the new arm watched', () => {
+  const red = `## cut · ${stamp(3 * HOUR)}\nWatch: check red: not yet · sha abc1234 · 0 min\nNext: pending st-rerun\nPrompt: /p/st-rerun.md — launch: cd /w/app && claude -n st-rerun "$(cat /p/st-rerun.md)"\nDONE - nothing new\nFOR ME - 1. check red: not yet: cut; start st-rerun yourself: \`claude -n st-rerun\`\nOPEN - check red: not yet\nLEFT - nothing left\n\n`
+  const rearm = `## cut (re-armed as cut#2) · ${stamp(2 * HOUR)}\nWatch: re-armed as cut#2 · sha abc1234\nNext: watching cut#2\nDONE - cut#2 watches again\nFOR ME - nothing new\nOPEN - nothing\nLEFT - nothing left\n\n`
+  const of = (text: string) => {
+    const all = [parseStory('re', text, NOW - HOUR) as Story]
+    const out = exportOf(all, buildSnapshot(all, [], new Map(), NOW))
+    const s = out.stories[0]
+    return [s?.state, s?.why, s?.steps.map(x => x.from), s?.forMeFrom, out.needsYou.map(n => n.name)]
+  }
+  expect(of(red)).toEqual(['needs-you', 'launch pending: st-rerun', ['cut'], 'cut', ['st-rerun']])
+  expect(of(red + rearm)).toEqual(['running', 'watching cut#2', [], null, []])
+  // the new arm's own end is its own: a red of it is yours again
+  const again = `## cut#2 · ${stamp(HOUR)}\nWatch: check red: gone · sha abc1234 · 60 min\nNext: pending st-rerun\nFOR ME - 1. check red: gone: cut#2\n\n`
+  expect(of(red + rearm + again)).toEqual(['needs-you', 'launch pending: st-rerun', ['cut#2'], 'cut#2', ['st-rerun']])
+})
+
+test('a session closed in another story since it was promised, or launched, owes the story that names it no close', () => {
+  const of = (texts: Record<string, string>) => {
+    const all = Object.entries(texts).map(([name, text]) => parseStory(name, text, NOW - HOUR, true) as Story)
+    return Object.fromEntries(buildSnapshot(all, [], new Map(), NOW).cards.map(c => [c.story, [c.state, c.why]]))
+  }
+  const started = close('a-s1', 3 * HOUR, 'started x-s2')
+  const stalled = ['stalled', 'x-s2: no session, no close']
+  expect(of({ a: started, b: close('x-s2', 2 * HOUR, 'none') }).a).toEqual(['done', 'closed in b'])
+  // a close of its name before the promise is another run's, and so is one before a newer promise
+  expect(of({ a: started, b: close('x-s2', 4 * HOUR, 'none') }).a).toEqual(stalled)
+  expect(of({ a: started + close('a-s1', HOUR, 'started x-s2'), b: close('x-s2', 2 * HOUR, 'none') }).a).toEqual(stalled)
+  // a last close that says none says so
+  expect(of({ a: started + close('a-s2', HOUR, 'none'), b: close('x-s2', 2 * HOUR, 'none') }).a).toEqual(['done', 'last close says Next: none'])
+  // a story with no close yet whose launch closed elsewhere is done; its reporter owes nothing
+  const launched = `> launched u-report · ${stamp(3 * HOUR)}\n> launched u-s1 · ${stamp(3 * HOUR)}\n`
+  expect(of({ u: launched, b: close('u-s1', 2 * HOUR, 'none') }).u).toEqual(['done', 'closed in b'])
+  expect(of({ u: launched }).u).toEqual(['stalled', 'u-s1: no session, no close'])
+})
+
 test('the open watches of status.json keep a story running whose last close is another repo\'s', () => {
   const text = `${close('t-app', 3 * HOUR, `watching app!7 (${MR}/7)`)}${close('t-lib', 3 * HOUR, `watching lib!4 (${MR}/4)`)}${green('app!7', 2 * HOUR)}`
   const parsed = parseStory('two', text, NOW - 2 * HOUR)

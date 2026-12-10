@@ -1578,6 +1578,76 @@ class Timed(Launches):
         self.assertTrue(self.story().endswith(f"> discarded st-rerun · {self.stamp(T0 + 660)} · by st-s1: its watch cut#2 dropped\n"),
                         "a session that drops it is named")
 
+    def handoff(self):
+        """handoff.py's readers of a story file, which the board's tests hold to the same cases."""
+        spec = importlib.util.spec_from_file_location("flowkit_handoff_rearm", self.script.parent / "handoff.py")
+        hand = importlib.util.module_from_spec(spec)
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.claude), "HOME": str(self.tmp)}):
+            spec.loader.exec_module(hand)
+        return hand
+
+    def test_a_watch_added_again_takes_over_what_its_red_left_you(self):
+        prompt, code = self.rerun(), self.tmp / "code"
+        check = f'read c m < {code}; echo "$m"; exit $c'
+        code.write_text("1 not yet")
+        name = self.add("--check", check, "--name", "cut", "--on-green", str(prompt))
+        self.poll(T0 + 60)
+        self.assertEqual((bare(self.section(name))[2], [e["name"] for e in self.waiting()]), ("Next: pending st-rerun", ["st-rerun"]))
+        code.write_text("2 not yet")
+        out = self.watch("add", "--story", "st", "--check", check, "--name", "cut", "--on-green", str(prompt), at=T0 + 600)
+        self.assertEqual((out.stdout, out.stderr), (
+            f"watching cut#2 · sha {self.pushed[:7]} · until green\ntook over what cut left you at {self.clock(T0 + 60)} "
+            "(check red: not yet): the start of st-rerun and its FOR ME steps are the watch's again\n", ""))
+        self.assertEqual(self.story().split("\n## ")[-1].splitlines(), [
+            f"cut (re-armed as cut#2) · {self.stamp(T0 + 600)}", f"Watch: re-armed as cut#2 {self.clock(T0 + 600)} · sha {self.pushed[:7]}",
+            "Next: watching cut#2", f"DONE - cut#2 watches again and starts st-rerun on green: what cut left you at "
+            f"{self.clock(T0 + 60)} (check red: not yet) is the watch's again", "FOR ME - nothing new", "OPEN - nothing",
+            "LEFT - see the close that registered this watch"])
+        path, hand = self.claude / "stories" / "st.md", self.handoff()
+        self.assertEqual((self.waiting(), hand.left_pending(path), hand.story_steps("st", hand.story_read(path.read_bytes()))),
+                         ([], [], []), "no start left and no step: the watch makes the start on green")
+        before = self.story()
+        self.assertEqual(self.add("--check", check, "--name", "cut", "--on-green", str(prompt), at=T0 + 660), "cut#2")
+        self.assertEqual(self.story(), before, "added again while it waits: nothing more to take over")
+        code.write_text("1 gone")
+        self.poll(T0 + 720)
+        self.assertEqual(bare(self.section("cut#2"))[2], "Next: pending st-rerun")
+        self.assertEqual(hand.left_pending(path), ["st-rerun"], "the red of the watch added again is the user's again")
+        out = self.watch("add", "--story", "st", "--check", check, "--name", "cut", "--on-green", str(prompt), at=T0 + 780)
+        self.assertEqual(out.stdout.splitlines()[1], f"took over what cut#2 left you at {self.clock(T0 + 720)} (check red: gone): "
+                         "the start of st-rerun and its FOR ME steps are the watch's again")
+        self.assertTrue(self.story().split("\n## ")[-1].startswith(f"cut#2 (re-armed as cut#3) · {self.stamp(T0 + 780)}\n"))
+        self.assertEqual((self.waiting(), hand.left_pending(path)), ([], []))
+
+    def test_a_watch_added_again_leaves_what_it_does_not_take_over(self):
+        prompt = self.rerun()
+        self.add("--check", "exit 1", "--name", "cut", "--on-green", str(prompt))
+        self.poll(T0 + 60)
+        self.section("cut")
+        out = self.watch("add", "--story", "st", "--check", "exit 2", "--name", "cut", at=T0 + 120)
+        self.assertEqual(out.stdout, f"watching cut#2 · sha {self.pushed[:7]} · until green\n", "it makes no start: the start stays yours")
+        other = self.tmp / "other.md"
+        other.write_text("Today: another.\n")
+        out = self.watch("add", "--story", "st", "--check", "exit 2", "--name", "pin", "--on-green", str(other), at=T0 + 180)
+        self.assertEqual(out.stdout, f"watching pin · sha {self.pushed[:7]} · until green\n", "another name and another prompt")
+        self.assertNotIn("(re-armed as", self.story())
+        self.assertEqual([e["name"] for e in self.waiting()], ["st-rerun"])
+        # the same prompt under another name takes it over, and so does a request's watch added again after its report
+        out = self.watch("add", "--story", "st", "--check", "exit 2", "--name", "cut-again", "--on-green", str(prompt), at=T0 + 240)
+        self.assertEqual(out.stdout.splitlines()[1:], ["took over what cut left you at "
+                                                       f"{self.clock(T0 + 60)} (check red): the start of st-rerun and its FOR ME "
+                                                       "steps are the watch's again"])
+        self.assertTrue(self.story().split("\n## ")[-1].startswith("cut (re-armed as cut-again) · "))
+        self.add("--mr", MR)
+        self.poll(T0 + 16 * 60, self.mr(), name="repo!12")
+        self.section()
+        out = self.watch("add", "--story", "st", "--mr", MR, at=T0 + 20 * 60)
+        self.assertEqual(out.stdout.splitlines()[1:], [f"took over what repo!12 left you at {self.clock(T0 + 16 * 60)} (no pipeline "
+                                                       f"for {self.pushed[:7]} after 15 min): its FOR ME steps are the watch's again"])
+        self.assertEqual(self.story().split("\n## ")[-1].splitlines()[:3], [
+            f"repo!12 (re-armed as repo!12#2) · {self.stamp(T0 + 20 * 60)}",
+            f"Watch: re-armed as repo!12#2 {self.clock(T0 + 20 * 60)} · sha {self.pushed[:7]}", "Next: watching repo!12#2"])
+
 
 WATCH_LINES = PLUGIN / "tests" / "fixtures" / "watch-lines.json"
 
@@ -1883,6 +1953,7 @@ class Lines(Watch):
                 (4, "no result after the merge", end("report", "merged; no result in 6 h (last answer: running)",
                                                      phase="target"), True),
                 (4, "a check's start left to you", end("report", "no result in 6 h (last answer: not yet)", arm=check), True),
+                (4, "a check's red", end("red", "check red: release 2.4 was deleted", arm=check), True),
             ]
             # the paths and the commit are this run's: written as the docs write them
             same = [(str(self.tmp), "/Users/me"), (request["sha"], "f" * 40), (request["sha"][:7], "f" * 7)]

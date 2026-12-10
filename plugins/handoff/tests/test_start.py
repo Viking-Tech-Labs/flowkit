@@ -1206,6 +1206,30 @@ class Found(Case):
             spec.loader.exec_module(module)
         return module
 
+    def test_a_session_that_closed_in_another_story_is_no_close_missing(self):
+        """As the board's card reads it (closedAway): from the minute of its newest promise here, or of its
+        launch in a story with no close yet."""
+        handoff = self.module()
+        read = lambda text: {**handoff.story_read(text.encode("utf-8")), "changed": self.now}
+        over = lambda slug, text, closed: handoff.story_over(slug, read(text), set(), [], closed)
+        started = "## a-s1 · 2026-12-01 09:00\nNext: started x-s2\n"
+        b = lambda at: {"x-s2": [("b", at)], "u-s1": [("b", at)]}
+        self.assertEqual([over("a", started, b("2026-12-01 09:30")), over("a", started, b("2026-12-01 08:59")),
+                          over("a", started, {"x-s2": [("a", "2026-12-01 09:30")]}),
+                          over("a", started + "## a-s1 · 2026-12-01 10:00\nNext: started x-s2\n", b("2026-12-01 09:30"))],
+                         [True, False, False, False], "closed in b since: over; before it, in its own story's map, or before a newer promise: not")
+        launched = "> launched u-report · 2026-12-01 09:00\n> launched u-s1 · 2026-12-01 09:00\n"
+        self.assertEqual([over("u", launched, b("2026-12-01 09:30")), over("u", launched, {}),
+                          over("u", "> launched u-report · 2026-12-01 09:00\n", b("2026-12-01 09:30")),
+                          over("u", "> launched u-s1\n", b("2026-12-01 09:30"))],
+                         [True, False, False, False], "a launch with no time counts from the file's change")
+        sid = "0a1b2c3d-0000-4000-8000-000000000001"
+        self.runs(sid, "mobile-coordinator", 1796110000)
+        self.story("a", f"> launched a-s1 · 2026-12-01 09:00 · by mobile-coordinator ({sid})\n{started}", 1)
+        self.assertEqual([t["story"] for t in self.found()["coordinators"][0]["tasks"]], ["a"], "x-s2 owes a close")
+        self.story("b", "## x-s2 · 2026-12-01 09:30\nNext: none\n", 1)
+        self.assertEqual(self.found()["coordinators"][0]["tasks"], [], "it closed in b")
+
     def test_the_launch_line_is_read_as_the_board_reads_it(self):
         handoff = self.module()
         for case in json.loads((FIXTURES.parent / "launched-by.json").read_text(encoding="utf-8")):

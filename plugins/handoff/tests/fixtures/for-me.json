@@ -345,5 +345,23 @@
         "text": "Read the notes."
       }
     ]
+  },
+  {
+    "case": "a watch's section that a later watch's section of its name follows lists no step: that later one is the watch added again, which took over what the end left; a watch's section of another name keeps its own, and so does each close of a session that closed twice",
+    "story": "## cut · 2026-12-07 10:00\nWatch: check red: not yet 10:00 · sha abc1234 · 0 min\nNext: pending st-rerun\nPrompt: /Users/me/.claude/spawned/st-rerun.md — launch: cd /Users/me/repo && claude -n st-rerun \"$(cat /Users/me/.claude/spawned/st-rerun.md)\"\nWaits: the watch cut ended with no green: check red: not yet\nDONE - nothing new\nFOR ME - 1. check red: not yet: cut; start st-rerun yourself: `cd /Users/me/repo && claude -n st-rerun \"$(cat /Users/me/.claude/spawned/st-rerun.md)\"`\n   What happened: check red: not yet at 10:00.\n   Why you: the watch starts a fix slice for a merge or pull request alone, and the red of a check or a branch ends it.\n   What to do: see what it waited for.\nOPEN - check red: not yet\nLEFT - see the close that registered this watch\n\n## lib!9 · 2026-12-07 10:05\nWatch: pipeline red 10:05 · sha abc1234 · 5 min · https://gitlab.com/g/p/-/merge_requests/9\nNext: none\nDONE - nothing new\nFOR ME - 1. pipeline red: https://gitlab.com/g/p/-/merge_requests/9\nOPEN - pipeline red\nLEFT - nothing left\n\n## s1 · 2026-12-07 10:10\nNext: started s1\nFOR ME\n1. One.\n\n## cut (re-armed as cut#2) · 2026-12-07 10:20\nWatch: re-armed as cut#2 10:20 · sha abc1234\nNext: watching cut#2\nDONE - cut#2 watches again and starts st-rerun on green: what cut left you at 10:00 (check red: not yet) is the watch's again\nFOR ME - nothing new\nOPEN - nothing\nLEFT - see the close that registered this watch\n\n## s1 · 2026-12-07 10:30\nNext: none\nFOR ME\n1. Two.\n",
+    "steps": [
+      {
+        "key": "st|s1|two.",
+        "text": "Two."
+      },
+      {
+        "key": "st|s1|one.",
+        "text": "One."
+      },
+      {
+        "key": "st|lib!9|1. pipeline red: https://gitlab.com/g/p/-/merge_requests/9",
+        "text": "1. pipeline red: https://gitlab.com/g/p/-/merge_requests/9"
+      }
+    ]
   }
 ]

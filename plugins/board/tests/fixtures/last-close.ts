@@ -114,5 +114,10 @@ export default [
     "case": "no close, no start",
     "story": "# a plan\n\nNext: pending a-s2\n",
     "left": []
+  },
+  {
+    "case": "a watch's end that left a start, then the section of that watch added again: no start is left",
+    "story": "## cut · 2026-12-07 10:00\nWatch: check red: not yet 10:00 · sha abc1234 · 0 min\nNext: pending st-rerun\nPrompt: /Users/me/.claude/spawned/st-rerun.md — launch: cd /Users/me/repo && claude -n st-rerun \"$(cat /Users/me/.claude/spawned/st-rerun.md)\"\nWaits: the watch cut ended with no green: check red: not yet\nDONE - nothing new\nFOR ME - 1. check red: not yet: cut; start st-rerun yourself: `cd /Users/me/repo && claude -n st-rerun \"$(cat /Users/me/.claude/spawned/st-rerun.md)\"`\n   What happened: check red: not yet at 10:00.\n   Why you: the watch starts a fix slice for a merge or pull request alone, and the red of a check or a branch ends it.\n   What to do: see what it waited for.\nOPEN - check red: not yet\nLEFT - see the close that registered this watch\n\n## cut (re-armed as cut#2) · 2026-12-07 10:20\nWatch: re-armed as cut#2 10:20 · sha abc1234\nNext: watching cut#2\nDONE - cut#2 watches again and starts st-rerun on green: what cut left you at 10:00 (check red: not yet) is the watch's again\nFOR ME - nothing new\nOPEN - nothing\nLEFT - see the close that registered this watch\n\n",
+    "left": []
   }
 ]
