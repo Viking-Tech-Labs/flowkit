@@ -5578,6 +5578,9 @@ def start_todo_walk(args, say, refuse, out, known):
                 f.write(json.dumps({"op": "start", "name": name, "at": round(now * 1000), "workspace": wanted,
                                     "repo": os.path.abspath(os.path.expanduser(repo)) if repo else None, "order": order,
                                     "result": "started" if code == 0 else "queued"}) + "\n")
+        else:  # refused: nothing runs or waits on its brief
+            with contextlib.suppress(OSError):
+                brief.unlink()
         return code
 
 

@@ -1114,7 +1114,7 @@ list, an app's Walk Me Through (the `handoff` README's "Walk Me Through"): `sess
 --kind investigation --single`, named `todo-walk-<MMDD>-<HHMMSS>` (the start's local time), whose
 prompt is the plugin's `scripts/todo-walk.md` with that name put in and, given `--order`, the tasks
 in that order as its last line (`Order: <task>, …`; an app passes its page's order), saved as
-`~/.claude/spawned/<name>.md`. A task is a story's name. Without `<workspace>` it starts in the
+`~/.claude/spawned/<name>.md` (gone again when the start neither started nor queued). A task is a story's name. Without `<workspace>` it starts in the
 first one `workspaces.conf` lists with a folder, else `default`. Every gate of `session` applies,
 and its answer is `session`'s. One runs at a time: while the walkthrough started last has not
 ended, a start is exit 4, `running`, its `name` the one that runs and its `text` its state

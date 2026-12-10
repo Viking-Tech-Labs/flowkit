@@ -1373,7 +1373,9 @@ class TodoWalk(Case):
         self.away()
         self.started_at("todo-walk-1210-100000", 600)
         self.assertEqual(self.start("todo-walk", "--name", "todo-walk-1210-100000", "--at", "shop")[0], 0, "they pass no gate")
-        self.assertEqual(self.start("todo-walk")[0], 12, "a start does: the away flag")
+        code, answer, err = self.start("todo-walk")
+        self.assertEqual(code, 12, "a start does: the away flag")
+        self.assertFalse((self.tmp / ".claude" / "spawned" / f"{answer['name']}.md").exists(), "a refused start keeps no brief")
 
     def test_a_wrong_call(self):
         for args in (["--name", "todo-walk-1210-100000"], ["--at", "shop"], ["--end"], ["shop", "notes"],
