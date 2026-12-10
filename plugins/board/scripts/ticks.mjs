@@ -13,14 +13,17 @@ import {
   aboutOf,
   carryOf,
   checkedPartsOf,
+  dropsOf,
   isCarryDue,
   isKey,
   isStoryFile,
   parseStory,
+  reportTicksOf,
   sectionOf,
   sentOf,
   stepPartsOf,
   stepsOf,
+  tickTimesOf,
   ticksOf,
   titlesOf,
   unaboutNote,
@@ -102,7 +105,9 @@ const read = () => {
 
 // The story files a carry needs, and those an apply needs for a change to a step, as the snapshot reads
 // them: read before the lock is taken, and only while the file is still to be carried. None where their
-// folder cannot be read: nothing is carried, nothing applied.
+// folder cannot be read: nothing is carried, nothing applied. A tick and an untick read them too, for the
+// ticks a final report's steps have as the board reads them (reportTicksOf below); without them those
+// count as the file has them.
 let stories
 let isDue = false
 try {
@@ -110,7 +115,8 @@ try {
 } catch {
   // the file cannot be read: the write below says so
 }
-if (isDue || changes.some(c => TO_STEP.has(c.do))) {
+const isNeeded = isDue || changes.some(c => TO_STEP.has(c.do))
+if (isNeeded || !isCarry) {
   try {
     stories = readdirSync(`${root}/stories`)
       .filter(isStoryFile)
@@ -122,11 +128,11 @@ if (isDue || changes.some(c => TO_STEP.has(c.do))) {
         }
       })
   } catch (e) {
-    if (e?.code !== 'ENOENT') {
+    if (e?.code !== 'ENOENT' && isNeeded) {
       console.error(`flowkit-board: ${root}/stories cannot be read: nothing is ${isApply ? 'applied' : 'carried'}`)
       process.exit(1)
     }
-    stories = []
+    stories = e?.code === 'ENOENT' ? [] : undefined
   }
 }
 // The steps an apply can change, by key: when their newest section was written, their text, whether
@@ -205,7 +211,15 @@ try {
     const carried = isCarry && stories !== undefined && isCarryDue(text) ? carryOf(stories, ticks) : undefined
     const next = { ...ticks }
     for (const key of carried ?? []) next[key] = true
+    // A final report's key ticked as the section it copies is (`reported.ticks`): an untick of it is noted, so
+    // that the board no longer counts it. One whose own tick a later listing of its words outdated
+    // (`reported.stale`) is open on the board: a tick of it is a tick anew, its time this call's (`renewed`).
+    const reported = stories === undefined || isCarry ? undefined : reportTicksOf(stories, ticks, tickTimesOf(text), dropsOf(text), sentOf(text), untickedOf(text))
+    const stale = new Set(reported?.stale)
+    const renewed = new Set()
+    const isTicked = key => next[key] === true && (!stale.has(key) || renewed.has(key))
     for (const key of isCarry || isApply ? [] : keys) {
+      if (verb === 'tick' && stale.has(key)) renewed.add(key)
       if (verb === 'tick') next[key] = true
       else delete next[key]
     }
@@ -228,11 +242,12 @@ try {
       if (c.do === 'parts' && step.isLabelled) return done('refused', 'labelled')
       if (c.do === 'parts' && PARTS.every(p => partOf(c[p]) === null)) return done('refused', 'parts')
       if (c.do === 'tick' || c.do === 'drop') {
-        if (next[c.key] === true) return done('already')
+        if (isTicked(c.key)) return done('already')
+        if (stale.has(c.key)) renewed.add(c.key)
         next[c.key] = true
         if (c.do === 'drop') dropped.add(c.key)
       } else if (c.do === 'untick') {
-        if (next[c.key] !== true) return done('already')
+        if (next[c.key] !== true && (reported?.ticks[c.key] !== true || unticked.has(c.key))) return done('already')
         delete next[c.key]
         dropped.delete(c.key)
         sending.delete(c.key) // a send of this call goes with the tick, as a drop does
@@ -252,7 +267,8 @@ try {
         delete parts[c.key]
       } else if (c.do === 'sent') {
         // a tick that notes the send: one ticked before is noted now, one sent before is already
-        if (sending.has(c.key) || (next[c.key] === true && !unticked.has(c.key) && sentOf(text)[c.key] !== undefined)) return done('already')
+        if (sending.has(c.key) || (isTicked(c.key) && !unticked.has(c.key) && sentOf(text)[c.key] !== undefined)) return done('already')
+        if (stale.has(c.key) && !isTicked(c.key)) renewed.add(c.key)
         next[c.key] = true
         sending.add(c.key)
       } else {
@@ -270,7 +286,7 @@ try {
     const now = Date.now()
     const at = {}
     for (const key of Object.keys(next)) {
-      if ((ticks[key] !== true || unticked.has(key)) && carried?.includes(key) !== true) at[key] = now
+      if ((ticks[key] !== true || unticked.has(key) || renewed.has(key)) && carried?.includes(key) !== true) at[key] = now
       else if (Number.isFinite(was[key])) at[key] = was[key]
     }
     const isTimed = Object.hasOwn(before, 'at') || Object.keys(at).length > 0
@@ -285,18 +301,20 @@ try {
     const hasParts = isApply && (Object.hasOwn(before, 'parts') || Object.keys(parts).length > 0)
     // A send noted is kept while its key is ticked: an untick takes it with the tick.
     const sent = {}
-    for (const [key, ms] of Object.entries(sentOf(text))) if (next[key] === true && !unticked.has(key)) sent[key] = ms
+    for (const [key, ms] of Object.entries(sentOf(text))) if (next[key] === true && !unticked.has(key) && !renewed.has(key)) sent[key] = ms
     for (const key of sending) sent[key] = now
     const hasSent = Object.hasOwn(before, 'sent') || Object.keys(sent).length > 0
     // When an untick took a tick off, for the To Do Check's automatic run (README "The ticks' file"); a tick leaves it.
     const untickedAt = { ...untickedOf(text) }
-    for (const key of verb === 'untick' ? keys : [...unticked, ...keeping]) if (verb !== 'untick' || ticks[key] === true) untickedAt[key] = now
+    const wasTicked = key => ticks[key] === true || reported?.ticks[key] === true
+    for (const key of verb === 'untick' ? keys : [...unticked, ...keeping]) if (verb !== 'untick' || wasTicked(key)) untickedAt[key] = now
     const hasUnticked = Object.hasOwn(before, 'unticked') || Object.keys(untickedAt).length > 0
     const isChanged =
       Object.keys(next).length !== Object.keys(ticks).length ||
       (isTimed && JSON.stringify(at) !== JSON.stringify(before.at)) ||
       (hasDrops && JSON.stringify(drops) !== JSON.stringify(before.drops)) ||
       (hasSent && JSON.stringify(sent) !== JSON.stringify(before.sent)) ||
+      (verb === 'untick' && keys.some(key => ticks[key] !== true && reported?.ticks[key] === true)) ||
       results.some(r => r.result === 'applied' && r.do !== 'about' && r.do !== 'unabout')
     // What a later release keeps beside the ticks stays. A carry keeps the keys it ticked; a file
     // this call creates had no ticks to carry and is born carried.

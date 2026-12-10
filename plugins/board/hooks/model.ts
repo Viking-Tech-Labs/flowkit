@@ -616,23 +616,32 @@ export const carryOf = (stories: readonly Story[], ticks: Ticks): string[] =>
 // such a key counts as ticked when the newest section before the report that lists the same words (its head, case
 // and spacing aside) has them ticked under its own key, unless an untick of the report's key came after that tick
 // (`unticked`); its time, drop and send are that tick's. Words a section listed again and left open, and words that
-// changed, are another step. handoff's handoff.py (report_ticks) reads the same, by the cases of its
-// tests/fixtures/for-me.json, which the board's tests read too.
-export type ReportTicks = { ticks: Record<string, true>; at: Record<string, number>; drops: Record<string, true>; sent: Record<string, number> }
+// changed, are another step. Every final report's step of those words has that key, so the key's own tick counts
+// only while no section that is no final report lists them from the tick's minute on: one that does asked again, and
+// the report that copies it shows it (`stale`, the keys a reader takes off the ticks). handoff's handoff.py
+// (report_ticks) reads the same, by the cases of its tests/fixtures/for-me.json, which the board's tests read too.
+export type ReportTicks = {
+  ticks: Record<string, true>
+  at: Record<string, number>
+  drops: Record<string, true>
+  sent: Record<string, number>
+  stale: string[]
+}
 export const reportTicksOf = (stories: readonly Story[], ticks: Ticks, at: TickTimes, drops: Ticks, sent: TickTimes, unticked: TickTimes): ReportTicks => {
-  const carried: ReportTicks = { ticks: {}, at: {}, drops: {}, sent: {} }
+  const carried: ReportTicks = { ticks: {}, at: {}, drops: {}, sent: {}, stale: [] }
   for (const story of stories) {
     const n = story.sections.map(s => s.isFinal).lastIndexOf(true)
     const report = story.sections[n]
     for (const text of report?.forMe ?? []) {
       const words = normal(headOf(text))
       const key = `${story.name}|${report?.name}|${words}`
-      const source = story.sections
-        .slice(0, n)
-        .reverse()
-        .find(x => !x.isFinal && x.forMe.some(t => normal(headOf(t)) === words))
+      const lists = (x: Section): boolean => !x.isFinal && x.forMe.some(t => normal(headOf(t)) === words)
+      const since = at[key]
+      const isStale = ticks[key] === true && since !== undefined && story.sections.some(x => lists(x) && x.at >= since - (since % 60_000))
+      if (isStale) carried.stale.push(key)
+      const source = story.sections.slice(0, n).reverse().find(lists)
       const from = `${story.name}|${source?.name}|${words}`
-      if (ticks[key] === true || source === undefined || ticks[from] !== true || (unticked[key] ?? -Infinity) > (at[from] ?? -Infinity)) continue
+      if ((ticks[key] === true && !isStale) || source === undefined || ticks[from] !== true || (unticked[key] ?? -Infinity) > (at[from] ?? -Infinity)) continue
       carried.ticks[key] = true
       if (at[from] !== undefined) carried.at[key] = at[from]
       if (drops[from] === true) carried.drops[key] = true

@@ -916,11 +916,13 @@ test('the FOR ME steps of a story and their keys are what handoff reads in it', 
   for (const { case: what, story, steps, ...more } of forMeCases) {
     const parsed = parseStory('st', story, 0)
     expect([what, parsed === undefined ? [] : stepsOf(parsed).map(({ key, text }) => ({ key, text }))]).toEqual([what, steps])
-    // a final report's step ticked under the key of the section that wrote it, as handoff's report_ticks reads it
+    // a final report's step ticked under the key of the section that wrote it, or no longer as its own, as handoff's
+    // report_ticks reads it
     if ('ticks' in more && parsed !== undefined) {
       const file = JSON.stringify(more.ticks)
       const carried = reportTicksOf([parsed], ticksOf(file) ?? {}, tickTimesOf(file), dropsOf(file), sentOf(file), untickedOf(file))
-      expect([what, Object.keys(carried.ticks).sort()]).toEqual([what, more.reportTicks])
+      const stale = 'staleTicks' in more ? more.staleTicks : []
+      expect([what, Object.keys(carried.ticks).sort(), [...carried.stale].sort()]).toEqual([what, more.reportTicks, stale])
     }
   }
 })

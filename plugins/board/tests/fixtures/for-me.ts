@@ -309,5 +309,45 @@ export default [
         "text": "Read the notes."
       }
     ]
+  },
+  {
+    "case": "every final report's step of the same words has one key: its own tick counts only while no section that is no final report lists the words from the tick's minute on; a close that asks again shows in the next report, ticked there only as that close's tick",
+    "story": "## s1 · 2026-12-05 10:00\nFOR ME\n1. Push the tags.\n2. Run the migration.\n3. Read the notes.\n\n## Final report · 2026-12-05 11:00\nFOR ME\n1. Push the tags.\n2. Run the migration.\n3. Read the notes.\n\n## s2 · 2026-12-07 13:00\nFOR ME\n1. Push the tags.\n2. Read the notes.\n\n## Final report · 2026-12-07 14:00\nFOR ME\n1. Push the tags.\n2. Run the migration.\n3. Read the notes.\n",
+    "ticks": {
+      "version": 1,
+      "ticks": {
+        "st|Final report|push the tags.": true,
+        "st|Final report|run the migration.": true,
+        "st|Final report|read the notes.": true,
+        "st|s2|read the notes.": true
+      },
+      "at": {
+        "st|Final report|push the tags.": 1796558400000,
+        "st|Final report|run the migration.": 1796558400000,
+        "st|Final report|read the notes.": 1796558400000,
+        "st|s2|read the notes.": 1796731200000
+      }
+    },
+    "reportTicks": [
+      "st|Final report|read the notes."
+    ],
+    "staleTicks": [
+      "st|Final report|push the tags.",
+      "st|Final report|read the notes."
+    ],
+    "steps": [
+      {
+        "key": "st|Final report|push the tags.",
+        "text": "Push the tags."
+      },
+      {
+        "key": "st|Final report|run the migration.",
+        "text": "Run the migration."
+      },
+      {
+        "key": "st|Final report|read the notes.",
+        "text": "Read the notes."
+      }
+    ]
   }
 ]

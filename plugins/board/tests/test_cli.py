@@ -637,6 +637,81 @@ class BoardCommand(unittest.TestCase):
             self.board("tick", KEY)
             self.assertEqual(json.loads(ticks.read_text())["at"], {}, f"{kept!r} is no time")
 
+    def test_an_untick_of_a_report_s_step_ticked_as_the_close_it_copies_is_noted_and_takes_it_off(self):
+        """A final report's step is ticked as the section it copies is (README "Ticked under an earlier key"), with no
+        tick of its own key in the file: an untick of the report's key, by `untick` or by apply, is noted under
+        `unticked` and the step shows open."""
+        stories = self.claude / "stories"
+        stories.mkdir(parents=True)
+        parts = "   What happened: a.\n   Why you: b.\n   What to do: c.\n   What to expect: d.\n"
+        steps = f"FOR ME\n1. Push the tags.\n{parts}2. Run the migration.\n{parts}"
+        (stories / "st.md").write_text(f"## st-s1 · 2026-08-14 10:00\nNext: none\n\n{steps}\n## Final report · 2026-08-14 12:00\n{steps}")
+        ticks = self.claude / "flowkit" / "board-ticks.json"
+        ticks.parent.mkdir()
+        push, run = "st|Final report|push the tags.", "st|Final report|run the migration."
+        ticks.write_text(json.dumps({"version": 1, "ticks": {"st|st-s1|push the tags.": True, "st|st-s1|run the migration.": True},
+                                     "at": {"st|st-s1|push the tags.": 1786702500000, "st|st-s1|run the migration.": 1786702500000},
+                                     "carry": {"at": 1786698000000, "keys": []}}))
+
+        def ticked():
+            return {s["key"]: s["ticked"] for s in self.snapshot("--agents", "-", agents=[])["stories"][0]["steps"]}
+
+        self.assertEqual(ticked(), {push: True, run: True})
+        started = time.time() * 1000
+        out = self.board("untick", push)
+        self.assertEqual((out.returncode, out.stderr), (0, ""))
+        file = json.loads(ticks.read_text())
+        self.assertEqual((list(file["ticks"]), list(file["unticked"])), (["st|st-s1|push the tags.", "st|st-s1|run the migration."], [push]))
+        self.assertTrue(started <= file["unticked"][push] <= time.time() * 1000)
+        self.assertEqual(ticked(), {push: False, run: True})
+        self.assertEqual(self.board("untick", push).stdout, ticks.read_text(), "noted once: an untick of an open step changes nothing")
+        self.assertEqual(json.loads(ticks.read_text())["unticked"][push], file["unticked"][push])
+        out = self.board("apply", "-", stdin=json.dumps([{"key": run, "do": "untick"}, {"key": run, "do": "untick"}]))
+        self.assertEqual([r["result"] for r in json.loads(out.stdout)["results"]], ["applied", "already"])
+        self.assertEqual(ticked(), {push: False, run: False})
+        self.assertEqual(list(json.loads(ticks.read_text())["unticked"]), [push, run])
+
+    def test_a_report_s_own_tick_counts_while_no_later_close_lists_its_words(self):
+        """Every final report's step of the same words has the key `<story>|Final report|<words>`: a tick of that key
+        counts only while no section that is no final report lists the words from the tick's minute on, so a close
+        that asks again shows in the next report. A tick of such a step is a tick anew."""
+        story = self.claude / "stories" / "st.md"
+        story.parent.mkdir(parents=True)
+        parts = "   What happened: a.\n   Why you: b.\n   What to do: c.\n   What to expect: d.\n"
+        steps = f"FOR ME\n1. Push the tags.\n{parts}2. Run the migration.\n{parts}"
+        first = f"## st-s1 · 2026-08-14 10:00\nNext: none\n\n{steps}\n## Final report · 2026-08-14 11:00\n{steps}"
+        story.write_text(first)
+        ticks = self.claude / "flowkit" / "board-ticks.json"
+        ticks.parent.mkdir()
+        push, run = "st|Final report|push the tags.", "st|Final report|run the migration."
+        at = 1786710600000  # 12:30
+        file = {"version": 1, "ticks": {push: True, run: True}, "at": {push: at, run: at}, "drops": {push: at},
+                "carry": {"at": 1786698000000, "keys": []}}
+        ticks.write_text(json.dumps(file))
+
+        def shown():
+            return {s["key"]: (s["ticked"], s["tickedAt"], s["dropped"]) for s in self.snapshot("--agents", "-", agents=[])["stories"][0]["steps"]}
+
+        self.assertEqual(shown(), {push: (True, at, True), run: (True, at, False)})
+        again = f"FOR ME\n1. Push the tags.\n{parts}"
+        story.write_text(f"{first}\n## st-s2 · 2026-08-14 12:30\nNext: none\n\n{again}\n## Final report · 2026-08-14 14:00\n{steps}")
+        self.assertEqual(shown(), {push: (False, None, False), run: (True, at, False)}, "st-s2 asked again in the tick's minute")
+        # a tick of it is a tick anew: its time is the call's, and the drop of the old tick goes
+        started = time.time() * 1000
+        out = self.board("apply", "-", stdin=json.dumps([{"key": push, "do": "tick"}, {"key": run, "do": "tick"}]))
+        self.assertEqual([r["result"] for r in json.loads(out.stdout)["results"]], ["applied", "already"])
+        now = json.loads(ticks.read_text())
+        self.assertTrue(started <= now["at"][push] <= time.time() * 1000)
+        self.assertEqual((now["at"][run], now["drops"]), (at, {}))
+        self.assertEqual(shown(), {push: (True, now["at"][push], False), run: (True, at, False)})
+        ticks.write_text(json.dumps(file))
+        self.board("tick", push)
+        self.assertGreater(json.loads(ticks.read_text())["at"][push], at, "so is one by tick")
+        # ticked as st-s2's, the step is that tick's, not the outdated one's
+        ticks.write_text(json.dumps({**file, "ticks": {**file["ticks"], "st|st-s2|push the tags.": True},
+                                     "at": {**file["at"], "st|st-s2|push the tags.": 1786714200000}}))
+        self.assertEqual(shown()[push], (True, 1786714200000, False))
+
     def test_a_ticks_file_of_another_version_is_left_as_it_is(self):
         (self.claude / "stories").mkdir(parents=True)
         (self.claude / "stories" / "a.md").write_text(STORY)

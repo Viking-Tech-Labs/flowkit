@@ -555,8 +555,12 @@ lines that make them and the export they give, as `checked.json` does, and the `
   that report that lists the same words before its first label (case and spacing aside) has it
   ticked under its own key; `tickedAt` and `dropped` are that tick's. A step whose words changed is
   another step and shows; so is one that a section after that tick listed again in the same words
-  and that is not ticked there. `flowkit-board untick <the report's key>` (an app's Untick) after
-  that tick ends it, by the time the ticks' file notes under `unticked`. The digest, the check and
+  and that is not ticked there. Every final report of a story gives a step of the same words the
+  same key, so a tick of the report's key itself counts only while no section that is no final
+  report lists those words from that tick's minute on: a close that asks again shows in the next
+  report, and a tick of it there is a tick anew. `flowkit-board untick <the report's key>` (an
+  app's Untick) after that tick ends it, by the time the ticks' file notes under `unticked`, though
+  the file holds no tick of that key. The digest, the check and
   `handoff`'s `record` count such a step ticked too (`handoff`'s
   `tests/fixtures/for-me.json`, which the board's tests read as well). Of a report's step copied
   whole, `origin` names the section that wrote it by these words, so a report no longer names a
@@ -614,7 +618,9 @@ and every other write keeps it as it is.
 
 New in 0.15.0, and not yet stable: `unticked` holds each key that `untick` (or `apply`'s) took a tick
 off, or that `apply`'s `keep` kept open, with when: `{"unticked": {"<key>": <ms>}}`. A tick leaves
-it. The To Do Check's automatic run proposes no `done` or `outdated` for a step noted there after
+it. New in 0.16.0: a final report's step ticked as the section it copies ("Ticked under an earlier
+key") has no tick in `ticks`; an untick of its key is noted here all the same (`apply`'s answers
+`applied`), and the step is open. The To Do Check's automatic run proposes no `done` or `outdated` for a step noted there after
 its `at` ("The To Do Check by itself").
 
 **The carry** (new in 0.6.0, and not yet stable). The cut ("What a card says") shows the list
