@@ -2163,6 +2163,42 @@ esac
         out = self.handoff("away", "--by", "coord-a").stdout.splitlines()
         self.assertEqual(out[2:], ["last call coord-m (tmux %1)", "no last call coord-n: busy"])
 
+    def test_a_coordinator_busy_at_the_last_call_that_then_only_keeps_a_watch_gets_it_once(self):
+        """At the last call coord-w's record has moved since the tick's pass: busy. Before the flag takes
+        effect its turn is over and a Monitor alone runs, as the next pass finds: a second try tells it,
+        once."""
+        claude = self.tmp / "claude"
+        self.agents([{"name": "coord-w", "kind": "interactive", "pid": 101, "status": "busy", "sessionId": "s0"}])
+        (claude / "sessions").mkdir(parents=True, exist_ok=True)
+        (claude / "capacity").mkdir(parents=True, exist_ok=True)
+        (claude / "sessions" / "101.json").write_text(json.dumps(
+            {"pid": 101, "sessionId": "s0", "status": "shell", "statusUpdatedAt": 8}))
+        running = lambda at: (claude / "capacity" / "running.json").write_text(json.dumps(
+            {"version": 1, "at": time.time(), "background": {
+                "101": {"session": "s0", "statusAt": at, "watches": [["monitor", "m0", 1.0, None]]}}}))
+        running(7)
+        stub = self.tmp / "bin" / "tmux"
+        stub.write_text("#!/bin/sh\ncase \"$1\" in\nlist-panes) printf '%s\\n' '101 %1 0';;\n"
+                        "capture-pane) printf '│ > \\033[2mreport now\\033[0m\\n';;\n"
+                        f"*) echo tmux \"$@\" >> {self.calls};; esac\n")
+        stub.chmod(0o755)
+        self.usage_answer()
+        record = self.tmp / "claude" / "flowkit" / "last-call.json"
+        none = lambda: json.loads(record.read_text())["none"]
+        out = self.handoff("away", "--by", "coord-a").stdout.splitlines()
+        self.assertEqual(out[2:], ["no last call coord-w: busy"])
+        self.assertFalse(self.calls.exists() and self.calls.read_text())
+        running(8)  # the pass after the turn: only the Monitor keeps it busy
+        deadline = time.time() + 10
+        while time.time() < deadline and "coord-w" in none():  # this pass, or the waiter `away` started
+            self.handoff("away-nudge")
+        self.assertEqual(none(), {})
+        typed = self.calls.read_text().splitlines()
+        self.assertEqual([t.split(" -l -- ")[0] for t in typed], ["tmux send-keys -t %1"])
+        self.assertTrue(typed[0].split(" -l -- ")[1].startswith("last call: the user goes away at "))
+        self.handoff("away-nudge")
+        self.assertEqual(len(self.calls.read_text().splitlines()), 1, "told once")
+
     def test_a_coordinator_busy_at_the_last_call_gets_it_once_idle_until_the_flag_takes_effect(self):
         """Two fake coordinators busy at the last call: one goes idle before the flag takes effect and is
         told then, once; the other goes idle after it, in the very pass the moment passes in, and is
