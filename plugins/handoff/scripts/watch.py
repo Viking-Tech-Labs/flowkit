@@ -513,8 +513,8 @@ def rearmed(arm, t):
     on-green prompt. When no later watch's section of its name stands after it, it ended red or in a
     report (the log's `done`), and it left the user a start or a FOR ME step, any start being the one
     this arm makes on green and, of a merge or pull request, before its merge, any flag its step's
-    `to watch it again` line names (owed()) being this arm's too, a section under that end's name, `(re-armed as <this arm>)`, says `Next:
-    watching <this arm>`: the board and handoff then read no start as left (pendingOf, left_pending)
+    `to watch it again` line names (owed()) being this arm's too, a section under that end's name,
+    `(re-armed as <this arm>)`, says `Next: watching <this arm>`: the board and handoff then read no start as left (pendingOf, left_pending)
     and none of that end's steps (listing, story_steps), and record ends the start's waiting entry. A
     line that says what was taken over, or None."""
     try:
