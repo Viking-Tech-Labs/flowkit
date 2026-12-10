@@ -250,8 +250,13 @@ class Handoff(unittest.TestCase):
         handoff = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
         loader.exec_module(handoff)
         for case in json.loads((PLUGIN / "tests" / "fixtures" / "for-me.json").read_text(encoding="utf-8")):
-            steps = handoff.story_steps("st", handoff.story_read(case["story"].encode("utf-8")))
+            story = handoff.story_read(case["story"].encode("utf-8"))
+            steps = handoff.story_steps("st", story)
             self.assertEqual([{"key": step["key"], "text": step["text"]} for step in steps], case["steps"], case["case"])
+            if "ticks" in case:  # a Final report's step ticked under the key of the section that wrote it (report_ticks)
+                handoff.BOARD_TICKS = self.tmp / "board-ticks.json"
+                handoff.BOARD_TICKS.write_text(json.dumps(case["ticks"]))
+                self.assertEqual(sorted(handoff.report_ticks("st", story, *handoff.board_tick_marks())), case["reportTicks"], case["case"])
 
     def test_record_refuses_a_for_me_step_an_earlier_close_still_holds_or_one_the_board_would_hide(self):
         story = self.tmp / "claude" / "stories" / "my-story.md"
@@ -290,7 +295,8 @@ class Handoff(unittest.TestCase):
         for said in ("FOR ME\n1. Approve the pull request now that the review is in.\n",  # in other words: the rule's, not record's
                      "FOR ME - nothing new\nOPEN\n- Approve the pull request when the review is in. waits for you: s1's FOR ME\n"):
             self.assertEqual(record("s2", close + said).returncode, 0, said)
-        self.assertEqual(record("Final report", again).returncode, 0, "a final report's list stands for the closes before it")
+        self.assertEqual(record("Final report", again + "   What happened: a.\n   Why you: b.\n   What to do: c.\n   What to expect: d.\n").returncode, 0,
+                         "a final report's list stands for the closes before it")
         watch = ("Watch: pipeline green 10:58 · sha abc1234 · 5 min · https://gitlab.com/g/p/-/merge_requests/12\nNext: none\n"
                  "DONE - pipeline green\nFOR ME - 1. Approve the pull request when the review is in.\nLEFT - nothing left\n")
         self.assertEqual(record("app!12", watch).returncode, 0, "a watch's section is not checked")
@@ -308,6 +314,59 @@ class Handoff(unittest.TestCase):
         out = record("s2", close + "FOR ME\n1. Run the migration.\n")
         self.assertEqual(out.returncode, 1)
         self.assertIn("which the FOR ME of Final report · 2026-12-07 10:30 still holds", out.stderr)
+
+    def test_record_takes_a_final_report_only_whole_under_a_heading_the_board_reads(self):
+        """A Final report goes through record (the reporter's brief): each FOR ME step its one line and its four
+        labels, and a heading the board reads as a final report, `(asked early)` after the time or nothing."""
+        story = self.tmp / "claude" / "stories" / "my-story.md"
+        whole = ("FOR ME\n1. Merge !12.\n   What happened: the pipeline went green.\n   Why you: a merge is yours.\n"
+                 "   What to do: merge https://gitlab.com/g/p/-/merge_requests/12\n   What to expect: a few minutes.\n")
+
+        def record(heading, body):
+            before = story.read_text() if story.exists() else None
+            out = self.handoff("record", "my-story", stdin=f"{heading}\n{body}")
+            if out.returncode:
+                self.assertTrue(out.stderr.startswith("nothing recorded: "), out.stderr)
+                self.assertEqual(story.read_text() if story.exists() else None, before, "a refused record writes nothing")
+            return out
+
+        for heading in ("## Final report · 2026-12-07 12:00", "## Final report · 2026-12-07 12:30 (asked early)",
+                        "## Final report (asked early) · 2026-12-07 12:40"):
+            self.assertEqual(record(heading, whole).returncode, 0, heading)
+            self.assertIn(heading, story.read_text())
+        self.assertEqual(record("## Final report · 2026-12-07 13:00", "FOR ME - nothing\n").returncode, 0, "no step, nothing to lack")
+        for heading in ("## Final report (late) · 2026-12-07 13:00", "## s3 · 2026-12-07 13:00 (asked early)",
+                        "## Final report · 2026-12-07 13:00 (early)"):
+            self.assertEqual(record(heading, whole).returncode, 1, heading)
+        out = record("## Final report · 2026-12-07 13:00", whole.replace("   What to expect: a few minutes.\n", "")
+                     + "2. Tap through the new screen.\n")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("FOR ME step 1 of the Final report, 'Merge !12.", out.stderr)
+        self.assertIn("lacks What to expect:.", out.stderr)
+        out = record("## Final report · 2026-12-07 13:00", "FOR ME\n1. What happened: a. Why you: b. What to do: c. What to expect: d.\n")
+        self.assertIn("has no line of its own before its labels", out.stderr)
+        out = record("## Final report · 2026-12-07 13:00", "FOR ME\n1. Merge !12.\n   What happened: a.\n   What to expect: d.\n"
+                     "   Why you: b.\n   What to do: c.\n")
+        self.assertIn("has What to expect: before its last label", out.stderr)
+        self.assertEqual(record("## s3 · 2026-12-07 13:00", "Session: y · Repo: /r\nNext: none\n\nFOR ME\n1. Tap the screen.\n").returncode, 0,
+                         "a close's step without labels is read as before")
+
+    def test_a_close_may_ask_again_what_a_final_report_copied_from_a_close_whose_step_is_ticked(self):
+        """The board counts a Final report's step ticked when the section it copies has it ticked (report_ticks), so a
+        later close that lists those words again asks anew, and is not refused as asking what the report holds."""
+        story = self.tmp / "claude" / "stories" / "my-story.md"
+        ticks = self.tmp / "claude" / "flowkit" / "board-ticks.json"
+        story.parent.mkdir(parents=True)
+        ticks.parent.mkdir(parents=True)
+        step = "1. Approve the pull request when the review is in.\n   What happened: a.\n   Why you: b.\n   What to do: c.\n   What to expect: d.\n"
+        story.write_text("# my-story\n\n## s1 · 2026-12-07 10:00\nSession: x · Repo: /r\nNext: started s2\n\nFOR ME\n" + step
+                         + "\n## Final report · 2026-12-07 11:00\nFOR ME\n" + step)
+        again = "## s2 · 2026-12-07 12:00\nSession: y · Repo: /r\nNext: none\n\nFOR ME\n" + step
+        ticks.write_text(json.dumps({"version": 1, "ticks": {}}))
+        self.assertEqual(self.handoff("record", "my-story", stdin=again).returncode, 1, "the report's step is open")
+        ticks.write_text(json.dumps({"version": 1, "ticks": {"my-story|s1|approve the pull request when the review is in.": True},
+                                     "at": {"my-story|s1|approve the pull request when the review is in.": 1000}}))
+        self.assertEqual(self.handoff("record", "my-story", stdin=again).returncode, 0, "ticked as s1's: a new ask")
 
     def test_record_refuses_a_call_taken_alone_as_a_for_me_step(self):
         """A call the session took alone ("(auto)") goes into DONE's one line "Decided alone: …", never
@@ -340,7 +399,7 @@ class Handoff(unittest.TestCase):
                      "FOR ME - nothing\nLEFT - the docs of the (auto) calls\n"):
             self.assertEqual(record("s2", close + said).returncode, 0, said)
             self.assertIn("Decided alone: the retry count is 3 (auto)", story.read_text())
-        self.assertEqual(record("Final report", "FOR ME\n1. Look at the retry count of 3, taken (auto).\n").returncode, 0,
+        self.assertEqual(record("Final report", "FOR ME\n1. Look at the retry count of 3, taken (auto).\n" + "   What happened: a.\n   Why you: b.\n   What to do: c.\n   What to expect: d.\n").returncode, 0,
                          "a final report's list stands for the closes before it")
         watch = ("Watch: pipeline green 10:58 · sha abc1234 · 5 min · https://gitlab.com/g/p/-/merge_requests/12\n"
                  "Next: none\nDONE - pipeline green\nFOR ME - 1. Look at the (auto) retry count.\nLEFT - nothing left\n")

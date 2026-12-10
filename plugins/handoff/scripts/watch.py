@@ -1052,12 +1052,20 @@ def left_of(arm):
     return ""
 
 
-def parts(happened, why, todo):
-    """A FOR ME step's three parts from the watch's own facts, each on an indented line under the step's
-    one line (the handoff README's "A step in three parts"), with a full stop unless it ends in one or in
-    a link, which a full stop would break."""
-    return "".join(f"\n   {label}: {text}" + ("" if re.search(r"(?:[.!?]|https?://\S+)$", text) else ".")
-                   for label, text in (("What happened", happened), ("Why you", why), ("What to do", todo)))
+def parts(happened, why, todo, expect):
+    """A FOR ME step's four parts from the watch's own facts, each on an indented line under the step's
+    one line (the handoff README's "A step in four parts"), with a full stop unless it ends in one, in
+    a link or in a command, which a full stop would break."""
+    return "".join(f"\n   {label}: {text}" + ("" if re.search(r"(?:[.!?`]|https?://\S+)$", text) else ".")
+                   for label, text in (("What happened", happened), ("Why you", why), ("What to do", todo), ("What to expect", expect)))
+
+
+def plain(what):
+    """What the watch saw, for a step's one line: no aside in brackets, no path, and after a `; ` no reason
+    behind a `: ` (What happened keeps it whole)."""
+    what = re.sub(r"(?: in)? (?:/|~/)\S*", "", re.sub(r" *[(][^()]*[)]", "", what))
+    first, said, rest = what.partition("; ")
+    return first + said + rest.split(": ", 1)[0]
 
 
 WHY_YOU = {"red": "the watch starts one fix slice for a red, and the request is red again after it",
@@ -1067,7 +1075,8 @@ WHY_YOU = {"red": "the watch starts one fix slice for a red, and the request is 
 
 def section(arm, t):
     """An arm's section: its end, or, for an arm that stays `fixing`, its red with the fix slice as `Next:`.
-    Each FOR ME step comes in three parts, from what the watch saw (parts)."""
+    Each FOR ME step is one plain line that names its request or its session, then four parts from what the
+    watch saw (parts): its commands and links stand there, never in the line."""
     done, for_me, still = [], [], "nothing"
     if arm["state"] == "fixing":
         f, out = arm["fix"], arm["red"]
@@ -1086,9 +1095,10 @@ def section(arm, t):
         mr = "PR" if github(arm) else "MR"
         if "ready" in arm["did"] and arm["ready_error"]:
             done.append(f"{mr} still Draft")
-            for_me.append(f"take the {mr} out of Draft, the watch could not ({arm['ready_error']}): {arm['url']}" + parts(
+            for_me.append(f"Take {arm['base']} out of Draft." + parts(
                 f"{out['what']} at {clock(out['at'])}, and taking the {mr} out of Draft failed: {arm['ready_error']}",
-                "the watch tries it once", f"mark the {mr} ready on the forge: {arm['url']}"))
+                "the watch tries it once", f"mark the {mr} ready on the forge: {arm['url']}",
+                f"a minute; the {mr} then shows ready for review, and this watch writes nothing more"))
         elif "ready" in arm["did"]:
             done.append(f"{mr} ready")
         if arm.get("back"):
@@ -1098,10 +1108,11 @@ def section(arm, t):
             done.append(f"`{on['run']}` " + ("did not finish" if ran["exit"] is None else f"exit {ran['exit']}")
                         + (f": {ran['last']}" if ran["last"] else ""))
             if ran["exit"] != 0:
-                for_me.append(f"the on-green command failed, see DONE: `{on['run']}`" + parts(
+                for_me.append(f"Run the on-green command of {arm['base']} yourself." + parts(
                     f"{out['what']} at {clock(out['at'])}, and `{on['run']}` "
                     + ("did not finish" if ran["exit"] is None else f"exited {ran['exit']}") + (f": {ran['last']}" if ran["last"] else ""),
-                    "the watch runs it once, and what it is for is not done", f"run `{on['run']}` yourself once you see why it failed"))
+                    "the watch runs it once, and what it is for is not done", f"run `{on['run']}` yourself once you see why it failed",
+                    "what that command is for happens once it runs; this watch has ended and writes nothing more"))
         if "prompt" in arm["did"] and arm["next"]:
             done.append(f"{arm['next'].split()[0]} {on['name']} (auto"
                         + (f", effort {CAPPED[arm['capped']]} for {arm['capped']}" if arm.get("capped") else "") + ")"
@@ -1109,20 +1120,26 @@ def section(arm, t):
         elif "prompt" in arm["did"] and arm.get("already"):
             done.append(f"{on['name']} not started again: the story file shows it launched {arm['already']}, since the watch was armed")
         elif "prompt" in arm["did"] and not seen:
-            for_me.append(f"start {on['name']}, the watch could not ({arm['unstarted']}): `{launch_line(arm)}`" + parts(
+            for_me.append(f"Start {on['name']}, which the watch could not start." + parts(
                 f"{out['what']} at {clock(out['at'])}, and starting {on['name']} failed: {arm['unstarted']}",
-                "the watch starts it once", f"start it once that is cleared: `{launch_line(arm)}`"))
+                "the watch starts it once", f"start it once that is cleared: `{launch_line(arm)}`",
+                f"{on['name']} starts in its story's tab and writes its own section when it closes"))
     elif arm["state"] != "fixing" and out["kind"] == "dropped":
         still = f"no longer watched: {arm.get('url') or arm['name']}" + \
             (f"; its start {arm['discards']} discarded" if arm.get("discards") else "")
     elif arm["state"] != "fixing":
         link, again = out["link"] or arm.get("url") or arm["name"], "" if out["kind"] == "blocked" else owed(arm)
-        for_me.append(f"{out['what']}: {link}" + again + (f"; start {on['name']} yourself: `{by_hand(arm)}`" if back else "") + parts(
+        expect = (f"the watch goes on as {arm['heir']}, which writes its own section once the request merges or is blocked again"
+                  if out["kind"] == "blocked" else "nothing more comes from this watch" if arm["phase"] == "target"
+                  else "this watch has ended and writes nothing more"
+                  + ("; armed again, it writes its own section when that pipeline ends" if "to watch it again" in again else ""))
+        for_me.append(f"Look at {arm['base']}: {plain(out['what'])}." + parts(
             f"{out['what']} at {clock(out['at'])}" + (f", for {arm['url']}" if arm.get("url") and arm["url"] != link else ""),
             "the request has merged, and what its target branch does after is reported, never fixed" if arm["phase"] == "target"
             else WHY_YOU.get(out["kind"], WHY_YOU["report"]),
-            (f"look at {link}" if "://" in link else "see what it waited for")
-            + (", then run what the line above names, if you want it" if again or back else "")))
+            (f"look at {link}" if "://" in link else "see what it waited for") + again
+            + (f"; start {on['name']} yourself: `{by_hand(arm)}`" if back else ""),
+            expect + (f"; {on['name']} starts where you run its line" if back else "")))
         still = out["what"] + (f"; {arm['heir']} waits for the merge" if out["kind"] == "blocked" else "")
     if seen:
         done.append(f"{on['name']} not left to you: the story file shows it launched {seen}, since the watch was armed")

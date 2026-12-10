@@ -67,6 +67,9 @@ export type Story = {
 
 // The sections of a story file: "## <name> · <YYYY-MM-DD HH:MM>", as the handoff close writes them.
 const HEADING = /^## (.+?) · (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})\s*$/
+// A final report you asked for before the story ended may say so after its time: read as the plain heading.
+const EARLY = /^(## Final report · \d{4}-\d{2}-\d{2} \d{2}:\d{2}) \(asked early\)\s*$/
+const headingOf = (line: string): RegExpExecArray | null => HEADING.exec(line.replace(EARLY, '$1'))
 const FORME = /^(?:\*\*)?FOR ME(?:\*\*)?\s*(?:[:—–-]\s*(.*))?$/
 const BLOCK_END = /^(?:\*\*)?(?:DONE|OPEN|LEFT)(?:\*\*)?(?:\s*$|\s*:|\s+[—–(-])|^## |^Next:/
 const ITEM = /^(?: {0,3}\d+[.)]|[-*])\s+(.*)$/
@@ -126,7 +129,7 @@ export const aboutOf = (text: string): About | undefined => {
   let isLaunched = false
   let isStarted = false
   for (const line of text.split('\n')) {
-    if (HEADING.test(line)) isHead = false
+    if (headingOf(line) !== null) isHead = false
     const begun = LAUNCHED.exec(line)
     if (begun !== null) {
       if (!isLaunched && isHead) starter = begun[1]
@@ -263,7 +266,7 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
     }
     const thrown = DISCARDED.exec(line)
     if (thrown !== null) discarded.push({ name: thrown[1] ?? '', after: closes })
-    const head = HEADING.exec(line)
+    const head = headingOf(line)
     if (head !== null) {
       isPastSection = true
       const title = head[1] ?? ''
@@ -277,7 +280,7 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
           // "## s3 (re-pointed …) · stamp" is the close of s3.
           name: title.replace(/\s*\(.*\)\s*$/, ''),
           at: new Date(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi)).getTime(),
-          isFinal: title === 'Final report',
+          isFinal: title === 'Final report' || title === 'Final report (asked early)',
           next: { kind: 'none', names: [], text: '' },
           forMe: [],
           links: [],
@@ -541,18 +544,18 @@ const stepsIn = (story: Story, from: readonly Section[]): Step[] => {
 // The steps of a story: those of its cut, so a final report's list stands for every close before it.
 export const stepsOf = (story: Story): Step[] => stepsIn(story, cutOf(story))
 
-// A step's head: the words before its first label (What happened:, Why you:, What to do:), wherever
+// A step's head: the words before its first label (What happened:, Why you:, What to do:, What to expect:), wherever
 // that stands in its text (a close writes each part on a line of its own, which the step's text joins
 // with a space); its whole text without one, or with nothing before it (so such steps keep keys apart).
-const LABEL = /(?:^|\s)(What happened|Why you|What to do):/
+const LABEL = /(?:^|\s)(What happened|Why you|What to do|What to expect):/
 export const headOf = (text: string): string => {
   const m = LABEL.exec(text)
   return (m === null ? '' : text.slice(0, m.index).trim()) || text
 }
 
-// A step in three parts, from its labels: the words after each up to the next label (null where its
+// A step in four parts, from its labels: the words after each up to the next label (null where its
 // label is missing; the first of a label repeated), and its head; null for a step with no label.
-export type Parts = { head: string; happened: string | null; why: string | null; todo: string | null }
+export type Parts = { head: string; happened: string | null; why: string | null; todo: string | null; expect: string | null }
 export const stepPartsOf = (text: string): Parts | null => {
   const found = [...text.matchAll(new RegExp(LABEL.source, 'g'))]
   if (found.length === 0) return null
@@ -562,7 +565,7 @@ export const stepPartsOf = (text: string): Parts | null => {
     if (m === undefined) return null
     return text.slice((m.index ?? 0) + m[0].length, found[k + 1]?.index ?? text.length).trim() || null
   }
-  return { head: headOf(text), happened: part('What happened'), why: part('Why you'), todo: part('What to do') }
+  return { head: headOf(text), happened: part('What happened'), why: part('Why you'), todo: part('What to do'), expect: part('What to expect') }
 }
 
 // The person a step asks you to send a text: its head's "(message to <Name>)", as written.
@@ -607,6 +610,37 @@ export const carryOf = (stories: readonly Story[], ticks: Ticks): string[] =>
       .filter(s => !shown.has(s.key) && ticks[s.key] !== true)
       .map(s => s.key)
   })
+
+// A final report copies a step whole from the section that wrote it (handoff's reporter.md), so a step you ticked
+// there would come back under the report's key, `<story>|Final report|<words>`. Of each story's newest final report,
+// such a key counts as ticked when the newest section before the report that lists the same words (its head, case
+// and spacing aside) has them ticked under its own key, unless an untick of the report's key came after that tick
+// (`unticked`); its time, drop and send are that tick's. Words a section listed again and left open, and words that
+// changed, are another step. handoff's handoff.py (report_ticks) reads the same, by the cases of its
+// tests/fixtures/for-me.json, which the board's tests read too.
+export type ReportTicks = { ticks: Record<string, true>; at: Record<string, number>; drops: Record<string, true>; sent: Record<string, number> }
+export const reportTicksOf = (stories: readonly Story[], ticks: Ticks, at: TickTimes, drops: Ticks, sent: TickTimes, unticked: TickTimes): ReportTicks => {
+  const carried: ReportTicks = { ticks: {}, at: {}, drops: {}, sent: {} }
+  for (const story of stories) {
+    const n = story.sections.map(s => s.isFinal).lastIndexOf(true)
+    const report = story.sections[n]
+    for (const text of report?.forMe ?? []) {
+      const words = normal(headOf(text))
+      const key = `${story.name}|${report?.name}|${words}`
+      const source = story.sections
+        .slice(0, n)
+        .reverse()
+        .find(x => !x.isFinal && x.forMe.some(t => normal(headOf(t)) === words))
+      const from = `${story.name}|${source?.name}|${words}`
+      if (ticks[key] === true || source === undefined || ticks[from] !== true || (unticked[key] ?? -Infinity) > (at[from] ?? -Infinity)) continue
+      carried.ticks[key] = true
+      if (at[from] !== undefined) carried.at[key] = at[from]
+      if (drops[from] === true) carried.drops[key] = true
+      if (sent[from] !== undefined) carried.sent[key] = sent[from]
+    }
+  }
+  return carried
+}
 
 const linksOf = (story: Story): string[] => {
   const links: string[] = []
@@ -958,9 +992,10 @@ const asksOnlyOf = (text: string, refs: readonly Ref[]): string | null => {
 // newer line about the request, or its merge, makes one old. Every other line of a watch is an alarm,
 // one that stands whatever becomes of the request: a start it could not make, an on-green command that
 // failed, an end after the merge (`merged; …`), a line of words this release does not know. The cases
-// are handoff's fixture watch-lines.json.
+// are handoff's fixture watch-lines.json. From handoff 0.39.0 a line says what to do first (`Take repo!12 out of
+// Draft.`, `Look at repo!12: pipeline red.`); a line written before reads as it did.
 const NOTICE =
-  /^(?:\d+\.\s+)?(?:take the (?:MR|PR) out of Draft, the watch could not\b|(?:pipeline|checks) (?:red|canceled|cancelled|skipped|manual|action required|stale)(?![;\w])|red again after one fix\b|merge blocked: |auto-merge (?:is off|cancelled)\b|no (?:pipeline|checks) for \S+ (?:on \S+ )?after 15 min\b|no result in 6 h\b|not merged in 7 days\b|watch broken: |(?:MR|PR) (?:closed|locked)\b)/
+  /^(?:\d+\.\s+)?(?:take the (?:MR|PR) out of Draft, the watch could not\b|Take \S+ out of Draft\.|(?:Look at \S+: )?(?:(?:pipeline|checks) (?:red|canceled|cancelled|skipped|manual|action required|stale)(?![;\w])|red again after one fix\b|merge blocked: |auto-merge (?:is off|cancelled)\b|no (?:pipeline|checks) for \S+ (?:on \S+ )?after 15 min\b|no result in 6 h\b|not merged in 7 days\b|watch broken: |(?:MR|PR) (?:closed|locked)\b))/
 const isAlarm = (text: string): boolean => !NOTICE.test(text) || /; start \S+ yourself: |; its on-green was not run\b/.test(text)
 
 // Why a step can wait, by its words: it waits on something it names (not on something of yours), it is
@@ -1268,6 +1303,69 @@ export type Beside = {
   replies?: ReadonlyMap<string, Reply>
   windows?: readonly Window[]
   outputs?: ReadonlyMap<string, readonly Output[]>
+  // handoff's flowkit/todo-walk.jsonl, as it is
+  todoWalk?: string
+}
+
+// The walkthrough of the To Do list started last (handoff's `flowkit-start todo-walk`, its README's "Walk Me
+// Through"), from flowkit/todo-walk.jsonl: its newest `start` line, and the `at` and `end` lines of its name from
+// then on. Its state: ended once it said so; queued while the gate holds its launch (by the queue's names, else, with
+// no queue to read, by its start's result until its session is seen); its live session's; starting for two minutes
+// after its start; then ended, or idle where the sessions are not known (`live` undefined). A line that is not one
+// is passed over.
+export const WALK_STARTING_MS = 2 * 60_000
+export type TodoWalk = {
+  name: string
+  at: number
+  workspace: string | null
+  state: 'queued' | 'starting' | 'working' | 'needs-you' | 'idle' | 'ended'
+  task: string | null
+  taskAt: number | null
+  order: string[]
+  endedAt: number | null
+}
+export const todoWalkOf = (
+  text: string | undefined,
+  live: readonly Pick<Chip, 'name' | 'state'>[] | undefined,
+  queued: readonly string[] | undefined,
+  now: number,
+): TodoWalk | null => {
+  const rows = (text ?? '').split('\n').flatMap(line => {
+    try {
+      const row = objOf(JSON.parse(line))
+      return typeof row.name === 'string' && row.name !== '' && isMs(row.at) ? [row as Obj & { name: string; at: number }] : []
+    } catch {
+      return []
+    }
+  })
+  const start = rows.filter(r => r.op === 'start').pop()
+  if (start === undefined) return null
+  const mine = rows.filter(r => r.name === start.name && r.at >= start.at)
+  const end = mine.filter(r => r.op === 'end').pop()
+  const there = mine.filter(r => r.op === 'at' && typeof r.task === 'string' && strip(r.task) !== '').pop()
+  const session = live?.find(s => s.name === start.name && s.state !== 'ended')
+  const state: TodoWalk['state'] =
+    end !== undefined
+      ? 'ended'
+      : (queued?.includes(start.name) ?? (start.result === 'queued' && session === undefined))
+        ? 'queued'
+        : session !== undefined
+          ? (session.state as TodoWalk['state'])
+          : now - start.at < WALK_STARTING_MS
+            ? 'starting'
+            : live === undefined
+              ? 'idle'
+              : 'ended'
+  return {
+    name: start.name,
+    at: start.at,
+    workspace: typeof start.workspace === 'string' && start.workspace !== '' ? start.workspace : null,
+    state,
+    task: there === undefined ? null : strip(String(there.task)),
+    taskAt: there?.at ?? null,
+    order: Array.isArray(start.order) ? start.order.filter((t): t is string => typeof t === 'string' && strip(t) !== '').map(strip) : [],
+    endedAt: end?.at ?? null,
+  }
 }
 
 // One thing that waits for the user. `story`, `session` and `name` are null where there is none
@@ -1296,7 +1394,10 @@ const ASIDES = /\(([^()]*)\)/g
 export const originOf = (story: Story | undefined, step: Step, ticks?: Ticks): { name: string; at: number; kind: 'session' | 'watch' | 'report' } => {
   const head = normal(headOf(step.text))
   const listings = (story?.sections ?? []).filter(x => x.forMe.some(t => normal(headOf(t)) === head))
-  const after = listings.slice(listings.map(x => x.name !== step.from && ticks?.[`${story?.name}|${x.name}|${head}`] === true).lastIndexOf(true) + 1)
+  const last = listings.map(x => x.name !== step.from && ticks?.[`${story?.name}|${x.name}|${head}`] === true).lastIndexOf(true)
+  // a final report's step that is ticked as its newest listing before it is (reportTicksOf) is that listing's step
+  const isCopy = ticks?.[step.key] === true && listings[last]?.isFinal === false && listings.slice(last + 1).every(x => x.isFinal)
+  const after = listings.slice(isCopy ? last : last + 1)
   const kindOf = (x: Section) => (x.isFinal ? ('report' as const) : x.watch !== undefined ? ('watch' as const) : ('session' as const))
   let first = after[0]
   if (first?.isFinal === true && story !== undefined) {
@@ -1592,7 +1693,11 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
           const own = stepPartsOf(s.text)
           const checked = beside.parts?.[s.key]
           const parts =
-            own !== null ? { ...own, by: s.from } : checked === undefined ? null : { head: s.text, happened: checked.happened, why: checked.why, todo: checked.todo, by: ABOUT_CHECK }
+            own !== null
+              ? { ...own, by: s.from }
+              : checked === undefined
+                ? null
+                : { head: s.text, happened: checked.happened, why: checked.why, todo: checked.todo, expect: null, by: ABOUT_CHECK }
           const origin = originOf(story, s, beside.ticks)
           // what the automatic run said of it, while it is open and stands as that run saw it: a done or an outdated
           // of a step unticked since reads keep, and its reading's parts go once the step has parts
@@ -1683,6 +1788,12 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
             text: beside.checks.text,
             next: beside.checks.next,
           },
+    todoWalk: todoWalkOf(
+      beside.todoWalk,
+      snap.isAgentsKnown ? [...snap.cards.flatMap(c => c.chips), ...snap.loose] : undefined,
+      gate.capacity?.queue.map(q => q.name),
+      snap.at,
+    ),
   }
 }
 

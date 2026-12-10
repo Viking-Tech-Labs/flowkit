@@ -158,6 +158,7 @@ TODO = FIXTURES / "todo.json"
 TODO_AT = 1786713600
 # What a To Do page reads of a task and of the To Do Check by itself: the same, built by this board alone.
 CHECKED = FIXTURES / "checked.json"
+STEPS = FIXTURES / "steps.json"
 CAPACITY = Path(__file__).resolve().parents[2] / "handoff" / "scripts" / "capacity.py"
 # Retry records and the limit the export gives each: the board's copy, and handoff's own.
 LIMIT_RECORDS = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "limit-records.json"
@@ -381,7 +382,15 @@ class BoardCommand(unittest.TestCase):
     def test_the_checked_fixture_is_what_an_export_of_its_lines_gives(self):
         """tests/fixtures/checked.json's world, its files laid down in their order and its commands run on them, gives
         an export that, cut to the keys the fixture shows, is the fixture."""
-        fixture = json.loads(CHECKED.read_text(encoding="utf-8"))
+        self.assert_world(CHECKED)
+
+    def test_the_steps_fixture_is_what_an_export_of_its_lines_gives(self):
+        """tests/fixtures/steps.json's world (four parts, a final report asked early that copies steps whole, a step
+        ticked under the key of the close that wrote it, a walkthrough) gives the export the fixture shows."""
+        self.assert_world(STEPS)
+
+    def assert_world(self, path):
+        fixture = json.loads(path.read_text(encoding="utf-8"))
         lines = fixture["lines"]
         for name, text in lines.items():
             if name != "commands" and not name.startswith("claude "):
@@ -1017,7 +1026,7 @@ class ToDoCheck(unittest.TestCase):
         applied = self.run_json("apply", "-", stdin=json.dumps([{"key": lp["key"], "do": "parts", "at": lp["at"], **lp["parts"]}]))
         self.assertEqual(applied["results"][0]["result"], "applied")
         (step,) = [s for st in self.snapshot("--agents", "-", agents=[])["stories"] for s in st["steps"] if s["key"] == LATER]
-        self.assertEqual(step["parts"], {"head": "Start notes-s2 once shop-fix-1 has closed.", **lp["parts"], "by": "to-do-check"})
+        self.assertEqual(step["parts"], {"head": "Start notes-s2 once shop-fix-1 has closed.", **lp["parts"], "expect": None, "by": "to-do-check"})
 
     def test_a_check_that_fails_says_why_in_a_word_and_one_with_nothing_open_starts_no_session(self):
         self.world({"version": 1, "ticks": {k: True for k in (ALARM, NOTICE, LOOK, MERGE, START, TICK, LATER, BY_HAND)}})
@@ -1309,7 +1318,7 @@ class ToDoCheck(unittest.TestCase):
 
         self.assertEqual(step(labelled)["parts"], {"head": "Send Sam the question (message to Sam): /Users/me/.claude/stories/notes.sam.md",
                                                    "happened": "the copy stopped.", "why": "she answers you.", "todo": "paste it.",
-                                                   "by": "notes-s3"})
+                                                   "expect": None, "by": "notes-s3"})
         self.assertEqual((step(labelled)["message"], step(TICK)["message"], step(TICK)["parts"]), ({"to": "Sam"}, None, None))
         long = "x " * 150
         self.assertEqual(results([{"key": TICK, "do": "parts", "happened": "notes-s1 asked\nfor a tick.", "why": None, "todo": long},
@@ -1326,7 +1335,7 @@ class ToDoCheck(unittest.TestCase):
         self.assertEqual((sorted(file["sent"]), file["sent"][labelled] == file["at"][labelled], BY_HAND in file["at"]),
                          (sorted([BY_HAND, labelled]), True, False), "a send is a tick that notes it; one ticked before is noted now")
         self.assertEqual(step(TICK)["parts"], {"head": "Tick this one.", "happened": "notes-s1 asked for a tick.", "why": None,
-                                               "todo": cut, "by": "to-do-check"})
+                                               "todo": cut, "expect": None, "by": "to-do-check"})
         self.assertEqual((step(labelled)["sentAt"], step(TICK)["sentAt"]), (file["sent"][labelled], None))
         # the way back: an untick takes the send with the tick, a plain untick too; unparts needs no step
         self.assertEqual(results([{"key": labelled, "do": "untick"}, {"key": TICK, "do": "unparts"}, {"key": TICK, "do": "unparts"}]),

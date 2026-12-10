@@ -3836,18 +3836,21 @@ def record(story):
     text = sys.stdin.read().strip("\n")
     if not text:
         fail("nothing to record: the close goes on stdin")
-    section = re.match(r"## (.+?) · \d{4}-\d{2}-\d{2} \d{2}:\d{2}\s*$", text.splitlines()[0])
-    if not section:  # the heading the reporter, the board and the tmux kit read a close by
+    section = re.match(r"## (.+?) · \d{4}-\d{2}-\d{2} \d{2}:\d{2}( \(asked early\))?\s*$", text.splitlines()[0])
+    if not section or section.group(2) and section.group(1) != "Final report":  # the heading the reporter, the board and the tmux kit read a close by
         fail("nothing recorded: the first line must be `## <session name> · YYYY-MM-DD HH:MM`, "
              f"not {text.splitlines()[0]!r}")
-    unreached = texts_unreached(slug, text) or alone_in_for_me(text) or for_me_again(slug, path, text)
+    if section.group(1) not in FINAL_NAMES and section.group(1).startswith("Final report"):
+        fail("nothing recorded: a Final report is headed `## Final report · YYYY-MM-DD HH:MM`, which may end in "
+             f"` (asked early)`, and with no other words, not {text.splitlines()[0]!r}")
+    unreached = texts_unreached(slug, text) or alone_in_for_me(text) or for_me_again(slug, path, text) or report_unwhole(text)
     if unreached:
         fail(f"nothing recorded: {unreached}")
     head = "" if path.exists() else f"# {slug}\n"
     with path.open("a") as f:
         f.write(f"{head}\n{text}\n")
     print(path)
-    if section.group(1) != "Final report":
+    if section.group(1) not in FINAL_NAMES:
         print(f"reporter: {ring(slug, section.group(1))}")
     left = waits(slug, re.sub(r"\s*\(.*\)\s*$", "", section.group(1)), text)
     if left:
@@ -3930,6 +3933,14 @@ BOARD_TICKS = CLAUDE / "flowkit" / "board-ticks.json"  # the board's FOR ME tick
 def board_ticks():
     """The keys the board's ticks file holds ticked, as its ticksOf reads them, or None where there
     is no such file or one that board would take nothing from (not version 1, no `ticks` object)."""
+    marks = board_tick_marks()
+    return marks and marks[0]
+
+
+def board_tick_marks():
+    """The board's ticks file as its readers take it, (the keys ticked, each one's tick time, each key's
+    last untick time; times in epoch milliseconds, as tickTimesOf and untickedOf keep them), or None as
+    board_ticks."""
     try:
         data = json.loads(BOARD_TICKS.read_bytes().decode("utf-8", errors="replace"))
     except (OSError, ValueError):
@@ -3937,7 +3948,56 @@ def board_ticks():
     if not isinstance(data, dict) or type(data.get("version")) not in (int, float) or data["version"] != 1 \
             or not isinstance(data.get("ticks"), dict):
         return None
-    return {key for key, value in data["ticks"].items() if value is True}
+    ticks = {key for key, value in data["ticks"].items() if value is True}
+
+    def times(field, keys=None):
+        found = data.get(field)
+        return {key: ms for key, ms in found.items() if type(ms) in (int, float) and math.isfinite(ms)
+                and (keys is None or key in keys)} if isinstance(found, dict) else {}
+    return ticks, times("at", ticks), times("unticked")
+
+
+def report_ticks(slug, story, ticks, at, unticked):
+    """The keys of the story's newest Final report that count as ticked though the ticks file does not
+    hold them, as the board's reportTicksOf reads them: a step copied whole, whose newest listing in a
+    section before the report that is no Final report has it ticked under that section's key, unless an
+    untick of the report's key came after that tick."""
+    sections = story["sections"] if story else []
+    finals = [n for n, section in enumerate(sections) if section["final"]]
+    carried = set()
+    for text in sections[finals[-1]]["forMe"] if finals else []:
+        words = step_words(step_head(text))
+        key = f"{slug}|{sections[finals[-1]]['name']}|{words}"
+        source = next((x for x in reversed(sections[:finals[-1]])
+                       if not x["final"] and any(step_words(step_head(t)) == words for t in x["forMe"])), None)
+        src = source and f"{slug}|{source['name']}|{words}"
+        if key not in ticks and src in ticks and not unticked.get(key, -math.inf) > at.get(src, -math.inf):
+            carried.add(key)
+    return carried
+
+
+STEP_LABELS = ("What happened", "Why you", "What to do", "What to expect")  # a step's four parts, in their order
+
+
+def report_unwhole(text):
+    """Why a Final report's FOR ME cannot be read whole, or None: a step that lacks one of its four labels
+    (STEP_LABELS), has no line of its own before them, or has What to expect: anywhere but last, where a
+    board of 0.15.0 or older would read it into its head. A step copied from the section that wrote it
+    keeps its line and its parts; one of the reporter's own is written in the same four parts."""
+    close = story_read(text.encode("utf-8", errors="replace"))
+    for section in close["sections"] if close else []:
+        for n, said in enumerate(section["forMe"] if section["final"] else [], 1):
+            labels = [m.group(1) for m in STEP_LABEL.finditer(said)]
+            lacks = [label for label in STEP_LABELS if label not in labels]
+            if lacks or step_head(said) == said or labels[-1] != STEP_LABELS[-1]:
+                return (f"FOR ME step {n} of the Final report, {said[:80]!r}, "
+                        + (f"lacks {', '.join(label + ':' for label in lacks)}" if lacks
+                           else "has no line of its own before its labels" if step_head(said) == said
+                           else "has What to expect: before its last label")
+                        + ". Each step is its one line, a plain sentence, then four lines under it, each indented three spaces: "
+                        "What happened:, Why you:, What to do: and What to expect:. Copy a step whole from the section that "
+                        "wrote it, its line and its parts; write those a section lacks, and a step of your own, in the same four")
+    return None
 
 
 def for_me_again(slug, path, text):
@@ -3948,14 +4008,15 @@ def for_me_again(slug, path, text):
     which that close's FOR ME still asks; and when its key under this close's own name is ticked,
     which the board would hide as done. A Final report (its list stands for the closes before it)
     and a watch's section (its `Watch:` line) are not checked."""
-    ticks = board_ticks()
-    close = ticks is not None and story_read(text.encode("utf-8", errors="replace"))
+    marks = board_tick_marks()
+    close = marks is not None and story_read(text.encode("utf-8", errors="replace"))
     if not close:
         return None
     try:
         story = story_read(path.read_bytes())
     except OSError:
         story = None
+    ticks = marks[0] | report_ticks(slug, story, *marks)
     held = {}
     for step in story_steps(slug, story):
         if step["key"] not in ticks:
@@ -4087,7 +4148,7 @@ def left_pending(path):
         if thrown:
             gone.add(thrown.group(1))
         elif head and not head.group(1).endswith(" — findings"):
-            inside = head.group(1) != "Final report"
+            inside = head.group(1) not in FINAL_NAMES
             if inside:
                 names, gone = [], set()
         elif line.startswith("## "):
@@ -4668,6 +4729,9 @@ def file_stories(stories, name):
 JS_S = "[\t\n\v\f\r    -     　﻿]"
 JS_DOT = "[^\n\r  ]"
 STORY_HEAD = re.compile(rf"## ({JS_DOT}+?) · ([0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}} [0-9]{{2}}:[0-9]{{2}}){JS_S}*\Z")
+# A final report asked for before the story ended may say so after its time (parseStory's EARLY): read as the plain one.
+STORY_EARLY = re.compile(rf"(## Final report · [0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}} [0-9]{{2}}:[0-9]{{2}}) \(asked early\){JS_S}*\Z")
+FINAL_NAMES = ("Final report", "Final report (asked early)")  # the headings parseStory reads as a final report
 STORY_LAUNCH = re.compile(rf"> launched ([^{JS_S[1:-1]}]+)(?: · ([0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}} [0-9]{{2}}:[0-9]{{2}}))?")
 STORY_BY = re.compile(r"> launched [A-Za-z0-9][A-Za-z0-9._-]* · [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} · "
                       r"(?:by (?:(you)|a session \(([0-9A-Za-z-]+)\)|([A-Za-z0-9][A-Za-z0-9._-]*) \(([0-9A-Za-z-]+)\))"
@@ -4715,12 +4779,12 @@ def story_read(data):
         thrown = DISCARDED.match(line)
         if thrown:
             found["discarded"].append((thrown.group(1), closes))
-        head = STORY_HEAD.match(line)
+        head = STORY_HEAD.match(STORY_EARLY.sub(r"\1", line))
         if head:
             past, cur, block = True, None, False
             if not head.group(1).endswith(" — findings"):
                 cur = {"name": re.sub(rf"{JS_S}*\({JS_DOT}*\){JS_S}*\Z", "", head.group(1)), "at": head.group(2),
-                       "final": head.group(1) == "Final report", "watch": False, "next": ("none", []), "forMe": []}
+                       "final": head.group(1) in FINAL_NAMES, "watch": False, "next": ("none", []), "forMe": []}
                 found["sections"].append(cur)
                 closes += not cur["final"]
                 under = True
@@ -4768,12 +4832,12 @@ def step_words(text):
     return re.sub(rf"{JS_S}+", " ", text.lower())
 
 
-STEP_LABEL = re.compile(rf"(?:^|{JS_S})(What happened|Why you|What to do):")  # a step's three parts, the board's LABEL
+STEP_LABEL = re.compile(rf"(?:^|{JS_S})(What happened|Why you|What to do|What to expect):")  # a step's four parts, the board's LABEL
 
 
 def step_head(text):
     """A step's head, the board's headOf: the words before its first label (What happened:, Why you:,
-    What to do:), wherever it stands in its text; its whole text without one, or with nothing before it."""
+    What to do:, What to expect:), wherever it stands in its text; its whole text without one, or with nothing before it."""
     m = STEP_LABEL.search(text)
     return (js_trim(text[:m.start()]) if m else "") or text
 

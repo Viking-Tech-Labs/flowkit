@@ -1106,5 +1106,6 @@
     "restartHold": null
   },
   "restore": null,
-  "todoCheck": null
+  "todoCheck": null,
+  "todoWalk": null
 }

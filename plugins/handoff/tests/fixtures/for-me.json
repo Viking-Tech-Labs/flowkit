@@ -201,5 +201,109 @@
         "text": "What happened: d. What to do: e."
       }
     ]
+  },
+  {
+    "case": "a step in four parts: a reader takes What to expect: as a label as it takes the other three, in any order (a writer puts it last), and a step that has only it is keyed by its whole text",
+    "story": "## s1 · 2026-12-07 10:00\nFOR ME\n1. Send Sam the copy question (message to Sam).\n   What happened: the copy stopped at the plural keys.\n   Why you: she answers you, not a session.\n   What to do: paste `/Users/me/.claude/stories/st.sam.md` to her.\n   What to expect: a minute; the copy slice starts once she answers.\n\n## s2 · 2026-12-07 11:00\nFOR ME\n1. Send Sam the copy question (message to Sam).\n   What to expect: the copy slice starts once she answers.\n   What happened: the copy still waits on her.\n2. What to expect: nothing before it.\n",
+    "steps": [
+      {
+        "key": "st|s2|send sam the copy question (message to sam).",
+        "text": "Send Sam the copy question (message to Sam). What to expect: the copy slice starts once she answers. What happened: the copy still waits on her."
+      },
+      {
+        "key": "st|s2|what to expect: nothing before it.",
+        "text": "What to expect: nothing before it."
+      }
+    ]
+  },
+  {
+    "case": "a Final report asked early, its words after its time, is a final report: its list is the cut",
+    "story": "## s1 · 2026-12-07 10:00\nFOR ME\n1. Push the tags.\n\n## Final report · 2026-12-07 12:00 (asked early)\nFOR ME\n1. Merge !12.\n",
+    "steps": [
+      {
+        "key": "st|Final report|merge !12.",
+        "text": "Merge !12."
+      }
+    ]
+  },
+  {
+    "case": "a Final report asked early, its words before the ` · `, is a final report too; a section after it stays in the cut",
+    "story": "## s1 · 2026-12-07 10:00\nFOR ME\n1. Push the tags.\n\n## Final report (asked early) · 2026-12-07 11:00\nFOR ME\n1. Merge !12.\n\n## s2 · 2026-12-07 11:30\nFOR ME\n1. Tap through the new screen.\n",
+    "steps": [
+      {
+        "key": "st|s2|tap through the new screen.",
+        "text": "Tap through the new screen."
+      },
+      {
+        "key": "st|Final report|merge !12.",
+        "text": "Merge !12."
+      }
+    ]
+  },
+  {
+    "case": "a Final report's step copied whole counts as ticked when the section that wrote it has it ticked; a step whose words changed does not",
+    "story": "## s1 · 2026-12-07 10:00\nFOR ME\n1. Send Sam the copy question (message to Sam).\n   What happened: the copy stopped at the plural keys.\n   Why you: she answers you, not a session.\n   What to do: paste `/Users/me/.claude/stories/st.sam.md` to her.\n   What to expect: a minute; the copy slice starts once she answers.\n2. Approve the pricing table.\n\n## Final report · 2026-12-07 12:00\nFOR ME\n1. Send Sam the copy question (message to Sam).\n   What happened: the copy stopped at the plural keys.\n   Why you: she answers you, not a session.\n   What to do: paste `/Users/me/.claude/stories/st.sam.md` to her.\n   What to expect: a minute; the copy slice starts once she answers.\n2. Approve the pricing table with this year's prices.\n",
+    "ticks": {
+      "version": 1,
+      "ticks": {
+        "st|s1|send sam the copy question (message to sam).": true,
+        "st|s1|approve the pricing table.": true
+      },
+      "at": {
+        "st|s1|send sam the copy question (message to sam).": 1000,
+        "st|s1|approve the pricing table.": 1000
+      }
+    },
+    "reportTicks": [
+      "st|Final report|send sam the copy question (message to sam)."
+    ],
+    "steps": [
+      {
+        "key": "st|Final report|send sam the copy question (message to sam).",
+        "text": "Send Sam the copy question (message to Sam). What happened: the copy stopped at the plural keys. Why you: she answers you, not a session. What to do: paste `/Users/me/.claude/stories/st.sam.md` to her. What to expect: a minute; the copy slice starts once she answers."
+      },
+      {
+        "key": "st|Final report|approve the pricing table with this year's prices.",
+        "text": "Approve the pricing table with this year's prices."
+      }
+    ]
+  },
+  {
+    "case": "the newest section before the report decides: words a later close listed again and left open are a new step; an untick of the report's key after the tick ends it, one before it does not",
+    "story": "## s1 · 2026-12-07 10:00\nFOR ME\n1. Push the tags.\n2. Run the migration.\n3. Read the notes.\n\n## s2 · 2026-12-07 11:00\nFOR ME\n1. Push the tags.\n\n## Final report · 2026-12-07 12:00\nFOR ME\n1. Push the tags.\n2. Run the migration.\n3. Read the notes.\n",
+    "ticks": {
+      "version": 1,
+      "ticks": {
+        "st|s1|push the tags.": true,
+        "st|s1|run the migration.": true,
+        "st|s1|read the notes.": true
+      },
+      "at": {
+        "st|s1|push the tags.": 1000,
+        "st|s1|run the migration.": 1000,
+        "st|s1|read the notes.": 3000
+      },
+      "unticked": {
+        "st|Final report|run the migration.": 2000,
+        "st|Final report|read the notes.": 2000
+      }
+    },
+    "reportTicks": [
+      "st|Final report|read the notes."
+    ],
+    "steps": [
+      {
+        "key": "st|Final report|push the tags.",
+        "text": "Push the tags."
+      },
+      {
+        "key": "st|Final report|run the migration.",
+        "text": "Run the migration."
+      },
+      {
+        "key": "st|Final report|read the notes.",
+        "text": "Read the notes."
+      }
+    ]
   }
 ]

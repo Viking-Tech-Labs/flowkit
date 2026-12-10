@@ -196,6 +196,7 @@ sessions' entries, `~/.claude/flowkit/sessions.json`, and the pending records of
 | `capacity` | new, not yet stable: the capacity gate's slots, queue and resources, as below |
 | `restore` | new in 0.14.0, not yet stable: the sessions from before the last restart that are missing, and the last restore, as below; `null` when nothing is missing and no run is known |
 | `todoCheck` | new in 0.15.0, not yet stable: where the To Do Check's automatic run stands, for a page's head line: `at`, `state`, `error`, `text` and `next` ("The To Do Check by itself" below); `null` while no run has left its file |
+| `todoWalk` | new in 0.16.0, not yet stable: the walkthrough of the To Do list started last (an app's Walk Me Through…), for a page's head line: `name`, `at`, `workspace`, `state`, `task`, `taskAt`, `order` and `endedAt` (below); `null` while none was started |
 
 `watches` and `capacity` come from `~/.claude/capacity/status.json`: with no such file, or one of a
 version this board does not read, the two are left out and the rest prints.
@@ -356,6 +357,23 @@ before this boot, is `done` with `ended` and `result` `null`: it ended with no r
 `isAgentsKnown` is `false`, `missing` is what the files say alone: a session back since the last
 pass may be in it.
 
+New in 0.16.0, and not yet stable: `todoWalk`, the walkthrough of the To Do list that `handoff`'s
+`flowkit-start todo-walk` started last (0.39.0, its README's "Walk Me Through: `flowkit-start
+todo-walk`"), from `~/.claude/flowkit/todo-walk.jsonl`, `null` while that file holds no start.
+`name` is its session's (`todo-walk-<MMDD>-<HHMMSS>`), `at` when it was started, `workspace` the
+workspace it was started in, `task` the task it is at now (a story's name, as its last `--at` gave
+it; `null` before the first), `taskAt` when it got there, `order` the tasks in the order its start
+was given them (`--order`; `[]` for none) and `endedAt` when it said it ended (`--end`), else
+`null`. Only lines of its own name count, from its start on. `state` is `queued` while the capacity
+gate holds its launch (with no `capacity/status.json` to read, while its start said `queued` and no
+session of its name is listed), `starting` for two minutes after a start that is not listed yet,
+then its session's own state as a session here has it (`working`, `needs-you`, `idle`), and `ended`
+once it said so or its session is gone. A queued one the gate started more than two minutes after
+its start reads `ended` for the few seconds between leaving the queue and being listed. One that is
+not `ended` is the one a second start names and refuses (`handoff`'s exit 4, `running`). While
+`isAgentsKnown` is `false` a started one is `starting` for its two minutes, then `idle` until it
+says it ended: the board cannot see whether its session runs.
+
 New in 0.11.0, and not yet stable: `closedAt` on every session in `stories`: when its close was
 recorded in its story file (the newest section of its name, not a final report, at or after the
 minute it started), epoch milliseconds, `null` while none. An app shows such a session no line box
@@ -486,7 +504,7 @@ A step has four more:
 |---|---|
 | `askedBy` | `{name, where}`, the person the step's chain works for, or `null`. `flowkit-spawn --asked-by "<name>, <where>"` marks a launch with an `> asked <session> · <YYYY-MM-DD HH:MM> · <name>, <where>` line in the story's file. Its chain is that session and, by name alone, every session the chain owes: the names its sections' `Next:` lines carry (`started`, `spawned`, `queued`, `pending`), a watch it registered (`watching`) and the names that watch's section carries (its fix slice); a section of another chain written between its lines is none of it. A step carries the mark while it is open when a section of the chain listed it (the same words before its first label, case and spacing aside), whichever section lists it now. `where` is `null` for a mark with no comma. No line of the story's header carries it, so a later launch of the task has none of it |
 | `message` | `{to}` where its text says `(message to <Name>)`, a text you send a person (`to` as written: `Sam`, `Sam and Dana`); `null` otherwise |
-| `parts` | the step in three parts, or `null`: `happened`, `why` and `todo`, the words after its `What happened:`, `Why you:` and `What to do:` labels (each `null` where its label is missing), `head`, the words before the first label (the row's first line), and `by`, who wrote them: the section's name, a close's or a watch's, for labels in the step's own text; `to-do-check` for the parts the To Do Check gave a step whose text has none (`apply`'s `parts`, "The To Do Check" below). A step with labels has its `key`, `asksOnly` and `later` from its head alone (its whole text where nothing stands before its first label), so one listed again with its parts reworded keeps its tick; its `requests` come from its whole text |
+| `parts` | the step in three parts, or `null`: `happened`, `why` and `todo`, the words after its `What happened:`, `Why you:` and `What to do:` labels (each `null` where its label is missing), new in 0.16.0 `expect`, the words after `What to expect:` (below), `head`, the words before the first label (the row's first line), and `by`, who wrote them: the section's name, a close's or a watch's, for labels in the step's own text; `to-do-check` for the parts the To Do Check gave a step whose text has none (`apply`'s `parts`, "The To Do Check" below). A step with labels has its `key`, `asksOnly` and `later` from its head alone (its whole text where nothing stands before its first label), so one listed again with its parts reworded keeps its tick; its `requests` come from its whole text |
 | `sentAt` | when you marked it sent (`apply`'s `sent`, a tick that notes the send), else `null`; given where `ticked` is |
 
 A story has `asks`: the marks of its launches, newest first, each `launch` (the session it
@@ -501,8 +519,48 @@ that make them, as `todo.json` does:
 
 | Field | Holds |
 |---|---|
-| `origin` | `{name, at, kind}`: the session the step came from, and when it listed the step. The oldest section of its story's file, a final report included, that lists the same words before its first label (case and spacing aside, as its `key` reads them; the rule `askedBy` follows a step by), whichever section lists it now, but none older than the newest other section whose listing of those words is ticked: words listed again after a tick are another step. Where that is a final report, whose reporter words each item anew and names the session it came from in an aside (`(v22c, v20)`): the session the item's asides name, the last aside that names one: a section of that name, else of the story's name, a `-` and that name, else one ending in `-` and that name, its newest up to the report; else the close whose `Next: pending` left the session whose launch the item carries; else the report itself. `kind` is `session` (a close), `watch` (a watch's section) or `report` (a final report). On a board of 66 open steps, 42 of them a final report's, this names a session or a watch for 37 of the 42 |
+| `origin` | `{name, at, kind}`: the session the step came from, and when it listed the step. The oldest section of its story's file, a final report included, that lists the same words before its first label (case and spacing aside, as its `key` reads them; the rule `askedBy` follows a step by), whichever section lists it now, but none older than the newest other section whose listing of those words is ticked: words listed again after a tick are another step; a final report's step that is ticked as that section's ("Ticked under an earlier key" below) is that section's step, so its origin is that section. Where that is a final report, whose reporter words each item anew and names the session it came from in an aside (`(v22c, v20)`): the session the item's asides name, the last aside that names one: a section of that name, else of the story's name, a `-` and that name, else one ending in `-` and that name, its newest up to the report; else the close whose `Next: pending` left the session whose launch the item carries; else the report itself. `kind` is `session` (a close), `watch` (a watch's section) or `report` (a final report). On a board of 66 open steps, 42 of them a final report's, this names a session or a watch for 37 of the 42 |
 | `checked` | what the To Do Check's automatic run last said of the step, `{answer, why, at, parts, person, checkedAt}` ("The To Do Check by itself" below), or `null`: for a ticked step, one no run answered, and once its `at` is no longer the one that run saw |
+
+New in 0.16.0, and not yet stable, with `handoff` 0.39.0: a step in four parts, a final report that
+keeps a step whole, and a ticked step that stays ticked. Nothing is renamed; a reader that does not
+know a field reads the rest as before. `tests/fixtures/steps.json` holds one of each, with the
+lines that make them and the export they give, as `checked.json` does, and the `todoWalk` above.
+
+- **What to expect.** A step's fourth label, written last, under `What to do:`: `What to expect:`
+  says how long it takes, what you see when it worked, and what starts or is unblocked after it.
+  `parts.expect` holds its words, `null` where the label is missing; it ends `todo` as each label
+  ends the part before it. The To Do Check proposes none: the parts it gives (`apply`'s `parts`,
+  `checked.parts`) have no `expect`, and a step given them has `expect` `null`. A board of 0.15.0 or
+  older knows three labels and leaves a fourth, with its words, inside `todo`; an app that reads
+  three parts reads them as before and does not show `expect`. A step's `key`, `asksOnly` and
+  `later` still come from its head alone.
+- **The first line.** `parts.head`, a row's first line, is one plain sentence, verb first, that
+  keeps the person or the request it is about (`!78`, `PR 36`, `(message to Sam)`), and holds no
+  path, no command, no reason in brackets and no session's name: the commands and paths stand in
+  backticks under `What to do:` (`handoff`'s README, "A step in four parts"). The board checks none
+  of it: it reads `asksOnly`, `message` and `later` from the head as before, which is why the
+  request, the mark and a wait stay there (a wait in its mid-sentence forms: `… once <X>`, `…,
+  after <X>`, `(optional)`). It joins a step's lines with a space, so a command written on a line
+  of its own reaches a reader as a backtick span inside `todo`, never as a line: a reader finds a
+  step's commands by those spans. A line under a step that starts with a number indented three
+  spaces or fewer is read as a new step: a list inside a step uses `-`.
+- **A final report asked early.** A section headed `## Final report · <YYYY-MM-DD HH:MM> (asked
+  early)`, as a reporter heads a report you asked for before the story ended, or `## Final report
+  (asked early) · <YYYY-MM-DD HH:MM>`, is a final report like one under the plain heading: its
+  list is the story's cut. Before, the first was no section at all and the second no final report,
+  so a story could keep an older report's list. No other heading takes words after its time.
+- **Ticked under an earlier key.** A final report copies a step whole from the section that wrote
+  it, so the step's head is that section's. Such a step is `ticked` when the newest section before
+  that report that lists the same words before its first label (case and spacing aside) has it
+  ticked under its own key; `tickedAt` and `dropped` are that tick's. A step whose words changed is
+  another step and shows; so is one that a section after that tick listed again in the same words
+  and that is not ticked there. `flowkit-board untick <the report's key>` (an app's Untick) after
+  that tick ends it, by the time the ticks' file notes under `unticked`. The digest, the check and
+  `handoff`'s `record` count such a step ticked too (`handoff`'s
+  `tests/fixtures/for-me.json`, which the board's tests read as well). Of a report's step copied
+  whole, `origin` names the section that wrote it by these words, so a report no longer names a
+  session in an aside; a report written before keeps the aside rule above.
 
 One whole export, with every key above, is `tests/fixtures/snapshot.json`: the plugin's tests
 build a small world and assert that the command prints that file, so a reader's own tests can be
