@@ -110,11 +110,14 @@ With the `handoff` capacity gate in use, `/where` prints a CAPACITY block above 
 Pane a CAPACITY line under its heading, both from `status.json`:
 
 ```
-CAPACITY  slots 3/3 · queued 2 (next ~16:40) · simulator: demo-s2 since 14:10 (take)
+CAPACITY  slots 3/3 · cap test 2/2 · queued 2 (next ~16:40) · simulator: demo-s2 since 14:10 (take)
           emulator free · backend: you, test hold until 15:30 · stalled: side-s1
 ```
 
-Slots used of the machine's (`?` while `claude agents` did not answer), the queue with the
+Slots used of the machine's (`?` while `claude agents` did not answer), since 0.15.0 each kind's
+cap (`handoff`'s `cap <kind> = <n>`) in the words of `flowkit-capacity status` while it is reached
+(`cap test 2/2`; a forced launch can pass it, `3/2`; none while `claude agents` did not answer, nor
+from a `status.json` of `handoff` 0.32.0 or older), the queue with the
 soonest forecast start among its launches (since 0.12.0: a light launch may start before the first
 in line, `handoff`'s "Priority, and what passes in the queue"; one that waits for a tmux server,
 or whose start lies before the file was written, is left out), each resource with who holds it, since when and why, and the sessions
