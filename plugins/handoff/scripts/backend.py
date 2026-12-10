@@ -70,7 +70,8 @@ or subprocess.SubprocessError: the caller says what that means where it is. A pl
 bare pane id for TMUX, known some other way than through locate.
 
 The same for all, read from Claude Code's own list: agents() and mode(row), which says busy,
-waiting or idle.
+waiting or idle, and watches(row): the watches that alone keep busy a session in a terminal whose
+turn is over, by capacity's tick pass.
 
 Which backend: driver(name) gives the one of that name, the one `driver=` in handoff.conf names
 when no name is given (tmux without the line), None when nothing answers to the name; terminal()
@@ -155,6 +156,7 @@ RESUMES = ("--resume", "-r", "--continue", "-c")  # what takes a session up agai
 SEP = "<|fk|>"  # between the fields of a tmux -F line: printable, since tmux 3.5a prints a control character escaped
 STATE = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "flowkit" / "sessions.json"
 GONE = 86400  # seconds an entry outlives its session's process: a stopped session that starts again registers again
+RUNNING = STATE.parent.parent / "capacity" / "running.json"  # capacity's tick pass: what the sessions in a terminal do
 CONF = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "flowkit" / "handoff.conf"
 NAMED = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*$")  # a driver's name: what its executable's name ends on
 WORKSPACES = CONF.parent / "workspaces.conf"
@@ -297,6 +299,27 @@ def mode(row):
     if status is None:
         status = {"working": "busy", "blocked": "waiting"}.get(row.get("state"), "idle")
     return status
+
+
+def watches(row, now=None):
+    """How many watches (Monitors, crons, wakeups) alone keep busy a session in a terminal that
+    mode() calls busy, its last turn over, by capacity's tick pass (RUNNING: its entry for the
+    session's process, made while Claude Code's own record of that process, ~/.claude/sessions/
+    <pid>.json, said `shell` at the statusUpdatedAt it still says: every turn and compaction moves
+    it). 0 for any other session, and when either file says nothing: such a session is free for a
+    line typed into it, though mode() still says busy."""
+    if mode(row) != "busy" or row.get("kind") == "background" or not row.get("pid"):
+        return 0
+    now = time.time() if now is None else now
+    try:
+        data = json.loads(RUNNING.read_text())
+        entry = data["background"][str(row["pid"])]
+        info = json.loads((STATE.parent.parent / "sessions" / f"{row['pid']}.json").read_text())
+        same = data["version"] == 1 and [entry["session"], info["sessionId"], info["status"], info["statusUpdatedAt"]] \
+            == [row["sessionId"], row["sessionId"], "shell", entry["statusAt"]]
+        return sum(1 for w in entry["watches"] if w[3] is None or w[3] > now) if same else 0
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        return 0
 
 
 def parents():

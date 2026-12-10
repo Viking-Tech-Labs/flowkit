@@ -46,6 +46,7 @@ def git(*args):
 
 T = 1796700000.0  # restart-check's clock in its tests (FLOWKIT_CAPACITY_NOW); the boot is a day before
 GOLDEN = PLUGIN / "tests" / "fixtures" / "restart-check.json"
+SNAPSHOT = "/Users/me/.claude/shell-snapshots/snapshot-zsh-1.sh"  # how Claude Code starts a Bash command's or a Monitor's shell
 
 
 def sid(c):
@@ -3060,6 +3061,159 @@ class Capacity(unittest.TestCase):
             for args in (["restart-check"], ["restart-check", "--json"]):
                 self.assertEqual(self.cli(*args, at=T).returncode, capacity.RESTART_AFTER)
         self.assertEqual(files(), before, "no refresh, no status.json, no log line, no transcripts cache")
+
+    def sessions_world(self):
+        """Six live sessions for the tick's pass: coord-1's and slice-1's turns are over with only
+        watches open (a Monitor; a Monitor and a cron that fires once, later), work-1's with a
+        background command beside its Monitor, deep-1 is in a turn though a Monitor of its runs,
+        bg-1 runs in the background and idle-1 is idle; each with Claude Code's record of its process,
+        and the shells each runs (a Monitor's, a background command's)."""
+        self.restart_env()
+        self.shells_file = self.tmp / "shells.txt"
+        self.shells_file.write_text("".join(f"{60000 + i} {pid} /bin/zsh -c source {SNAPSHOT} && eval 'watch'\n"
+                                            for i, pid in enumerate((52001, 52002, 52003, 52003, 52004))))
+        os.environ["FLOWKIT_CAPACITY_SHELLS"] = str(self.shells_file)
+        (self.claude / "sessions").mkdir()
+        folder = self.claude / "projects" / "-repo"
+        folder.mkdir(parents=True)
+        rows = []
+        lines = {"c": [tool_use(T - 500, "Monitor", "t1"), tool_result(T - 500, "t1", taskId="m1"), ended_turn(T - 400)],
+                 "s": [tool_use(T - 500, "Monitor", "t2"), tool_result(T - 500, "t2", taskId="m2"),
+                       tool_use(T - 450, "CronCreate", "t3"), tool_result(T - 450, "t3", id="c3", nextFireAt=(T + 600) * 1000),
+                       ended_turn(T - 400)],
+                 "w": [tool_use(T - 500, "Monitor", "t4"), tool_result(T - 500, "t4", taskId="m4"),
+                       tool_use(T - 450, "Bash", "t5"), tool_result(T - 450, "t5", backgroundTaskId="b5"), ended_turn(T - 400)],
+                 "d": [tool_use(T - 500, "Monitor", "t6"), tool_result(T - 500, "t6", taskId="m6"), tool_use(T - 10, "Bash", "t7")]}
+        for name, c, pid, status, kind, record in (
+                ("coord-1", "c", 52001, "busy", "interactive", "shell"), ("slice-1", "5", 52002, "busy", "interactive", "shell"),
+                ("work-1", "6", 52003, "busy", "interactive", "shell"), ("deep-1", "d", 52004, "busy", "interactive", "busy"),
+                ("bg-1", "b", 52005, "busy", "background", "shell"), ("idle-1", "1", 52006, "idle", "interactive", "idle")):
+            rows.append({"id": sid(c)[:8], "sessionId": sid(c), "name": name, "cwd": "/w/app", "kind": kind, "status": status,
+                         "pid": pid, "startedAt": int((T - 3600) * 1000)})
+            self.record(pid, sid(c), record, 53000 + pid - 52000)
+            key = {"5": "s", "6": "w"}.get(c, c)
+            (folder / f"{sid(c)}.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines.get(key, [ended_turn(T - 900)])))
+        return rows
+
+    def record(self, pid, session, status, at):
+        """Claude Code's record of a session's process, as ~/.claude/sessions/<pid>.json holds it."""
+        (self.claude / "sessions" / f"{pid}.json").write_text(json.dumps(
+            {"pid": pid, "sessionId": session, "status": status, "statusUpdatedAt": at, "tmux": f"main:@1.%{pid - 52000}"}))
+
+    def test_the_pass_keeps_the_work_of_a_session_whose_turn_is_over(self):
+        rows = self.sessions_world()
+        data = capacity.pass_running(rows, T)
+        self.assertEqual({k: ([w[0] for w in e["work"]], [w[0] for w in e["watches"]], e["shells"])
+                          for k, e in data["background"].items()},
+                         {"52001": (["monitor"], ["monitor"], 1), "52002": (["monitor", "cron"], ["monitor", "cron"], 1),
+                          "52003": (["monitor", "bash"], [], 2)},
+                         "deep-1 is in a turn, bg-1 in the background, idle-1 idle: none is looked at")
+        self.assertEqual((data["background"]["52001"]["session"], data["background"]["52001"]["statusAt"]), (sid("c"), 53001))
+        self.assertEqual([(s["name"], s["pid"], s["pane"]) for s in data["running"]],
+                         [("coord-1", 52001, "main:@1.%1"), ("slice-1", 52002, "main:@1.%2"), ("work-1", 52003, "main:@1.%3"),
+                          ("deep-1", 52004, "main:@1.%4"), ("idle-1", 52006, "main:@1.%6")])
+        self.assertEqual(json.loads(capacity.running_path().read_text()), data)
+        kept = json.loads(json.dumps(data))
+        kept["background"]["52001"]["work"] = [["monitor", "kept", None, None]]
+        capacity.write_json(capacity.running_path(), kept)
+        with mock.patch.object(capacity.transcript_reader(), "since", side_effect=AssertionError("read")):
+            again = capacity.pass_running(rows, T + 15)
+        self.assertEqual(again["background"]["52001"]["work"], [["monitor", "kept", None, None]], "its record as it was: no read")
+        self.shells_file.write_text(self.shells_file.read_text() + f"61009 52001 /bin/zsh -c source {SNAPSHOT} && eval 'make test'\n")
+        self.assertEqual(capacity.pass_running(rows, T + 20)["background"]["52001"]["watches"], [],
+                         "a second shell beside its one Monitor, a subagent's command: work")
+        self.record(52001, sid("c"), "shell", 53501)
+        self.assertEqual(capacity.pass_running(rows, T + 30)["background"]["52001"]["work"], [["monitor", "m1", T - 500, None]],
+                         "a record that moved: read again")
+        moving = lambda path, start: self.record(52001, sid("c"), "shell", 53601) or []
+        with mock.patch.object(capacity.transcript_reader(), "since", side_effect=moving):
+            self.record(52001, sid("c"), "shell", 53600)
+            self.assertNotIn("52001", capacity.pass_running(rows, T + 40)["background"], "it moved while it was read: no entry")
+        self.record(52001, sid("x"), "shell", 53700)
+        self.assertNotIn("52001", capacity.pass_running(rows, T + 45)["background"], "a record of another session's is none")
+        with open(capacity.state_dir() / "running.lock", "w") as held:
+            capacity.fcntl.flock(held, capacity.fcntl.LOCK_EX)
+            self.assertIsNone(capacity.pass_running(rows, T + 50), "another pass at work: this one writes nothing")
+        self.agents(rows, mode="fail")
+        self.assertEqual(self.cli("running", at=T + 60).returncode, 0)
+        self.assertEqual(json.loads(capacity.running_path().read_text())["at"], T + 45, "claude agents unknown: nothing written")
+
+    def test_after_a_boot_the_pass_keeps_who_ran_before_it_and_who_came_back(self):
+        rows = self.sessions_world()
+        live = lambda *names: [r for r in rows if r["name"] in names]
+        first = capacity.pass_running(rows, T)
+        self.assertEqual((first["boot"], first["before"], first["back"]), (T - 86400, None, []))
+        with mock.patch.dict(os.environ, {"FLOWKIT_CAPACITY_BOOT": str(T - 86400 + 30)}):
+            self.assertIsNone(capacity.pass_running(rows, T + 15)["before"], "a boot time the clock moved is the same boot")
+        with mock.patch.dict(os.environ, {"FLOWKIT_CAPACITY_BOOT": str(T + 600)}):
+            data = capacity.pass_running(live("idle-1"), T + 700)
+            self.assertEqual((data["before"]["at"], data["before"]["boot"], data["back"]), (T + 15, T - 86400 + 30, [sid("1")]))
+            self.assertEqual([s["name"] for s in data["before"]["sessions"]], ["coord-1", "slice-1", "work-1", "deep-1", "idle-1"])
+            capacity.pass_running(live("idle-1", "coord-1"), T + 715)
+            data = capacity.pass_running([], T + 730)
+            self.assertEqual(data["back"], sorted([sid("c"), sid("1")]), "seen since the boot: back, live or not")
+            self.assertEqual([s["name"] for s in capacity.missing(data, live("deep-1"), T + 730)], ["slice-1", "work-1"])
+            self.assertEqual(capacity.missing(data, [], T + 600 + capacity.RESTORE_HOURS * 3600 + 1), [], "a day on: none")
+        with mock.patch.dict(os.environ, {"FLOWKIT_CAPACITY_BOOT": str(T + 9000)}):
+            data = capacity.pass_running([], T + 9100)
+            self.assertEqual((data["before"]["sessions"], capacity.missing(data, [], T + 9100)), ([], []), "a later boot: those of then")
+
+    def restore_world(self, command=None):
+        """slice-1 and work-1 ran before the boot and do not run, coord-1, deep-1 and idle-1 run again; the
+        conf names a script that lists slice-1 again as a restore would, says what it saw and prints a line."""
+        rows = self.sessions_world()
+        capacity.pass_running(rows, T)
+        seen = self.tmp / "seen.txt"
+        script = self.tmp / "restore.sh"
+        again = [r for r in rows if r["name"] in ("coord-1", "deep-1", "idle-1")]
+        (self.tmp / "after.json").write_text(json.dumps(again + [r for r in rows if r["name"] == "slice-1"]))
+        script.write_text(f"#!/bin/sh\necho \"$(pwd) ${{CLAUDECODE:-none}} ${{FLOWKIT_OWN_COMMAND:-none}} ${{FLOWKIT_ROLE:-none}} "
+                          f"${{PATH%%:*}}\" > {seen}\ncp {self.tmp / 'after.json'} {self.tmp / 'agents.json'}\n"
+                          "echo restored 1 window\necho one pane was gone >&2\n")
+        script.chmod(0o755)
+        if command is not False:
+            self.conf.write_text(f"restore_cmd = {script}   # the save of tonight\n")
+        self.agents(again)
+        os.environ["FLOWKIT_CAPACITY_BOOT"] = str(T + 600)
+        return again, seen
+
+    def test_restore_runs_the_users_command_and_says_who_came_back(self):
+        rows, seen = self.restore_world()
+        self.assertEqual(capacity.load_config()["restore_cmd"], f"{self.tmp / 'restore.sh'}   # the save of tonight")
+        env = {"CLAUDECODE": "1", "FLOWKIT_OWN_COMMAND": "away_cmd", "FLOWKIT_ROLE": "coordinator"}
+        with mock.patch.dict(os.environ, env), mock.patch.object(capacity, "RESTORE_SETTLE", 2), \
+                mock.patch.object(capacity, "RESTORE_LOOK", 0.2):
+            code, data = capacity.restore(rows, T + 700)
+        self.assertEqual(seen.read_text().split(), [str(Path.home()), "none", "none", "none", str(Path.home() / ".local" / "bin")],
+                         "from home, with nothing of the session that asked: a tmux server it starts hands it to every pane")
+        self.assertEqual((code, data["verdict"], [s["name"] for s in data["back"]], [s["name"] for s in data["missing"]]),
+                         (capacity.RESTORE_PARTLY, "partly", ["slice-1"], ["work-1"]))
+        self.assertEqual(data["command"], {"code": 0, "why": "one pane was gone", "lines": ["restored 1 window"]})
+        self.assertEqual(capacity.restore_lines(code, data), [
+            "Restore: 1 of 2 came back", "came back: slice-1", "did not come back: work-1", "restore_cmd: exit 0",
+            "note · restored 1 window"])
+        self.assertEqual(self.log_events()[-1]["event"], "restore")
+
+    def test_restore_runs_nothing_without_a_command_with_one_at_work_or_with_nobody_missing(self):
+        rows, seen = self.restore_world(command=False)
+        code, data = capacity.restore(rows, T + 700)
+        self.assertEqual((code, data["why"], [s["name"] for s in data["missing"]]),
+                         (capacity.RESTORE_REFUSED, "capacity.conf names no restore_cmd", ["slice-1", "work-1"]))
+        self.assertEqual(capacity.restore_lines(code, data),
+                         ["Restore: not run: capacity.conf names no restore_cmd", "not running: slice-1, work-1"])
+        self.conf.write_text(f"restore_cmd = {self.tmp / 'restore.sh'}\n")
+        with open(capacity.state_dir() / "restore.lock", "w") as held:
+            capacity.fcntl.flock(held, capacity.fcntl.LOCK_EX)
+            self.assertEqual(capacity.restore(rows, T + 700)[1]["why"], "a restore runs already")
+        self.assertFalse(seen.exists(), "nothing was run")
+        self.assertEqual(capacity.restore(None, T + 700)[0], capacity.RESTORE_REFUSED)
+        self.agents([])
+        os.environ["FLOWKIT_CAPACITY_BOOT"] = str(T - 86400)
+        out = self.cli("restore", "--json", at=T + 700)
+        self.assertEqual((out.returncode, json.loads(out.stdout)["verdict"]), (0, "none"), "no boot since: nothing to bring back")
+        out = self.cli("restore", at=T + 700)
+        self.assertEqual((out.returncode, out.stdout.splitlines()[0]), (0, "Restore: nothing to bring back: every session that "
+                                                                         "ran before the restart runs, or has run since"))
 
     def test_the_restart_hold_queues_a_continuation_and_a_watchs_launch_and_launches_nothing(self):
         self.restart_env()

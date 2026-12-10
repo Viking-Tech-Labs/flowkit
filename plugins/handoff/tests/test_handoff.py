@@ -2140,6 +2140,29 @@ esac
         self.handoff("away", "--by", "coord-b")
         self.assertEqual(len(self.calls.read_text().splitlines()), 2, "a flag already set rings nobody again")
 
+    def test_a_coordinator_busy_only_with_its_watches_gets_the_last_call(self):
+        """`claude agents` calls both busy. coord-m's turn is over and a Monitor alone runs: capacity's
+        tick pass found so, and Claude Code's record of its process still says `shell` at the time the
+        pass saw. coord-n's record moved since (a turn, a compaction): it is busy."""
+        claude = self.tmp / "claude"
+        self.agents([{"name": n, "kind": "interactive", "pid": 101 + i, "status": "busy", "sessionId": f"s{i}"}
+                     for i, n in enumerate(("coord-m", "coord-n"))])
+        (claude / "sessions").mkdir(parents=True, exist_ok=True)
+        (claude / "capacity").mkdir(parents=True, exist_ok=True)
+        for i in (0, 1):
+            (claude / "sessions" / f"{101 + i}.json").write_text(json.dumps(
+                {"pid": 101 + i, "sessionId": f"s{i}", "status": "shell", "statusUpdatedAt": 7 + i}))
+        (claude / "capacity" / "running.json").write_text(json.dumps({"version": 1, "at": time.time(), "background": {
+            str(101 + i): {"session": f"s{i}", "statusAt": 7, "watches": [["monitor", f"m{i}", 1.0, None]]} for i in (0, 1)}}))
+        stub = self.tmp / "bin" / "tmux"
+        stub.write_text("#!/bin/sh\ncase \"$1\" in\nlist-panes) printf '%s\\n' '101 %1 0' '102 %2 0';;\n"
+                        "capture-pane) printf '│ > \\033[2mreport now\\033[0m\\n';;\n"
+                        f"*) echo tmux \"$@\" >> {self.calls};; esac\n")
+        stub.chmod(0o755)
+        self.usage_answer()
+        out = self.handoff("away", "--by", "coord-a").stdout.splitlines()
+        self.assertEqual(out[2:], ["last call coord-m (tmux %1)", "no last call coord-n: busy"])
+
     def test_a_coordinator_busy_at_the_last_call_gets_it_once_idle_until_the_flag_takes_effect(self):
         """Two fake coordinators busy at the last call: one goes idle before the flag takes effect and is
         told then, once; the other goes idle after it, in the very pass the moment passes in, and is

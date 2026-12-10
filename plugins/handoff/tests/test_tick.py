@@ -41,6 +41,8 @@ class Tick(unittest.TestCase):
         self.tk.CONFIG = self.tmp  # never the user's handoff.conf: with remind=on there a pass would start a real one
         self.tk.CACHE = self.tmp / "flowkit" / "tick.json"
         self.tk.marks = self.marks
+        # the sessions' pass starts at every pass: its own test counts it, the others count the rest
+        self.tk.JOBS = tuple(job for job in self.tk.JOBS if job is not self.tk.running)
         self.line, self.marked = "", 0
 
     def marks(self):
@@ -91,6 +93,19 @@ class Jobs(Tick):
             self.tk.tick()
             self.assertEqual(popen.call_args[0][0][1:], [str(PLUGIN / "scripts" / "capacity.py"), "drain"],
                              "with no queue at all: the drain removes a hold the last boot made void")
+
+    def test_the_tick_keeps_what_the_sessions_do_once_per_timed_pass(self):
+        self.assertIn("running", [job.__name__ for job in load().JOBS])
+        self.tk.JOBS = (self.tk.running,)
+        with mock.patch.object(self.tk.subprocess, "Popen") as popen:
+            self.tk.tick()
+            self.assertEqual(popen.call_args[0][0][1:], [str(PLUGIN / "scripts" / "capacity.py"), "running"])
+            self.tk.tick()
+            self.assertEqual(popen.call_count, 1, "not twice within the timer's 15 seconds")
+            old = time.time() - 13
+            os.utime(self.tmp / "capacity" / ".running", (old, old))
+            self.tk.tick()
+            self.assertEqual(popen.call_count, 2, "a timed pass that came late still runs it")
 
     def test_the_tick_runs_the_minute_pass_while_a_stop_line_exists(self):
         conf = self.tmp / "capacity.conf"
@@ -449,6 +464,11 @@ esac
             (self.bin / name).chmod(0o755)
         self.env = {"HOME": str(self.home), "CLAUDE_CONFIG_DIR": str(self.claude), "XDG_CONFIG_HOME": str(self.tmp / "xdg"),
                     "PATH": os.environ["PATH"], "TMPDIR": str(self.tmp)}
+        # the sessions' pass asks `claude agents` too, detached: a stamp an hour ahead keeps it out of these counts
+        stamp = self.claude / "capacity" / ".running"
+        stamp.parent.mkdir()
+        stamp.touch()
+        os.utime(stamp, (time.time() + 3600, time.time() + 3600))
 
     def agents(self, rows):
         (self.tmp / "agents.json").write_text(json.dumps(rows))
