@@ -194,7 +194,7 @@ new in `handoff` 0.38.0 `role` (`coordinator`, `slice`, `reporter`, `one-off`, o
 release before turned the file) and `story` (a slice's story, else null), and once back `as` (the id
 it runs as, when that is another) and `status`, both null while it is not; `ran` is what the command
 did (`code`, `why`, `lines`, and new in 0.38.0 `said`: its last line, of its errors first when it
-exited other than 0, else of its output, with terminal sequences and control characters taken out,
+exited other than 0, else of its output first, with terminal sequences and control characters taken out,
 null for none), null before it ran. Pass over a key or a word you do not know.
 
 New in `handoff` 0.38.0, and not yet stable: launches wait after a restart. With a `restore_cmd`
@@ -1599,7 +1599,8 @@ until a release's notes say they stay, and while they do `version` does not coun
   `slice`, `reporter`, `one-off`, or `null` while unknown) and `story` (a slice's story, else
   `null`); the run's `said` (the command's last line, `null` for none) and the result `declined`
   (it restored nothing here); and `hold`, `{"until": <ms>}` while launches wait for the sessions
-  from before the restart, else `null` ([After a restart](#after-a-restart-restore)).
+  from before the restart, else `null` ([After a restart](#after-a-restart-restore)); while it
+  holds, no `eta` in `capacity.queue` is earlier than its `until`.
   `plugins/board/tests/fixtures/running.ts` and `restore.ts` are the two files as handoff writes
   them. The `board` README has it in full ("`flowkit-board snapshot`: the stories as JSON").
 - `dropped`, `title` and `titledAt` on a FOR ME step (new in board 0.9.0, not yet stable), beside
