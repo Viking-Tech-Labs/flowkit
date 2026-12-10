@@ -1658,6 +1658,29 @@ class Forge(Watch):
                 self.assertEqual([url for _, _, url in watch.forge_lines()], [f"{mr}21", f"{mr}21", None])
         self.assertEqual(read.call_count, 1, "the story's file is read once for its three lines")
 
+    def test_a_request_a_step_names_without_its_url_is_asked_as_the_board_resolves_it(self):
+        """FB6-1: `PR 28` with no URL is the one pull request of that number among its story's links, and `app!31` the
+        request the watch of that name looked at: each is asked, and what the forge said reaches the board."""
+        mr, pr = MR[:-2], "https://github.com/o/app/pull/28"
+        path = self.claude / "stories" / "fs.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"# fs\n\n## fs-s1 · 2026-12-07 09:00\nNext: watching app!31\n\nOpened {pr} and {mr}29.\n\n"
+                        f"## app!31 · 2026-12-07 10:00\nWatch: pipeline green 10:00 · sha abc1234 · 5 min · {mr}31\nNext: none\n\n"
+                        "## fs-s2 · 2026-12-07 11:00\nNext: none\n\nFOR ME\n1. Merge PR 28 once it is green.\n2. Merge app!31.\n"
+                        "3. Merge PR 29: its number is an MR's, no PR's.\n4. Merge !30: no link of that number.\n")
+        self.stub("gh", GLAB.format(dir=self.answers))
+        self.says({"state": "closed", "merged": True, "merged_at": "2026-12-07T12:00:00Z"}, {"state": "opened"})
+        self.assertEqual(self.asked(T0), f"merged · {pr}\nopen · {mr}31\n")
+        self.assertEqual(self.asks(), ["api --hostname github.com repos/o/app/pulls/28", self.api(31)])
+        self.assertEqual((self.file()["requests"][pr]["state"], self.file()["requests"][pr]["tool"]), ("merged", str(self.tmp / "bin" / "gh")))
+        board = PLUGIN.parent / "board" / "bin" / "flowkit-board"
+        out = subprocess.run([str(board), "snapshot", "--agents", "-"], input="[]", capture_output=True, text=True, env=self.env)
+        if out.returncode == 127:
+            self.skipTest("the board needs bun, or Node 22.18 or newer")
+        (story,) = [s for s in json.loads(out.stdout)["stories"] if s["story"] == "fs"]
+        self.assertEqual([[(r["ref"], r["url"], r["state"]) for r in step["requests"]] for step in story["steps"]],
+                         [[("PR 28", pr, "merged")], [("app!31", f"{mr}31", "open")], [("PR 29", None, "unknown")], [("!30", None, "unknown")]])
+
     def test_a_request_an_open_watch_looks_at_or_a_ticked_step_names_is_not_asked(self):
         mr = MR[:-2]
         self.add()

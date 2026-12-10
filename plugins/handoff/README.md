@@ -2081,8 +2081,11 @@ which stands for no promise.
 **A request no watch looks at** (new in 0.31.0, and not yet stable). A request you merge or close by
 hand, with no watch on it or after its watch ended, used to keep the state the watches last saw,
 and its FOR ME step stayed under "Review and merge". Now the poller asks GitLab or GitHub about it:
-each request whose URL an open FOR ME step writes out (a step not ticked on the board, in any story
-file) and no open watch looks at, about every ten minutes; a merged one never again, a closed one
+each request an open FOR ME step names (a step not ticked on the board, in any story file) and no
+open watch looks at: by its URL, and new in 0.38.0 by a name without it, `PR 28`, `!12` or `app!31`, as
+the board resolves one (the request the watch of that name looked at, else the one of that number
+among its story's links, of its repository and forge where the name says them; none with none or
+several), about every ten minutes; a merged one never again, a closed one
 and one it could not ask after ten minutes, doubling, at most an hour. What it hears, or why it could
 not ask, goes to `flowkit/requests.json`, which the [`board`](../board/README.md) reads into each
 request's state; a failed ask never reads as open there. It asks through `glab api` or `gh api`: the

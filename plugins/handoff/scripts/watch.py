@@ -1693,21 +1693,62 @@ def forge_canonical(url):
     return f"https://{host.lower()}/{path}/{'pull' if what.lower() == 'pull' else '-/merge_requests'}/{n}"
 
 
-def forge_urls(text):
-    """The request URLs a step's text writes out, canonical, each once, in its order: the URLs among
-    what the board's refsOf reads. A name without its URL (`!12`, `PR 7`) is none."""
+def forge_urls(text, links=(), named=None):
+    """The request URLs a step's text names, canonical, each once, in its order, as the board's refsOf
+    reads them: a URL as written; a name without its URL (`!12`, `PR 7`, `app!12`) the request a watch
+    of that name looked at (`named`, forge_watched), else the one of that number among its story's links
+    (`links`, forge_links), of its repository where the name has one and of its forge where its word
+    says (MR, PR); with none or several, none (FB6-1: `PR 28` with no URL used to be none)."""
     found = {}
     for m in FORGE_REF.finditer(text):
-        url = m.group(1) and forge_canonical(m.group(1))
+        link, word, word_n, repo, short_n = m.groups()
+        if link:
+            url = forge_canonical(link)
+        else:
+            n = int(word_n or short_n)
+            url = (named or {}).get(f"{repo}!{n}") if repo else None
+            if not url:
+                forge = "/" if not word else "/-/merge_requests/" if word.lower() in ("mr", "merge request") else "/pull/"
+                mine = [u for u in links if u.endswith(f"/{n}") and forge in u
+                        and (not repo or re.search(r"/([^/]+)/(?:-/merge_requests|pull)/[0-9]+$", u).group(1).lower() == repo.lower())]
+                url = mine[0] if len(mine) == 1 else None
         if url:
             found[url] = None
     return list(found)
 
 
+def forge_watched():
+    """The request URL each watch looked at, by its name before any `#`, as the board's namedOf: the
+    `Watch:` line right under a section's heading in every story file, its last field a request's URL,
+    then the open watches."""
+    named = {}
+    for path in sorted((cap.claude_dir() / "stories").glob("*.md")):
+        if "." in path.name[:-3]:
+            continue
+        try:
+            text = path.read_bytes().decode("utf-8", errors="replace")
+        except OSError:
+            continue
+        head = None
+        for line in text.split("\n"):
+            fields = line[len("Watch: "):].split(" · ") if head and line.startswith("Watch: ") else []
+            url = forge_canonical(fields[-1].strip()) if len(fields) > 1 and re.fullmatch(r"https?://\S+", fields[-1].strip()) else None
+            if url:
+                named[re.sub(r"#[0-9]+$", "", head)] = url
+            found = STORY_HEAD.match(line)
+            head = found and found.group(1)
+    for arm in arms():
+        url = forge_canonical(arm.get("url") or "")
+        if url and arm.get("name"):
+            named[re.sub(r"#[0-9]+$", "", arm["name"])] = url
+    return named
+
+
 def forge_named():
-    """The request URLs that the open FOR ME steps write out, each once: the steps of every story file
+    """The request URLs that the open FOR ME steps name, each once: the steps of every story file
     (`<slug>.md`, a slug with no dot) as the board shows them, read by handoff.py's port of its
-    reader, less those whose key the ticks' file ticks (none where the board would read no ticks)."""
+    reader, less those whose key the ticks' file ticks (none where the board would read no ticks);
+    a name without its URL resolved as the board resolves it (forge_urls)."""
     hand = _handoff()
     ticked = hand.board_ticks() or set()
     folder = cap.claude_dir() / "stories"
@@ -1715,7 +1756,7 @@ def forge_named():
         names = sorted(os.listdir(folder))
     except OSError:
         return []
-    found = {}
+    found, named = {}, None
     for name in names:
         if not name.endswith(".md") or "." in name[:-3]:
             continue
@@ -1723,9 +1764,12 @@ def forge_named():
             story = hand.story_read((folder / name).read_bytes())
         except OSError:
             continue
+        links = None
         for step in hand.story_steps(name[:-3], story):
             if step["key"] not in ticked:
-                found.update(dict.fromkeys(forge_urls(step["text"])))
+                if links is None:  # a story's links and the watches' names read once, and only for an open step
+                    links, named = forge_links(name[:-3]), forge_watched() if named is None else named
+                found.update(dict.fromkeys(forge_urls(step["text"], links, named)))
     return list(found)
 
 

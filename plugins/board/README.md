@@ -249,8 +249,9 @@ newest section of a watch that ended, by its `Watch:` line, `merged` (`merged; �
 merged`), `closed` (`MR closed`, `PR closed`) or else `open`, a dropped watch's, a broken one's
 (`watch broken: …`) and one whose last answer was an error (`… (last answer: error: …)`) saying
 nothing; and, new in 0.10.0, of `flowkit/requests.json`, what GitLab or GitHub answered `handoff`'s
-watch poller (0.31.0) about a request whose URL an open step writes out and no open watch looks
-at, which it asks about every ten minutes: `merged` and `closed` for good, an `open` for 30 minutes
+watch poller (0.31.0) about a request an open step names and no open watch looks at (by its URL;
+from `handoff` 0.38.0 by a name too, `PR 28` or `app!31`, which it resolves as `url` above is), which
+it asks about every ten minutes: `merged` and `closed` for good, an `open` for 30 minutes
 after it was heard. The newest of them counts, but a failed ask newer than an `open` (an open
 watch whose last ask failed, or the poller's own ask) makes it `unknown`: a failed ask never reads as
 `open`, and `merged` and `closed` stand against it. `unknown` where `url` is `null` or nothing could
