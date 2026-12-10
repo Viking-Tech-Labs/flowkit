@@ -3432,6 +3432,9 @@ class Capacity(unittest.TestCase):
         self.assertIsNone(capacity.run_restore("printf '\\033[0m\\n  \\n'; exit 2")["said"], "nothing left once cleaned: none")
         self.assertEqual(capacity.last_line("first\n\x1b[1;31mred\x1b[0m\tand\u200b bold\x07\x00\n\n"), "red and bold",
                          "terminal sequences out, a tab a space, control and format characters gone")
+        self.assertEqual(capacity.last_line("\x1b(B\x1b[m done \x1b(B\x1b[m"), "done", "a charset select too")
+        self.assertEqual(capacity.last_line("\x1b]0;title\x07\x1b]8;;https://x.example\x1b\\a link\x1b]8;;\x1b\\"), "a link",
+                         "and an OSC to BEL or ST: a title, a link")
         self.assertEqual(capacity.last_line("\x1b[1m" * 50 + "y" * 250), "y" * capacity.RESTORE_WIDTH, "cut once cleaned")
         rows, seen = self.restore_world()
         script = self.tmp / "restore.sh"
