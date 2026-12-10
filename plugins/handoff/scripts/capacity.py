@@ -505,6 +505,16 @@ def coordinators():
     return names
 
 
+def role_of(name, members, coords):
+    """A session's role by its name: reporter (it ends -report), coordinator (COORD_NAME, or a
+    coordination board names it, `coords`), slice (a story file names it, `members`, stories()'s),
+    else one-off, as an empty name is."""
+    if not name:
+        return "one-off"
+    return ("reporter" if name.endswith("-report") else "coordinator" if COORD_NAME.search(name) or name in coords
+            else "slice" if name in members else "one-off")
+
+
 _TOPLEVEL = {}
 
 
@@ -2095,8 +2105,7 @@ def restart_check(rows, me, t=None):
         if not r.get("pid") or sid == me.get("sessionId"):
             continue
         name = r.get("name") or sid[:8]
-        kind = ("reporter" if name.endswith("-report") else "coordinator" if COORD_NAME.search(name) or name in coords
-                else "slice" if name in members else "one-off")
+        kind = role_of(name, members, coords)
         started = (r.get("startedAt") or 0) / 1000
         path = next((claude_dir() / "projects").glob(f"*/{sid}.jsonl"), None)
         lines = tx.since(path, started) if path else []
@@ -2386,11 +2395,12 @@ def turned(old, ident, boot, live, t):
     after that; `before` stays. A new boot id (`ident`) turns the last pass's `running` and `gone`,
     with the old `before` sessions not back yet and still looked for, into `before` ({at: the last
     pass's time, sessions}), each new one looked for until RESTORE_HOURS after this boot (`until`),
-    each old one `carried` (it did not run just before this boot); `gone` and `back` start empty;
-    `before.turned` is `t`, the first pass of the boot, which the restart hold after a boot counts
-    from (boot_hold). Either way `back` ({id: the id it runs as}) takes the `before` sessions that run
-    now (returned()). A reader that finds the file of an older boot applies the same turn
-    (running_read())."""
+    each old one `carried` (it did not run just before this boot); each with its `role` (role_of(), by
+    the story files and boards as they are now; a carried one keeps the role its own turn gave it) and
+    `story` (a slice's, else None); `gone` and `back` start empty; `before.turned` is `t`, the first
+    pass of the boot, which the restart hold after a boot counts from (boot_hold). Either way `back`
+    ({id: the id it runs as}) takes the `before` sessions that run now (returned()). A reader that
+    finds the file of an older boot applies the same turn (running_read())."""
     prior = old.get("before") if isinstance(old.get("before"), dict) else None
     back = dict(old["back"]) if isinstance(old.get("back"), dict) else {}
     last = [{**s, "seen": old.get("at")} for s in old.get("running") or [] if isinstance(s, dict) and s.get("id")] + \
@@ -2402,6 +2412,11 @@ def turned(old, ident, boot, live, t):
         sessions = {}
         for s in [{**s, "until": until, "carried": False} for s in last] + carried:
             sessions.setdefault(s["id"], s)
+        members, coords = stories()[0], coordinators()
+        for s in sessions.values():
+            if s.get("role") is None:
+                s["role"] = role_of(s.get("name"), members, coords)
+                s["story"] = members.get(s.get("name")) if s["role"] == "slice" else None
         prior, back, gone = {"at": old.get("at"), "turned": t, "sessions": list(sessions.values())}, {}, []
     else:
         ids = {r["sessionId"] for r in live}
@@ -2580,12 +2595,13 @@ def last_line(text):
 
 def restore_view(s, row=None):
     """A session as `restore` tells of it: id, name (else its folder, else its id's first 8), cwd,
-    pane, restorable, tried, and once back (`row`, the live one) `as`, the id it runs as when that
-    is another, and `status`, its row's (busy, idle, waiting); null while it is not."""
+    pane, restorable, tried, role and story (as its turn gave them; None in a turn of 0.37.0), and
+    once back (`row`, the live one) `as`, the id it runs as when that is another, and `status`, its
+    row's (busy, idle, waiting); null while it is not."""
     return {"id": s["id"], "name": s.get("name") or os.path.basename((s.get("cwd") or "").rstrip("/")) or s["id"][:8],
             "cwd": s.get("cwd") or "", "pane": s.get("pane"), "restorable": bool(s.get("restorable")),
-            "tried": bool(s.get("tried")), "as": row["sessionId"] if row and row["sessionId"] != s["id"] else None,
-            "status": row.get("status") if row else None}
+            "tried": bool(s.get("tried")), "role": s.get("role"), "story": s.get("story"),
+            "as": row["sessionId"] if row and row["sessionId"] != s["id"] else None, "status": row.get("status") if row else None}
 
 
 def restore(rows, detach=False, t=None):
