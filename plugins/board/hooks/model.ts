@@ -2185,8 +2185,10 @@ export const capacityParts = (status: CapacityStatus, now: number): string[] => 
   const stalled = status.chains.flatMap(c => c.sessions.filter(s => s.stalled).map(s => s.name))
   return [
     `slots ${status.agents === 'known' ? status.used : '?'}/${status.slots}`,
-    // a kind's cap only while it is reached: a forced launch can pass it (3/2); unknown liveness shows none
-    ...(status.caps ?? []).flatMap(c => (c.used !== null && c.used >= c.cap ? [`cap ${c.kind} ${c.used}/${c.cap}`] : [])),
+    // a kind's cap only while it is reached: an over-cap launch can pass it (3/2); unknown liveness shows none
+    ...(status.agents === 'known' && Array.isArray(status.caps) ? status.caps : []).flatMap(c =>
+      typeof c?.used === 'number' && c.used >= c.cap ? [`cap ${c.kind} ${c.used}/${c.cap}`] : [],
+    ),
     ...(status.queue.length === 0
       ? []
       : [`queued ${status.queue.length}${next === Infinity ? '' : ` (next ~${clockOf(next)})`}`]),

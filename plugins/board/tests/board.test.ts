@@ -523,10 +523,11 @@ test('the capacity block reads the shared status.json fixture: slots, queue, eac
   // before the file was written, is left out
   const row = STATUS.queue[0] as CapacityStatus['queue'][number]
   const etas = [{ eta: 1786703100 }, { eta: 1786702000 }, { eta: 1786700500, waits: 'server' }, { eta: 1786699000 }, { eta: null }]
-  expect(capacityParts({ ...STATUS, queue: etas.map((q, n) => ({ ...row, id: n, ...q })) }, STATUS.at * 1000)[2]).toBe(
+  const queued = (s: CapacityStatus) => capacityParts(s, STATUS.at * 1000).find(p => p.startsWith('queued'))
+  expect(queued({ ...STATUS, queue: etas.map((q, n) => ({ ...row, id: n, ...q })) })).toBe(
     `queued 5 (next ~${at(1786702000)})`,
   )
-  expect(capacityParts({ ...STATUS, queue: [{ ...row, eta: 1786699000 }] }, STATUS.at * 1000)[2]).toBe('queued 1')
+  expect(queued({ ...STATUS, queue: [{ ...row, eta: 1786699000 }] })).toBe('queued 1')
   const later = {
     ...STATUS,
     agents: 'unknown' as const,
@@ -535,7 +536,6 @@ test('the capacity block reads the shared status.json fixture: slots, queue, eac
   }
   expect(capacityParts(later, STATUS.at * 1000 + 6 * MIN)).toEqual([
     'slots ?/3',
-    'cap test 1/1',
     `emulator: you, test hold until ${at(1786701800)}`,
     `simulator: demo-s2 since ${at(1786700000)} (take)`,
     'backend free',
@@ -560,6 +560,11 @@ test("a kind's cap shows after the slots only while it is reached, over it too; 
   expect(caps([{ ...test, used: 3 }])[1]).toBe('cap test 3/2')
   expect(caps([{ ...test, used: 1 }])[1]).toBe(`emulator: you, test hold until ${at(1786701800)}`)
   expect(caps([{ ...test, used: null }])[1]).toBe(`emulator: you, test hold until ${at(1786701800)}`)
+  const unknown = { ...STATUS, agents: 'unknown' as const, queue: [], caps: [{ ...test, used: 2 }] }
+  expect(capacityParts(unknown, STATUS.at * 1000)[1]).toBe(`emulator: you, test hold until ${at(1786701800)}`)
+  expect(caps({ test: 2 } as unknown as CapacityStatus['caps'])[1]).toBe(`emulator: you, test hold until ${at(1786701800)}`)
+  const wrapped = capacityLines(caps([{ ...test, used: 2 }, { kind: 'ui', cap: 1, used: 1, chains: ['c'] }]), 40)
+  expect(wrapped).toEqual(['CAPACITY  slots 2/3 · cap test 2/2', '          cap ui 1/1'])
   const { caps: _, ...old } = STATUS
   expect(capacityParts({ ...old, queue: [] }, STATUS.at * 1000)[1]).toBe(`emulator: you, test hold until ${at(1786701800)}`)
 })
