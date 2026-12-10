@@ -360,15 +360,21 @@ class Handoff(unittest.TestCase):
                          "a close's step without labels is read as before")
 
     def test_a_final_report_asked_early_ends_no_story(self):
-        """story_over, as the board's card: a Final report asked early is the story's cut, and the story goes on."""
+        """story_over, as the board's card: a Final report asked early is the story's cut, and the story goes on; its
+        reporter still collects (story_reported, which a reminder's ring reads)."""
         loader = importlib.machinery.SourceFileLoader("flowkit_handoff", str(HANDOFF))
         handoff = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
         loader.exec_module(handoff)
-        close ="## s1 · 2026-12-07 11:00\nSession: x · Repo: /r\nNext: watching p!12 (https://gitlab.com/g/p/-/merge_requests/12)\n\n"
+        close = "## s1 · 2026-12-07 11:00\nSession: x · Repo: /r\nNext: watching p!12 (https://gitlab.com/g/p/-/merge_requests/12)\n\n"
+        stories = self.tmp / "early"
+        stories.mkdir()
         for heading, over in (("## Final report · 2026-12-07 12:00", True), ("## Final report · 2026-12-07 12:00 (asked early)", False),
                               ("## Final report (asked early) · 2026-12-07 12:00", False)):
             story = handoff.story_read(f"# st\n\n{close}{heading}\nFOR ME\n1. Merge !12.\n".encode())
             self.assertEqual((story["sections"][-1]["final"], handoff.story_over("st", story, set(), ["p!12"])), (True, over), heading)
+            (stories / "st.md").write_text(f"# st\n\n{close}{heading}\nFOR ME\n1. Merge !12.\n")
+            with mock.patch.object(handoff, "STORIES", stories):
+                self.assertEqual(handoff.story_reported("st"), over, heading)
 
     def test_a_close_may_ask_again_what_a_final_report_copied_from_a_close_whose_step_is_ticked(self):
         """The board counts a Final report's step ticked when the section it copies has it ticked (report_ticks), so a
