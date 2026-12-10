@@ -56,9 +56,15 @@ a step of theirs is still open), fold into one line that unfolds.
   Claude Code's own record of each busy session's process, `~/.claude/sessions/<pid>.json`, never a
   transcript. The Pane says `free, N watches only` beside a working session that only keeps
   watches, and, while sessions from before the restart are missing or a restore runs, a RESTORE
-  line under CAPACITY: how many are missing, how many in a tmux pane (and tried), whether
-  `flowkit-capacity restore` can bring them back, and the last restore's run. To know the boot
-  (once) and whether a run's worker lives, it asks the system (`sysctl kern.boottime`,
+  line under CAPACITY: how many are missing (new in 0.15.0, by role once every one's is known:
+  `3 sessions from before the restart missing (1 coordinator, 2 slices)`), how many in a tmux pane
+  (and tried), whether `flowkit-capacity restore` can bring them back, and the last restore's run
+  (new in 0.15.0, after one that declined, `restore_cmd declined at 10:02: <what it said>` in place
+  of the last two). New in 0.15.0, while `handoff`'s hold after a restart holds the queue (0.38.0),
+  the CAPACITY line says `restart hold until 10:15: 2 sessions from before the restart not back`,
+  and its `next ~HH:MM` is no earlier than that; for it the board reads
+  `~/.claude/capacity/restart-hold-off` too, which `flowkit-capacity restart-hold off` writes. To know
+  the boot (once) and whether a run's worker lives, it asks the system (`sysctl kern.boottime`,
   `/proc/stat`, `kill -0`) while either file is there.
 - `~/.claude/flowkit/parked.json`, when it exists: the panes the `handoff` tmux kit found parked
   at a start-up prompt (its README's "Start-up prompts"), by story. The kit rewrites the file
@@ -353,9 +359,18 @@ last pass before the boot ran, or `null`; `missing` the sessions that ran before
 not back: not seen since, not live now (by id, else the same name and folder), of no recorded
 close (a story file's `Session: <id>` line) and within 24 hours of the boot; each `id`, `name` (else
 its folder, else the start of its id), `cwd`, `pane` (`null` for none), `restorable` (a tmux pane
-was recorded) and `tried` (the last restore of this boot did not bring it back). `command` is
-whether `capacity.conf` names a `restore_cmd`, and `run` the last restore, `{state, started, ended,
-result}` (`state` `running` or `done`; `result` `done`, `partly`, `unknown` or `null`), else `null`. A
+was recorded), `tried` (the last restore of this boot did not bring it back) and, new in 0.15.0,
+`role` (`coordinator`, `slice`, `reporter` or `one-off`, as `handoff` worked it out when it turned
+the file; `null` before the boot's first pass and in a file of `handoff` 0.37.0) and `story` (a
+slice's story, else `null`). `command` is whether `capacity.conf` names a `restore_cmd`, and `run`
+the last restore, `{state, started, ended, result, said}` (`state` `running` or `done`; `result`
+`done`, `partly`, `unknown`, new in 0.15.0 `declined` (the command restored nothing here), or `null`;
+`said`, new in 0.15.0, the command's last line, `null` before it ran or when it printed none), else
+`null`. New in 0.15.0, `hold` is `{until}` (epoch milliseconds) while `handoff`'s hold after a restart
+holds the queue (its README's "After a restart": a `restore_cmd` is named, a session that ran in a
+tmux pane just before the boot is missing, no restore of this boot has ended but a declined one,
+`restart-hold off` has not run since the boot, and `until`, 15 minutes after the tick's first pass of
+the boot, is ahead), else `null`; the board shows it once that first pass has written the file. A
 `running.json` written before this boot is turned as the tick's pass would turn it, by the boot
 time: the board has no boot id. A run that says `running` while its worker is gone, or that began
 before this boot, is `done` with `ended` and `result` `null`: it ended with no result. While
