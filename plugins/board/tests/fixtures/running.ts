@@ -2,7 +2,8 @@
 // it (freeWatchesOf, restoreOf), and handoff's test_capacity.py parses what follows `export default` as JSON
 // and checks its version and shape against a real pass; test_backend.py reads it with backend.watches().
 // coord-1 runs again in this boot, busy with only a Monitor; before the boot a-s1 ran in a tmux pane and is
-// missing, b-s1 was tried by the last restore (restore.ts), and d-s1's close is recorded.
+// missing, b-s1 was tried by the last restore (restore.ts), and d-s1's close is recorded. The boot's first pass
+// turned the file (`before.turned`) a minute after the boot.
 export default {
   "version": 1,
   "at": 1786700000.0,
@@ -43,6 +44,7 @@ export default {
   ],
   "before": {
     "at": 1786698900.0,
+    "turned": 1786699060.0,
     "sessions": [
       {
         "id": "00000000-0000-4000-8000-000000000001",
@@ -51,7 +53,8 @@ export default {
         "pid": 701,
         "pane": "main:@1.%1",
         "seen": 1786698900.0,
-        "until": 1786785400.0
+        "until": 1786785400.0,
+        "carried": false
       },
       {
         "id": "00000000-0000-4000-8000-000000000002",
@@ -60,7 +63,8 @@ export default {
         "pid": 702,
         "pane": "main:@1.%2",
         "seen": 1786698900.0,
-        "until": 1786785400.0
+        "until": 1786785400.0,
+        "carried": false
       },
       {
         "id": "00000000-0000-4000-8000-000000000003",
@@ -69,7 +73,8 @@ export default {
         "pid": 703,
         "pane": "main:@1.%3",
         "seen": 1786698900.0,
-        "until": 1786785400.0
+        "until": 1786785400.0,
+        "carried": false
       },
       {
         "id": "00000000-0000-4000-8000-000000000004",
@@ -78,7 +83,8 @@ export default {
         "pid": 704,
         "pane": "main:@1.%4",
         "seen": 1786698900.0,
-        "until": 1786785400.0
+        "until": 1786785400.0,
+        "carried": false
       }
     ]
   },

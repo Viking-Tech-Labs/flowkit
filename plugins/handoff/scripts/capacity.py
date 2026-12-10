@@ -66,6 +66,7 @@ RESTORE_VERSION = 1  # restore.json's schema, and restore --json's; the board re
 RESTORE_PARTLY = 22  # `restore`'s exit code when a session did not come back
 RESTORE_REFUSED = 23  # `restore`'s exit code when it ran nothing: no command, one at work already, `claude agents` unknown
 RESTORE_UNKNOWN = 24  # `restore`'s exit code when `claude agents` did not answer at the end
+BOOT_HOLD = 15 * 60  # seconds after a boot's first pass that launches wait at most for the sessions from before it (boot_hold)
 # restore_cmd's environment, with every XDG_ and LC_ name and a PATH of its own: nothing else of the process that asks
 RESTORE_ENV = ("HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TMUX_TMPDIR", "SSH_AUTH_SOCK", "TZ", "CLAUDE_CONFIG_DIR", "LANG")
 PLUGIN_BIN = re.compile(r"/plugins/cache/.*/bin/*$")  # a plugin's own bin folder on a session's PATH (backend.cleaned's)
@@ -1004,8 +1005,9 @@ def clock(t):
     return time.strftime("%H:%M", time.localtime(t))
 
 
-def status_lines(data):
-    """One line for the slots, then one per kind's cap, repo limit, the restart hold while it is in effect,
+def status_lines(data, rows=None):
+    """One line for the slots, then one per kind's cap, repo limit, the restart hold while it is in effect
+    (the one set before a restart, else the one after a boot, boot_hold, with the sessions `rows` lists),
     chain, resource, queued launch (numbered in the drain's order, with its id, the group of one that is
     not of the rest, and when one of the rest joins priority) and watch. A free
     resource the minute pass stopped, or could not stop, says so, and the hold's line is read from
@@ -1021,9 +1023,14 @@ def status_lines(data):
               + (f" · {', '.join(c['chains'])}" if c["chains"] else "") for c in data["caps"]]
     lines += [f"repo {r['path']} · {r['used']}/{r['slots']}" for r in data["repos"]]
     hold = restart_hold()
+    after = None if hold else boot_hold(rows, data["at"])
     if hold:
         lines.append(f"restart hold · set {time.strftime('%Y-%m-%d %H:%M', time.localtime(hold['at']))}"
                      f"{' by ' + hold['by'] if hold['by'] else ''} · every launch waits in the queue until the restart · "
+                     f"flowkit-capacity restart-hold off lifts it")
+    elif after:
+        lines.append(f"restart hold · after the restart · every launch waits in the queue until {', '.join(after['names'])} "
+                     f"{'is' if len(after['names']) == 1 else 'are'} back, a restore has run, or {clock(after['until'])} · "
                      f"flowkit-capacity restart-hold off lifts it")
     for c in data["chains"]:
         counts = f" · {c['kind']} {c['weight']}" if c["kind"] else ""
@@ -1056,7 +1063,8 @@ def status_lines(data):
         lines.append(f"queue {'' if q['group'] == 'queue' else q['group'] + ' '}#{n} {q['name']}"
                      f"{' (' + q['story'] + ')' if q['story'] else ''} · id={q['id']} · {q['why']}"
                      f"{' · needs ' + ', '.join(q['needs']) if q['needs'] else ''} · queued {clock(q['queued'])} by {q['by']}"
-                     f" · ~{clock(q['eta'])}{' · priority from ' + clock(q['queued'] + wait) if q['group'] == 'queue' else ''}")
+                     f" · ~{clock(max(q['eta'], after['until']) if after else q['eta'])}"
+                     f"{' · priority from ' + clock(q['queued'] + wait) if q['group'] == 'queue' else ''}")
     for w in data["watches"]:
         more = f"{w['fix']['name']} {w['fix']['state']}" if w["state"] == "fixing" and w["fix"] else \
             w["waits"] or "" if w["state"] == "waiting-base" else \
@@ -1410,8 +1418,8 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
     `start` launches it now; a watch's launch and a forced one are not. priority: True or False, the
     launch's own mark for the queue's order (in_line), over its folder's, kept in its entry; a launch
     refused as queued already changes nothing, and is told what does. While the restart hold is in
-    effect (restart_hold) every launch is queued, a continuation and a watch's launch too, with why
-    `restart hold` (a forced one keeps its own)."""
+    effect (restart_hold, and after a boot boot_hold) every launch is queued, a continuation and a
+    watch's launch too, with why `restart hold` (a forced one keeps its own)."""
     t = now() if t is None else t
     cfg = load_config()
     tree = toplevel(tree)
@@ -1434,6 +1442,7 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
     by = "watch" if watch else "chain" if cont else "coordinator" if me.get("name") and (
         COORD_NAME.search(me["name"]) or me["name"] in coordinators()) else "user"
     over_cap = over_cap or bool(watch)
+    after = boot_hold(rows, t)  # read only, so before the lock
     with lock():
         if not dry:
             refresh(rows, t)
@@ -1461,7 +1470,7 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
                 cfg, found, e.get("tree") or "", e.get("story") or "", *weigh(cfg, e.get("work") or "", e.get("needs", [])))))
         def passable(e):  # one that waits for a slot now, short of the wait limit: a launch that fits passes it
             return found is not None and not waited(cfg, e, t) and on_slots(e)
-        why = forced or ("restart hold" if restart_hold() else None)
+        why = forced or ("restart hold" if restart_hold() or after else None)
         if not why:
             room = None
             if not cont:
@@ -1500,7 +1509,7 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
             position = len(earlier) + 1
             start = eta(cfg, found, waiting, {"tree": tree, "story": story, "needs": needs, "left": left, "continuation": cont,
                                               "over_cap": over_cap, "work": work, "watch": watch, **mark}, t)
-            start = max(start, t + RETRY) if forced else start
+            start = max(start, t + RETRY) if forced else max(start, after["until"]) if after else start
             if dry:
                 return 0, f"QUEUED #{position}, ~{clock(start)} · {why} (dry run: nothing queued)"
             if cont and mine:
@@ -1713,7 +1722,7 @@ def turn(e, t, cfg, found, held, wanted, slot_wait, gap=None):
 def drain(rows, t=None, ending=()):
     """Under the lock, in line (a watch's launches, then those `start` put first, then priority, then
     the rest, each oldest first): launches every queued entry whose slot (a continuation needs none) and needs are free
-    (turn), unless a load hold or the restart hold is set. An entry that fits passes an earlier one
+    (turn), unless a load hold or the restart hold (after a boot too: boot_hold) is set. An entry that fits passes an earlier one
     that waits for a slot, until that one has waited the wait limit (waited); it never passes one
     that waits for a resource it needs too; one that waits for a slot wants none of its needs until
     it has room (turn). Its marker and leases are written for the
@@ -1725,7 +1734,7 @@ def drain(rows, t=None, ending=()):
     if not queued():
         return []
     gap = drain_gap(t)
-    if load_held() or restart_hold():
+    if load_held() or restart_hold() or boot_hold(rows, t):
         return []
     cfg = load_config()
     started = []
@@ -1772,13 +1781,14 @@ def start(rows, which, me, t=None):
     """`start <id|name>`: a queued launch goes now, over the cap and first in line. Under the lock,
     refused without it, the entry gets `over_cap` and `first` and loses its retry wait, and it
     launches at once when the drain's own step would (turn): none of its needs held, or wanted by
-    an entry ahead of it in line (a watch's launch). When a held need, the restart hold, a load hold
+    an entry ahead of it in line (a watch's launch). When a held need, the restart hold (after a boot too), a load hold
     or a `waits` stands in the way it launches nothing and says what it waits for and when, exit
     QUEUED: it starts first once that is gone. An entry already in flight gets the two marks in its
     file, so a requeue keeps them, and says since when it launches. Logged as `start`, and as
     `over-cap` with the chains counted when it had no slot or its kind's cap was reached. (exit code, message)."""
     t = now() if t is None else t
     cfg = load_config()
+    after = boot_hold(rows, t)  # read only, so before the lock
     with lock(float(os.environ.get("FLOWKIT_CAPACITY_LOCK_WAIT") or 10)) as got:
         if not got:
             return 1, "capacity: the lock stayed busy: nothing was started; run it again"
@@ -1811,6 +1821,9 @@ def start(rows, which, me, t=None):
         elif restart_hold():
             code, msg = QUEUED, (f"{said} waits for the restart hold: starts first after the restart, or once "
                                  f"`flowkit-capacity restart-hold off` lifts it")
+        elif after:
+            code, msg = QUEUED, (f"{said} waits for the restart hold after the restart: starts first once it ends, "
+                                 f"{clock(after['until'])} at the latest, or once `flowkit-capacity restart-hold off` lifts it")
         elif load_held():
             code, msg = QUEUED, f"{said} waits for the launch hold ({claude_dir() / 'load-hold'}): starts first when it lifts"
         elif e.get("waits"):
@@ -1962,11 +1975,14 @@ def void_hold(t):
 
 def hold_restart(rows, on, me, t=None):
     """`restart-hold on|off`: (exit code, message). on writes capacity/restart-hold with the time and
-    who set it, unless one is in effect, which stays as it is; off removes it and drains the queue.
-    Each change is logged as `restart-hold`. While it is in effect the gate queues every launch, and
-    the drain and `start` launch none, until it is removed or a reboot voids it."""
+    who set it, unless one is in effect, which stays as it is; off removes it, writes
+    capacity/restart-hold-off ({at, by, bootId}), which lifts the restart hold after a boot
+    (boot_hold) for the rest of this boot, and drains the queue. Each change is logged as
+    `restart-hold`. While it is in effect the gate queues every launch, and the drain and `start`
+    launch none, until it is removed or a reboot voids it."""
     t = now() if t is None else t
     path = state_dir() / "restart-hold"
+    after = None if on else boot_hold(rows, t)  # read only, so before the lock
     with lock():
         held = restart_hold()
         if on and held:
@@ -1977,12 +1993,13 @@ def hold_restart(rows, on, me, t=None):
             log("restart-hold", t, state="on", by=runner(me))
             return 0, ("restart hold set: every launch waits in the queue until the restart; "
                        "`flowkit-capacity restart-hold off` lifts it")
-        if not path.exists():
+        write_json(state_dir() / "restart-hold-off", {"at": t, "by": runner(me), "bootId": boot_id()})
+        if not path.exists() and not after:
             return 0, "no restart hold was set"
         path.unlink(missing_ok=True)
         log("restart-hold", t, state="off", by=runner(me))
     drain(rows, t)
-    return 0, "restart hold lifted: the queue drains again" if held else "restart hold removed: it was set before the last boot"
+    return 0, "restart hold lifted: the queue drains again" if held or after else "restart hold removed: it was set before the last boot"
 
 
 def spawning():
@@ -2325,8 +2342,9 @@ def pass_running(rows, t):
     the entry of each that `claude agents` calls busy while its turn is over (`background`, by its
     process's pid, turn_over()), and turned()'s `gone`, `before` and `back`. One pass at a time
     (running.lock): one that finds another at work writes nothing, as does one that cannot read the
-    boot id, and none runs with `claude agents` unknown. Returns what it wrote, None when it wrote
-    nothing."""
+    boot id; with `claude agents` unknown (rows None) only a new boot's turn is written, with nobody
+    known live, so that the boot's first pass is the tick's first. Returns what it wrote, None when it
+    wrote nothing."""
     state_dir().mkdir(parents=True, exist_ok=True)
     with open(state_dir() / "running.lock", "w") as held:
         try:
@@ -2336,8 +2354,11 @@ def pass_running(rows, t):
         ident = boot_id()
         if ident is None:
             return None
-        old, boot, counted = read_running(), booted(), shells()
-        live = [r for r in rows if in_terminal(r)]
+        old = read_running()
+        if rows is None and old.get("bootId") in (None, ident):
+            return None
+        boot, counted = booted(), shells() if rows is not None else None
+        live = [r for r in rows or [] if in_terminal(r)]
         kept = old.get("background") if isinstance(old.get("background"), dict) else {}
         background = {}
         for r in live:
@@ -2359,22 +2380,24 @@ def turned(old, ident, boot, live, t):
     `running` since joins `gone`, which keeps each, with when it was last seen (`seen`), GONE seconds
     after that; `before` stays. A new boot id (`ident`) turns the last pass's `running` and `gone`,
     with the old `before` sessions not back yet and still looked for, into `before` ({at: the last
-    pass's time, sessions}), each new one looked for until RESTORE_HOURS after this boot (`until`);
-    `gone` and `back` start empty. Either way `back` ({id: the id it runs as}) takes the `before`
-    sessions that run now (returned()). A reader that finds the file of an older boot applies the
-    same turn (running_now())."""
+    pass's time, sessions}), each new one looked for until RESTORE_HOURS after this boot (`until`),
+    each old one `carried` (it did not run just before this boot); `gone` and `back` start empty;
+    `before.turned` is `t`, the first pass of the boot, which the restart hold after a boot counts
+    from (boot_hold). Either way `back` ({id: the id it runs as}) takes the `before` sessions that run
+    now (returned()). A reader that finds the file of an older boot applies the same turn
+    (running_read())."""
     prior = old.get("before") if isinstance(old.get("before"), dict) else None
     back = dict(old["back"]) if isinstance(old.get("back"), dict) else {}
     last = [{**s, "seen": old.get("at")} for s in old.get("running") or [] if isinstance(s, dict) and s.get("id")] + \
         [s for s in old.get("gone") or [] if isinstance(s, dict) and s.get("id")]
     if old.get("bootId") not in (None, ident):
         until = (t if boot is None else boot) + RESTORE_HOURS * 3600
-        carried = [s for s in (prior or {}).get("sessions") or []
+        carried = [{**s, "carried": True} for s in (prior or {}).get("sessions") or []
                    if isinstance(s, dict) and s.get("id") and s["id"] not in back and (s.get("until") or 0) > t]
         sessions = {}
-        for s in [{**s, "until": until} for s in last] + carried:
+        for s in [{**s, "until": until, "carried": False} for s in last] + carried:
             sessions.setdefault(s["id"], s)
-        prior, back, gone = {"at": old.get("at"), "sessions": list(sessions.values())}, {}, []
+        prior, back, gone = {"at": old.get("at"), "turned": t, "sessions": list(sessions.values())}, {}, []
     else:
         ids = {r["sessionId"] for r in live}
         gone = [s for s in last if s["id"] not in ids and t - (s.get("seen") or 0) <= GONE]
@@ -2399,14 +2422,67 @@ def returned(sessions, live):
 
 def running_now(rows, t):
     """running.json as at `t`: a pass's, run here; when it wrote nothing (another at work, the boot
-    id unknown), the file, turned as a pass would turn it when it is of an older boot than this one."""
+    id unknown), running_read()'s."""
     data = pass_running(rows, t)
-    if data is not None:
-        return data
+    return running_read(rows, t) if data is None else data
+
+
+def running_read(rows, t):
+    """running.json as at `t` with no pass and nothing written: the file, turned as a pass would turn
+    it when it is of an older boot than this one; `rows` None is nobody live. Such a turn's
+    `before.turned` is `t` once the tick has started a pass in this boot (capacity/.running, the
+    tick's stamp, at or after the boot), which writes it soon; else null: no tick, no first pass."""
     data, ident = read_running(), boot_id()
     if ident is not None and data.get("bootId") not in (None, ident):
-        data = {**data, "bootId": ident, **turned(data, ident, booted(), [r for r in rows if in_terminal(r)], t)}
+        boot = booted()
+        data = {**data, "bootId": ident, **turned(data, ident, boot, [r for r in rows or [] if in_terminal(r)], t)}
+        try:
+            ticked = boot is None or (state_dir() / ".running").stat().st_mtime >= boot
+        except OSError:
+            ticked = False
+        if not ticked:
+            data["before"]["turned"] = None
     return data
+
+
+def hold_lifted(ident):
+    """Whether `restart-hold off` ran in the boot whose id is `ident`: capacity/restart-hold-off
+    ({at, by, bootId}) names it; with either id unknown, its `at` is at or after the last boot."""
+    try:
+        mark = json.loads((state_dir() / "restart-hold-off").read_text())
+    except (OSError, ValueError):
+        return False
+    if not isinstance(mark, dict):
+        return False
+    if ident and mark.get("bootId"):
+        return mark["bootId"] == ident
+    boot = booted()
+    return boot is not None and isinstance(mark.get("at"), (int, float)) and mark["at"] >= boot
+
+
+def boot_hold(rows, t):
+    """The restart hold after a boot: while capacity.conf names a restore_cmd and sessions that ran in
+    a tmux pane just before this boot are missing (missing(), restorable and not carried), launches
+    wait until they are back, a restore run of this boot has ended (restore.json of this boot's id
+    that says done, but declined, or running with its pid gone), BOOT_HOLD seconds after the boot's
+    first pass (running.json's before.turned; a turn of 0.37.0 has none and holds nothing), or
+    `restart-hold off` lifted it in this boot (hold_lifted). Read only (running_read); with `claude
+    agents` unknown (rows None) the pass's `back` alone says who is back. {until, names} while it
+    holds, else None."""
+    if not load_config().get("restore_cmd"):
+        return None
+    data = running_read(rows, t)
+    prior = data.get("before") if isinstance(data.get("before"), dict) else {}
+    first = prior.get("turned")
+    if not isinstance(first, (int, float)) or t >= first + BOOT_HOLD or hold_lifted(data.get("bootId")):
+        return None
+    run = read_restore()
+    if run.get("bootId") and run["bootId"] == data.get("bootId") and (
+            run.get("state") == "done" and run.get("result") != "declined"
+            or run.get("state") == "running" and not pid_alive(run.get("pid"))):
+        return None
+    names = [restore_view(s)["name"] for s in missing(data, rows or [], t) if s["restorable"] and not s.get("carried")]
+    return {"until": first + BOOT_HOLD, "names": names} if names else None
 
 
 def missing(data, rows, t):
@@ -3604,8 +3680,7 @@ def main(argv=None):
         return restore_worker()
     rows = snapshot()  # before the lock, never under it
     if args.cmd == "running":
-        if rows is not None:
-            pass_running(rows, now())
+        pass_running(rows, now())
         return 0
     if args.cmd == "restore":
         code, data = restore(rows, args.detach)
@@ -3662,7 +3737,7 @@ def main(argv=None):
         return 0
     if args.cmd == "status":
         data = status(rows)
-        print(json.dumps(data, indent=2) if args.json else "\n".join(status_lines(data)))
+        print(json.dumps(data, indent=2) if args.json else "\n".join(status_lines(data, rows)))
         return 0
     names = names_arg(getattr(args, "names", []))
     if args.cmd == "release" and args.left is not None and (not names or not args.left.strip()):
