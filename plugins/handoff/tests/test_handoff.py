@@ -376,6 +376,17 @@ class Handoff(unittest.TestCase):
             with mock.patch.object(handoff, "STORIES", stories):
                 self.assertEqual(handoff.story_reported("st"), over, heading)
 
+    def test_report_ticks_takes_a_heading_whose_date_is_none_for_no_listing(self):
+        """The heading reader takes any digits (`2026-13-40 25:61`, a hand edit); such a section asks nothing again, and
+        record goes on rather than dying in its date."""
+        loader = importlib.machinery.SourceFileLoader("flowkit_handoff", str(HANDOFF))
+        handoff = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(handoff)
+        story = handoff.story_read("# st\n\n## s1 · 2026-13-40 25:61\nNext: none\n\nFOR ME\n1. Merge !12.\n\n"
+                                   "## Final report · 2026-12-07 12:00\nFOR ME\n1. Merge !12.\n".encode())
+        key = "st|Final report|merge !12."
+        self.assertEqual(handoff.report_ticks("st", story, {key}, {key: 1.8e12}, {}), (set(), set()))
+
     def test_a_close_may_ask_again_what_a_final_report_copied_from_a_close_whose_step_is_ticked(self):
         """The board counts a Final report's step ticked when the section it copies has it ticked (report_ticks), so a
         later close that lists those words again asks anew, and is not refused as asking what the report holds."""
