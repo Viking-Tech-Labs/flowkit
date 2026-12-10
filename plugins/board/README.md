@@ -804,7 +804,9 @@ is written by this run alone, whole, through a rename. Read it as you like:
 A run that answered replaces `steps`, `stories` and `facts` whole; a failed run, and a look that
 found nothing changed, leave them as they were. A step the session left unanswered keeps, of its
 facts, those the run before had, and one that no run answered before has none: the next look counts
-what changed of it as news. Nothing else is written: no tick, no title, no
+what changed of it as news, once. Left unanswered by the run before too (`facts` holds a mark of
+each step a run left unanswered), it keeps them all, so a step the session never answers starts no
+run by itself: the next run something else starts asks it again. Nothing else is written: no tick, no title, no
 parts, no goal. What you keep of it goes through `apply`, as a proposal of the check's does.
 
 **What the snapshot gives of it.** A step's `checked` is its entry while the step is open and its

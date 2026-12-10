@@ -2652,7 +2652,8 @@ export const factsOf = (digest: Omit<Digest, 'text'>, stories: readonly Story[])
 // digest's, its parts and person as read: answersOf gives no parts for a line of a watch or a step answered done or
 // outdated), a step it left unanswered the entry of the run before while that entry's `at` is the step's; each task
 // it proposed a goal for; and the facts, `hash`ed: all it was given, but of a step it left unanswered only those the
-// run before had, none where it had no entry, so that a step no run answered is news to the next look.
+// run before had, so that what changed of it is news to the next look, and a mark of it, `skip|<key>|<at>`; one the
+// run before left unanswered too (its mark) keeps all its facts, so that a step never answered starts no run by itself.
 export const keptOf = (
   before: Checks | undefined,
   digest: Omit<Digest, 'text'>,
@@ -2675,9 +2676,10 @@ export const keptOf = (
     if (it !== undefined) {
       steps[step.key] = { answer: it.answer, why: it.why, at: step.at, parts: parts.get(step.n) ?? null, person: people.get(step.n) ?? null, checkedAt: digest.at }
       kept.push(...mine)
-    } else if (was !== undefined && was.at === step.at) {
-      steps[step.key] = was
-      kept.push(...mine.filter(f => had.has(f)))
+    } else {
+      const skip = hash(`skip|${step.key}|${step.at}`)
+      if (was !== undefined && was.at === step.at) steps[step.key] = was
+      kept.push(...(had.has(skip) ? mine : mine.filter(f => had.has(f))), skip)
     }
   }
   kept.push(...facts.stories.map(hash))
