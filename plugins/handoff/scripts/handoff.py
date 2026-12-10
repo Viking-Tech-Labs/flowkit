@@ -3968,13 +3968,19 @@ def report_ticks(slug, story, ticks, at, unticked):
     sections = story["sections"] if story else []
     finals = [n for n, section in enumerate(sections) if section["final"]]
     carried, stale = set(), set()
+
+    def after(x, since):  # a heading's time, local as the board's, from the tick's minute on; a date that is none is not
+        try:
+            return datetime.strptime(x["at"], "%Y-%m-%d %H:%M").timestamp() * 1000 >= since - since % 60000
+        except ValueError:
+            return False
+
     for text in sections[finals[-1]]["forMe"] if finals else []:
         words = step_words(step_head(text))
         key = f"{slug}|{sections[finals[-1]]['name']}|{words}"
         lists = [x for x in sections if not x["final"] and any(step_words(step_head(t)) == words for t in x["forMe"])]
         since = at.get(key)
-        if key in ticks and since is not None and any(
-                datetime.strptime(x["at"], "%Y-%m-%d %H:%M").timestamp() * 1000 >= since - since % 60000 for x in lists):
+        if key in ticks and since is not None and any(after(x, since) for x in lists):
             stale.add(key)
         source = next((x for x in reversed(sections[:finals[-1]]) if x in lists), None)
         src = source and f"{slug}|{source['name']}|{words}"
