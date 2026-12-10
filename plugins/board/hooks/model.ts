@@ -526,6 +526,22 @@ const urlsOf = (story: Story | undefined): string[] =>
 // has no final report.
 const cutOf = (story: Story): Section[] => story.sections.slice(Math.max(0, story.sections.map(s => s.isFinal).lastIndexOf(true)))
 
+// Of those sections, the ones whose FOR ME counts: a watch's section that a later watch's section of
+// its name follows lists none, since that later one is the watch added again (handoff's watch.py,
+// rearmed), which took over the start and the steps its end left the user.
+const listing = (from: readonly Section[]): Section[] => {
+  const later = new Set<string>()
+  return [...from]
+    .reverse()
+    .filter(s => {
+      if (s.watch === undefined) return true
+      if (later.has(s.name)) return false
+      later.add(s.name)
+      return true
+    })
+    .reverse()
+}
+
 // The steps of those sections, newest first, a repeat folded into its newest section, whose name
 // and time it carries. A step is one tick key: story, the section it was listed in, its text (its
 // head, the words before its first label: headOf below), so a step listed again with its parts
@@ -535,7 +551,7 @@ const cutOf = (story: Story): Section[] => story.sections.slice(Math.max(0, stor
 // board's copy beside its tests.
 const stepsIn = (story: Story, from: readonly Section[]): Step[] => {
   const seen = new Map<string, Step>()
-  for (const s of [...from].reverse()) {
+  for (const s of listing(from).reverse()) {
     for (const text of s.forMe) {
       const id = normal(headOf(text))
       if (!seen.has(id)) seen.set(id, { key: `${story.name}|${s.name}|${id}`, text, from: s.name, at: s.at })
@@ -597,7 +613,7 @@ export const chainsOf = (story: Story | undefined): Chain[] =>
 
 // The section that lists a step, as stepsIn folds it: the newest of the cut of its name with its text.
 export const sectionOf = (story: Story, step: Step): Section | undefined =>
-  [...cutOf(story)].reverse().find(s => s.name === step.from && s.forMe.some(t => normal(headOf(t)) === normal(headOf(step.text))))
+  listing(cutOf(story)).reverse().find(s => s.name === step.from && s.forMe.some(t => normal(headOf(t)) === normal(headOf(step.text))))
 
 // The carry, once per ticks file (`flowkit-board carry`): the keys the cut newly shows on each story
 // that showed no open step by the rule before it (the final report's list only while it was the
@@ -691,7 +707,10 @@ const chipOf = (a: Agent, stats: ReadonlyMap<string, Stats>, reporter: string): 
 const list = (names: readonly string[], max = 2): string =>
   names.length <= max ? names.join(', ') : `${names.slice(0, max).join(', ')} +${names.length - max}`
 
-const cardOf = (story: Story, chips: readonly Chip[], now: number, arms: readonly string[], parked?: string): Card => {
+// The other story in which a session closed at or after a time, if any (buildSnapshot's).
+type ClosedAway = (name: string, since: number) => string | undefined
+
+const cardOf = (story: Story, chips: readonly Chip[], now: number, arms: readonly string[], parked?: string, closedAway: ClosedAway = () => undefined): Card => {
   const closes = story.sections.filter(s => !s.isFinal)
   const last = story.sections[story.sections.length - 1]
   const lastClose = closes[closes.length - 1]
@@ -701,12 +720,15 @@ const cardOf = (story: Story, chips: readonly Chip[], now: number, arms: readonl
   const working = work.filter(c => c.state === 'working')
   const have = new Set(closes.map(s => s.name))
   const missing: { name: string; since: number }[] = []
+  // the newest close that promised each session
+  const newest = new Map<string, number>()
   // A queued launch waits for a slot, not for the user: it is missing only once a session of its
   // name has come up (the queue launched it) and wrote no close.
   const isLaunched = (s: Section, n: string): boolean =>
     s.next.kind === 'started' || (s.next.kind === 'queued' && chips.some(c => c.name === n))
   for (const s of closes) {
     for (const n of s.next.names.filter(n => isLaunched(s, n))) {
+      newest.set(n, s.at)
       if (!have.has(n) && !missing.some(m => m.name === n)) missing.push({ name: n, since: s.at })
     }
   }
@@ -724,9 +746,18 @@ const cardOf = (story: Story, chips: readonly Chip[], now: number, arms: readonl
   const watched = [
     ...new Set([...arms, ...(lastClose?.next.kind === 'watching' ? lastClose.next.names : [])].filter(n => !have.has(n))),
   ]
+  // A session that closed in another story since this one last promised it (or, with no close here
+  // yet, launched it) owes this story no close: its brief filed it there. handoff's story_over reads
+  // the same.
+  const away = new Set<string>()
+  const owed = missing.filter(m => {
+    const other = closedAway(m.name, newest.get(m.name) ?? m.since)
+    if (other !== undefined) away.add(other)
+    return other === undefined
+  })
   const stalls: string[] = []
   const starting: string[] = []
-  for (const m of missing) {
+  for (const m of owed) {
     const chip = work.find(c => c.name === m.name)
     if (chip?.state === 'working' || chip?.state === 'needs-you') continue
     if (now - m.since < GRACE_MS) starting.push(m.name)
@@ -768,11 +799,16 @@ const cardOf = (story: Story, chips: readonly Chip[], now: number, arms: readonl
     state = 'needs-you'
     why = `next: ${lastClose.next.text.slice(0, 60)}`
   } else if (isUnclosed) {
-    state = 'running'
-    why = 'launched, no close yet'
+    state = away.size > 0 ? 'done' : 'running'
+    why = away.size > 0 ? `closed in ${list([...away])}` : 'launched, no close yet'
   } else {
     state = 'done'
-    why = thrown.length > 0 ? `launch discarded: ${list(thrown)}` : 'last close says Next: none'
+    why =
+      thrown.length > 0
+        ? `launch discarded: ${list(thrown)}`
+        : away.size > 0 && lastClose?.next.kind !== 'none'
+          ? `closed in ${list([...away])}`
+          : 'last close says Next: none'
   }
   return {
     story: story.name,
@@ -812,6 +848,16 @@ export const buildSnapshot = (
     for (const sec of s.sections) for (const n of [...(sec.isFinal ? [] : [sec.name]), ...sec.next.names]) claim(n, s.name, sec.at)
     for (const l of s.launched ?? []) claim(l.name, s.name, l.at)
   }
+  // Each session's closes, by story and time: one story may promise a session that closes in another.
+  const closedIn = new Map<string, { story: string; at: number }[]>()
+  for (const s of stories ?? []) {
+    for (const sec of s.sections) {
+      if (sec.isFinal) continue
+      const held = closedIn.get(sec.name)
+      if (held === undefined) closedIn.set(sec.name, [{ story: s.name, at: sec.at }])
+      else held.push({ story: s.name, at: sec.at })
+    }
+  }
   const byStory = new Map<string, Chip[]>()
   const loose: Chip[] = []
   for (const a of agents ?? []) {
@@ -829,6 +875,7 @@ export const buildSnapshot = (
         now,
         watches.filter(w => w.story === s.name).map(w => w.name),
         parked.find(p => p.story === s.name)?.line,
+        (name, since) => closedIn.get(name)?.find(c => c.story !== s.name && c.at >= Math.floor(since / 60_000) * 60_000)?.story,
       ),
     )
     .sort((a, b) => RANK[a.state] - RANK[b.state] || b.touchedMs - a.touchedMs)
@@ -1742,7 +1789,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
         }),
         workspace,
         sessions: chips.map(c => ({ ...c, workspace, limit: limit(c.id), closedAt: closedOf(story, c), ...freed(c) })),
-        forMeFrom: [...(story === undefined ? [] : cutOf(story))].reverse().find(s => s.forMe.length > 0)?.name ?? null,
+        forMeFrom: (story === undefined ? [] : listing(cutOf(story))).reverse().find(s => s.forMe.length > 0)?.name ?? null,
         members: [
           ...new Set([
             `${card.story}-report`,

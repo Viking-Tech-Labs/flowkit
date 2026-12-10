@@ -4881,30 +4881,50 @@ def story_steps(slug, story):
     """A story's FOR ME steps (story_read) as the board's stepsOf gives them: those of its cut, its
     newest Final report and every section after it (else every section), newest first, a repeat
     folded into its newest section, each with its tick key `<slug>|<section name>|<step_words>` of its
-    head (step_head), so a step listed again with its parts reworded is the same step."""
+    head (step_head), so a step listed again with its parts reworded is the same step. A watch's
+    section that a later watch's section of its name follows lists none: that one is the watch added
+    again (watch.py's rearmed), which took over what its end left the user, the board's listing."""
     sections = story["sections"] if story else []
     finals = [n for n, section in enumerate(sections) if section["final"]]
-    steps = {}
+    steps, later = {}, set()
     for section in reversed(sections[finals[-1] if finals else 0:]):
+        if section["watch"]:
+            if section["name"] in later:
+                continue
+            later.add(section["name"])
         for text in section["forMe"]:
             words = step_words(step_head(text))
             steps.setdefault(words, {"key": f"{slug}|{section['name']}|{words}", "text": text, "section": section})
     return list(steps.values())
 
 
-def story_over(slug, story, running, arms):
+def story_over(slug, story, running, arms, closed=None):
     """Whether the board's card of the story is done by what its file says, the names of the
     sessions that run (`running`) and of its open watches (`arms`) given: its last section is a
     Final report not asked early, else no session it started is missing a close, no watch is open,
-    and its last close's Next: is none, or names only starts that were discarded."""
+    and its last close's Next: is none, or names only starts that were discarded. A session that closed in
+    another story since its newest promise here is missing none (`closed`: each name's closes as
+    (story, "YYYY-MM-DD HH:MM") pairs, the board's closedAway); with no close here yet, one whose
+    every launch closed so is done."""
     sections = story["sections"]
-    if not sections:
-        return False  # launched, no close yet
+    away = lambda name, since: any(other != slug and at >= since for other, at in (closed or {}).get(name, ()))
+    if not sections:  # launched, no close yet
+        changed = time.strftime("%Y-%m-%d %H:%M", time.localtime(story.get("changed") or 0))  # a line with no time: the file's
+        launched = {}
+        for name, at in story["launched"]:
+            if name != f"{slug}-report":
+                launched[name] = max(launched.get(name, ""), at or changed)
+        return bool(launched) and all(away(name, at) for name, at in launched.items())
     if sections[-1]["final"] and not sections[-1]["early"]:
         return True
     closes = [s for s in sections if not s["final"]]
     have = {s["name"] for s in closes}
-    missing = {n for s in closes for n in s["next"][1] if s["next"][0] == "started" or s["next"][0] == "queued" and n in running}
+    promised = {}  # each session a close started, by its newest such close
+    for s in closes:
+        for n in s["next"][1]:
+            if s["next"][0] == "started" or s["next"][0] == "queued" and n in running:
+                promised[n] = s["at"]
+    missing = {n for n, at in promised.items() if not away(n, at)}
     last = closes[-1]["next"]
     if missing - have or (set(arms) | (set(last[1]) if last[0] == "watching" else set())) - have:
         return False
@@ -5039,9 +5059,16 @@ def found_answer(say=None):
             continue
         story.update(slug=slug, changed=changed, text=None, path=path)
         stories[slug] = story
+    closed = {}  # each session's closes, by story and time: one story may promise a session that closes in another
+    for slug, story in stories.items():
+        for section in story["sections"]:
+            if not section["final"]:
+                closed.setdefault(section["name"], []).append((slug, section["at"]))
+    for slug, story in stories.items():
+        changed = story["changed"]
         mine = [a for a in arms.values() if a.get("story") == slug]
         runs = any((entries.get(row["sessionId"]) or {}).get("story") == slug and row.get("name") != f"{slug}-report" for row in rows)
-        if (runs or mine or not story_over(slug, story, running, [a["name"] for a in mine]) and now - changed < FOUND_QUIET) \
+        if (runs or mine or not story_over(slug, story, running, [a["name"] for a in mine], closed) and now - changed < FOUND_QUIET) \
                 and outside(backend.story_workspace(slug, listed)):
             live.append(story)
 
