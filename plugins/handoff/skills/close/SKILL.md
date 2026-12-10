@@ -120,14 +120,21 @@ other session still uses them, and ends with what is ready for the user to try i
      spans sessions opens with one line: code left · shipped · safe to close this session:
      yes/no. Every call this session took alone ("(auto)") goes into one line, `Decided alone:
      …`, so the user finds them in one place and can overturn one.
-   - `FOR ME`: numbered, only steps that need the user's hands. A step that unblocks more work
-     names what follows it. Each step is its one line, what to do with a verb first and the person
-     or the request it is about, then three lines under it, each indented three spaces: `What
-     happened:` (what this session did or found that leaves it to the user), `Why you:` (why no
-     session can do it: a device, a console, a person, the user's word) and `What to do:` (the one
-     thing, in full, with its link or path); the board gives them as the step's parts (the
-     README's "A step in three parts"). A step that asks the user to send a person a text says so
-     in its one line, `(message to <Name>)`. A call taken alone ("(auto)"), and a look or try the user meets
+   - `FOR ME`: numbered, only steps that need the user's hands. Each step is its one line, then
+     four lines under it, each indented three spaces, in this order: `What happened:` (what this
+     session did or found that leaves it to the user), `Why you:` (why no session can do it: a
+     device, a console, a person, the user's word), `What to do:` (the one thing, in full, with its
+     link, and every command and path it needs in backticks) and `What to expect:` (how long it
+     takes, what the user sees when it worked, and what starts or is unblocked after it: a step
+     that unblocks more work names what follows it here). `What to expect:` comes last. The board
+     gives them as the step's parts (the README's "A step in four parts"). The one line is one
+     plain sentence, verb first, that keeps the person or the request it is about (`!78`, `PR
+     36`), and holds no path, no command, no reason in brackets and no session's name; a step that
+     can wait says so in the middle of that sentence (`Merge !12 once its pipeline is green`, `…,
+     after the release`, `… (optional)`). A step that asks the user to send a person a text says
+     so in its one line, `(message to <Name>)`. A step never sends the user to another section, a
+     DONE or "the line above" for what it needs; a list inside a step uses `-`, since a line that
+     starts with a number is read as a new step. A call taken alone ("(auto)"), and a look or try the user meets
      anyway by using what was built, are no steps, unless something waits on it; then it is a
      step and names what follows. "Nothing" when nothing needs them. A step an earlier close of the
      story still holds (in the FOR ME of the story file's newest Final report or a section after

@@ -150,6 +150,8 @@ TEST_LINES = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtur
 WATCH_LINES = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "watch-lines.json"
 # Story texts and their FOR ME steps with the keys the board ticks: the board's copy, and handoff's own.
 FOR_ME = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "for-me.json"
+# handoff's record, which a reporter writes its final report with
+HANDOFF_PY = Path(__file__).resolve().parents[2] / "handoff" / "scripts" / "handoff.py"
 # Step texts and the request URLs the watch poller asks the forge about: the board's copy, and handoff's own.
 REQUEST_URLS = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "request-urls.json"
 # What a To Do page reads: an excerpt of one export and the lines that make it, which the test builds through
@@ -389,13 +391,26 @@ class BoardCommand(unittest.TestCase):
         ticked under the key of the close that wrote it, a walkthrough) gives the export the fixture shows."""
         self.assert_world(STEPS)
 
-    def assert_world(self, path):
+    @unittest.skipUnless(HANDOFF_PY.is_file(), "the handoff plugin is not beside this one")
+    def test_the_steps_fixture_s_final_report_passes_handoff_s_record_and_reads_the_same(self):
+        """The reporter writes its final report with handoff's `record`, which refuses a step that is not whole: the
+        report of steps.json's world passes it, and the world it leaves gives the same export."""
+        self.assert_world(STEPS, recorded="stories/shop.md")
+
+    def assert_world(self, path, recorded=None):
+        """`recorded`, a story file of the world whose final report goes through handoff's `record` in place of being
+        written with the rest."""
         fixture = json.loads(path.read_text(encoding="utf-8"))
         lines = fixture["lines"]
         for name, text in lines.items():
             if name != "commands" and not name.startswith("claude "):
+                n = next((i for i, line in enumerate(text) if line.startswith("## Final report")), None) if name == recorded else None
                 (self.claude / name).parent.mkdir(parents=True, exist_ok=True)
-                (self.claude / name).write_text("\n".join(text) + "\n", encoding="utf-8")
+                (self.claude / name).write_text("\n".join(text[:n]) + "\n", encoding="utf-8")
+                if n is not None:
+                    out = subprocess.run([sys.executable, str(HANDOFF_PY), "record", Path(name).stem], input="\n".join(text[n:]) + "\n",
+                                         capture_output=True, text=True, env=self.env)
+                    self.assertEqual((out.returncode, out.stderr), (0, ""))
         self.stub(f"cat <<'EOF'\n{chr(10).join(lines['claude agents --json --all'])}\nEOF")
         for command in lines["commands"]:
             words = shlex.split(command)
