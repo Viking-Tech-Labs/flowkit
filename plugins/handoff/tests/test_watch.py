@@ -1703,6 +1703,23 @@ class Forge(Watch):
         self.assertEqual(self.asked(T0), f"not asked yet · {MR}\nopen · {mr}16\n")
         self.assertEqual(self.asks(), [self.api(16)])
 
+    def test_a_final_reports_step_is_ticked_for_the_asks_as_the_board_ticks_it(self):
+        """A step a final report copies from a close where it is ticked counts as ticked, and the report's own tick of
+        a step a close asked again after it does not (handoff.py's report_ticks, the board's reportTicksOf)."""
+        mr = MR[:-2]
+        story = self.claude / "stories" / "fs.md"
+        story.parent.mkdir(parents=True, exist_ok=True)
+        story.write_text(f"# fs\n\n## fs-s1 · 2026-12-07 09:00\nNext: none\n\nFOR ME\n1. Merge {mr}16.\n2. Merge {mr}17.\n\n"
+                         f"## fs-s2 · 2026-12-07 11:00\nNext: none\n\nFOR ME\n1. Merge {mr}17.\n\n"
+                         f"## Final report · 2026-12-07 12:00\nFOR ME\n1. Merge {mr}16.\n2. Merge {mr}17.\n")
+        ten = time.mktime(time.strptime("2026-12-07 10:00", "%Y-%m-%d %H:%M")) * 1000
+        (self.claude / "flowkit" / "board-ticks.json").write_text(json.dumps(
+            {"version": 1, "ticks": {f"fs|fs-s1|merge {mr}16.": True, f"fs|Final report|merge {mr}17.": True},
+             "at": {f"fs|fs-s1|merge {mr}16.": ten, f"fs|Final report|merge {mr}17.": ten}}))
+        self.says({"state": "opened"})
+        self.assertEqual(self.asked(T0), f"open · {mr}17\n")
+        self.assertEqual(self.asks(), [self.api(17)])
+
     def test_a_forge_that_cannot_be_asked_is_said_never_open_and_asked_again_later_and_later(self):
         self.steps(f"Merge {MR}.")
         self.says({"state": "opened"}, "glab: 401 Unauthorized, token glpat-abcdefghijklmnop", last={"id": 5})

@@ -1764,10 +1764,11 @@ def forge_watched():
 def forge_named():
     """The request URLs that the open FOR ME steps name, each once: the steps of every story file
     (`<slug>.md`, a slug with no dot) as the board shows them, read by handoff.py's port of its
-    reader, less those whose key the ticks' file ticks (none where the board would read no ticks);
-    a name without its URL resolved as the board resolves it (forge_urls)."""
+    reader, less those the board counts ticked (none where it would read no ticks): the ticks' file's,
+    and a final report's step as its report_ticks reads it; a name without its URL resolved as the
+    board resolves it (forge_urls)."""
     hand = _handoff()
-    ticked = hand.board_ticks() or set()
+    marks = hand.board_tick_marks()
     folder = cap.claude_dir() / "stories"
     try:
         names = sorted(os.listdir(folder))
@@ -1782,6 +1783,8 @@ def forge_named():
         except OSError:
             continue
         links = None
+        carried, stale = hand.report_ticks(name[:-3], story, *marks) if marks else (set(), set())
+        ticked = marks[0] - stale | carried if marks else set()
         for step in hand.story_steps(name[:-3], story):
             if step["key"] not in ticked:
                 if links is None:  # a story's links and the watches' names read once, and only for an open step
