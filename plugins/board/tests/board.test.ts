@@ -54,6 +54,7 @@ import {
   testLines,
   tickTimesOf,
   ticksOf,
+  unaboutNote,
   usageLines,
   watchLines,
   watchesOf,
@@ -612,7 +613,7 @@ test('the export for scripts names each card\'s sessions, the section of its new
   expect(out.stories.map(s => s.story)).toEqual(snap().cards.map(c => c.story))
   const needy = out.stories.find(s => s.story === 'needy')
   expect(Object.keys(needy ?? {}).sort()).toEqual(
-    ['about', 'asks', 'closes', 'creator', 'forMeFrom', 'links', 'members', 'next', 'sessions', 'state', 'steps', 'story', 'tests', 'touchedMs', 'why', 'workspace'].sort(),
+    ['about', 'aboutProposed', 'asks', 'closes', 'creator', 'forMeFrom', 'links', 'members', 'next', 'sessions', 'state', 'steps', 'story', 'tests', 'touchedMs', 'why', 'workspace'].sort(),
   )
   expect(needy).toMatchObject({ state: 'needs-you', why: 'n-s2 waits (permission prompt)', closes: 1, forMeFrom: null })
   expect(needy?.members).toEqual(['needy-report', 'n-s1', 'n-s2'])
@@ -654,6 +655,7 @@ test('the export for scripts names each card\'s sessions, the section of its new
     needsYou: [],
     handovers: [],
     restore: null,
+    todoCheck: null,
   })
 })
 
@@ -852,7 +854,7 @@ test('the export carries the open watches and the capacity of status.json, each 
   // no status.json, one of another version or of another shape: these two keys are not there, the rest is
   for (const status of [undefined, null, 'x', { ...STATUS, version: 2 }, { version: 3 }]) {
     const bare = exportOf(stories(), snap(), { status })
-    expect(Object.keys(bare).sort()).toEqual(['at', 'handovers', 'isAgentsKnown', 'isStoriesKnown', 'loose', 'needsYou', 'restore', 'stories', 'testQueues', 'version', 'workspaces'])
+    expect(Object.keys(bare).sort()).toEqual(['at', 'handovers', 'isAgentsKnown', 'isStoriesKnown', 'loose', 'needsYou', 'restore', 'stories', 'testQueues', 'todoCheck', 'version', 'workspaces'])
     expect(bare.stories).toEqual(out.stories)
   }
 })
@@ -1223,7 +1225,7 @@ test('a session\'s closedAt is its close since it started, as handoff\'s tell re
   }
 })
 
-test('what a task is for is its first launch\'s `> about` line, else the To Do Check\'s, and no part of a section', () => {
+test('a task\'s goal is its first launch\'s `> about` line, replaced by the lines apply wrote after it, and no part of a section', () => {
   const at = (stamp: string): number => new Date(`${stamp.replace(' ', 'T')}:00`).getTime()
   const text = [
     '> about to-do-check · 2026-12-01 09:00 · From the check',
@@ -1239,7 +1241,24 @@ test('what a task is for is its first launch\'s `> about` line, else the To Do C
     '',
   ].join('\n')
   const story = parseStory('a', text, 0)
-  expect(story?.about).toEqual({ text: 'Ship the reminder, as https://gitlab.com/g/p/-/merge_requests/77 began it', at: at('2026-12-02 09:00'), by: 'a-s2' })
+  // no launch began it, so no launch's line is its goal; the check's is
+  expect(story?.about).toEqual({ text: 'From the check', at: at('2026-12-01 09:00'), by: 'to-do-check' })
+  const launch = "> workspace a-s1 · 2026-12-01 08:59 · notes\n> launched a-s1 · 2026-12-01 09:00 · by you\n> about a-s1 · 2026-12-01 09:00 · The first launch's\n"
+  const close = '## a-s1 · 2026-12-01 10:00\nNext: started a-s2\n'
+  const later = "> launched a-s2 · 2026-12-02 09:00 · by you\n> about a-s2 · 2026-12-02 09:00 · A later launch's\n"
+  expect(aboutOf(launch + close + later)).toEqual({ text: "The first launch's", at: at('2026-12-01 09:00'), by: 'a-s1' })
+  // a later launch's line is no goal, nor is the line of a first launch that a close came before
+  expect(aboutOf('> launched a-s1 · 2026-12-01 09:00 · by you\n' + close + later)).toBeUndefined()
+  expect(aboutOf(close + launch)).toBeUndefined()
+  // apply's lines replace it, the newest counting; an unabout takes it off until a newer one
+  const kept = (words: string, stamp: string): string => `> about to-do-check · ${stamp} · ${words}\n`
+  const off = (stamp: string): string => `> unabout to-do-check · ${stamp}\n`
+  expect(aboutOf(launch + close + kept('Kept', '2026-12-03 09:00') + later)?.text).toBe('Kept')
+  expect(aboutOf(launch + close + kept('Kept', '2026-12-03 09:00') + off('2026-12-04 09:00'))).toBeUndefined()
+  expect(aboutOf(launch + off('2026-12-01 09:30') + close + kept('Yours', '2026-12-05 09:00'))?.text).toBe('Yours')
+  expect(unaboutNote(at('2026-12-04 09:00'))).toBe('> unabout to-do-check · 2026-12-04 09:00')
+  // an unabout line is no part of a section either: no step of it, no link
+  expect(parseStory('a', launch + close + 'FOR ME\n1. Merge it.\n' + off('2026-12-04 09:00') + '2. Look.\n', 0)?.sections[0]?.forMe).toEqual(['Merge it.', 'Look.'])
   // a quoted line that only begins with the word is the section's own, its link too
   expect([story?.sections[0]?.links, story?.sections[0]?.forMe]).toEqual([['https://gitlab.com/g/p/-/merge_requests/78'], ['Merge it.']])
   expect(aboutOf('> about to-do-check · 2026-12-01 09:00 · From the check\n> about a-s2 · 2026-12-02 09:00 ·   \n')).toEqual({
@@ -1754,7 +1773,7 @@ test('the ticks file is read by its version, and a step of the export says wheth
   const steps = (ticks?: Record<string, true>, tickedAt?: Record<string, number>) =>
     exportOf(stories(), snap(), { ticks, tickedAt }).stories.find(s => s.story === 'chain')?.steps ?? []
   const [first, second] = steps()
-  expect(Object.keys(first ?? {})).toEqual(['key', 'text', 'from', 'at', 'requests', 'asksOnly', 'watch', 'later', 'askedBy', 'message', 'parts'])
+  expect(Object.keys(first ?? {})).toEqual(['key', 'text', 'from', 'at', 'requests', 'asksOnly', 'watch', 'later', 'askedBy', 'message', 'parts', 'origin', 'checked'])
   expect(steps({ [second?.key ?? '']: true, 'gone|s|x': true }).map(s => [s.key === second?.key, 'ticked' in s && s.ticked])).toEqual([
     [false, false],
     [true, true],

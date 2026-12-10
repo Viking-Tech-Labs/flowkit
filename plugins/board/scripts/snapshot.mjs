@@ -17,6 +17,7 @@ import {
   buildSnapshot,
   carryOf,
   checkedPartsOf,
+  checksOf,
   digestOf,
   dropsOf,
   exportOf,
@@ -36,6 +37,7 @@ import {
   tickTimesOf,
   ticksOf,
   titlesOf,
+  untickedOf,
   watchesOf,
   windowsOf,
   workspacesOf,
@@ -204,6 +206,7 @@ for (const a of agents ?? []) {
 const closed = new Set((stories ?? []).flatMap(s => s.closedIds ?? []))
 const restore = restoreOf(running, text(`${root}/capacity/restore.json`), agents, closed, now, booted, isAlive)
 const entries = json(text(`${root}/flowkit/sessions.json`))
+const checks = checksOf(text(`${root}/flowkit/board-check.json`))
 const ticks = text(`${root}/flowkit/board-ticks.json`)
 // A file not carried yet is shown as the carry will leave it (`flowkit-board carry`, which the Pane
 // runs): this command writes nothing.
@@ -232,6 +235,10 @@ const beside = {
   titles: titlesOf(ticks),
   parts: checkedPartsOf(ticks),
   sent: sentOf(ticks),
+  unticked: untickedOf(ticks),
+  // the To Do Check's automatic run's file, and whether its run under way lives (a process of this boot)
+  checks,
+  isChecking: checks?.checking != null && checks.checking.at >= booted && isAlive(checks.checking.pid),
   queues,
   // what the user handed a session (handoff's `flowkit-session hand`) and where each went
   handed: handedOf(text(`${root}/flowkit/handovers.jsonl`)),
