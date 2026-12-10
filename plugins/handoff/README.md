@@ -1661,8 +1661,9 @@ flowkit knows three rules about it: a gate that starts `merges on green` waits o
 (and a line without one) waits on you once its stage is `ready` or `testing`; `device` anywhere in
 it makes it a device test; and one whose words say `after the release`, `after release`, `after the
 next release`, `after the merge`, `after merge`, `after the deploy`, `after deploy`, `after
-deployment`, `QA on develop` or `QA on staging` waits for something after the merge: such a line is
-yours once its request has merged, and a merge does not end it (new, not yet stable). Which gates a repository has is the repository's to say, in its
+deployment`, `QA on develop` or `QA on staging` waits for something after the merge: a To Do page
+counts such a line as yours once its request has merged (the board's `afterMerge` and `request`; the
+reminders and the plan line count it by its stage alone), and a merge does not end it (new, not yet stable). Which gates a repository has is the repository's to say, in its
 `CLAUDE.local.md` or `CLAUDE.md`; a coordinator reads them there at planning (the `coordinate`
 plugin, `/coordinate:start`).
 
