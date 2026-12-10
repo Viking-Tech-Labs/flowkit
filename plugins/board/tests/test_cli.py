@@ -20,7 +20,8 @@ STORY = "## a-s1 · 2026-10-16 10:00\nNext: started a-s2\n\nFOR ME\n1. Push main
 KEY = "a|a-s1|push main."  # that step's key
 STEP_AT = 1792144800000  # and its close's time, read in UTC
 MARKS = {"requests": [], "asksOnly": None, "watch": None, "later": [], "askedBy": None, "message": None,
-         "parts": None}  # what the board reads in it: nothing
+         "parts": None, "origin": {"name": "a-s1", "at": STEP_AT, "kind": "session"},
+         "checked": None}  # what the board reads in it: nothing, but the close it came from
 AGENTS = [{"kind": "interactive", "status": "busy", "name": "a-s2", "sessionId": "x1", "cwd": "/w/app"}]
 
 # One whole export, every key of it: what the command prints for the small world below, with `at`
@@ -154,6 +155,8 @@ REQUEST_URLS = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixt
 # handoff's capacity.py (README "What a To Do page reads"); its export is taken at 13:20 of its day, in UTC.
 TODO = FIXTURES / "todo.json"
 TODO_AT = 1786713600
+# What a To Do page reads of a task and of the To Do Check by itself: the same, built by this board alone.
+CHECKED = FIXTURES / "checked.json"
 CAPACITY = Path(__file__).resolve().parents[2] / "handoff" / "scripts" / "capacity.py"
 # Retry records and the limit the export gives each: the board's copy, and handoff's own.
 LIMIT_RECORDS = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "limit-records.json"
@@ -367,6 +370,37 @@ class BoardCommand(unittest.TestCase):
             TODO.write_text(json.dumps({"about": todo["about"], "lines": lines, **got}, indent=2, ensure_ascii=False) + "\n",
                             encoding="utf-8")
         self.assertEqual(got, shown)
+
+    def test_the_checked_fixture_is_what_an_export_of_its_lines_gives(self):
+        """tests/fixtures/checked.json's world, its files laid down in their order and its commands run on them, gives
+        an export that, cut to the keys the fixture shows, is the fixture."""
+        fixture = json.loads(CHECKED.read_text(encoding="utf-8"))
+        lines = fixture["lines"]
+        for name, text in lines.items():
+            if name != "commands" and not name.startswith("claude "):
+                (self.claude / name).parent.mkdir(parents=True, exist_ok=True)
+                (self.claude / name).write_text("\n".join(text) + "\n", encoding="utf-8")
+        self.stub(f"cat <<'EOF'\n{chr(10).join(lines['claude agents --json --all'])}\nEOF")
+        for command in lines["commands"]:
+            words = shlex.split(command)
+            env = dict(self.env)
+            while "=" in words[0]:
+                var, value = words.pop(0).split("=", 1)
+                env[var] = value
+            stdin = words[words.index("<<<") + 1] if "<<<" in words else None
+            out = subprocess.run([str(BOARD), *words[1:words.index("<<<") if stdin is not None else None]], input=stdin,
+                                 capture_output=True, text=True, env=env)
+            self.assertEqual(out.returncode, 0, f"{command}\n{out.stderr}")
+
+        def cut(value, shape):
+            if isinstance(shape, dict) and isinstance(value, dict):
+                return {k: cut(value.get(k, "<missing>"), shape[k]) for k in shape}
+            if isinstance(shape, list) and isinstance(value, list) and len(shape) == len(value) and shape:
+                return [cut(v, s) for v, s in zip(value, shape)]
+            return value
+
+        shown = {k: v for k, v in fixture.items() if k not in ("about", "lines")}
+        self.assertEqual(cut(json.loads(out.stdout), shown), shown)
 
     @unittest.skipUnless(ASK_PENDING.is_file(), "the handoff plugin is not beside this one")
     def test_the_pending_record_is_the_answer_channel_s_own_fixture(self):
@@ -773,6 +807,34 @@ class ToDoCheck(unittest.TestCase):
         self.assertEqual(out.returncode, code, out.stderr)
         return json.loads(out.stdout)
 
+    def test_apply_replaces_a_goal_takes_it_off_and_keeps_a_step_open(self):
+        """apply's about with replace writes your words over any goal, unabout takes the goal off while there is one, and
+        keep notes a step as an untick does, ticking nothing; an untick notes the key it took a tick off."""
+        (self.claude / "stories").mkdir(parents=True)
+        path = self.claude / "stories" / "t.md"
+        path.write_text("> launched t-s1 · 2026-12-01 09:00 · by you\n> about t-s1 · 2026-12-01 09:00 · The first launch's\n"
+                        "## t-s1 · 2026-12-01 10:00\nNext: none\n\nFOR ME\n1. Merge it.\n", encoding="utf-8")
+        goal = lambda: next(s["about"] for s in self.run_json("snapshot", "--agents", "-", stdin="[]")["stories"] if s["story"] == "t")
+        out = self.run_json("apply", "-", stdin=json.dumps([
+            {"do": "about", "story": "t", "text": "Kept"}, {"do": "about", "story": "t", "text": "Yours", "replace": True},
+            {"do": "about", "story": "t", "text": "Yours", "replace": True}]))
+        self.assertEqual([r["result"] for r in out["results"]], ["already", "applied", "already"])
+        self.assertEqual((goal()["text"], goal()["by"]), ("Yours", "to-do-check"))
+        out = self.run_json("apply", "-", stdin=json.dumps([{"do": "unabout", "story": "t"}, {"do": "unabout", "story": "t"},
+                                                            {"do": "unabout", "story": "nosuch"}]))
+        self.assertEqual([(r["story"], r["result"]) for r in out["results"]], [("t", "applied"), ("t", "already"), ("nosuch", "gone")])
+        self.assertRegex(path.read_text(), r"\n> unabout to-do-check · \d{4}-\d\d-\d\d \d\d:\d\d\n$")
+        self.assertIsNone(goal())
+        self.assertEqual(self.run_json("apply", "-", stdin=json.dumps([{"do": "about", "story": "t", "text": "Again"}]))["results"][0]["result"],
+                         "applied")
+        # keep ticks nothing and notes the key; an untick notes the key it took a tick off, and one with no tick none
+        out = self.run_json("apply", "-", stdin=json.dumps([{"key": "t|t-s1|merge it.", "do": "keep"}, {"key": "t|t-s1|nosuch.", "do": "keep"}]))
+        self.assertEqual([r["result"] for r in out["results"]], ["applied", "gone"])
+        self.assertEqual((out["file"]["ticks"], list(out["file"]["unticked"])), ({}, ["t|t-s1|merge it."]))
+        self.run_json("tick", "t|t-s1|other.")
+        file = self.run_json("untick", "t|t-s1|other.", "t|t-s1|never ticked.")
+        self.assertEqual(sorted(file["unticked"]), ["t|t-s1|merge it.", "t|t-s1|other."])
+
     def test_a_request_no_watch_looks_at_takes_what_the_forge_answered_the_watch_poller(self):
         (self.claude / "stories").mkdir(parents=True)
         (self.claude / "stories" / "f.md").write_text(
@@ -1036,7 +1098,7 @@ class ToDoCheck(unittest.TestCase):
         file = json.loads(ticks.read_text())
         self.assertEqual((file["drops"], sorted(file["ticks"])), ({BY_HAND: file["at"][BY_HAND]}, sorted([BY_HAND, LOOK, MERGE])))
         before = ticks.read_text()
-        for stdin in ("", "[]", "{}", json.dumps([{"key": MERGE, "do": "keep"}]), json.dumps([{"key": MERGE}]),
+        for stdin in ("", "[]", "{}", json.dumps([{"key": MERGE, "do": "stay"}]), json.dumps([{"key": MERGE}]),
                       json.dumps([{"key": "no bars", "do": "tick"}]), json.dumps([{"key": MERGE, "do": "title"}]),
                       json.dumps([{"key": MERGE, "do": "tick", "at": "today"}])):
             out = self.board("apply", "-", stdin=stdin)
@@ -1135,10 +1197,10 @@ class ToDoCheck(unittest.TestCase):
         self.assertEqual(ticks.read_text(), before, "an about is no tick: the ticks' file stays as it was")
         self.assertRegex(notes.read_text(), r"\n3\. Done by hand\.\n> about to-do-check · \d{4}-\d\d-\d\d \d\d:\d\d · Keep the notes app in sync\n$")
         self.assertEqual((about()["notes"]["by"], about()["notes"]["text"]), ("to-do-check", "Keep the notes app in sync"))
-        # a launch's line written after it comes first
+        # a later launch's line is what that launch was for, not the task's goal: the check's stays (up to 0.14.0 it came first)
         with notes.open("a", encoding="utf-8") as f:
             f.write("> launched notes-s2 · 2026-12-09 10:00 · by you\n> about notes-s2 · 2026-12-09 10:00 · Notes in sync, as handed over\n")
-        self.assertEqual(about()["notes"], {"text": "Notes in sync, as handed over", "at": 1796810400000, "by": "notes-s2"})
+        self.assertEqual((about()["notes"]["by"], about()["notes"]["text"]), ("to-do-check", "Keep the notes app in sync"))
         for change in ({"do": "about", "story": "a/b", "text": "x"}, {"do": "about", "story": "notes"}, {"do": "about", "text": "x"},
                        {"do": "about", "story": "notes.tests", "text": "x"}):
             out = self.board("apply", "-", stdin=json.dumps([change]))
@@ -1162,7 +1224,9 @@ class ToDoCheck(unittest.TestCase):
         # an untick takes the drop off with the tick
         ticks.write_text(json.dumps({"version": 1, "ticks": {LOOK: True}, "at": {LOOK: 5}, "drops": {LOOK: 5}}))
         self.board("untick", LOOK)
-        self.assertEqual(json.loads(ticks.read_text()), {"version": 1, "ticks": {}, "at": {}, "drops": {}})
+        file = json.loads(ticks.read_text())
+        self.assertLess(abs(file.pop("unticked")[LOOK] / 1000 - time.time()), 60, "and notes when it was taken off")
+        self.assertEqual(file, {"version": 1, "ticks": {}, "at": {}, "drops": {}})
 
 
 class BoardVersion(unittest.TestCase):

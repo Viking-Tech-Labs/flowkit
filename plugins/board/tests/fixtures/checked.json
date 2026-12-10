@@ -1,0 +1,278 @@
+{
+  "about": "What a To Do page reads of a task and of the To Do Check by itself (board 0.15.0, the README's \"What a To Do page reads\" and \"The To Do Check by itself\"): an excerpt of one export, each object with the keys snapshot.json shows and those added beside them. Times are epoch milliseconds, the files' local times read in UTC. `lines` are the files that make these values, by their place under the config folder, what `claude agents` lists, and the commands run on them in order, the export last. flowkit/board-check.json is the automatic run's file as a run that took its digest at 13:00 left it. Goals: demo's is its first launch's line; side's only line is a later launch's, so it has none and the run's proposal stands beside it; kept's first launch's line was changed by apply (about with replace, 12:30); gone's proposal was kept (13:05) and taken off (unabout, 13:10), so neither it nor the run's older proposal is given. Origins: demo's final report repeats demo-s1's Sam step and demo-s2's merge word for word, names demo-s2 in an aside (s2) for its reworded name step, and has one item of its own; kept-s2 lists again what kept-s1 listed and you ticked, so kept-s2's step is a new one. The run's reading: not for gone's step (listed again at 13:10), nor for demo's night step (ticked); demo's outdated reads keep, as you kept that step open (apply's keep). tests/test_cli.py builds this world and holds the export to this file.",
+  "lines": {
+    "stories/demo.md": [
+      "> launched demo-s1 · 2026-08-14 09:00 · by you",
+      "> about demo-s1 · 2026-08-14 09:00 · Bill by usage: the invoice runs from the meter",
+      "## demo-s1 · 2026-08-14 10:00",
+      "Next: started demo-s2",
+      "",
+      "FOR ME",
+      "1. Send Sam the copy question (message to Sam): /Users/me/.claude/stories/demo.sam.md",
+      "2. Say which of the two names stays.",
+      "> launched demo-s2 · 2026-08-14 10:01 · by you",
+      "## demo-s2 · 2026-08-14 11:00",
+      "Next: watching p!12 (https://gitlab.com/g/p/-/merge_requests/12)",
+      "",
+      "FOR ME",
+      "1. Merge https://gitlab.com/g/p/-/merge_requests/12 once it is green.",
+      "## Final report · 2026-08-14 12:00",
+      "FOR ME",
+      "1. Send Sam the copy question (message to Sam): /Users/me/.claude/stories/demo.sam.md",
+      "2. Pick the export screen's name: one of the two stays. (s2)",
+      "3. Merge https://gitlab.com/g/p/-/merge_requests/12 once it is green.",
+      "4. Say whether the invoice job may run at night.",
+      "## p!12 · 2026-08-14 12:40",
+      "Watch: merged; target pipeline red 12:40 · sha abc1234 · 30 min · https://gitlab.com/g/p/-/merge_requests/12",
+      "Next: none",
+      "",
+      "FOR ME",
+      "1. Look at main's red pipeline after the merge of !12: the watch fixes no red after a merge."
+    ],
+    "stories/side.md": [
+      "> launched side-s1 · 2026-08-14 08:00 · by you",
+      "## side-s1 · 2026-08-14 08:30",
+      "Next: started side-s2",
+      "",
+      "FOR ME",
+      "1. Ask Kim for the staging key.",
+      "> launched side-s2 · 2026-08-14 09:30 · by you",
+      "> about side-s2 · 2026-08-14 09:30 · Look at the staging timeouts Kim reported"
+    ],
+    "stories/kept.md": [
+      "> launched kept-s1 · 2026-08-14 07:00 · by you",
+      "> about kept-s1 · 2026-08-14 07:00 · Ship the beta",
+      "## kept-s1 · 2026-08-14 07:30",
+      "Next: started kept-s2",
+      "",
+      "FOR ME",
+      "1. Tell the beta testers the build is out.",
+      "## kept-s2 · 2026-08-14 12:00",
+      "Next: none",
+      "",
+      "FOR ME",
+      "1. Tell the beta testers the build is out.",
+      "> about to-do-check · 2026-08-14 12:30 · Ship the beta to the store testers"
+    ],
+    "stories/gone.md": [
+      "> launched gone-s1 · 2026-08-14 06:00 · by you",
+      "## gone-s1 · 2026-08-14 06:30",
+      "Next: none",
+      "",
+      "FOR ME",
+      "1. Delete the old importer's branch.",
+      "> about to-do-check · 2026-08-14 13:05 · Retire the old importer",
+      "> unabout to-do-check · 2026-08-14 13:10",
+      "## gone-s1 · 2026-08-14 13:10",
+      "Next: none",
+      "",
+      "FOR ME",
+      "1. Delete the old importer's branch."
+    ],
+    "flowkit/board-check.json": [
+      "{\"version\": 1, \"at\": 1786712400000, \"state\": \"done\", \"error\": null, \"text\": null, \"next\": 1786713300000, \"session\": {\"model\": \"sonnet\", \"effort\": \"high\", \"id\": \"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\", \"costUsd\": 0.12, \"ms\": 61000}, \"checking\": null, \"facts\": [\"0a1b2c3d4e5f6a7b\", \"1b2c3d4e5f6a7b8c\"], \"steps\": {\"side|side-s1|ask kim for the staging key.\": {\"at\": 1786696200000, \"answer\": \"keep\", \"why\": null, \"parts\": {\"happened\": \"side-s1 needs the staging key to read the timeouts, and Kim holds it.\", \"why\": \"Kim answers you, not a session.\", \"todo\": \"Ask Kim for the key and hand it to side-s2.\"}, \"person\": \"Kim\", \"checkedAt\": 1786712400000}, \"gone|gone-s1|delete the old importer's branch.\": {\"at\": 1786689000000, \"answer\": \"unsure\", \"why\": \"nothing says whether the branch is still needed\", \"parts\": null, \"person\": null, \"checkedAt\": 1786712400000}, \"kept|kept-s2|tell the beta testers the build is out.\": {\"at\": 1786708800000, \"answer\": \"done\", \"why\": \"kept-s2's close says the testers were told\", \"parts\": null, \"person\": null, \"checkedAt\": 1786712400000}, \"demo|p!12|look at main's red pipeline after the merge of !12: the watch fixes no red after a merge.\": {\"at\": 1786711200000, \"answer\": \"keep\", \"why\": null, \"parts\": null, \"person\": null, \"checkedAt\": 1786712400000}, \"demo|Final report|send sam the copy question (message to sam): /users/me/.claude/stories/demo.sam.md\": {\"at\": 1786708800000, \"answer\": \"keep\", \"why\": null, \"parts\": {\"happened\": \"demo-s1 stopped at the copy of the plural keys, which Sam's answer settles.\", \"why\": \"Sam answers you, not a session.\", \"todo\": \"Send her the question in demo.sam.md, then press Sent.\"}, \"person\": \"Sam\", \"checkedAt\": 1786712400000}, \"demo|Final report|pick the export screen's name: one of the two stays. (s2)\": {\"at\": 1786708800000, \"answer\": \"outdated\", \"why\": \"demo-s2 kept the name Export\", \"parts\": null, \"person\": null, \"checkedAt\": 1786712400000}, \"demo|Final report|merge https://gitlab.com/g/p/-/merge_requests/12 once it is green.\": {\"at\": 1786708800000, \"answer\": \"done\", \"why\": \"!12 merged at 12:40, as its watch saw it\", \"parts\": null, \"person\": null, \"checkedAt\": 1786712400000}, \"demo|Final report|say whether the invoice job may run at night.\": {\"at\": 1786708800000, \"answer\": \"keep\", \"why\": null, \"parts\": null, \"person\": null, \"checkedAt\": 1786712400000}}, \"stories\": {\"side\": {\"text\": \"Find why staging times out for Kim's team\", \"at\": 1786712400000}, \"gone\": {\"text\": \"Retire the old importer\", \"at\": 1786712400000}}}"
+    ],
+    "claude agents --json --all": [
+      "[]"
+    ],
+    "commands": [
+      "TZ=UTC flowkit-board tick \"kept|kept-s1|tell the beta testers the build is out.\" \"demo|Final report|say whether the invoice job may run at night.\"",
+      "TZ=UTC flowkit-board apply - <<< '[{\"key\": \"demo|Final report|pick the export screen'\"'\"'s name: one of the two stays. (s2)\", \"do\": \"keep\", \"at\": 1786708800000}]'",
+      "TZ=UTC flowkit-board snapshot"
+    ]
+  },
+  "stories": [
+    {
+      "story": "side",
+      "about": null,
+      "aboutProposed": {
+        "text": "Find why staging times out for Kim's team",
+        "at": 1786712400000
+      },
+      "steps": [
+        {
+          "key": "side|side-s1|ask kim for the staging key.",
+          "from": "side-s1",
+          "at": 1786696200000,
+          "origin": {
+            "name": "side-s1",
+            "at": 1786696200000,
+            "kind": "session"
+          },
+          "checked": {
+            "at": 1786696200000,
+            "answer": "keep",
+            "why": null,
+            "parts": {
+              "happened": "side-s1 needs the staging key to read the timeouts, and Kim holds it.",
+              "why": "Kim answers you, not a session.",
+              "todo": "Ask Kim for the key and hand it to side-s2."
+            },
+            "person": "Kim",
+            "checkedAt": 1786712400000
+          },
+          "ticked": false
+        }
+      ]
+    },
+    {
+      "story": "gone",
+      "about": null,
+      "aboutProposed": null,
+      "steps": [
+        {
+          "key": "gone|gone-s1|delete the old importer's branch.",
+          "from": "gone-s1",
+          "at": 1786713000000,
+          "origin": {
+            "name": "gone-s1",
+            "at": 1786689000000,
+            "kind": "session"
+          },
+          "checked": null,
+          "ticked": false
+        }
+      ]
+    },
+    {
+      "story": "kept",
+      "about": {
+        "text": "Ship the beta to the store testers",
+        "at": 1786710600000,
+        "by": "to-do-check"
+      },
+      "aboutProposed": null,
+      "steps": [
+        {
+          "key": "kept|kept-s2|tell the beta testers the build is out.",
+          "from": "kept-s2",
+          "at": 1786708800000,
+          "origin": {
+            "name": "kept-s2",
+            "at": 1786708800000,
+            "kind": "session"
+          },
+          "checked": {
+            "at": 1786708800000,
+            "answer": "done",
+            "why": "kept-s2's close says the testers were told",
+            "parts": null,
+            "person": null,
+            "checkedAt": 1786712400000
+          },
+          "ticked": false
+        }
+      ]
+    },
+    {
+      "story": "demo",
+      "about": {
+        "text": "Bill by usage: the invoice runs from the meter",
+        "at": 1786698000000,
+        "by": "demo-s1"
+      },
+      "aboutProposed": null,
+      "steps": [
+        {
+          "key": "demo|p!12|look at main's red pipeline after the merge of !12: the watch fixes no red after a merge.",
+          "from": "p!12",
+          "at": 1786711200000,
+          "origin": {
+            "name": "p!12",
+            "at": 1786711200000,
+            "kind": "watch"
+          },
+          "checked": {
+            "at": 1786711200000,
+            "answer": "keep",
+            "why": null,
+            "parts": null,
+            "person": null,
+            "checkedAt": 1786712400000
+          },
+          "ticked": false
+        },
+        {
+          "key": "demo|Final report|send sam the copy question (message to sam): /users/me/.claude/stories/demo.sam.md",
+          "from": "Final report",
+          "at": 1786708800000,
+          "origin": {
+            "name": "demo-s1",
+            "at": 1786701600000,
+            "kind": "session"
+          },
+          "checked": {
+            "at": 1786708800000,
+            "answer": "keep",
+            "why": null,
+            "parts": {
+              "happened": "demo-s1 stopped at the copy of the plural keys, which Sam's answer settles.",
+              "why": "Sam answers you, not a session.",
+              "todo": "Send her the question in demo.sam.md, then press Sent."
+            },
+            "person": "Sam",
+            "checkedAt": 1786712400000
+          },
+          "ticked": false
+        },
+        {
+          "key": "demo|Final report|pick the export screen's name: one of the two stays. (s2)",
+          "from": "Final report",
+          "at": 1786708800000,
+          "origin": {
+            "name": "demo-s2",
+            "at": 1786705200000,
+            "kind": "session"
+          },
+          "checked": {
+            "at": 1786708800000,
+            "answer": "keep",
+            "why": null,
+            "parts": null,
+            "person": null,
+            "checkedAt": 1786712400000
+          },
+          "ticked": false
+        },
+        {
+          "key": "demo|Final report|merge https://gitlab.com/g/p/-/merge_requests/12 once it is green.",
+          "from": "Final report",
+          "at": 1786708800000,
+          "origin": {
+            "name": "demo-s2",
+            "at": 1786705200000,
+            "kind": "session"
+          },
+          "checked": {
+            "at": 1786708800000,
+            "answer": "done",
+            "why": "!12 merged at 12:40, as its watch saw it",
+            "parts": null,
+            "person": null,
+            "checkedAt": 1786712400000
+          },
+          "ticked": false
+        },
+        {
+          "key": "demo|Final report|say whether the invoice job may run at night.",
+          "from": "Final report",
+          "at": 1786708800000,
+          "origin": {
+            "name": "Final report",
+            "at": 1786708800000,
+            "kind": "report"
+          },
+          "checked": null,
+          "ticked": true
+        }
+      ]
+    }
+  ],
+  "todoCheck": {
+    "at": 1786712400000,
+    "state": "done",
+    "error": null,
+    "text": null,
+    "next": 1786713300000
+  }
+}

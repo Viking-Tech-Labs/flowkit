@@ -58,6 +58,8 @@ export type Story = {
   discarded?: { name: string; after: number }[]
   creator?: Creator
   about?: About
+  // when `flowkit-board apply` last wrote a line of its goal, an `> about` of the check's or an `> unabout`
+  keptAt?: number
   asks?: Mark[]
   // the session ids of its recorded closes, their `Session: <id>` lines (handoff's capacity.py, SESSION_LINE)
   closedIds?: string[]
@@ -111,20 +113,48 @@ export const whoOf = (text: string): { name: string; where: string | null } => {
 }
 export const ABOUT_CHECK = 'to-do-check'
 export const ABOUT_MAX = 200
-// The first `> about` line of a launch, else the To Do Check's first; none where neither has a text.
+// "> unabout <by> · <YYYY-MM-DD HH:MM>": `flowkit-board apply`'s removal of a task's goal (its `unabout`).
+const UNABOUT = /^> unabout \S+ · \d{4}-\d{2}-\d{2} \d{2}:\d{2}\s*$/
+// The task's goal: the `> about` line of the launch that started the story (the session of the file's first
+// `> launched` line, with no section above that line, and the `> about` line above the first section), replaced
+// by each line `apply` wrote below it, the To Do Check's `> about` and `> unabout` (none until a newer one); none
+// where nothing is left. A later launch's line is what that launch was for, not the task's.
 export const aboutOf = (text: string): About | undefined => {
-  let launch: About | undefined
-  let check: About | undefined
+  let goal: About | undefined
+  let starter: string | undefined
+  let isHead = true
+  let isLaunched = false
+  let isStarted = false
   for (const line of text.split('\n')) {
+    if (HEADING.test(line)) isHead = false
+    const begun = LAUNCHED.exec(line)
+    if (begun !== null) {
+      if (!isLaunched && isHead) starter = begun[1]
+      isLaunched = true
+    }
+    if (UNABOUT.test(line)) goal = undefined
     const m = ABOUT.exec(line)
     const said = m === null ? '' : strip(m[7] ?? '')
     if (m === null || said === '') continue
     const [, by = '', y, mo, d, h, mi] = m
     const about = { text: said, at: new Date(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi)).getTime(), by }
-    if (by !== ABOUT_CHECK) launch ??= about
-    else check ??= about
+    if (by === ABOUT_CHECK) goal = about
+    else if (by === starter && isHead && !isStarted) {
+      goal = about
+      isStarted = true
+    }
   }
-  return launch ?? check
+  return goal
+}
+// The time of the last line `apply` wrote of a task's goal (the check's `> about`, an `> unabout`), undefined for none.
+const STAMP = /· (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/
+export const keptAtOf = (text: string): number | undefined => {
+  let at: number | undefined
+  for (const line of text.split('\n')) {
+    const m = UNABOUT.test(line) || ABOUT.exec(line)?.[1] === ABOUT_CHECK ? STAMP.exec(line) : null
+    if (m !== null) at = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5])).getTime()
+  }
+  return at
 }
 // What a task is for, as its `> about` line holds it: one line (white space and control characters one
 // space), at most ABOUT_MAX characters, cut with `…`; handoff's flowkit-spawn makes its line the same way.
@@ -213,7 +243,7 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
     const isUnderHead = isHead
     isHead = false
     // what the task is for (aboutOf): no part of a section, its links none of the section's
-    if (ABOUT.test(line) || REACHED.test(line) || HANDOVER.test(line)) continue
+    if (ABOUT.test(line) || UNABOUT.test(line) || REACHED.test(line) || HANDOVER.test(line)) continue
     if (line.startsWith('> asked ')) {
       const [, launch = '', y, mo, d, h, mi, who = ''] = ASKED.exec(line) ?? []
       const at = new Date(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi)).getTime()
@@ -292,6 +322,7 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
   const closedIds = [...text.matchAll(/^Session: ([0-9a-f-]{36})\b/gm)].map(m => m[1] ?? '')
   for (const s of sections) s.forMe = s.forMe.filter(step => step !== '' && !NOTHING.test(step))
   const about = aboutOf(text)
+  const keptAt = keptAtOf(text)
   return {
     name,
     mtimeMs,
@@ -301,6 +332,7 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
     ...(discarded.length === 0 ? {} : { discarded }),
     ...(creator === undefined ? {} : { creator }),
     ...(about === undefined ? {} : { about }),
+    ...(keptAt === undefined ? {} : { keptAt }),
     ...(asks.length === 0 ? {} : { asks }),
     ...(closedIds.length === 0 ? {} : { closedIds }),
   }
@@ -1208,6 +1240,10 @@ export type Beside = {
   titles?: Titles
   parts?: CheckedParts
   sent?: TickTimes
+  unticked?: TickTimes
+  // the To Do Check's automatic run's file, and whether a run of it is under way now
+  checks?: Checks
+  isChecking?: boolean
   queues?: readonly { name: string; tests: readonly TestLine[] }[]
   handed?: readonly Handed[]
   windows?: readonly Window[]
@@ -1228,6 +1264,33 @@ type Need = {
   nonce?: string
   place?: string | null
   queueId?: number
+}
+
+// The session a step came from (the export's `origin`): the oldest section that lists the same words before its
+// first label, none older than the newest other section whose listing of them is ticked (words listed again after a
+// tick are another step); for a final report's own words, the session a (…) of the item names, the last such, as the
+// reporter names each item's (in full, or after its story's name and a dash), its newest section up to the report,
+// else the close whose `Next: pending` left the session the item starts; else that listing. `kind`: `session`,
+// `watch` (a watch's section) or `report` (a final report).
+const ASIDES = /\(([^()]*)\)/g
+export const originOf = (story: Story | undefined, step: Step, ticks?: Ticks): { name: string; at: number; kind: 'session' | 'watch' | 'report' } => {
+  const head = normal(headOf(step.text))
+  const listings = (story?.sections ?? []).filter(x => x.forMe.some(t => normal(headOf(t)) === head))
+  const after = listings.slice(listings.map(x => x.name !== step.from && ticks?.[`${story?.name}|${x.name}|${head}`] === true).lastIndexOf(true) + 1)
+  const kindOf = (x: Section) => (x.isFinal ? ('report' as const) : x.watch !== undefined ? ('watch' as const) : ('session' as const))
+  let first = after[0]
+  if (first?.isFinal === true && story !== undefined) {
+    const before = story.sections.filter(x => !x.isFinal && x.at <= (first?.at ?? 0))
+    const text = headOf(step.text)
+    const names = [...text.matchAll(ASIDES)].reverse().flatMap(m => (m[1] ?? '').split(',').map(n => strip(n).replace(/^from\s+/i, '')))
+    const named = names.filter(n => /^[A-Za-z0-9][\w.!#-]*$/.test(n)).map(n => {
+      const tiers = [(x: Section) => x.name === n, (x: Section) => x.name === `${story.name}-${n}`, (x: Section) => x.name.endsWith(`-${n}`)]
+      return tiers.map(t => before.filter(t)).find(m => m.length > 0)?.pop()
+    })
+    const left = before.filter(x => x.next.kind === 'pending' && x.next.names.some(n => new RegExp(`(?<![\\w-])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`).test(text)))
+    first = named.find(x => x !== undefined) ?? left.pop() ?? first
+  }
+  return first === undefined ? { name: step.from, at: step.at, kind: 'session' } : { name: first.name, at: first.at, kind: kindOf(first) }
 }
 
 // What `flowkit-board snapshot` prints, for scripts: every card with its sessions, the section its
@@ -1507,7 +1570,23 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
           const checked = beside.parts?.[s.key]
           const parts =
             own !== null ? { ...own, by: s.from } : checked === undefined ? null : { head: s.text, happened: checked.happened, why: checked.why, todo: checked.todo, by: ABOUT_CHECK }
-          const step = { ...s, ...marks(s), askedBy, message: messageOf(headOf(s.text)), parts }
+          const origin = originOf(story, s, beside.ticks)
+          // what the automatic run said of it, while it is open and stands as that run saw it: a done or an outdated
+          // of a step unticked since reads keep, and its reading's parts go once the step has parts
+          const seen = beside.checks?.steps[s.key]
+          const isUnticked = (beside.unticked?.[s.key] ?? -Infinity) > s.at
+          const said =
+            seen === undefined || seen.at !== s.at || beside.ticks?.[s.key] === true
+              ? null
+              : {
+                  answer: isUnticked && (seen.answer === 'done' || seen.answer === 'outdated') ? ('keep' as const) : seen.answer,
+                  why: isUnticked && (seen.answer === 'done' || seen.answer === 'outdated') ? null : seen.why,
+                  at: seen.at,
+                  parts: parts === null ? seen.parts : null,
+                  person: seen.person,
+                  checkedAt: seen.checkedAt,
+                }
+          const step = { ...s, ...marks(s), askedBy, message: messageOf(headOf(s.text)), parts, origin, checked: said }
           if (beside.ticks === undefined) return step
           const ticked = beside.ticks[s.key] === true
           const title = beside.titles?.[s.key]
@@ -1533,6 +1612,9 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
         ],
         creator: story?.creator ?? null,
         about: story?.about ?? null,
+        // the automatic run's proposal, while the task has no goal and none of apply's lines came after the run
+        aboutProposed: ((p): { text: string; at: number } | null =>
+          story?.about === undefined && p !== undefined && p.at > (story?.keptAt ?? -Infinity) ? p : null)(beside.checks?.stories[card.story]),
         // each chain a launch's mark began, its state worked out as a hand-over's target's is
         asks: (chains.get(card.story) ?? []).map(c => ({
           launch: c.launch,
@@ -1567,6 +1649,16 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
           },
         }),
     restore: beside.restore ?? null,
+    todoCheck:
+      beside.checks === undefined
+        ? null
+        : {
+            at: beside.checks.at,
+            state: beside.isChecking === true ? ('checking' as const) : beside.checks.state,
+            error: beside.checks.error,
+            text: beside.checks.text,
+            next: beside.checks.next,
+          },
   }
 }
 
@@ -1649,6 +1741,79 @@ export const checkedPartsOf = (text: string | undefined): CheckedParts => {
 }
 export const sentOf = (text: string | undefined): TickTimes =>
   Object.fromEntries(Object.entries(mapOf(text, 'sent')).filter((e): e is [string, number] => typeof e[1] === 'number' && Number.isFinite(e[1])))
+// When an untick last took each key's tick off (ticks.mjs, `unticked`).
+export const untickedOf = (text: string | undefined): TickTimes =>
+  Object.fromEntries(Object.entries(mapOf(text, 'unticked')).filter((e): e is [string, number] => typeof e[1] === 'number' && Number.isFinite(e[1])))
+
+// The To Do Check's automatic run's file, flowkit/board-check.json (README "The To Do Check by itself"), as
+// `flowkit-board check --auto` writes it; undefined for none, or one of another version or shape. An entry
+// that is not one is left out.
+export const CHECKS_VERSION = 1
+export const ANSWERS = ['keep', 'done', 'outdated', 'unsure'] as const
+type StepParts = { happened: string | null; why: string | null; todo: string | null }
+export type Checked = { answer: (typeof ANSWERS)[number]; why: string | null; at: number; parts: StepParts | null; person: string | null; checkedAt: number }
+export type Checks = {
+  at: number | null
+  state: 'done' | 'failed'
+  error: string | null
+  text: string | null
+  next: number | null
+  session: { model: string; effort: string; id: string | null; costUsd: number | null; ms: number | null } | null
+  checking: { pid: number; at: number } | null
+  facts: string[]
+  steps: Record<string, Checked>
+  stories: Record<string, { text: string; at: number }>
+}
+const isMs = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+const lineOr = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v : null)
+export const checksOf = (text: string | undefined): Checks | undefined => {
+  let file: Obj
+  try {
+    file = objOf(JSON.parse(text ?? ''))
+  } catch {
+    return undefined
+  }
+  if (file.version !== CHECKS_VERSION || (file.state !== 'done' && file.state !== 'failed')) return undefined
+  const steps: Record<string, Checked> = {}
+  for (const [key, value] of Object.entries(objOf(file.steps))) {
+    const e = objOf(value)
+    const answer = ANSWERS.find(a => a === e.answer)
+    if (answer === undefined || !isMs(e.at) || !isMs(e.checkedAt)) continue
+    const p = objOf(e.parts)
+    const parts = { happened: lineOr(p.happened), why: lineOr(p.why), todo: lineOr(p.todo) }
+    steps[key] = {
+      answer,
+      why: lineOr(e.why),
+      at: e.at,
+      parts: Object.values(parts).every(v => v === null) ? null : parts,
+      person: lineOr(e.person),
+      checkedAt: e.checkedAt,
+    }
+  }
+  const stories: Record<string, { text: string; at: number }> = {}
+  for (const [story, value] of Object.entries(objOf(file.stories))) {
+    const e = objOf(value)
+    const said = lineOr(e.text)
+    if (said !== null && isMs(e.at)) stories[story] = { text: said, at: e.at }
+  }
+  const s = objOf(file.session)
+  const c = objOf(file.checking)
+  return {
+    at: isMs(file.at) ? file.at : null,
+    state: file.state,
+    error: lineOr(file.error),
+    text: lineOr(file.text),
+    next: isMs(file.next) ? file.next : null,
+    session:
+      typeof s.model === 'string' && typeof s.effort === 'string'
+        ? { model: s.model, effort: s.effort, id: lineOr(s.id), costUsd: isMs(s.costUsd) ? s.costUsd : null, ms: isMs(s.ms) ? s.ms : null }
+        : null,
+    checking: Number.isInteger(c.pid) && isMs(c.at) ? { pid: c.pid as number, at: c.at } : null,
+    facts: Array.isArray(file.facts) ? file.facts.filter((f): f is string => typeof f === 'string') : [],
+    steps,
+    stories,
+  }
+}
 export const titlesOf = (text: string | undefined): Titles => {
   if (text === undefined || ticksOf(text) === undefined) return {}
   const titles = (JSON.parse(text) as { titles?: unknown }).titles
@@ -2111,6 +2276,8 @@ const knownOf = (stories: readonly Story[], exported: Exported): Map<string, Nam
 const stampOf = (ms: number): string => `${dayOf(ms / 1000)} ${clockOf(ms / 1000)}`
 // The To Do Check's `> about` line of a task, as `flowkit-board apply` appends it: `text` made by aboutLine.
 export const aboutNote = (text: string, ms: number): string => `> about ${ABOUT_CHECK} · ${stampOf(ms)} · ${text}`
+// and its `> unabout` line, which takes a task's goal off (aboutOf)
+export const unaboutNote = (ms: number): string => `> unabout ${ABOUT_CHECK} · ${stampOf(ms)}`
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
 
 // What the check's session reads: the digest in words, a task at a time.

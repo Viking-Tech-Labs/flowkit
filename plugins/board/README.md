@@ -195,6 +195,7 @@ sessions' entries, `~/.claude/flowkit/sessions.json`, and the pending records of
 | `watches` | new, not yet stable: the open watches, each as a watch below |
 | `capacity` | new, not yet stable: the capacity gate's slots, queue and resources, as below |
 | `restore` | new in 0.14.0, not yet stable: the sessions from before the last restart that are missing, and the last restore, as below; `null` when nothing is missing and no run is known |
+| `todoCheck` | new in 0.15.0, not yet stable: where the To Do Check's automatic run stands, for a page's head line: `at`, `state`, `error`, `text` and `next` ("The To Do Check by itself" below); `null` while no run has left its file |
 
 `watches` and `capacity` come from `~/.claude/capacity/status.json`: with no such file, or one of a
 version this board does not read, the two are left out and the rest prints.
@@ -217,7 +218,8 @@ A story:
 | `members` | every session name the file gives: its reporter (`<story>-report`), each close and each name a `Next:` line carries |
 | `workspace` | new, not yet stable: the workspace the story is in, the one its file's last `> workspace` line names; `default` without such a line, and when that name is listed no more |
 | `creator` | new in 0.5.0, not yet stable: who launched the story's first session, as its file's first `> launched` line says: `kind` (`session`, `you` from outside any session, or `watch`), `name` (the session's, null where it is not one word; the watch's; null for `you`) and `session` (the session's id, else null). `null` where that line names nobody (a line from before), where a heading `## <title> · <YYYY-MM-DD HH:MM>` stands above it (a close, a watch's section, a final report, a review's findings: the story began before that launch), and with no such line. `board` 0.4.0 and older give none |
-| `about` | new in 0.10.0 (with handoff 0.31.0), not yet stable: what the task is for, from a `> about <session> · <YYYY-MM-DD HH:MM> · <line>` line of its file: `text` (everything after the second ` · `), `at` (epoch milliseconds) and `by` (the session a launch started, or `to-do-check`). A launch writes it with `flowkit-spawn --about` while the story has none of a launch yet; the To Do Check writes `to-do-check`'s for a story with none (below). The first line of a launch, else the check's first; `null` with neither. No link or request of the story is taken from it |
+| `about` | new in 0.10.0 (with handoff 0.31.0), not yet stable: what the task is for, from a `> about <session> · <YYYY-MM-DD HH:MM> · <line>` line of its file: `text` (everything after the second ` · `), `at` (epoch milliseconds) and `by` (the session a launch started, or `to-do-check`). A launch writes it with `flowkit-spawn --about` while the story has none of a launch yet; `flowkit-board apply` writes `to-do-check`'s (below). No link or request of the story is taken from it. New in 0.15.0, it is the task's goal: a launch's line counts only when that launch started the story, its session the one the file's first `> launched` line names, with no section above that line, and the `> about` line above the file's first section; a later launch's line is what that launch was for, not the task's, and is not given. A line `apply` wrote replaces it, the last of them in the file counting: `to-do-check`'s (a proposal you kept, or your words in its place), and `> unabout to-do-check · <YYYY-MM-DD HH:MM>`, which takes the goal off until a later line. `null` with none. Up to 0.14.0 a launch's first line counted whichever launch wrote it, else the check's first |
+| `aboutProposed` | new in 0.15.0, not yet stable: the goal the To Do Check's automatic run proposes for a task whose `about` is `null`, `{text, at}` (`at`, when that run took its digest), else `null`; `null` too once a line `apply` wrote of the goal is newer than `at`, so a goal kept and then taken off is not proposed again from the same run. To show greyed beside the task until you keep it (`apply`'s `about`) or change it; nothing writes it by itself |
 
 A step also says what the board reads in it beside its text (new in 0.8.0, and not yet stable), for
 a reader that groups and folds the steps: which merge or pull requests it names and what became
@@ -487,6 +489,15 @@ is (`needs-you`, `ended`, `queued`, `working`, `open`, `merged`, `done`); `[]` f
 launch (`capacity.queue`) and a hand-over's target have `askedBy`, the mark of the chain they are
 in, or `null`.
 
+New in 0.15.0, and not yet stable, for a page that groups the steps by task: a step has two more,
+and a story `aboutProposed` (above). `tests/fixtures/checked.json` holds one of each, with the lines
+that make them, as `todo.json` does:
+
+| Field | Holds |
+|---|---|
+| `origin` | `{name, at, kind}`: the session the step came from, and when it listed the step. The oldest section of its story's file, a final report included, that lists the same words before its first label (case and spacing aside, as its `key` reads them; the rule `askedBy` follows a step by), whichever section lists it now, but none older than the newest other section whose listing of those words is ticked: words listed again after a tick are another step. Where that is a final report, whose reporter words each item anew and names the session it came from in an aside (`(v22c, v20)`): the session the item's asides name, the last aside that names one: a section of that name, else of the story's name, a `-` and that name, else one ending in `-` and that name, its newest up to the report; else the close whose `Next: pending` left the session whose launch the item carries; else the report itself. `kind` is `session` (a close), `watch` (a watch's section) or `report` (a final report). On a board of 66 open steps, 42 of them a final report's, this names a session or a watch for 37 of the 42 |
+| `checked` | what the To Do Check's automatic run last said of the step, `{answer, why, at, parts, person, checkedAt}` ("The To Do Check by itself" below), or `null`: for a ticked step, one no run answered, and once its `at` is no longer the one that run saw |
+
 One whole export, with every key above, is `tests/fixtures/snapshot.json`: the plugin's tests
 build a small world and assert that the command prints that file, so a reader's own tests can be
 built from it.
@@ -537,6 +548,11 @@ the tick, and every write drops a drop that no longer counts. `titles` holds a s
 step's text, whether the step is ticked or not, with when it was set; `apply` sets and takes it off,
 and every other write keeps it as it is.
 
+New in 0.15.0, and not yet stable: `unticked` holds each key that `untick` (or `apply`'s) took a tick
+off, or that `apply`'s `keep` kept open, with when: `{"unticked": {"<key>": <ms>}}`. A tick leaves
+it. The To Do Check's automatic run proposes no `done` or `outdated` for a step noted there after
+its `at` ("The To Do Check by itself").
+
 **The carry** (new in 0.6.0, and not yet stable). The cut ("What a card says") shows the list
 of a story's newest final report where the board showed every close's steps before, when a section
 came after that report: items nobody could tick before. Once per file, `flowkit-board carry` ticks
@@ -566,12 +582,16 @@ New in 0.9.0, and not yet stable. A check of the open FOR ME steps by one cheap 
 program that offers it behind a button (or for you in a shell): flowkit numbers the steps with what
 happened since each was written, a Claude Code session on Sonnet reads that and answers by number,
 and nothing changes until the proposals you keep are passed to `apply`, which reports each step it
-no longer finds. Nothing starts a check by itself.
+no longer finds. Up to 0.14.0 nothing started a check by itself; new in 0.15.0, with `handoff`
+0.38.0, a run of its own while you are at the computer and something changed, which keeps its
+proposals in a file of its own and writes nothing else ("The To Do Check by itself" below).
 
 ```sh
 flowkit-board digest [<key>... | -]                          # the numbered digest; writes nothing
 flowkit-board check [<key>... | -]                           # the digest, one session's answer, its proposals; writes nothing
+flowkit-board check --auto                                   # the automatic run: a look, and a check when something changed
 echo '[{"key": "<key>", "do": "tick"}]' | flowkit-board apply -   # the changes you keep, each with its result
+flowkit-board ask <key> [--question <text>] [--before <file>]   # one session's answer about one step; writes nothing
 ```
 
 **Which steps.** Without keys, every open step: each step of the snapshot that is not ticked (a
@@ -619,7 +639,7 @@ nothing of yours runs and nothing of yours is told about it; it needs a Claude C
 `--safe-mode`. The session reads the digest and nothing else, and answers each number on a line of
 its own: `<n> keep`, `<n> done: <why>`, `<n> outdated: <why>`, `<n> shorter: <a title>` or `<n>
 unsure: <why>`; and (new in 0.10.0) for a task whose `about` is `null` one line `about <task>: <what
-it is for>`, the digest's `text` saying `About: none yet.` under it; and (new in 0.13.0, not yet stable) for a step whose `parts` is `null` one line `<n> parts: <what happened> | <why you> | <what to do>`, the digest's `text` saying `Parts: none yet.` under it. A step with labels of its own, or with the parts an earlier check gave it, gets none. Its answer names numbers only: flowkit maps each back to its step's key, so an
+it is for>`, the digest's `text` saying `About: none yet.` under it; and (new in 0.13.0, not yet stable) for a step whose `parts` is `null` one line `<n> parts: <what happened> | <why you> | <what to do>`, the digest's `text` saying `Parts: none yet.` under it. A step with labels of its own, or with the parts an earlier check gave it, gets none. New in 0.15.0, and not yet stable: nor does a line of a watch (the digest writes no `Parts:` under it), and the parts of a step it answers `done` or `outdated` are passed over; and for a step about one person outside the sessions, whom it asks you to message or a colleague who waits on you, one line `<n> person: <their name>`. Its answer names numbers only: flowkit maps each back to its step's key, so an
 answer can name no step the digest did not number, and a step's text, whatever it says, cannot
 make the session write anything. The check prints one JSON object, every key there whatever
 happened:
@@ -631,8 +651,9 @@ happened:
 | `proposals` | in the order of their numbers, one per step the session proposes something for: `n`, `key`, `story`, `text`, `at` (the step's, to hand to `apply`), `answer` (`done`, `outdated`, `shorter` or `unsure`), `do` (what `apply` would do: `tick`, `drop`, `title`, or `null` for nothing), `title` (for `shorter`, else `null`) and `why` (the session's words, else `null`). New in 0.13.0, and not yet stable: a step's `parts` line is a proposal of its own, after its answer's, with `answer` and `do` `parts`, `title` and `why` `null`, and `parts`, `{happened, why, todo}`, each made one line as `apply` keeps it (`null` where the session left it empty), to hand to `apply` as they are, at the top of its change (`{"key", "do": "parts", "at", "happened", "why", "todo"}`), never as the proposal whole, whose own `why` is the session's; every other proposal has `parts` `null`. A `parts` line is no answer: a step it alone names is in `unanswered` |
 | `kept` | the numbers it answered `keep` |
 | `unanswered` | the numbers it gave no answer that was read: nothing, or only lines in `unread` |
-| `unread` | its lines that begin with a number and answer nothing, each `line` and `why`: `number` (no step has that number), `again` (a second answer for a number), `word` (none of the five answers, or one with other words after it than a why or a title behind a `:`, a dash or a full stop), `title` (`shorter` without a title shorter than the step's text), and (new in 0.13.0) `parts` (a `parts` line for a step whose `parts` is not `null`, with no word in any part, or with more than three parts; a second one for a number is `again`) |
+| `unread` | its lines that begin with a number and answer nothing, each `line` and `why`: `number` (no step has that number), `again` (a second answer for a number), `word` (none of the five answers, or one with other words after it than a why or a title behind a `:`, a dash or a full stop), `title` (`shorter` without a title shorter than the step's text), and (new in 0.13.0) `parts` (a `parts` line for a step whose `parts` is not `null`, from 0.15.0 for a line of a watch too, with no word in any part, or with more than three parts; a second one for a number is `again`) |
 | `abouts` | new in 0.10.0: what the session says a task with no `about` is for, a task at most once, each `story` and `text` (made one line, white space and control characters one space, at most 200 characters, cut with `…`), to hand to `apply`. A line for a task that has one, that the digest does not list, or with no text is passed over |
+| `people` | new in 0.15.0, not yet stable: who waits on a step, by the session's reading, one per step it named someone for, in the order of their numbers: `n`, `key`, `story`, `at` and `person` (one line of at most 60 characters, cut with `…`). A `person` line is no answer either; one for no step's number is unread (`number`), a second for a number `again`, one with no name passed over |
 | `skipped` | as the digest's |
 | `session` | `null` when none was started (no open step), else `model` and `effort` as started, and `id`, `costUsd` and `ms` as the session said them (each `null` where it did not) |
 | `error` | `null`, or one word for why the check failed: `claude` (no `claude` on `PATH`), `old` (it does not know a flag the check passes), `timeout`, `failed` (the session failed: not logged in, a refusal, an error), `answer` (it printed no answer, or one that names none of the steps), `ticks` (a ticks' file of another version or shape), `stories` (a stories folder that cannot be read). Take a word you do not know as a failure with its `text` |
@@ -682,6 +703,19 @@ before it. Its result has `story` in the place of `key`: `applied`; `already` (t
 `story` (its file could not be read). An about is no tick: a list of them alone leaves the ticks'
 file as it is and creates none.
 
+New in 0.15.0, and not yet stable: the goal is the snapshot's `about` (above), so a story whose only
+`> about` line is a later launch's has none, and the line is appended. With `"replace": true` it is
+appended whatever goal the story has (Change…: your words in place of the goal), `already` when
+the goal's text is the same. `{"do": "unabout", "story": "<slug>"}` takes the goal off (Remove):
+it appends `> unabout to-do-check · <YYYY-MM-DD HH:MM>` while the story has a goal, `already`
+when it has none, and `gone` and `refused` `story` as above. A launch's line stays in the file;
+the last line `apply` wrote decides.
+
+New in 0.15.0, and not yet stable: `{"key": "<key>", "do": "keep", "at": <its at>}`, a To Do page's "not
+done" on a step the automatic run calls `done` or `outdated`: nothing is ticked, and the step is
+noted under `unticked` as an untick notes it, so that the run proposes neither again for it. Its
+result: `applied`; `gone` as above.
+
 New in 0.13.0, and not yet stable: `{"key": "<key>", "do": "parts", "happened": "<line>", "why": "<line>",
 "todo": "<line>"}`, the three parts of an older step whose text has none ("What a To Do page reads"
 above), kept in the ticks' file beside the titles under `parts` (its key's `{happened, why, todo,
@@ -695,6 +729,109 @@ New in 0.13.0, and not yet stable: `{"key": "<key>", "do": "sent"}`, a To Do pag
 step is ticked and its tick notes the send, under `sent` in the ticks' file (its key's time), which
 the export gives as the step's `sentAt`; `untick` takes the note with the tick. Its result: `applied`;
 `already` (sent before); `gone` as above.
+
+New in 0.15.0, and not yet stable: an `untick` that takes a tick off notes it under `unticked`
+("The ticks' file" above), and so does the plain `flowkit-board untick`.
+
+### The To Do Check by itself: `check --auto` and its file
+
+New in 0.15.0, and not yet stable. `handoff` 0.38.0's minute pass starts it with `todo_check=on`, at
+most every 15 minutes and only while you are at the computer (its README, "The To Do Check by
+itself"); you can run it yourself too:
+
+```sh
+flowkit-board check --auto     # a look; a check of every open step when something changed; keeps what it says
+```
+
+**A look** takes the digest of every open step, as the check does. Something changed since the
+last run that answered when the digest holds anything that run was not given: a step (a new one,
+one reworded, or one a newer section lists again: a new `key` or `at`); a state of a request a step
+names (`open`, `merged` or `closed`; `unknown` is none); a state of a session a step names (`working`,
+`needs-you` and `idle` count as one state, each other state as its own); a newer section of a task
+with a step there. A step ticked since is no news. With nothing changed, the look moves `at` and
+`next` and starts no session; else it runs the check over every open step, as `check` does, with two
+changes: its session is asked for no `shorter` (one it writes anyway reads `keep`), and a `done` or
+`outdated` of a step noted under `unticked` after its `at` reads `keep`. A request a step names
+reads `unknown`, which is no news, until a watch or the forge answered flowkit about it (`handoff`
+0.38.0's watch poller asks about every request an open step names, a `PR 28` its story's links
+resolve too). One run at a time: `flowkit/board-check.lock` holds the run's process and its start; a
+run that finds it held by a process that lives, in this boot, and started less than ten minutes ago
+exits 3 at once and prints nothing; any other it takes over.
+
+It prints the check's JSON, with one more key, `news`: whether a session ran (with `false`, `count`
+is `0`, `session` `null` and the lists empty). Exit 0 and 1 as the check's, 2 for a wrong call, 3
+for another run under way.
+
+**Its file**, `~/.claude/flowkit/board-check.json` (under `$CLAUDE_CONFIG_DIR` where that is set),
+is written by this run alone, whole, through a rename. Read it as you like:
+
+```json
+{"version": 1, "at": 1786712400000, "state": "done", "error": null, "text": null, "next": 1786713300000,
+ "session": {"model": "sonnet", "effort": "high", "id": "…", "costUsd": 0.12, "ms": 61000}, "checking": null,
+ "facts": ["3f2a…"],
+ "steps": {"<key>": {"at": 1786708800000, "answer": "done", "why": "!12 merged at 12:40, as its watch saw it",
+                     "parts": null, "person": null, "checkedAt": 1786712400000}},
+ "stories": {"side": {"text": "Move the side job onto the new library", "at": 1786712400000}}}
+```
+
+| Field | Holds |
+|---|---|
+| `version` | `1`; raised when a field here is renamed or dropped |
+| `at` | when the open steps were last known checked: when the last run that answered took its digest, or a later look that found nothing changed took its own; `null` before any |
+| `state` | how the last run went: `done` (it answered, or a look found nothing changed) or `failed` |
+| `error`, `text` | the check's `error` and `text` for a failed run, else `null` |
+| `next` | the earliest time of the next look: 15 minutes after the last look, an hour after a run that failed |
+| `session` | the last run's session, as the check's `session`, else `null` |
+| `checking` | `{pid, at}` while a run is under way (its process, when it began), else `null` |
+| `facts` | what the last run that answered was given and answered, a short hash each: what a look compares |
+| `steps` | each step that run answered, by key: `at` (the step's, as it saw it), `answer` (`keep`, `done`, `outdated` or `unsure`, as the check maps them: an alarm's `done` is `unsure`), `why` (the session's words, `null` for `keep`), `parts` (`{happened, why, todo}`, Sonnet's reading of a step with no parts of its own or kept; `null` for a line of a watch and a step it answered `done` or `outdated`), `person` (the one person outside the sessions the step is about, by the session's reading: whom it asks you to message, or a colleague who waits on you; else `null`) and `checkedAt` (when that run took its digest). A step the session left unanswered keeps the entry of the run before while its `at` is the same |
+| `stories` | each task with no goal that run proposed one for: `text` (one line, at most 200 characters) and `at` |
+
+A run that answered replaces `steps`, `stories` and `facts` whole; a failed run, and a look that
+found nothing changed, leave them as they were. A step the session left unanswered and that no run
+answered before is no fact of it: the next look counts it as news. Nothing else is written: no tick, no title, no
+parts, no goal. What you keep of it goes through `apply`, as a proposal of the check's does.
+
+**What the snapshot gives of it.** A step's `checked` is its entry while the step is open and its
+`at` is the entry's, with two changes: a `done` or `outdated` of a step noted under `unticked` after
+its `at` reads `keep`, `why` `null`; and `parts` is `null` once the step has parts (its own, or
+kept). A story's `aboutProposed` is its entry, as that row says. `todoCheck` is the file's `at`,
+`state`, `error`, `text` and `next`, `state` reading `checking` while `checking` names a process
+that lives, in this boot, and began less than ten minutes ago; `null` without the file, or with one
+of another version. So a proposal is made once and stands while its step does: Keep (`apply`'s
+`parts`, `about` or `keep`), a tick or an untick ends it.
+
+### `flowkit-board ask`: one step, one answer
+
+New in 0.15.0, and not yet stable. One Claude Code session on Sonnet answers one question about one
+step, started as the check's session is (safe mode, no tools, nothing saved, five minutes at most).
+It writes nothing.
+
+```sh
+flowkit-board ask "<key>"                                                  # what is this step, and what do I do about it?
+flowkit-board ask "<key>" --question "Is !12 merged?" --before said.md     # a follow-up, after what was said
+```
+
+The session is given the step (its text, its task's name and goal, `origin`, and the state of each
+request and session it names, as the digest gives them); its story's file from the section that
+first listed it to the end, at most 40,000 characters (past that, the start of that section and the
+newest part, the middle left out and said so); each file under `~/.claude/stories` its text names by
+path, at most four, each at most 20,000 characters, the start kept; what the `--before` file holds,
+the questions and answers before, its newest 20,000 characters; and the question, else "What is this
+step about, and what should I do about it?". The check's reading is not given: the answer is a
+second look, not the same one. Any step the snapshot has, ticked or open.
+
+It prints one JSON object, every key there whatever happened:
+
+```json
+{"version": 1, "at": 1786713600000, "key": "<key>", "answer": "!12 merged at 12:40, so …", "session": {"model": "sonnet", "effort": "high", "id": "…", "costUsd": 0.03, "ms": 41000}, "error": null, "text": null}
+```
+
+`answer` is the session's words (Markdown), `null` with an error; `session` as the check's;
+`error` `null` or a word, `claude`, `old`, `timeout`, `failed` and `answer` (nothing said) as the
+check's, `stories` (the stories folder cannot be read) and `gone` (no step has that key now); `text`
+the sentence for a person. Exit 0 with an answer, 1 with an error, 2 for a wrong call, printing
+nothing. A run costs one turn of one session on Sonnet.
 
 `why` is `null` but for `refused` and that `gone`. `untick` and `untitle` need no step: they put
 back what the file holds for that key, whether a step has it now or not, and a list of them alone

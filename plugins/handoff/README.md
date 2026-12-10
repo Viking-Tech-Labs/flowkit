@@ -273,6 +273,7 @@ Some of the plugin's work happens while nobody types, in a pass every 15 seconds
 - brings Remote Control back after the account of a login changed ("Two logins on one config
   folder");
 - sends the reminders, with `remind=on` ("Reminders");
+- starts the board's To Do Check by itself, with `todo_check=on` ("The To Do Check by itself");
 - in tmux, marks the panes and tabs and, with `autoclose=on`, closes what is finished ("The tmux
   kit").
 
@@ -1007,6 +1008,33 @@ typing to the reporter ("Being away").
 
 A coordinator of yours that keeps its own reminder timer should drop it when you turn this on, or
 both push.
+
+## The To Do Check by itself
+
+New in 0.38.0, with `board` 0.15.0; off until you turn it on (`handoff.py conf todo_check on`): a
+run costs one turn of Sonnet, about 10 to 15 cents for 60 steps. The board's To Do Check (its
+README, "The To Do Check by itself") reads your open FOR ME steps and proposes what is done, what
+is outdated, a reading of each step and a goal for a task with none; it writes only its own file,
+never a tick or a story. With `todo_check=on` the tick starts `handoff.py todo-check` detached, at
+most once a minute while a look is due (the board's file says when: 15 minutes after the last look,
+an hour after a run that failed; at once without the file) and no run is under way. That run goes
+on only
+
+- while you are at the computer: not away ("Being away") and with keyboard or mouse input in the
+  last 10 minutes, the reminders' test ("Reminders");
+- while no launch hold (`~/.claude/load-hold`, younger than two hours) and no restart hold
+  (`flowkit-capacity restart-hold`) stands;
+
+and then runs `flowkit-board check --auto` and waits for it: a look (the snapshot, which asks `claude
+agents`), and a check of every open step when something changed since the last run. So while you
+are away nothing runs, and the first minute you are back a look runs. It reaches the board through
+`~/.local/bin/flowkit-board`'s way to the newest board plugin; with no board, or one that cannot start
+(no `bun` nor a Node that runs it), it tries again an hour later. The tick keeps when it last started
+one in the time of `~/.claude/flowkit/.todo-check`, set an hour ahead after a run that could not
+reach the board. Its session runs on the login of
+the tick's environment, the timer's (`CLAUDE_CONFIG_DIR` where `/handoff:setup` found it set).
+
+`handoff.py todo-check --dry-run` says whether a run would go on now, and why not; it starts nothing.
 
 ## Keeping the computer awake
 

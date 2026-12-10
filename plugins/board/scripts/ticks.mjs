@@ -23,6 +23,8 @@ import {
   stepsOf,
   ticksOf,
   titlesOf,
+  unaboutNote,
+  untickedOf,
 } from '../hooks/model.ts'
 
 const USAGE = `flowkit-board tick <key>... | untick <key>... | carry | apply -
@@ -35,15 +37,16 @@ carry, once per file: ticks what the newest final report's cut of the steps newl
 shows on a story that showed no open step before it, and keeps those keys in \`carry\`. The Pane
 runs it; a file a tick creates is born carried.
 apply: the changes read from stdin as a JSON list, each {"key": "<key>", "do": "tick" | "drop" |
-"title" | "untick" | "untitle" | "parts" | "unparts" | "sent"}, a title's with "title": "<one line>",
+"title" | "untick" | "untitle" | "parts" | "unparts" | "sent" | "keep"}, a title's with "title": "<one line>",
 parts' with "happened", "why" and "todo" (a line each), and any with "at": <the step's at as the
-check saw it>; or {"do": "about", "story": "<slug>", "text": "<one line>"}, which
-appends \`> about to-do-check · <time> · <text>\` to a story file with no \`> about\` line. Prints
+check saw it>; or {"do": "about", "story": "<slug>", "text": "<one line>"}, which appends
+\`> about to-do-check · <time> · <text>\` to a story file whose task has no goal (with "replace": true
+whatever goal it has), and {"do": "unabout", "story": "<slug>"}, which takes its goal off. Prints
 {"results": [{"key", "do", "result", "why"}], "file": ...}, an about's result with "story" for "key".`
 
 // What apply can be asked to do; those in TO_STEP to a step the story files list now.
-const CHANGES = new Set(['tick', 'drop', 'title', 'untick', 'untitle', 'parts', 'unparts', 'sent'])
-const TO_STEP = new Set(['tick', 'drop', 'title', 'parts', 'sent'])
+const CHANGES = new Set(['tick', 'drop', 'title', 'untick', 'untitle', 'parts', 'unparts', 'sent', 'keep'])
+const TO_STEP = new Set(['tick', 'drop', 'title', 'parts', 'sent', 'keep'])
 const PARTS = ['happened', 'why', 'todo']
 // The story an `about` names: its file's name without .md, as isStoryFile takes one.
 const STORY = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
@@ -68,8 +71,10 @@ const isApply = verb === 'apply' && named.length === 1 && named[0] === '-'
 const isChange = c =>
   c !== null &&
   typeof c === 'object' &&
-  (c.do === 'about'
-    ? typeof c.story === 'string' && STORY.test(c.story) && typeof c.text === 'string'
+  (c.do === 'about' || c.do === 'unabout'
+    ? typeof c.story === 'string' &&
+      STORY.test(c.story) &&
+      (c.do === 'unabout' || (typeof c.text === 'string' && (c.replace === undefined || typeof c.replace === 'boolean')))
     : isKey(c.key) &&
       CHANGES.has(c.do) &&
       (c.do !== 'title' || typeof c.title === 'string') &&
@@ -139,8 +144,9 @@ const isTitle = (title, text) => {
   return line !== '' && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(line) && line.length < text.length
 }
 
-// apply's `about`: the To Do Check's line of what a task is for, appended to its story's file while that file has
-// no `> about` line, a launch's or the check's; under the ticks' file's lock, so that two applies never both write one.
+// apply's `about`: the To Do Check's line of what a task is for, appended to its story's file while its task has no
+// goal (aboutOf), or with `replace` whatever goal it has but the same; and `unabout`, the line that takes a goal off,
+// while it has one. Under the ticks' file's lock, so that two applies never both write one.
 const about = c => {
   const done = (result, why = null) => ({ story: c.story, do: c.do, result, why })
   const path = `${root}/stories/${c.story}.md`
@@ -150,10 +156,17 @@ const about = c => {
   } catch (e) {
     return e?.code === 'ENOENT' ? done('gone') : done('refused', 'story')
   }
+  const goal = aboutOf(body)
+  const append = line => appendFileSync(path, `${body === '' || body.endsWith('\n') ? '' : '\n'}${line}\n`)
+  if (c.do === 'unabout') {
+    if (goal === undefined) return done('already')
+    append(unaboutNote(Date.now()))
+    return done('applied')
+  }
   const text = aboutLine(c.text)
   if (text === '') return done('refused', 'text')
-  if (aboutOf(body) !== undefined) return done('already')
-  appendFileSync(path, `${body === '' || body.endsWith('\n') ? '' : '\n'}${aboutNote(text, Date.now())}\n`)
+  if (goal !== undefined && (c.replace !== true || goal.text === text)) return done('already')
+  append(aboutNote(text, Date.now()))
   return done('applied')
 }
 
@@ -203,8 +216,9 @@ try {
     const dropped = new Set()
     const unticked = new Set()
     const sending = new Set()
+    const keeping = new Set()
     const results = changes.map(c => {
-      if (c.do === 'about') return about(c)
+      if (c.do === 'about' || c.do === 'unabout') return about(c)
       const step = steps.get(c.key)
       const done = (result, why = null) => ({ key: c.key, do: c.do, result, why })
       if (TO_STEP.has(c.do) && step === undefined) return done('gone')
@@ -230,6 +244,9 @@ try {
         const kept = Object.fromEntries(PARTS.map(p => [p, partOf(c[p])]))
         if (parts[c.key] !== undefined && PARTS.every(p => parts[c.key][p] === kept[p])) return done('already')
         parts[c.key] = { ...kept, at: Date.now() }
+      } else if (c.do === 'keep') {
+        // kept open: noted as an untick is, so that the To Do Check's automatic run proposes no done or outdated again
+        keeping.add(c.key)
       } else if (c.do === 'unparts') {
         if (parts[c.key] === undefined) return done('already')
         delete parts[c.key]
@@ -271,12 +288,16 @@ try {
     for (const [key, ms] of Object.entries(sentOf(text))) if (next[key] === true && !unticked.has(key)) sent[key] = ms
     for (const key of sending) sent[key] = now
     const hasSent = Object.hasOwn(before, 'sent') || Object.keys(sent).length > 0
+    // When an untick took a tick off, for the To Do Check's automatic run (README "The ticks' file"); a tick leaves it.
+    const untickedAt = { ...untickedOf(text) }
+    for (const key of verb === 'untick' ? keys : [...unticked, ...keeping]) if (verb !== 'untick' || ticks[key] === true) untickedAt[key] = now
+    const hasUnticked = Object.hasOwn(before, 'unticked') || Object.keys(untickedAt).length > 0
     const isChanged =
       Object.keys(next).length !== Object.keys(ticks).length ||
       (isTimed && JSON.stringify(at) !== JSON.stringify(before.at)) ||
       (hasDrops && JSON.stringify(drops) !== JSON.stringify(before.drops)) ||
       (hasSent && JSON.stringify(sent) !== JSON.stringify(before.sent)) ||
-      results.some(r => r.result === 'applied' && r.do !== 'about')
+      results.some(r => r.result === 'applied' && r.do !== 'about' && r.do !== 'unabout')
     // What a later release keeps beside the ticks stays. A carry keeps the keys it ticked; a file
     // this call creates had no ticks to carry and is born carried.
     const mark =
@@ -290,6 +311,7 @@ try {
       ...(hasTitles ? { titles } : {}),
       ...(hasParts ? { parts } : {}),
       ...(hasSent ? { sent } : {}),
+      ...(hasUnticked ? { unticked: untickedAt } : {}),
       ...mark,
     })
     if (isChanged || carried !== undefined) {
