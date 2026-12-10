@@ -825,7 +825,8 @@ The session is given the step (its text, its task's name and goal, `origin`, and
 request and session it names, as the digest gives them); its story's file from the section that
 first listed it to the end, at most 40,000 characters (past that, the start of that section and the
 newest part, the middle left out and said so); each file under `~/.claude/stories` its text names by
-path, at most four, each at most 20,000 characters, the start kept; what the `--before` file holds,
+path (`~/…`, `$CLAUDE_CONFIG_DIR/…` or a whole path; resolved, links too, and none that leads out of the
+folder; its story's own file aside), at most four, each at most 20,000 characters, the start kept; what the `--before` file holds,
 the questions and answers before, its newest 20,000 characters; and the question, else "What is this
 step about, and what should I do about it?". The check's reading is not given: the answer is a
 second look, not the same one. Any step the snapshot has, ticked or open.
