@@ -49,6 +49,14 @@ a step of theirs is still open), fold into one line that unfolds.
   reads every `*.tests.md`, one with no story file beside it too.
 - `~/.claude/capacity/status.json`, when it exists: the [`handoff`](../handoff/README.md) capacity
   gate's snapshot, for the CAPACITY block and the open watches (below).
+- `~/.claude/capacity/running.json` and `~/.claude/capacity/restore.json`, when they exist (new in
+  0.14.0): `handoff`'s tick pass and `flowkit-capacity restore` (0.37.0) write them; with them
+  Claude Code's own record of each busy session's process, `~/.claude/sessions/<pid>.json`, never a
+  transcript. The Pane says `free, N watches only` beside a working session that only keeps
+  watches, and a RESTORE line under CAPACITY: how many sessions from before the restart are missing,
+  how many in a tmux pane (and tried), whether `flowkit-capacity restore` can bring them back, and
+  the last restore's run. To know the boot and whether a run's worker lives, it asks the system
+  (`sysctl kern.boottime`, `/proc/stat`) while either file is there.
 - `~/.claude/flowkit/parked.json`, when it exists: the panes the `handoff` tmux kit found parked
   at a start-up prompt (its README's "Start-up prompts"), by story. The kit rewrites the file
   every few seconds while a pane waits and removes it after, so the card goes back once the
@@ -185,6 +193,7 @@ sessions' entries, `~/.claude/flowkit/sessions.json`, and the pending records of
 | `handovers` | new in 0.11.0, not yet stable: what you handed a session (`handoff`'s `flowkit-session hand`, 0.32.0) and where it went, as below |
 | `watches` | new, not yet stable: the open watches, each as a watch below |
 | `capacity` | new, not yet stable: the capacity gate's slots, queue and resources, as below |
+| `restore` | new in 0.14.0, not yet stable: the sessions from before the last restart that are missing, and the last restore, as below; `null` when nothing is missing and no run is known |
 
 `watches` and `capacity` come from `~/.claude/capacity/status.json`: with no such file, or one of a
 version this board does not read, the two are left out and the rest prints.
@@ -319,6 +328,27 @@ login's account file while it names the record's account, else `null`; `null` fo
 `null`. Times are epoch milliseconds. Continue Now is `flowkit-session continue <session>`
 (`handoff`'s README); the cases are `plugins/handoff/tests/fixtures/limit-records.json`, which the
 board's tests read too, with what that command answers for each.
+
+New in 0.14.0, and not yet stable: `watches` on every session, in `stories` and in `loose`. A
+session that `claude agents` calls busy while only its watches (Monitors, crons, wakeups) keep it
+busy, its turn over, is `state: idle` here with `watches`, how many (`handoff` 0.37.0, its README's "A
+session that only keeps a watch": `capacity/running.json` with Claude Code's record of its process,
+which must still say `shell` at the time the tick's pass saw); `watches` is `null` on every other
+session, an idle one with a cron included. The board itself keeps such a session `working` for its
+cards and lists, and its card's state does not change.
+
+New in 0.14.0, and not yet stable: `restore`, from `capacity/running.json` and
+`capacity/restore.json` (`handoff` 0.37.0, its README's "After a restart"). `before` is `{at}`, when the
+last pass before the boot ran, or `null`; `missing` the sessions that ran before the boot and are
+not back: not seen since, not live now (by id, else the same name and folder), of no recorded
+close (a story file's `Session: <id>` line) and within 24 hours of the boot; each `id`, `name` (else
+its folder, else the start of its id), `cwd`, `pane` (`null` for none), `restorable` (a tmux pane
+was recorded) and `tried` (the last restore of this boot did not bring it back). `command` is
+whether `capacity.conf` names a `restore_cmd`, and `run` the last restore, `{state, started, ended,
+result}` (`state` `running` or `done`; `result` `done`, `partly`, `unknown` or `null`), else `null`. A
+`running.json` written before this boot is turned as the tick's pass would turn it, by the boot
+time: the board has no boot id. A run that says `running` while its worker is gone, or that began
+before this boot, is `done` with `ended` and `result` `null`: it ended with no result.
 
 New in 0.11.0, and not yet stable: `closedAt` on every session in `stories`: when its close was
 recorded in its story file (the newest section of its name, not a final report, at or after the

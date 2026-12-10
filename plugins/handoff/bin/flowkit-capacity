@@ -11,4 +11,6 @@
 #   flowkit-capacity restart-check [--json]             whether this machine can restart now (exit 0 safe, 20 after, 21 unknown)
 #   flowkit-capacity restart-hold on|off                queue every launch until the next restart, or launch again
 #   flowkit-capacity idle                               stop a resource with a `stop` line left free for its minutes
+#   flowkit-capacity running                            the tick's pass: capacity/running.json, who only keeps a watch, who ran before the boot
+#   flowkit-capacity restore [--json] [--detach]        bring back who ran before the restart, by restore_cmd (exit 0, 22 partly, 23 not run, 24 unknown)
 exec python3 "$(dirname "$0")/../scripts/capacity.py" "$@"

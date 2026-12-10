@@ -396,7 +396,8 @@ them.
   the user goes away at 23:15. Ask now anything you need from them; …`), so a coordinator that
   still needs a decision asks it while you are there. A coordinator is a name on a
   `~/.claude/coordination/*.md` board's `Coordinator:` line, or one with `coord` at the start or
-  after a `-`. The line is typed as the doorbells type, only into an idle session in a tmux pane
+  after a `-`. One that only keeps a watch counts as idle (new in 0.37.0; "A session that only
+  keeps a watch"). The line is typed as the doorbells type, only into an idle session in a tmux pane
   whose prompt box is free (no draft, no dialog, not in copy mode); never into a reporter, the
   session that set the flag, or a session that is busy or waits. One line per coordinator comes
   back: `last call <name>`, or `no last call <name>: <why>`. A draft is what you typed or pasted:
@@ -1217,6 +1218,7 @@ glab = /Users/me/bin/glab   # optional: what the watch poller asks GitLab throug
 gh = /Users/me/bin/gh       # optional: the same for GitHub
 forge_hosts = gitlab.example   # optional: the hosts it asks so beside gitlab.com and github.com
 restore_check = /Users/me/bin/check-tmux-save   # optional: restart-check's word on tmux's save
+restore_cmd = /Users/me/bin/restore-sessions     # optional: what `restore` runs to bring the sessions back after a restart
 priority = /Users/me/work   # optional, any number: launches into repos under it wait among the priority ones
 wait_minutes = 120          # the wait limit: a launch queued this long joins priority and is passed by none
 
@@ -1258,6 +1260,11 @@ asks a forge through about a request no watch looks at, above the first section 
 by spaces or commas, above the first section too.
 `restore_check =` (new in 0.31.0) is a command of yours that `restart-check` runs for tmux's save,
 above the first section; its value is taken whole, a `#` in it included (see "Before a restart").
+`restore_cmd =` (new in 0.37.0) is the command of yours that `flowkit-capacity restore` runs to bring
+your sessions back after a restart, above the first section and taken whole like `restore_check`:
+an executable or a shell line, with absolute paths, not a shell function or an alias (it runs
+through `/bin/sh` with an environment of its own, where your shell's functions are not; see "After a
+restart").
 `priority =` and `wait_minutes =` (new in 0.34.0) order the queue, above the first section too
 (see "Priority, and what passes in the queue").
 
@@ -1394,6 +1401,8 @@ read high until the chains started that way reach their next slice.
 | `flowkit-capacity priority <id\|name> on\|off` | New in 0.34.0: puts a waiting launch among the priority ones (`on`) or the rest (`off`), over what its folder says, and prints its place as `status` does, `id=7 demo-s1 (demo) · priority on · queue priority #3`; one of the rest also says when it joins priority, and one a watch launches or `start` put first that it goes first anyway. It stops nothing and starts nothing over the slots: a launch it moves up starts once the drain finds room. It drains right after, and a launch that starts then gets the drain's line under its place, `launched #7 demo-s1 (flowkit-spawn pid 4242)`. Refused, as `drop` is, for one the drain is starting and when the lock stays busy (exit 1), and exit 2 the same way. Logged as `priority` with `on` and who ran it. A coordinator runs it only on your explicit word ("make X priority", "X can wait"). |
 | `flowkit-capacity restart-check [--json]` | Whether this machine can restart now: `Restart: safe now` (exit 0), `Restart: after …, about HH:MM` (exit 20) or `Restart: unknown (claude agents did not answer)` (exit 21), then a line for each thing to wait for, to do first or that a restart costs. Writes nothing but a restore check's answer. See "Before a restart" below. |
 | `flowkit-capacity restart-hold on\|off` | on: every launch waits in the queue until the machine has booted again; off: launches go on, and the queue drains. Exit 0. See "Before a restart" below. |
+| `flowkit-capacity restore [--json] [--detach]` | New in 0.37.0: brings back the sessions that ran before the last restart and are missing, by `capacity.conf`'s `restore_cmd`: exit 0 (all back, nothing to bring back, or started with `--detach`), 22 (not all came back), 23 (not run), 24 (`claude agents` did not answer at the end). See "After a restart" below. |
+| `flowkit-capacity running` | New in 0.37.0: the tick's pass, which writes `capacity/running.json`: which sessions in a terminal only keep a watch, and which ran before the boot (the tick runs it; see "A session that only keeps a watch"). |
 | `flowkit-capacity idle` | The minute pass: stops a resource with a `stop` line that sat free for its minutes (the tick runs it, see "A free resource is stopped"). |
 | `flowkit-capacity waves a=/Users/me/app:2:simulator b=/Users/me/lib [--story s --write]` | Plans a batch (`NAME=TREE[:SLICES[:NEEDS[:KIND]]]`, needs joined by `+`, in launch order; `b=/Users/me/lib:1::review` names a kind and no need): each item's wave, start and ready times, and one plan line. See "Waves" below. |
 | `flowkit-capacity testq <story> [set\|drop <item>] [--state …] [--eta HH:MM] [--mr …] [--device …] [--gate …] [--launch name]` | The story's test queue, `<story>.tests.md`, one line at a time under the lock, each change logged as `test`. The file goes once its last line does. `--gate` sets what the item waits for before it merges ("The test queue's fields" below). `--launch` ties a line to a queued launch: its drain sets it `running` with its ready time. |
@@ -1622,6 +1631,64 @@ more, the first tick removes it (logged `restart-hold` void) and the queue drain
 `restart-hold off` lifts it by hand and drains the queue; `on` while a hold is in effect leaves it as
 it is, and `flowkit-capacity status` has a line for it until then. Both exit 0, and each change is logged as `restart-hold`. A `--single` launch never meets the
 gate, so the hold does not stop it.
+
+**A session that only keeps a watch** (new in 0.37.0). A session whose turn has ended while a
+Monitor, a cron or a wakeup of its own runs on is listed by `claude agents` as busy, and nothing
+could type into it. The tick's pass, `flowkit-capacity running` (detached, one at a time, every
+timed tick), looks at each session in a terminal that `claude agents` calls busy: when Claude Code's
+own record of its process (`~/.claude/sessions/<pid>.json`) says `shell`, its turn is over and a
+background shell runs; only then is its transcript read, and the record again after (a record that
+moved meanwhile gives nothing). What it read is kept by the record's `statusUpdatedAt`, which every
+turn and compaction moves, so a quiet session costs one read. The session is free when its open work
+is watches alone, one or more, and its process runs no more shells than its Monitors (one `ps` a
+pass: a subagent's background command is in no transcript of the session's). The pass writes
+`~/.claude/capacity/running.json`; a reader counts the session free with its watches while its record
+still says `shell` at that `statusUpdatedAt`, with no transcript read and no time limit on the file.
+Free, a coordinator gets `away`'s last call and its second tries ("A last call first"). Nothing else
+changes: such a session still counts busy for the slots, `restart-check`, `flowkit-session` and the
+tabs; the board keeps it `working`, and its export alone says `idle` with `watches` (the board's
+README, "The export").
+
+**After a restart** (new in 0.37.0). The same pass keeps the sessions it saw in a terminal
+(`running`, with their tmux pane), and for 10 minutes those that left (`gone`, so a shutdown that
+ends them before the last pass loses none). A new boot, told by its id (`kern.bootsessionuuid` on
+macOS, `boot_id` on Linux), turns them into `before`, with the old `before` sessions not back yet
+carried on; `back` holds those seen since, by their id, else by the same name and folder (one
+started afresh in its place). A pass that cannot read the boot id or the sessions writes nothing,
+and a reader that finds the file of an older boot turns it itself. Missing is `before` less `back`,
+less the sessions live now, less those whose close is recorded (a `Session: <id>` line: they ended
+on purpose), each for 24 hours after the boot; `restorable` when a tmux pane was recorded.
+
+`flowkit-capacity restore` brings them back by `capacity.conf`'s `restore_cmd` (yours to write; the
+command, an executable or a shell line with absolute paths, not a shell function). A detached worker
+runs it from your home folder, with no terminal, its output to files and its own process waited for
+(a tmux server it starts holds nothing of ours open), its process group gone after 120 seconds. Its
+environment comes from an allowlist, since a tmux server it starts hands its environment to every
+pane and every later launch there: `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `TMUX_TMPDIR`,
+`SSH_AUTH_SOCK`, `TZ`, `CLAUDE_CONFIG_DIR`, every `XDG_` and `LC_` name, `LANG`, and a `PATH` with
+`~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin` first and the plugins' own bin folders taken
+out; on macOS with none of `LANG`, `LC_ALL` and `LC_CTYPE`, `LANG` is your region's UTF-8 locale, as
+Terminal sets it. Then it waits for the restorable missing sessions to be listed, each at two looks
+in a row (3 seconds apart), until all are back or 30 seconds pass with none new, 120 at most; those
+that did not come back are `tried`. The run is kept in `~/.claude/capacity/restore.json`, written
+`running` before the worker starts and `done` by it; a run is refused while its worker lives
+(`restore.lock`). It runs nothing when no missing session is restorable.
+
+| Exit | `result` | Means |
+|---|---|---|
+| 0 | `done`, `nothing`, `started` | all back; nothing to bring back; `--detach`: the worker has its job, `restore.json` says how it went |
+| 22 | `partly` | not all came back: the rest are `tried` |
+| 23 | `refused` | not run, `why`: `no-command` (no `restore_cmd`), `running` (a run is at work), `unknown` (`claude agents` did not answer) |
+| 24 | `unknown` | `claude agents` did not answer at the end, or the worker ended with no result |
+
+`--json` prints one object always: `version`, `result`, `why` (with `refused`, else null), `state`,
+`pid`, `bootId`, `started`, `ended`, `sessions` and `ran` (`code`, `why`, `lines`: what the command
+did, or null before it ran). A session is `id`, `name` (else its folder, else the start of its id),
+`cwd`, `pane`, `restorable`, `tried`, and once back `as` (the id it runs as, when that is another)
+and `status`. A reader of `restore.json` takes `state: running` only while its `pid` lives and its
+`bootId` is this boot's: else that run ended with no result. Without `--json` the first line says how
+it went (`Restore: 2 of 3 came back`), then who came back, who did not, who ran in no tmux pane, and
+what the command said.
 
 **Waves.** `waves` and every queued ETA replay the drain's rules forward in time: the running
 chains end after their current slice and the `Left:` count of their latest launch, the queue goes
