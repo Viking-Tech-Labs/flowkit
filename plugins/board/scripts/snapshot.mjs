@@ -51,6 +51,7 @@ import {
   ticksOf,
   titlesOf,
   untickedOf,
+  reportTicksOf,
   watchesOf,
   windowsOf,
   workspacesOf,
@@ -292,6 +293,11 @@ const ticks = text(`${root}/flowkit/board-ticks.json`)
 // runs): this command writes nothing.
 const marks = ticksOf(ticks)
 const carried = marks !== undefined && stories !== undefined && isCarryDue(ticks) ? carryOf(stories, marks) : []
+// a final report's step copied whole from a section whose listing you ticked is ticked too (reportTicksOf)
+const reported =
+  marks === undefined || stories === undefined
+    ? undefined
+    : reportTicksOf(stories, { ...marks, ...Object.fromEntries(carried.map(key => [key, true])) }, tickTimesOf(ticks), dropsOf(ticks), sentOf(ticks), untickedOf(ticks))
 const beside = {
   workspaces: workspacesOf(text(`${env.XDG_CONFIG_HOME || `${homedir()}/.config`}/flowkit/workspaces.conf`) ?? ''),
   filed: filedOf(entries),
@@ -309,12 +315,12 @@ const beside = {
   restore,
   asked,
   parked,
-  ticks: marks === undefined ? undefined : { ...marks, ...Object.fromEntries(carried.map(key => [key, true])) },
-  tickedAt: tickTimesOf(ticks),
-  drops: dropsOf(ticks),
+  ticks: marks === undefined ? undefined : { ...marks, ...Object.fromEntries(carried.map(key => [key, true])), ...reported?.ticks },
+  tickedAt: { ...tickTimesOf(ticks), ...reported?.at },
+  drops: { ...dropsOf(ticks), ...reported?.drops },
   titles: titlesOf(ticks),
   parts: checkedPartsOf(ticks),
-  sent: sentOf(ticks),
+  sent: { ...sentOf(ticks), ...reported?.sent },
   unticked: untickedOf(ticks),
   // the To Do Check's automatic run's file, and whether its run under way lives (a process of this boot)
   checks,
@@ -326,6 +332,7 @@ const beside = {
   replies: repliesOf(text(`${root}/flowkit/handover-replies.jsonl`)),
   windows,
   outputs,
+  todoWalk: text(`${root}/flowkit/todo-walk.jsonl`),
 }
 const exported = exportOf(stories, buildSnapshot(stories, agents, stats, now, watches, parked, rolesOf(entries)), beside)
 

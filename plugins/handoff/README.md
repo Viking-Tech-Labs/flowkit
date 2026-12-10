@@ -1132,7 +1132,19 @@ requests hear nothing, and without the status line the hook stays silent.
   DONE, `Decided alone: …`, where you find them all and overturn one. A look
   or a try you meet anyway by using what was built is no step either, unless something waits on
   it; then it is a step and names what follows. A Final report, a watch's section and the story
-  files written before are read as they are.
+  files written before are read as they are. New in 0.39.0, and not yet stable: a FOR ME step of a
+  Final report counts as ticked when the newest section before that report that lists the same
+  words has it ticked (the board README, "Ticked under an earlier key"), so a close may list it again
+  as a new ask.
+- **A Final report goes through `record` too** (new in 0.39.0, not yet stable): the reporter writes
+  it with `handoff.py record <story>`, which refuses it, writing nothing, under a heading the board
+  does not read as a final report (it reads `## Final report · <YYYY-MM-DD HH:MM>`, which may end in
+  ` (asked early)`, and `## Final report (asked early) · <YYYY-MM-DD HH:MM>`; no other words), and
+  when a FOR ME step of it lacks one of the four labels below, has no line of its own before them,
+  or has `What to expect:` anywhere but last: the refusal names the step by its number and what it
+  lacks. A close's refusals of a step asked again and of a call taken alone do not apply to a
+  report, whose list stands for the closes before it; a text's file it names must be there, as in a
+  close. A report appended by an older reporter, outside `record`, is read as it is.
 - **A text for you to send or paste** (a chat reply, an e-mail, a review comment), whenever the
   session drafted one: a file beside the story file, `~/.claude/stories/<slug>.<name>.md` (`<name>`
   a short word such as `reply`), holding the text alone, ready to paste, and the FOR ME step that
@@ -1144,19 +1156,31 @@ requests hear nothing, and without the status line the hook stays silent.
   file, and one that names a `<slug>.<name>.md` that is not there (but the test queue,
   `<slug>.tests.md`, which goes with its last line). The board and the story readers skip every
   dotted name in that folder, so the file is never read as a story. New in 0.27.0.
-- **A step in three parts** (new in 0.35.0, not yet stable): a FOR ME step is its one line, what to do
-  with a verb first and the person or the request it is about, then three labelled lines
-  under it, each indented: `What happened:` (what the session did or found that leaves this to
-  you), `Why you:` (why no session can do it: a device, a console, a person, your word) and `What
-  to do:` (the one thing, in full, with its link or path). A step that asks you to send a person a
-  text says so in its one line, `(message to <Name>)`, and names the text's file:
+- **A step in four parts** (three new in 0.35.0, the fourth in 0.39.0; not yet stable): a FOR ME step
+  is its one line, then four labelled lines under it, each indented three spaces, in this order:
+  `What happened:` (what the session did or found that leaves this to you), `Why you:` (why no
+  session can do it: a device, a console, a person, your word), `What to do:` (the one thing, in
+  full, with its link, and every command and path it needs in backticks) and `What to expect:`
+  (how long it takes, what you see when it worked, and what starts or is unblocked after it; a step
+  that unblocks more work names what follows here). The label `What to expect:` comes last, so a
+  board of 0.15.0 or older, which knows three, reads it as part of What to do.
+
+  The one line is one plain sentence, verb first, that keeps the person or the request it is about
+  (`!78`, `PR 36`): no path, no command, no reason in brackets, no session's name (the board names
+  the session that wrote the step, its `origin`). A step that can wait says so in its one line, in
+  the middle of the sentence (`Merge !12 once its pipeline is green`, `…, after the release`, `…
+  (optional)`), where the board reads a wait. A step that asks you to send a person a text says so
+  in its one line, `(message to <Name>)`, and names the text's file under What to do. A step never
+  sends you to another section, a DONE or "the line above" for what it needs. A list inside a step
+  uses `-`: a line indented three spaces or fewer that starts with a number is read as a new step:
 
 ```
 FOR ME
-1. Send Sam the copy question (message to Sam): /Users/me/.claude/stories/demo.sam.md
+1. Send Sam the copy question (message to Sam).
    What happened: the copy stopped at the plural keys, which her answer settles.
    Why you: she answers you, not a session.
-   What to do: paste the text to her, then press Sent on the board's row.
+   What to do: paste `/Users/me/.claude/stories/demo.sam.md` to her, then press Sent on the board's row.
+   What to expect: a minute; once she answers, the copy slice starts on her keys.
 ```
 
   `handoff.py record` writes them as they are; the board reads the labels, wherever they stand in
@@ -1164,7 +1188,8 @@ FOR ME
   reads"). The step's tick key is made of its one line alone, the words before its first label (its whole
   text where nothing stands before it), so
   a close that lists it again with its parts reworded asks the same step (and `record` refuses it
-  while it is not ticked, as above). A step without labels is read as before.
+  while it is not ticked, as above). A close's step without labels is read as before; a Final
+  report's is refused (above).
 
 Unattended (`overnight`, the away flag set, or a headless run without the question tool) the close
 never asks: it takes the recommended option at every fork, marks it "(auto)" and lists it under
@@ -2127,7 +2152,12 @@ green, one you are `testing` or `passed`: with `--until merged` that green comes
 New in 0.35.0, and not yet stable: every FOR ME step a watch writes in its own section comes in three parts,
 from the watch's own facts, under the step's one line: `What happened:` (which request, what its
 pipeline did, which job failed, what merged), `Why you:` (what is blocked on you, or why no session
-can do it) and `What to do:` (the one thing, with its link), as "What a close writes" has them.
+can do it) and `What to do:` (the one thing, with its link), as "What a close writes" has them. New
+in 0.39.0: a fourth, `What to expect:`, what the watch does next and what you will see (a launch
+it could not make starts once you run its line; a watch armed again writes its own section when
+that pipeline ends; nothing more comes from a watch that ended); the one line is a plain sentence
+with the request it is about, its commands and the failed command's words under What to do and
+What happened, never "see DONE".
 
 State lives under `${CLAUDE_CONFIG_DIR:-~/.claude}/flowkit/watches/`: `<name>.json` (one watch;
 the file goes once its last section is recorded), `<name>.lock`, `poller.pid`, `poller.kinds` and
@@ -2263,6 +2293,8 @@ flowkit-start session <workspace> --kind <kind> (--story <slug> | --single) [<pr
 flowkit-start waiting                             the sessions a close left for you to start
 flowkit-start found                               the coordinators outside a workspace, and what each launched
 flowkit-start next <name>                         one of them, on the rung its close picked
+flowkit-start todo-walk [<workspace>]             a walkthrough of the To Do list, one at a time
+                                                  (new in 0.39.0, "Walk Me Through" below)
 flowkit-start tmux <workspace>                    the workspace's tmux server, by your own tmux_cmd
 flowkit-start new <name> --folder <path>…         a workspace, made with its coordinator
 flowkit-start discard <name>                      a start that waits, ended by hand
@@ -2352,6 +2384,57 @@ it, nor does another chain that writes into the story meanwhile. The board's exp
 queued launch and in the story's `asks` (the board README, "What a To Do page reads"). Start
 such a launch at once: a coordinator passes it with `flowkit-capacity start` when the gate queued
 it.
+
+## Walk Me Through: `flowkit-start todo-walk`
+
+New in 0.39.0, and not yet stable: an app's Walk Me Through… on its To Do page. One press starts one
+session that takes you through the whole To Do list, a task at a time, and stops when you stop.
+
+```text
+flowkit-start todo-walk [<workspace>] [--repo <folder>] [--order <task>[,<task>…]]
+                        [--confirm <model>/<effort>] [--dry-run]
+flowkit-start todo-walk --name <its name> --at <task>      the walkthrough says where it is
+flowkit-start todo-walk --name <its name> --end            the walkthrough says it ended
+```
+
+The start is `session <workspace> --kind investigation --single` with a brief of its own: the
+plugin's `scripts/todo-walk.md`, one fixed text, which the start saves as
+`~/.claude/spawned/<name>.md` with the session's name put in and, given `--order`, the tasks in
+that order (an app passes its page's order, the most urgent group first) as its last line. Its
+name is `todo-walk-<MMDD>-<HHMMSS>`, the start's local time. Everything `session` does applies:
+the away flag (exit 12), the effort gate (exit 13; `--confirm` as there), the rung of an
+investigation (`rung_cmd`, else the ladder file's row, else your own defaults; exit 14 when
+`rung_cmd` gives none), the capacity gate and its queue, a launch hold (exit 15), and the answer's
+keys. `<workspace>` is the one it starts in, else the first that `workspaces.conf` lists with a
+folder, else `default`; `--repo` is its folder, else that workspace's first.
+
+One runs at a time. While the walkthrough started last has not ended, a start is refused, exit 4,
+`refused: running` (as `coord` refuses a second coordinator), with that walkthrough's `name` and a
+`text` that says its state and the task it is at: an app shows that one instead. It has ended once
+it said so (`--end`), or once its session is gone and its launch is not queued; a start that is not
+listed yet counts as running for two minutes, and while `claude agents` gives no list a start is
+refused as running (`unknown` in its `text`). A lock, `~/.claude/flowkit/todo-walk.lock`, is held
+from that look to the start's line, so two presses at one moment start one walkthrough: the second
+waits for the lock and is refused, exit 4. Read only, a dry run says the same.
+
+What it does, as its brief says: it reads `flowkit-board digest` and checks each task's steps
+against what happened since, with its own tools and read only (a story file's sections, a request's
+state); for each task in the order given (else the To Do page's: a person waits, a test ready,
+review and merge, the rest, later), one message with each step in its four parts ("A step in four
+parts") and its verdict, then one question card for that task: tick it, do it now, later, drop it.
+It ticks and drops through `flowkit-board tick` and `apply` as you answer, so what you answered
+stays done when you stop. It sends no message to a person, merges nothing, changes no tracker and
+edits no repo.
+
+It tells flowkit where it is, by its own name, which its brief carries: `--at <task>` before each
+task and `--end` once you stop or the list is through. Each is a line of
+`~/.claude/flowkit/todo-walk.jsonl`, as the start's is: `{"op": "start", "name", "at", "workspace",
+"repo", "order", "result"}` (written once flowkit-spawn started or queued it; a refusal and a dry
+run write none), `{"op": "at", "name", "task", "at"}`, `{"op": "end", "name", "at"}`. They start
+nothing and pass no gate; exit 16, `gone`, unless the name is the walkthrough started last and it
+has not ended, so a walkthrough left over from before can never end or move a newer one. The
+board's export gives it as `todoWalk` (its README), for a page's head line: its session, its state
+and the task it is at.
 
 ## Workspaces
 

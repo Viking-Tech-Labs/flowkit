@@ -60,6 +60,11 @@ import {
   testLines,
   tickTimesOf,
   ticksOf,
+  dropsOf,
+  sentOf,
+  untickedOf,
+  reportTicksOf,
+  todoWalkOf,
   unaboutNote,
   usageLines,
   watchLines,
@@ -662,6 +667,7 @@ test('the export for scripts names each card\'s sessions, the section of its new
     handovers: [],
     restore: null,
     todoCheck: null,
+    todoWalk: null,
   })
 })
 
@@ -860,7 +866,7 @@ test('the export carries the open watches and the capacity of status.json, each 
   // no status.json, one of another version or of another shape: these two keys are not there, the rest is
   for (const status of [undefined, null, 'x', { ...STATUS, version: 2 }, { version: 3 }]) {
     const bare = exportOf(stories(), snap(), { status })
-    expect(Object.keys(bare).sort()).toEqual(['at', 'handovers', 'isAgentsKnown', 'isStoriesKnown', 'loose', 'needsYou', 'restore', 'stories', 'testQueues', 'todoCheck', 'version', 'workspaces'])
+    expect(Object.keys(bare).sort()).toEqual(['at', 'handovers', 'isAgentsKnown', 'isStoriesKnown', 'loose', 'needsYou', 'restore', 'stories', 'testQueues', 'todoCheck', 'todoWalk', 'version', 'workspaces'])
     expect(bare.stories).toEqual(out.stories)
   }
 })
@@ -907,9 +913,15 @@ test('the starts a last close leaves are read as handoff reads them', () => {
 })
 
 test('the FOR ME steps of a story and their keys are what handoff reads in it', () => {
-  for (const { case: what, story, steps } of forMeCases) {
+  for (const { case: what, story, steps, ...more } of forMeCases) {
     const parsed = parseStory('st', story, 0)
     expect([what, parsed === undefined ? [] : stepsOf(parsed).map(({ key, text }) => ({ key, text }))]).toEqual([what, steps])
+    // a final report's step ticked under the key of the section that wrote it, as handoff's report_ticks reads it
+    if ('ticks' in more && parsed !== undefined) {
+      const file = JSON.stringify(more.ticks)
+      const carried = reportTicksOf([parsed], ticksOf(file) ?? {}, tickTimesOf(file), dropsOf(file), sentOf(file), untickedOf(file))
+      expect([what, Object.keys(carried.ticks).sort()]).toEqual([what, more.reportTicks])
+    }
   }
 })
 
@@ -1128,8 +1140,8 @@ test('a launch marked as a person\'s request: its chain by names alone, the step
 
 test('a step in three parts: its labels wherever they stand, its key, asksOnly and later from its head, its message', () => {
   const said = 'Send Sam the copy (message to Sam): /p.md What happened: it stopped. Why you: she answers you. What to do: paste it.'
-  expect(stepPartsOf(said)).toEqual({ head: 'Send Sam the copy (message to Sam): /p.md', happened: 'it stopped.', why: 'she answers you.', todo: 'paste it.' })
-  expect(stepPartsOf('Run it. What to do: once. What to do: twice.')).toEqual({ head: 'Run it.', happened: null, why: null, todo: 'once.' })
+  expect(stepPartsOf(said)).toEqual({ head: 'Send Sam the copy (message to Sam): /p.md', happened: 'it stopped.', why: 'she answers you.', todo: 'paste it.', expect: null })
+  expect(stepPartsOf('Run it. What to do: once. What to do: twice.')).toEqual({ head: 'Run it.', happened: null, why: null, todo: 'once.', expect: null })
   expect([stepPartsOf('Run the migration.'), stepPartsOf('Ask why you: no label'), headOf('Run the migration.')]).toEqual([null, null, 'Run the migration.'])
   expect([messageOf(headOf(said)), messageOf('Send both (Message to Sam and Dana) now'), messageOf('Send it (message to )')]).toEqual([
     { to: 'Sam' },
@@ -1146,7 +1158,68 @@ test('a step in three parts: its labels wherever they stand, its key, asksOnly a
     [`${MRS}/12`],
     null,
   ])
-  expect(merge?.parts).toEqual({ head: `Merge ${MRS}/12`, happened: 'the pipeline went green.', why: 'a merge is yours.', todo: 'merge it once the release is cut.', by: 'p-s1' })
+  expect(merge?.parts).toEqual({ head: `Merge ${MRS}/12`, happened: 'the pipeline went green.', why: 'a merge is yours.', todo: 'merge it once the release is cut.', expect: null, by: 'p-s1' })
+})
+
+test('a step in four parts: What to expect: is read last or anywhere, ends What to do, and the check gives none', () => {
+  const said = 'Send Sam the copy (message to Sam). What happened: it stopped. Why you: she answers you. What to do: paste `/p.md`. What to expect: a minute.'
+  expect(stepPartsOf(said)).toEqual({ head: 'Send Sam the copy (message to Sam).', happened: 'it stopped.', why: 'she answers you.', todo: 'paste `/p.md`.', expect: 'a minute.' })
+  expect(stepPartsOf('Run it. What to expect: ten minutes. What to do: `make run`.')).toEqual({ head: 'Run it.', happened: null, why: null, todo: '`make run`.', expect: 'ten minutes.' })
+  expect([headOf('What to expect: a minute.'), headOf(said)]).toEqual(['What to expect: a minute.', 'Send Sam the copy (message to Sam).'])
+  const body = `FOR ME\n1. Merge !12.\n   What happened: the pipeline went green.\n   Why you: a merge is yours.\n   What to do: merge ${MRS}/12\n   What to expect: a few minutes; the watch reports the merge.\n2. Tap through the new screen.\n`
+  const story = parseStory('p', `# p\n\n${close('p-s1', HOUR, `watching p!12 (${MRS}/12)`, body)}`, NOW) as Story
+  const key = 'p|p-s1|tap through the new screen.'
+  const beside = { ticks: {}, parts: { [key]: { happened: 'a.', why: 'b.', todo: 'c.', at: null } } }
+  const [merge, tap] = exportOf([story], buildSnapshot([story], [], new Map(), NOW), beside).stories[0]?.steps ?? []
+  // the request and the ask stay in the head, so asksOnly still reads it there
+  expect([merge?.key, merge?.asksOnly, merge?.parts?.todo, merge?.parts?.expect]).toEqual([
+    'p|p-s1|merge !12.',
+    `${MRS}/12`,
+    `merge ${MRS}/12`,
+    'a few minutes; the watch reports the merge.',
+  ])
+  expect(tap?.parts).toEqual({ head: 'Tap through the new screen.', happened: 'a.', why: 'b.', todo: 'c.', expect: null, by: 'to-do-check' })
+})
+
+test('a final report asked early is read as one, its words after its time or before the dot', () => {
+  const report = (heading: string) => parseStory('p', `# p\n\n${close('p-s1', 2 * HOUR, 'none')}\n## ${heading}\nFOR ME\n1. Merge !12.\n`, NOW) as Story
+  const after = report(`Final report · ${stamp(HOUR)} (asked early)`)
+  const before = report(`Final report (asked early) · ${stamp(HOUR)}`)
+  const other = report(`p-s2 · ${stamp(HOUR)} (asked early)`)
+  expect([after, before].map(s => s.sections.map(x => [x.name, x.isFinal]))).toEqual([
+    [['p-s1', false], ['Final report', true]],
+    [['p-s1', false], ['Final report', true]],
+  ])
+  expect([stepsOf(after).map(s => s.key), other.sections.map(x => x.name)]).toEqual([['p|Final report|merge !12.'], ['p-s1']])
+})
+
+test('the To Do walkthrough started last: its state, the task it is at and its order, from its file', () => {
+  const start = (more = {}) => JSON.stringify({ op: 'start', name: 'todo-walk-0814-123000', at: NOW - 10 * 60_000, workspace: 'default', order: ['shop', ' ', 7], result: 'started', ...more })
+  const at = JSON.stringify({ op: 'at', name: 'todo-walk-0814-123000', task: 'shop', at: NOW - 5 * 60_000 })
+  const end = JSON.stringify({ op: 'end', name: 'todo-walk-0814-123000', at: NOW - 60_000 })
+  const live = [{ name: 'todo-walk-0814-123000', state: 'needs-you' as const }]
+  expect([todoWalkOf(undefined, [], [], NOW), todoWalkOf('nothing\n{}\n', [], [], NOW)]).toEqual([null, null])
+  expect(todoWalkOf(`${start()}\nnot json\n${at}\n`, live, [], NOW)).toEqual({
+    name: 'todo-walk-0814-123000',
+    at: NOW - 10 * 60_000,
+    workspace: 'default',
+    state: 'needs-you',
+    task: 'shop',
+    taskAt: NOW - 5 * 60_000,
+    order: ['shop'],
+    endedAt: null,
+  })
+  const state = (text: string, sessions: typeof live | undefined, queued: string[] | undefined, now = NOW) => todoWalkOf(text, sessions, queued, now)?.state
+  expect([
+    state(`${start()}\n${at}\n${end}`, live, []),
+    state(start(), [], ['todo-walk-0814-123000']),
+    state(start({ result: 'queued' }), [], undefined),
+    state(start(), [], [], NOW - 9 * 60_000),
+    state(start(), [], []),
+    state(start(), undefined, undefined),
+    // an older start's end is no end of the newest
+    state(`${end}\n${start({ at: NOW })}`, [], [], NOW),
+  ]).toEqual(['ended', 'queued', 'queued', 'starting', 'ended', 'idle', 'starting'])
 })
 
 test('two targets show the least advanced; a second hand-over\'s line ends the first\'s window, but for the closes it owes', () => {

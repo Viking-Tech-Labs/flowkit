@@ -1,0 +1,198 @@
+{
+  "about": "What a To Do page reads of a step in four parts, a final report that keeps a step whole and a walkthrough of the To Do list (board 0.16.0, the README's \"What a To Do page reads\" and `todoWalk`): an excerpt of one export, each object with the keys snapshot.json shows and those added beside them. Times are epoch milliseconds, the files' local times read in UTC. `lines` are the files that make these values, by their place under the config folder, what `claude agents` lists, and the commands run on them in order, the export last. shop's final report was asked early (its heading ends in `(asked early)`), so its list is the cut. It copies shop-s1's Sam step whole, which you ticked under shop-s1's key (10:15): the report's step is ticked, with that tick's time and send. It rewords shop-s1's pricing step, also ticked there: another step, open, its origin the report. It copies shop-s2's merge step and staging step whole (the second gains the fourth part shop-s2 left out): their origin is shop-s2 by their words, and the merge's ask is read from its plain first line. Every step has `expect`. The To Do walkthrough (`todoWalk`) started at 12:30 for the tasks in the order shop; it is at shop since 12:32 and waits on you (its session is listed waiting). tests/test_cli.py builds this world and holds the export to this file.",
+  "lines": {
+    "stories/shop.md": [
+      "> launched shop-s1 · 2026-08-14 09:00 · by you",
+      "## shop-s1 · 2026-08-14 10:00",
+      "Next: started shop-s2",
+      "",
+      "FOR ME",
+      "1. Send Sam the copy question (message to Sam).",
+      "   What happened: the copy stopped at the plural keys, which her answer settles.",
+      "   Why you: she answers you, not a session.",
+      "   What to do: paste `/Users/me/.claude/stories/shop.sam.md` to her, then press Sent on her row.",
+      "   What to expect: a minute; once she answers, shop-s2 takes her keys.",
+      "2. Approve the pricing table.",
+      "   What happened: shop-s1 wrote the table from last year's prices.",
+      "   Why you: the prices are your call.",
+      "   What to do: open `/Users/me/shop/docs/prices.md` and say yes, or which rows change.",
+      "   What to expect: five minutes; shop-s2 loads the prices you approve.",
+      "> launched shop-s2 · 2026-08-14 10:01 · by you",
+      "## shop-s2 · 2026-08-14 11:00",
+      "Next: watching p!12 (https://gitlab.com/g/p/-/merge_requests/12)",
+      "",
+      "FOR ME",
+      "1. Merge !12.",
+      "   What happened: shop-s2 pushed the importer as https://gitlab.com/g/p/-/merge_requests/12.",
+      "   Why you: a merge into main is your word.",
+      "   What to do: merge it on the forge once its pipeline is green: https://gitlab.com/g/p/-/merge_requests/12",
+      "   What to expect: a few minutes; the watch reports the merge and main's pipeline after it.",
+      "2. Check the import on staging.",
+      "   What happened: the importer ran once on the staging data.",
+      "   Why you: the staging dashboard needs your login.",
+      "   What to do: run `make staging-check` in `/Users/me/shop`.",
+      "## Final report · 2026-08-14 12:00 (asked early)",
+      "No: the story stops short of its Chain end, !12 waits for its merge.",
+      "",
+      "DONE",
+      "- shop-s1 and shop-s2 pushed their branches.",
+      "",
+      "FOR ME",
+      "1. Send Sam the copy question (message to Sam).",
+      "   What happened: the copy stopped at the plural keys, which her answer settles.",
+      "   Why you: she answers you, not a session.",
+      "   What to do: paste `/Users/me/.claude/stories/shop.sam.md` to her, then press Sent on her row.",
+      "   What to expect: a minute; once she answers, shop-s2 takes her keys.",
+      "2. Approve the pricing table with this year's prices.",
+      "   What happened: shop-s1 wrote the table from last year's prices, and shop-s2 added this year's.",
+      "   Why you: the prices are your call.",
+      "   What to do: open `/Users/me/shop/docs/prices.md` and say yes, or which rows change.",
+      "   What to expect: five minutes; shop-s2 loads the prices you approve.",
+      "3. Merge !12.",
+      "   What happened: shop-s2 pushed the importer as https://gitlab.com/g/p/-/merge_requests/12.",
+      "   Why you: a merge into main is your word.",
+      "   What to do: merge it on the forge once its pipeline is green: https://gitlab.com/g/p/-/merge_requests/12",
+      "   What to expect: a few minutes; the watch reports the merge and main's pipeline after it.",
+      "4. Check the import on staging.",
+      "   What happened: the importer ran once on the staging data.",
+      "   Why you: the staging dashboard needs your login.",
+      "   What to do: run `make staging-check` in `/Users/me/shop`.",
+      "   What to expect: two minutes; a green check means the import can go to production.",
+      "",
+      "OPEN",
+      "- p!12 waits for its pipeline.",
+      "",
+      "LEFT",
+      "- the merge of !12."
+    ],
+    "stories/shop.sam.md": [
+      "Which of the plural keys stays: items or item_plural?"
+    ],
+    "flowkit/board-ticks.json": [
+      "{\"version\": 1, \"ticks\": {\"shop|shop-s1|send sam the copy question (message to sam).\": true, \"shop|shop-s1|approve the pricing table.\": true}, \"at\": {\"shop|shop-s1|send sam the copy question (message to sam).\": 1786702500000, \"shop|shop-s1|approve the pricing table.\": 1786702500000}, \"sent\": {\"shop|shop-s1|send sam the copy question (message to sam).\": 1786702500000}, \"carry\": {\"at\": 1786698000000, \"keys\": []}}"
+    ],
+    "flowkit/todo-walk.jsonl": [
+      "{\"op\": \"start\", \"name\": \"todo-walk-0814-123000\", \"at\": 1786710600000, \"workspace\": \"default\", \"repo\": \"/Users/me/shop\", \"order\": [\"shop\"], \"result\": \"started\"}",
+      "{\"op\": \"at\", \"name\": \"todo-walk-0814-123000\", \"task\": \"shop\", \"at\": 1786710720000}"
+    ],
+    "claude agents --json --all": [
+      "[{\"kind\": \"interactive\", \"status\": \"waiting\", \"name\": \"todo-walk-0814-123000\", \"sessionId\": \"88888888-4444-5555-6666-777777777777\", \"cwd\": \"/Users/me/shop\", \"startedAt\": 1786710610000}]"
+    ],
+    "commands": [
+      "TZ=UTC flowkit-board snapshot"
+    ]
+  },
+  "stories": [
+    {
+      "story": "shop",
+      "steps": [
+        {
+          "key": "shop|Final report|send sam the copy question (message to sam).",
+          "from": "Final report",
+          "at": 1786708800000,
+          "ticked": true,
+          "tickedAt": 1786702500000,
+          "sentAt": 1786702500000,
+          "message": {
+            "to": "Sam"
+          },
+          "asksOnly": null,
+          "origin": {
+            "name": "shop-s1",
+            "at": 1786701600000,
+            "kind": "session"
+          },
+          "parts": {
+            "head": "Send Sam the copy question (message to Sam).",
+            "happened": "the copy stopped at the plural keys, which her answer settles.",
+            "why": "she answers you, not a session.",
+            "todo": "paste `/Users/me/.claude/stories/shop.sam.md` to her, then press Sent on her row.",
+            "expect": "a minute; once she answers, shop-s2 takes her keys.",
+            "by": "Final report"
+          }
+        },
+        {
+          "key": "shop|Final report|approve the pricing table with this year's prices.",
+          "from": "Final report",
+          "at": 1786708800000,
+          "ticked": false,
+          "tickedAt": null,
+          "sentAt": null,
+          "message": null,
+          "asksOnly": null,
+          "origin": {
+            "name": "Final report",
+            "at": 1786708800000,
+            "kind": "report"
+          },
+          "parts": {
+            "head": "Approve the pricing table with this year's prices.",
+            "happened": "shop-s1 wrote the table from last year's prices, and shop-s2 added this year's.",
+            "why": "the prices are your call.",
+            "todo": "open `/Users/me/shop/docs/prices.md` and say yes, or which rows change.",
+            "expect": "five minutes; shop-s2 loads the prices you approve.",
+            "by": "Final report"
+          }
+        },
+        {
+          "key": "shop|Final report|merge !12.",
+          "from": "Final report",
+          "at": 1786708800000,
+          "ticked": false,
+          "tickedAt": null,
+          "sentAt": null,
+          "message": null,
+          "asksOnly": "https://gitlab.com/g/p/-/merge_requests/12",
+          "origin": {
+            "name": "shop-s2",
+            "at": 1786705200000,
+            "kind": "session"
+          },
+          "parts": {
+            "head": "Merge !12.",
+            "happened": "shop-s2 pushed the importer as https://gitlab.com/g/p/-/merge_requests/12.",
+            "why": "a merge into main is your word.",
+            "todo": "merge it on the forge once its pipeline is green: https://gitlab.com/g/p/-/merge_requests/12",
+            "expect": "a few minutes; the watch reports the merge and main's pipeline after it.",
+            "by": "Final report"
+          }
+        },
+        {
+          "key": "shop|Final report|check the import on staging.",
+          "from": "Final report",
+          "at": 1786708800000,
+          "ticked": false,
+          "tickedAt": null,
+          "sentAt": null,
+          "message": null,
+          "asksOnly": null,
+          "origin": {
+            "name": "shop-s2",
+            "at": 1786705200000,
+            "kind": "session"
+          },
+          "parts": {
+            "head": "Check the import on staging.",
+            "happened": "the importer ran once on the staging data.",
+            "why": "the staging dashboard needs your login.",
+            "todo": "run `make staging-check` in `/Users/me/shop`.",
+            "expect": "two minutes; a green check means the import can go to production.",
+            "by": "Final report"
+          }
+        }
+      ]
+    }
+  ],
+  "todoWalk": {
+    "name": "todo-walk-0814-123000",
+    "at": 1786710600000,
+    "workspace": "default",
+    "state": "needs-you",
+    "task": "shop",
+    "taskAt": 1786710720000,
+    "order": [
+      "shop"
+    ],
+    "endedAt": null
+  }
+}
