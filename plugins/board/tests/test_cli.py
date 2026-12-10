@@ -1174,7 +1174,7 @@ class ToDoCheck(unittest.TestCase):
         (stories / "notes.reply.md").write_text("n" * 25_000)
         (self.tmp / "outside.md").write_text("not for the session\n")
         shop = stories / "shop.md"
-        shop.write_text(shop.read_text() + "\n## shop-s4 · 2026-12-07 17:00\nNext: none\n\nFOR ME\n"
+        shop.write_text(shop.read_text() + "\n## shop-s4 (re-pointed) · 2026-12-07 17:00\nNext: none\n\nFOR ME\n"
                         f"1. Send {stories}/shop.reply.md and $CLAUDE_CONFIG_DIR/stories/notes.reply.md, not {self.tmp}/outside.md "
                         f"nor {stories}/../outside.md, once shop-fix-1 is done.\n")
         (key,) = [s["key"] for st in self.snapshot("--agents", "-", agents=[])["stories"] for s in st["steps"] if s["text"].startswith("Send ")]
@@ -1193,7 +1193,7 @@ class ToDoCheck(unittest.TestCase):
         self.assertIn("\nIts task: shop. Its goal: none yet.\nFrom: shop-s4, a close, 2026-12-07 17:00. It is open on the To do list.\n"
                       "Sessions: shop-fix-1 working 2026-12-07 12:53\n", read)
         story = read.split("Its task's file, from the section that listed it to the end:\n<<<\n", 1)[1].split("\n>>>", 1)[0]
-        self.assertTrue(story.startswith("## shop-s4 · 2026-12-07 17:00\n") and story.endswith("once shop-fix-1 is done."), story)
+        self.assertTrue(story.startswith("## shop-s4 (re-pointed) · 2026-12-07 17:00\n") and story.endswith("once shop-fix-1 is done."), story)
         self.assertIn(f"The file {stories}/shop.reply.md:\n<<<\nDear Sam, the export is ready.\n>>>", read)
         self.assertIn(f"The file $CLAUDE_CONFIG_DIR/stories/notes.reply.md:\n<<<\n{'n' * 20_000}\n\n[its last 5000 characters left out]\n>>>", read)
         self.assertNotIn("not for the session", read)
