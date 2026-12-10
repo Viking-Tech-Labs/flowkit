@@ -144,14 +144,19 @@ const settle = async ($: EngineInterface, held: Held, files: readonly string[] |
 
 type World = { snap: Snapshot; files: string[] | undefined; held: Held; marks: Ticks }
 
-// The machine's boot time (epoch ms) and whether a restore's worker (`pid`) lives, asked of the system only
-// while running.json or restore.json is there to read: unknown, a run is taken as its file says it.
+// The machine's boot time (epoch ms), asked once per process (no process outlives a boot), and whether a
+// restore's worker (`pid`) lives, asked of the system only while running.json or restore.json is there to read:
+// unknown, a run is taken as its file says it.
+let bootedMs: number | undefined
 const system = async ($: EngineInterface, pid: number | undefined): Promise<{ booted?: number; isAlive: boolean }> => {
-  const alive = pid === undefined ? '' : `; kill -0 ${pid} 2>/dev/null && echo alive`
-  const ran = await soft($.process.run(['/bin/sh', '-c', `{ sysctl -n kern.boottime || grep '^btime' /proc/stat; } 2>/dev/null${alive}`], { timeoutMs: 5000 }))
-  const boot = /sec = (\d+)|^btime (\d+)/m.exec(ran?.stdout ?? '')
+  const boot = bootedMs === undefined ? "{ sysctl -n kern.boottime || grep '^btime' /proc/stat; } 2>/dev/null" : ''
+  const alive = pid === undefined ? '' : `kill -0 ${pid} 2>/dev/null && echo alive`
+  if (boot === '' && alive === '') return { booted: bootedMs, isAlive: true }
+  const ran = await soft($.process.run(['/bin/sh', '-c', [boot, alive].filter(c => c !== '').join('; ')], { timeoutMs: 5000 }))
+  const found = /sec = (\d+)|^btime (\d+)/m.exec(ran?.stdout ?? '')
+  if (found !== null) bootedMs = Number(found[1] ?? found[2]) * 1000
   return {
-    ...(boot === null ? {} : { booted: Number(boot[1] ?? boot[2]) * 1000 }),
+    ...(bootedMs === undefined ? {} : { booted: bootedMs }),
     isAlive: ran === undefined || pid === undefined || /^alive$/m.test(ran.stdout),
   }
 }
@@ -493,7 +498,7 @@ export const register: Register = on => {
             <Text weight="bold">CAPACITY</Text> <Text dimColor>{snap.capacity.join(' · ')}</Text>
           </Text>
         )}
-        {snap.restore !== undefined && (
+        {snap.restore !== undefined && (snap.restore.missing.length > 0 || snap.restore.run?.state === 'running') && (
           <Text color={snap.restore.missing.some(s => s.restorable) ? 'warning' : undefined}>
             <Text weight="bold">RESTORE</Text> <Text dimColor>{restoreLine(snap.restore)}</Text>
           </Text>
