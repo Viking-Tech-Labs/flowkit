@@ -68,10 +68,6 @@ RESTORE_REFUSED = 23  # `restore`'s exit code when it ran nothing: no command, o
 RESTORE_UNKNOWN = 24  # `restore`'s exit code when `claude agents` did not answer at the end
 # restore_cmd's environment, with every XDG_ and LC_ name and a PATH of its own: nothing else of the process that asks
 RESTORE_ENV = ("HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TMUX_TMPDIR", "SSH_AUTH_SOCK", "TZ", "CLAUDE_CONFIG_DIR", "LANG")
-RESTORE_SETTLE = 90  # seconds `restore` waits for the sessions to be listed again once its command is over
-# what marks the process that asks, left out of restore_cmd's environment: a session of Claude Code's, flowkit's own markers
-CALLER = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_EXECPATH", "CLAUDE_PLUGIN_ROOT",
-          "CLAUDE_PROJECT_DIR", "CLAUDE_ENV_FILE", OWN_MARK, "FLOWKIT_WORKSPACE", "FLOWKIT_ROLE")
 PLUGIN_BIN = re.compile(r"/plugins/cache/.*/bin/*$")  # a plugin's own bin folder on a session's PATH (backend.cleaned's)
 SHELL_CHILD = re.compile(r"/shell-snapshots/snapshot-")  # a shell Claude Code runs a Bash command or a Monitor in
 ITEM = re.compile(r"^(?P<name>[^=\s]+)=(?P<tree>.+?)(?::(?P<slices>\d+)(?::(?P<needs>[A-Za-z0-9._+,-]*)"
@@ -2431,93 +2427,188 @@ def missing(data, rows, t):
     return [{**s, "restorable": bool(s.get("pane")), "tried": s["id"] in tried} for s in looked if s["id"] not in live]
 
 
+def region_locale():
+    """The UTF-8 locale of the user's region, as Terminal sets LANG: `defaults read -g AppleLocale`
+    (en_US, de_AT, en_GB@rg=bgzzzz) with .UTF-8 when `locale -a` lists it, else en_US.UTF-8."""
+    try:
+        region = subprocess.run(["defaults", "read", "-g", "AppleLocale"], capture_output=True, text=True,
+                                timeout=5).stdout.strip().split("@")[0]
+        listed = subprocess.run(["locale", "-a"], capture_output=True, text=True, timeout=5).stdout.split()
+    except (OSError, subprocess.SubprocessError):
+        return "en_US.UTF-8"
+    return f"{region}.UTF-8" if region and f"{region}.UTF-8" in listed else "en_US.UTF-8"
+
+
 def restore_env():
-    """restore_cmd's environment: this process's, with ~/.local/bin, /opt/homebrew/bin and
-    /usr/local/bin first on PATH and the plugins' own bin folders taken out, and without what marks
-    the process that asks (a session of Claude Code's, flowkit's own markers): a tmux server the
-    command starts hands its environment to every pane, so to every session it brings back."""
-    env = {k: v for k, v in os.environ.items() if k not in CALLER}
+    """restore_cmd's environment, from an allowlist (RESTORE_ENV, every XDG_ and LC_ name): a tmux
+    server the command starts hands its environment to every pane, so to every session it brings
+    back and every later launch there, for the server's whole life. PATH has ~/.local/bin,
+    /opt/homebrew/bin and /usr/local/bin first and the plugins' own bin folders taken out; on macOS
+    with none of LANG, LC_ALL and LC_CTYPE, LANG is the region's (region_locale())."""
+    env = {k: v for k, v in os.environ.items() if k in RESTORE_ENV or k.startswith(("XDG_", "LC_"))}
     head = [str(Path.home() / ".local" / "bin"), "/opt/homebrew/bin", "/usr/local/bin"]
-    rest = [p for p in env.get("PATH", "").split(os.pathsep) if p and p not in head and not PLUGIN_BIN.search(p)]
-    return {**env, "PATH": os.pathsep.join(head + rest)}
+    rest = [p for p in (os.environ.get("PATH") or os.defpath).split(os.pathsep)
+            if p and p not in head and not PLUGIN_BIN.search(p)]
+    env["PATH"] = os.pathsep.join(head + rest)
+    if sys.platform == "darwin" and not any(env.get(k) for k in ("LANG", "LC_ALL", "LC_CTYPE")):
+        env["LANG"] = region_locale()
+    return env
 
 
 def run_restore(command):
-    """restore_cmd run through the shell from the home folder with no terminal: {code, why, lines},
-    code None when it did not start or did not end in RESTORE_RUN seconds, after which its process
-    group goes (a tmux server it started is in a group of its own); lines are its output's,
-    why its last error line."""
+    """restore_cmd through the shell from the home folder, with no terminal and restore_env():
+    {code, why, lines}. Its output goes to files and its process is waited for, not its output: a
+    process it leaves behind (a tmux server) holds nothing of ours open. After RESTORE_RUN seconds
+    its process group goes and code is None; a tmux server it started has a group of its own and
+    stays, its restore maybe still at work. lines are its output's first, why its last error line."""
     ran = {"code": None, "why": "", "lines": []}
-    try:
-        proc = subprocess.Popen(command, shell=True, start_new_session=True, cwd=str(Path.home()), env=restore_env(),
-                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                errors="replace")
+    with tempfile.TemporaryFile("w+", errors="replace") as out, tempfile.TemporaryFile("w+", errors="replace") as err:
         try:
-            out, err = proc.communicate(timeout=RESTORE_RUN)
-            ran.update(code=proc.returncode, lines=out.splitlines(), why=(err.strip().splitlines() or [""])[-1])
-        except subprocess.TimeoutExpired:
-            with contextlib.suppress(OSError):
-                os.killpg(proc.pid, signal.SIGKILL)
-            with contextlib.suppress(subprocess.TimeoutExpired, OSError, ValueError):
-                proc.communicate(timeout=2)  # a child that left the group and holds the pipes is not waited for
-            ran["why"] = f"it did not end in {RESTORE_RUN} s"
-    except OSError as e:
-        ran["why"] = str(e)
-    ran["lines"] = [" ".join(line.split())[:RESTORE_WIDTH] for line in ran["lines"] if line.strip()][:RESTORE_LINES]
-    ran["why"] = " ".join(ran["why"].split())[:RESTORE_WIDTH]
+            proc = subprocess.Popen(command, shell=True, start_new_session=True, cwd=str(Path.home()), env=restore_env(),
+                                    stdin=subprocess.DEVNULL, stdout=out, stderr=err)
+            try:
+                ran["code"] = proc.wait(timeout=RESTORE_RUN)
+            except subprocess.TimeoutExpired:
+                with contextlib.suppress(OSError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+                ran["why"] = f"it did not end in {RESTORE_RUN} s"
+        except OSError as e:
+            ran["why"] = str(e)
+        out.seek(0)
+        err.seek(0)
+        ran["lines"] = [" ".join(line.split())[:RESTORE_WIDTH] for line in out.read().splitlines() if line.strip()][:RESTORE_LINES]
+        ran["why"] = " ".join((ran["why"] or (err.read().strip().splitlines() or [""])[-1]).split())[:RESTORE_WIDTH]
     return ran
 
 
-def restore(rows, t=None):
-    """`restore`: brings back, by capacity.conf's restore_cmd, the sessions in a terminal that ran
-    before the last boot and are not live (missing()), then waits up to RESTORE_SETTLE seconds for
-    them to be listed. One at a time (capacity/restore.lock): a command of the user's that asks for
-    `restore` itself is refused so. Returns (exit code, answer): 0 when every one came back or none
-    was missing, RESTORE_PARTLY when one did not, RESTORE_REFUSED when nothing was run."""
+def restore_view(s, row=None):
+    """A session as `restore` tells of it: id, name (else its folder, else its id's first 8), cwd,
+    pane, restorable, tried, and once back (`row`, the live one) `as`, the id it runs as when that
+    is another, and `status`, its row's (busy, idle, waiting); null while it is not."""
+    return {"id": s["id"], "name": s.get("name") or os.path.basename((s.get("cwd") or "").rstrip("/")) or s["id"][:8],
+            "cwd": s.get("cwd") or "", "pane": s.get("pane"), "restorable": bool(s.get("restorable")),
+            "tried": bool(s.get("tried")), "as": row["sessionId"] if row and row["sessionId"] != s["id"] else None,
+            "status": row.get("status") if row else None}
+
+
+def restore(rows, detach=False, t=None):
+    """`restore`: brings back the sessions that ran before the boot and are missing (missing()), by
+    capacity.conf's restore_cmd, which a detached worker runs (restore --worker, restore_run()) so
+    that its caller may go at any time: the worker holds capacity/restore.lock, handed over, for its
+    whole life, and a run is refused while it lives. It runs only for a restorable one. With
+    `detach` it returns as soon as the worker has its job (`started`), else once the worker ends.
+    Returns (exit code, one object: restore.json's fields with `result` and `why`)."""
     t = now() if t is None else t
-    said = {"version": RUNNING_VERSION, "at": t, "verdict": "refused", "why": "", "command": None, "back": [], "missing": []}
-    if rows is None:
-        return RESTORE_REFUSED, {**said, "why": "claude agents did not answer"}
-    gone = missing(running_now(rows, t), rows, t)
-    if not gone:
-        return 0, {**said, "verdict": "none", "why": "every session that ran before the restart runs, or has run since"}
-    command = load_config().get("restore_cmd")
-    if not command:
-        return RESTORE_REFUSED, {**said, "missing": gone, "why": "capacity.conf names no restore_cmd"}
+    said = {"version": RESTORE_VERSION, "result": "refused", "why": None, "state": None, "pid": None, "bootId": None,
+            "started": None, "ended": None, "sessions": [], "ran": None}
     state_dir().mkdir(parents=True, exist_ok=True)
     with open(state_dir() / "restore.lock", "w") as held:
         try:
             fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
-            return RESTORE_REFUSED, {**said, "missing": gone, "why": "a restore runs already"}
-        ran = run_restore(command)
-        deadline = time.monotonic() + RESTORE_SETTLE
-        while True:
-            listed = {r.get("sessionId") for r in snapshot() or [] if in_terminal(r)}
-            back = [s for s in gone if s.get("id") in listed]
-            if len(back) == len(gone) or time.monotonic() >= deadline:
-                break
-            time.sleep(RESTORE_LOOK)
-    left = [s for s in gone if s not in back]
-    log("restore", t, code=ran["code"], back=len(back), missing=len(left))
-    return (RESTORE_PARTLY if left else 0), {**said, "verdict": "partly" if left else "back", "why": "",
-                                             "command": ran, "back": back, "missing": left}
+            return RESTORE_REFUSED, {**said, **read_restore(), "result": "refused", "why": "running"}
+        if rows is None:
+            return RESTORE_REFUSED, {**said, "why": "unknown"}
+        data = running_now(rows, t)
+        gone = missing(data, rows, t)
+        said.update(bootId=data.get("bootId"), sessions=[restore_view(s) for s in gone])
+        if not any(s["restorable"] for s in gone):
+            return 0, {**said, "result": "nothing"}
+        command = load_config().get("restore_cmd")
+        if not command:
+            return RESTORE_REFUSED, {**said, "why": "no-command"}
+        proc = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "restore", "--worker"],
+                                pass_fds=(held.fileno(),), start_new_session=True, stdin=subprocess.PIPE,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True)
+        run = {**said, "result": None, "state": "running", "pid": proc.pid, "started": t}
+        write_json(restore_path(), run)  # before the worker has its job, so before anything it writes
+        with contextlib.suppress(OSError):
+            proc.stdin.write(json.dumps({"command": command, "sessions": gone, "run": run}))
+        with contextlib.suppress(OSError):
+            proc.stdin.close()
+    if detach:
+        return 0, {**run, "result": "started"}
+    proc.wait()
+    done = read_restore()
+    if done.get("pid") != proc.pid or done.get("state") != "done":
+        return RESTORE_UNKNOWN, {**run, "result": "unknown"}
+    return {"done": 0, "partly": RESTORE_PARTLY}.get(done.get("result"), RESTORE_UNKNOWN), {**done, "why": None}
 
 
-def restore_lines(code, data):
-    """`restore`'s text: a first line that says how it went, then who came back, who did not, and
-    what the command said."""
-    names = lambda sessions: ", ".join(s.get("name") or s.get("id", "")[:8] for s in sessions)
-    if data["verdict"] in ("refused", "none"):
-        head = f"Restore: {'not run' if code else 'nothing to bring back'}: {data['why']}"
+def restore_worker():
+    """`restore --worker`, the run restore() starts: its job on stdin (the command, the missing
+    sessions, the run as restore.json has it), restore.lock held for its whole life. Writes
+    restore.json done, with restore_run()'s result, or unknown when the run failed."""
+    try:
+        job = json.loads(sys.stdin.read())
+        command, gone, run = job["command"], job["sessions"], job["run"]
+    except (ValueError, KeyError, TypeError):
+        return 1  # its caller went before it handed the job over: restore.json names a pid that is gone
+    try:
+        done = restore_run(command, gone, run)
+    except Exception as e:  # nobody reads this process's output: restore.json says it
+        done = {**run, "state": "done", "ended": now(), "result": "unknown",
+                "ran": {"code": None, "why": f"the restore failed: {e}"[:RESTORE_WIDTH], "lines": []}}
+    write_json(restore_path(), done)
+    return 0
+
+
+def restore_run(command, gone, run):
+    """The worker's run: restore_cmd (run_restore()), then a look every RESTORE_LOOK seconds until
+    every restorable session of `gone` (missing()'s) is back, listed at two looks in a row (its own
+    id, else its name and folder: returned()), or RESTORE_QUIET seconds pass with none new, or
+    RESTORE_MOST seconds. Returns `run` done: its result (done; partly, the rest now `tried`; unknown
+    when `claude agents` did not answer the last look) and each session's view."""
+    ran = run_restore(command)
+    want = {s["id"] for s in gone if s["restorable"]}
+    back, first, rows = {}, {}, None
+    start = last = time.monotonic()
+    while True:
+        rows = snapshot()
+        if rows is not None:
+            listed = returned(gone, [r for r in rows if in_terminal(r)])
+            first = {k: r for k, r in first.items() if k in listed}  # one that was not listed again starts over
+            for k, r in listed.items():
+                if k not in back:
+                    last = time.monotonic()
+                (back if k in back or k in first else first)[k] = r
+        if want <= back.keys() or time.monotonic() - last >= RESTORE_QUIET or time.monotonic() - start >= RESTORE_MOST:
+            break
+        time.sleep(RESTORE_LOOK)
+    result = "done" if want <= back.keys() else "partly" if rows is not None else "unknown"
+    sessions = [restore_view({**s, "tried": s["id"] in want - back.keys() and (result == "partly" or s["tried"])},
+                             back.get(s["id"])) for s in gone]
+    log("restore", now(), result=result, code=ran["code"], back=len(want & back.keys()), missing=len(want - back.keys()))
+    return {**run, "state": "done", "ended": now(), "result": result, "sessions": sessions, "ran": ran}
+
+
+def restore_lines(data):
+    """`restore`'s text: a first line that says how it went, then who came back, who did not, who
+    ran in no tmux pane, and what the command said."""
+    result, why, sessions = data["result"], data.get("why"), data["sessions"]
+    want = [s for s in sessions if s["restorable"]]
+    if result == "refused":
+        head = "not run: " + {"no-command": "capacity.conf names no restore_cmd", "unknown": "claude agents did not answer",
+                              "running": f"a restore runs already (pid {data['pid']})"}[why]
+    elif result == "nothing":
+        head = "nothing to bring back"
+    elif result == "started":
+        head = f"started (pid {data['pid']}); {restore_path()} says how it went once it is over"
+    elif result == "unknown" and not data.get("ended"):
+        head = "unknown: it ended with no result"
     else:
-        head = f"Restore: {len(data['back'])} of {len(data['back']) + len(data['missing'])} came back"
-    lines = [head]
-    if data["back"]:
-        lines.append(f"came back: {names(data['back'])}")
-    if data["missing"]:
-        lines.append(f"{'did not come back' if data['command'] else 'not running'}: {names(data['missing'])}")
-    ran = data["command"]
+        head = f"{sum(bool(s['status']) for s in want)} of {len(want)} came back" + \
+            ("; claude agents did not answer at the end" if result == "unknown" else "")
+    lines = [f"Restore: {head}"]
+    names = lambda group: ", ".join(s["name"] + (f" (as {s['as'][:8]})" if s["as"] else "") for s in group)
+    waits = {"partly": "did not come back", "unknown": "not seen back", "started": "waits for",
+             "refused": "waits for" if why == "running" else "not running"}.get(result, "")
+    for words, group in (("came back", [s for s in sessions if s["status"]]), (waits, [s for s in want if not s["status"]]),
+                         ("in no tmux pane", [s for s in sessions if not s["restorable"] and not s["status"]])):
+        if group:
+            lines.append(f"{words}: {names(group)}")
+    ran = data.get("ran")
     if ran:
         lines.append("restore_cmd: " + ("exit 0" if ran["code"] == 0 else
                                         f"failed ({ran['why'] or ('exit ' + str(ran['code']))})" if ran["code"] is None
@@ -3439,8 +3530,10 @@ def main(argv=None):
     sub.add_parser("running", help="the tick's pass: which sessions in a terminal only keep a watch, and which ran "
                    "before the last restart")
     p = sub.add_parser("restore", help="bring back the sessions that ran before the last restart, by capacity.conf's "
-                       "restore_cmd: exit 0 all back, 22 not all, 23 nothing run")
-    p.add_argument("--json", action="store_true", help="print it as JSON (new, not yet stable)")
+                       "restore_cmd: exit 0 all back, nothing to bring back or started, 22 not all, 23 not run, 24 unknown")
+    p.add_argument("--json", action="store_true", help="print it as one JSON object (new, not yet stable)")
+    p.add_argument("--detach", action="store_true", help="return once it runs; capacity/restore.json has how it went")
+    p.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)  # the detached run itself
     p = sub.add_parser("init", help="write a starter capacity.conf, as /handoff:setup does; an existing file is left as it is")
     p.add_argument("--slots", type=int, default=DEFAULTS["slots"], help="chains at once on this machine")
     p.add_argument("--repo", help="the repository the resources belong to")
@@ -3506,14 +3599,16 @@ def main(argv=None):
             return 0  # an empty queue costs one directory read: no snapshot, no lock
     if args.cmd == "idle" and not idle_pending(load_config()):
         return 0  # no `stop` line, or nothing leased and no clock running: no snapshot, no lock
+    if args.cmd == "restore" and args.worker:
+        return restore_worker()
     rows = snapshot()  # before the lock, never under it
     if args.cmd == "running":
         if rows is not None:
             pass_running(rows, now())
         return 0
     if args.cmd == "restore":
-        code, data = restore(rows)
-        print(json.dumps(data, indent=2) if args.json else "\n".join(restore_lines(code, data)))
+        code, data = restore(rows, args.detach)
+        print(json.dumps(data, indent=2) if args.json else "\n".join(restore_lines(data)))
         return code
     if args.cmd == "restart-check":
         data = restart_check(rows, self_session(rows))
