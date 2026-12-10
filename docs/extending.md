@@ -899,7 +899,9 @@ workspace and what each of them launched, for a program that offers to make thei
 - **A task** is a story the board reads as one and would show as live: a session of it runs (its
   reporter aside) or a watch of it is open; else it is not over by its file and the file changed
   within the board's 7 days. Not over: its last section is no Final report, and it has no close
-  yet, a session a close started has not closed, or its last close's `Next:` is `queued`,
+  yet, a session a close started has not closed (new in the next release: a close of it in another
+  story counts from the minute of its newest promise here, of its launch in a story with no close
+  yet, where one whose every launch closed so is over), or its last close's `Next:` is `queued`,
   `watching` a watch whose section is not in, `pending` with a start that was not discarded, or
   words of none of the forms. A story filed under
   a listed workspace (its last `> workspace` line) is none, nor is a slug with a `.`
