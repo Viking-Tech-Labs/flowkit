@@ -94,6 +94,6 @@ all of this itself, so a reporter started from an older copy of this brief does 
 
 **When the user asks**: answer from the file and `claude agents --json`; open a doc a section names
 only to answer a question it raises, read-only. "Report now" means the final report as it stands,
-asked early, its OPEN saying who is still running.
+its OPEN saying who is still running: asked early unless both of "The final report" hold.
 
 Start by reading the file, print `reporter for <slug> ready — <n> closes so far`, and wait.

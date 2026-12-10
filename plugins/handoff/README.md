@@ -2429,7 +2429,7 @@ against what happened since, with its own tools and read only (a story file's se
 state); for each task in the order given (else the To Do page's: a person waits, a test ready,
 review and merge, the rest, later), one message with each step in its four parts ("A step in four
 parts") and its verdict, then one question card for that task: tick it, do it now, later, drop it.
-It ticks and drops through `flowkit-board tick` and `apply` as you answer, so what you answered
+It ticks and drops through `flowkit-board apply` as you answer, so what you answered
 stays done when you stop. It sends no message to a person, merges nothing, changes no tracker and
 edits no repo.
 
