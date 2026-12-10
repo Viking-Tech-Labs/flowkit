@@ -3330,7 +3330,7 @@ class Capacity(unittest.TestCase):
              "status": "busy"},
             {"id": sid("6"), "name": "work-1", "cwd": "/w/app", "pane": "main:@1.%3", "restorable": True, "tried": True, "as": None,
              "status": None}])
-        self.assertEqual(done["ran"], {"code": 0, "why": "one pane was gone", "lines": ["restored 1 window"]})
+        self.assertEqual(done["ran"], {"code": 0, "why": "one pane was gone", "lines": ["restored 1 window"], "said": "restored 1 window"})
         board = fixture(RESTORE_FIXTURE)
         self.assertEqual(board["version"], capacity.RESTORE_VERSION)
         self.assertEqual(shape(board), shape(done))  # change the fixture with the schema, and the board with it
@@ -3378,16 +3378,61 @@ class Capacity(unittest.TestCase):
         started = time.monotonic()
         ran = capacity.run_restore(f"sleep 30 & echo $! > {left}; echo started")
         self.assertLess(time.monotonic() - started, 10, "a process it left behind holds nothing of ours open")
-        self.assertEqual(ran, {"code": 0, "why": "", "lines": ["started"]})
+        self.assertEqual(ran, {"code": 0, "why": "", "lines": ["started"], "said": "started"})
         os.kill(int(left.read_text()), signal.SIGKILL)
         with mock.patch.object(capacity, "RESTORE_RUN", 0.5):
             ran = capacity.run_restore(f"sleep 30 & echo $! > {left}; wait")
-        self.assertEqual(ran, {"code": None, "why": "it did not end in 0.5 s", "lines": []})
+        self.assertEqual(ran, {"code": None, "why": "it did not end in 0.5 s", "lines": [], "said": None})
         deadline = time.time() + 5
         while time.time() < deadline and capacity.pid_alive(int(left.read_text())):
             time.sleep(0.05)
         self.assertFalse(capacity.pid_alive(int(left.read_text())), "its whole process group went")
-        self.assertEqual(capacity.run_restore("echo oops >&2; exit 3"), {"code": 3, "why": "oops", "lines": []})
+        self.assertEqual(capacity.run_restore("echo oops >&2; exit 3"), {"code": 3, "why": "oops", "lines": [], "said": "oops"})
+
+    def test_a_restore_cmd_that_restored_nothing_here_is_declined_at_once_and_says_its_last_line(self):
+        ran = capacity.run_restore("echo saved; echo no save here >&2; echo; exit 1")
+        self.assertEqual((ran["said"], ran["why"]), ("no save here", "no save here"), "a failure: its errors' last line first")
+        ran = capacity.run_restore("for n in 1 2 3 4 5 6 7 8 9 10 11 12; do echo line $n; done; echo warned >&2")
+        self.assertEqual((ran["said"], len(ran["lines"])), ("line 12", capacity.RESTORE_LINES), "exit 0: its output's, from the whole")
+        self.assertEqual(capacity.run_restore("echo only this >&2")["said"], "only this", "no output: its errors'")
+        self.assertIsNone(capacity.run_restore("printf '\\033[0m\\n  \\n'; exit 2")["said"], "nothing left once cleaned: none")
+        self.assertEqual(capacity.last_line("first\n\x1b[1;31mred\x1b[0m\tand\u200b bold\x07\x00\n\n"), "red and bold",
+                         "terminal sequences out, a tab a space, control and format characters gone")
+        self.assertEqual(capacity.last_line("\x1b[1m" * 50 + "y" * 250), "y" * capacity.RESTORE_WIDTH, "cut once cleaned")
+        rows, seen = self.restore_world()
+        script = self.tmp / "restore.sh"
+        script.write_text(f"#!/bin/sh\necho \"$(pwd)\" > {seen}\nfor n in 1 2 3 4 5 6 7 8 9 10 11; do echo step $n; done\n"
+                          "printf '\\033[1ma tmux server runs already:\\033[0m\\tnothing restored\\a\\n'\nexit 75\n")
+        capacity.write_json(capacity.restore_path(), {"version": 1, "state": "done", "result": "partly", "bootId": "boot-2",
+                                                      "sessions": [{"id": sid("6"), "tried": True}]})
+        gone = capacity.missing(capacity.running_now(rows, T + 700), rows, T + 700)
+        run = {"version": 1, "result": None, "why": None, "state": "running", "pid": 1, "bootId": "boot-2", "started": T + 700,
+               "ended": None, "sessions": [], "ran": None}
+        with mock.patch.dict(os.environ, {"FLOWKIT_CAPACITY_NOW": str(T + 710)}), \
+                mock.patch.object(capacity, "snapshot", side_effect=AssertionError("claude agents asked")):
+            started = time.monotonic()
+            done = capacity.restore_run(capacity.load_config()["restore_cmd"], gone, run)
+        self.assertLess(time.monotonic() - started, 10, "no wait for anybody")
+        self.assertEqual((done["state"], done["result"], done["ended"]), ("done", "declined", T + 710))
+        self.assertEqual([(s["name"], s["tried"], s["status"], s["as"]) for s in done["sessions"]],
+                         [("slice-1", False, None, None), ("work-1", True, None, None)], "nobody tried by it; an earlier run's stays")
+        self.assertEqual((done["ran"]["code"], done["ran"]["said"], done["ran"]["lines"][-1]),
+                         (capacity.NOTHING_RESTORED, "a tmux server runs already: nothing restored", "step 10"))
+        self.assertEqual(self.log_events()[-1], {"t": T + 710, "event": "restore", "result": "declined", "code": 75})
+        capacity.restore_path().unlink()
+        out = self.cli("restore", at=T + 720)
+        self.assertEqual((out.returncode, out.stdout.splitlines()[:4]), (capacity.RESTORE_DECLINED, [
+            "Restore: declined: a tmux server runs already: nothing restored", "not restored: slice-1, work-1", "restore_cmd: exit 75",
+            "note · step 1"]), out.stderr)
+        script.write_text("#!/bin/sh\necho gone wrong >&2\nexit 75\n")
+        out = self.cli("restore", "--json", at=T + 730)
+        data = json.loads(out.stdout)
+        self.assertEqual((out.returncode, data["result"], data["ran"], [s["tried"] for s in data["sessions"]]),
+                         (capacity.RESTORE_DECLINED, "declined", {"code": 75, "why": "gone wrong", "lines": [], "said": "gone wrong"},
+                          [False, False]), out.stderr)
+        self.assertEqual(capacity.restore_lines(data), ["Restore: declined: gone wrong", "not restored: slice-1, work-1",
+                                                        "restore_cmd: exit 75"], "its why is its said: not twice")
+        self.assertEqual(capacity.restore_lines({**data, "ran": {**data["ran"], "said": None}})[0], "Restore: declined")
 
     def test_restore_hands_its_command_an_allowlisted_environment_and_a_locale(self):
         env = {"HOME": "/Users/me", "USER": "me", "PATH": "/x/bin:/usr/bin:/Users/me/.claude/plugins/cache/flowkit/handoff/0.3.0/bin",

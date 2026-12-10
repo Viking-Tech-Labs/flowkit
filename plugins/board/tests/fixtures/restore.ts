@@ -36,6 +36,7 @@ export default {
   "ran": {
     "code": 0,
     "why": null,
-    "lines": ["restored 1 window"]
+    "lines": ["restored 1 window"],
+    "said": "restored 1 window"
   }
 }
