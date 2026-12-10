@@ -1974,6 +1974,33 @@ flowkit-watch add --story <slug> --check '<command>' --name <n> --at 'YYYY-MM-DD
   `flowkit-spawn` of this version ends it and starts one that does. The tick starts a poller
   only where none runs.
 
+New in the next release, and not yet stable: a watch added again takes over what its end left you.
+A check whose `--on-green` start its red left to you (`Next: pending`, its FOR ME step, its line in
+`flowkit-start waiting`) stayed yours after the same watch was added again, though the new one makes
+that start on green; so did a request's report. Now `add` looks at the newest watch's section of the
+story whose name is one of the new watch's (its `--name`, or `<repo dir>!<iid>`, and their `#2`,
+`#3`), or whose `Prompt:` line is its `--on-green` prompt. When that watch ended red or in a report,
+left you a start or a FOR ME step, and any start it left is one the new watch makes, `add` records a
+section under that end's name, prints `took over what <name> left you at <time> (…)` and ends the
+start's waiting record:
+
+```
+## cut (re-armed as cut#2) · 2026-12-10 23:50
+Watch: re-armed as cut#2 23:50 · sha abc1234
+Next: watching cut#2
+DONE - cut#2 watches again and starts st-next on green: what cut left you at 23:11 (check red: not yet) is the watch's again
+FOR ME - nothing new
+OPEN - nothing
+LEFT - <the registering close's LEFT>
+```
+
+The board and `handoff.py` then read no start as left there, and list no FOR ME step of a watch's
+section that a later watch's section of its name follows. What a green left (a Draft the watch could
+not lift, an on-green command that failed, a start it could not make) is not taken over, nor is a
+start the new watch does not make. A check still ends red when it exits 1, its FOR ME step says so,
+with the 2 of a check whose event has not happened yet, and that adding the watch again takes the
+step off your list.
+
 **Registering.** `add` runs in the tree that was pushed and arms the sha of `@{u}`, not `HEAD`: a
 close commits its docs after the push. It asks the code host nothing, so a close never waits for the
 network. It keeps `glab`'s path (`gh`'s for GitHub) from the session's PATH, the tree and its
