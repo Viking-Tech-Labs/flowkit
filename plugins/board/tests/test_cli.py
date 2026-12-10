@@ -283,9 +283,15 @@ class BoardCommand(unittest.TestCase):
             (self.claude / folder).mkdir()
         (self.claude / "session-stats" / f"{S2}.json").write_text('{"ctx_pct": 33.6, "cost_usd": 2.5}')
         (self.claude / "flowkit" / "sessions.json").write_text(json.dumps(ENTRIES))
-        (self.claude / "flowkit" / "handovers.jsonl").write_text(json.dumps(  # an hour ago: a hand-over shows for 7 days
-            {"id": "0a0b0c0d", "at": int(time.time() * 1000) - 3600000, "session": "66666666-5555-5555-5555-555555555555",
-             "name": "billing-coord", "workspace": "billing", "text": "Bill by usage, from the meter"}) + "\n")
+        (self.claude / "flowkit" / "handovers.jsonl").write_text("".join(json.dumps(  # an hour ago: a hand-over shows for 7 days
+            {"id": hid, "at": int(time.time() * 1000) - 3600000 + n * 60000, "session": "66666666-5555-5555-5555-555555555555",
+             "name": "billing-coord", "workspace": "billing", "text": said}) + "\n" for n, (hid, said) in enumerate(
+                (("0a0b0c0d", "Bill by usage, from the meter"), ("1a2b3c4d", "Which tenant goes first?")))))
+        # what billing-coord answered each: the second with no launch, so it reads answered (entry 34)
+        (self.claude / "flowkit" / "handover-replies.jsonl").write_text("".join(json.dumps(
+            {"id": hid, "at": AT - at, "session": "66666666-5555-5555-5555-555555555555", "text": said}) + "\n" for hid, at, said in (
+                ("0a0b0c0d", 3500000, "Started **demo-s2** on it: it bills from the meter's readings."),
+                ("1a2b3c4d", 3400000, "Acme first: its contract renews on the 1st."))))
         status = module("capacity-status.ts")
         status["queue"].append(WAITING)
         (self.claude / "capacity" / "status.json").write_text(json.dumps(status))
@@ -306,7 +312,7 @@ class BoardCommand(unittest.TestCase):
         self.assertEqual(json.loads((self.claude / "flowkit" / "board-ticks.json").read_text()), TICKS, "the export writes nothing")
         self.assertLess(abs(out["at"] / 1000 - time.time()), 60)
         out["at"] = AT
-        out["handovers"][0]["at"] = AT - 3600000
+        out["handovers"][0]["at"], out["handovers"][1]["at"] = AT - 3600000, AT - 3540000
         if os.environ.get("FLOWKIT_RENEW_FIXTURES"):
             GOLDEN.write_text(json.dumps(out, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         self.assertEqual(out, json.loads(GOLDEN.read_text(encoding="utf-8")))

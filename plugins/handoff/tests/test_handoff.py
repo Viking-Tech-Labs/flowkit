@@ -4673,6 +4673,47 @@ esac
             lines.append({"type": "assistant", "timestamp": stamp, "message": {"content": [{"type": "text", "text": "on it"}]}})
         path.write_text("".join(json.dumps(line) + "\n" for line in lines))
 
+    def test_a_hand_over_gets_the_last_text_of_the_turn_that_read_it_as_its_reply(self):
+        """Entry 34: once a turn ends (the Stop hook), each hand-over it read and that has no reply gets the turn's last
+        text as its reply, a line of handover-replies.jsonl, cut at 4,000 characters; a later turn adds none."""
+        sid = "bc2afe65-0000-0000-0000-000000000000"
+        at = int(time.time()) - 600
+        hands = self.tmp / "claude" / "flowkit" / "handovers.jsonl"
+        hands.parent.mkdir(parents=True, exist_ok=True)
+        hands.write_text("".join(json.dumps({"id": hid, "at": (at + n) * 1000, "session": sid, "name": "coord", "workspace": "default",
+                                             "text": hid}) + "\n" for n, hid in enumerate(("0123abcd", "4567cdef"))))
+        stamp = lambda t: datetime.fromtimestamp(t, timezone.utc).isoformat().replace("+00:00", "Z")
+        said = lambda t, mid, text, **more: {"type": "assistant", "timestamp": stamp(t), **more,
+                                             "message": {"id": mid, "content": [{"type": "text", "text": text}]}}
+        path = self.tmp / "claude" / "projects" / "p" / f"{sid}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(json.dumps(r) + "\n" for r in (
+            {"type": "user", "timestamp": stamp(at + 5), "message": {"content": "Look at it [hand-over 0123abcd]"}},
+            said(at + 6, "m1", "Checking first."),
+            {"type": "assistant", "timestamp": stamp(at + 7), "message": {"id": "m1", "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}]}},
+            {"type": "user", "timestamp": stamp(at + 8), "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]}},
+            said(at + 10, "m2", "**Done.** !12 merged."),
+            said(at + 11, "m2", "Nothing else waits."),
+            said(at + 12, "m9", "a subagent's", isSidechain=True))))
+        replies = self.tmp / "claude" / "flowkit" / "handover-replies.jsonl"
+        self.handoff("api-ok", stdin=json.dumps({"session_id": sid, "hook_event_name": "Stop"}))
+        deadline = time.time() + 10
+        while time.time() < deadline and not replies.exists():
+            time.sleep(0.1)
+        first = {"id": "0123abcd", "at": (at + 11) * 1000, "session": sid, "text": "**Done.** !12 merged.\n\nNothing else waits."}
+        self.assertEqual([json.loads(line) for line in replies.read_text().splitlines()], [first], "its last message, both of its rows")
+        self.handoff("handover-reply", sid)
+        self.assertEqual(len(replies.read_text().splitlines()), 1, "one reply a hand-over")
+        # a line queued while it worked is read in that turn; a long reply is cut
+        with path.open("a") as f:
+            for r in ({"type": "user", "timestamp": stamp(at + 20), "message": {"content": "Next"}},
+                      {"type": "attachment", "timestamp": stamp(at + 21), "attachment": {"type": "queued_command", "prompt": "And this [hand-over 4567cdef]"}},
+                      said(at + 30, "m3", "x" * 4100)):
+                f.write(json.dumps(r) + "\n")
+        self.handoff("handover-reply", sid)
+        second = json.loads(replies.read_text().splitlines()[1])
+        self.assertEqual((second["id"], second["at"], len(second["text"]), second["text"][-1]), ("4567cdef", (at + 30) * 1000, 4000, "…"))
+
     def test_hand_into_a_running_task_writes_its_line(self):
         """`hand --into`: `> handover <id> · into · <time>` in the story's file, the id named, else the calling session's
         newest hand-over read in the turn it is in: in the prompt that began it, whoever's, or in a line queued since."""

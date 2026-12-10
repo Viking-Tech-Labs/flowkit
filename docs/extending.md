@@ -1506,7 +1506,12 @@ until a release's notes say they stay, and while they do `version` does not coun
   session a close of the window started, queued or left pending takes the target with it until its
   own close stands there; one left pending is `needs-you` only until it runs or waits in the queue.
   The hand-over's `state` is its least advanced target's, in this order: `needs-you`, `ended`,
-  `queued`, `working`, `open`, `merged`, `done`; `sent` while it has none.
+  `queued`, `working`, `open`, `merged`, `done`; `sent` while it has none. New in board 0.15.0 (not
+  yet stable), with `handoff` 0.38.0: `reply`, `{text, at}` or `null`, the last text of the turn of
+  the session it was handed to that read it (`flowkit/handover-replies.jsonl`, written by handoff's
+  Stop hook), at most 4,000 characters, cut with `…`, on every hand-over that has one; and a
+  hand-over with no target that has a reply is `answered`, listed with the done ones, its `doneAt`
+  the reply's `at`.
 - `watches` on every session, in `stories[].sessions` and in `loose` (new in board 0.14.0, not yet
   stable), with `handoff` 0.37.0: how many watches (Monitors, crons, wakeups) alone keep busy a
   session whose turn is over, read from `capacity/running.json` and Claude Code's record of its

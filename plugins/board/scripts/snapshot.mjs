@@ -42,6 +42,7 @@ import {
   parseStory,
   parseTests,
   pathsOf,
+  repliesOf,
   restartHoldOf,
   restoreOf,
   rolesOf,
@@ -321,6 +322,8 @@ const beside = {
   queues,
   // what the user handed a session (handoff's `flowkit-session hand`) and where each went
   handed: handedOf(text(`${root}/flowkit/handovers.jsonl`)),
+  // and what the session it went to answered, at the end of the turn that read it
+  replies: repliesOf(text(`${root}/flowkit/handover-replies.jsonl`)),
   windows,
   outputs,
 }
