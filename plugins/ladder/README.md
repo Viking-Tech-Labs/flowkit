@@ -54,7 +54,8 @@ minutes ahead for the coordinators' last call, and `/handoff:close overnight spa
 within those minutes, so they count here (new in 0.1.2; 0.1.1 asked until the stamp had passed).
 
 New in 0.2.0: the gate reads a ladder of your own too. One line of the file, alone on its line,
-arms or disarms it: `max: on` or `max: off`.
+arms or disarms it: `max: on` or `max: off` (or, from 0.3.0, `max: on except opus`; a `max:` line
+with any other value reads as `on`).
 
 | `ladder.md` | `max: on` | `max: off` | no such line |
 |---|---|---|---|
@@ -69,12 +70,15 @@ launch at effort max now asks (and runs at `xhigh` while you are away); `max: of
 brings the old behaviour back. `ladder.py show` prints which it is.
 
 New in 0.3.0: `max: on except opus` (`ladder.py write max=except-opus`) arms the gate for every
-model but Opus. A `max` launch passes as it is, away or not, when every launch in the command
-names its model (`--model`, `ANTHROPIC_MODEL=`, or the model of `--confirm <model>/max`) and each
-of those names contains `opus`; any other `max` launch (another model, or none named) asks, and
-runs at `xhigh` while you are away. In a ladder of your own the line reads the same. An older
-release of the plugin does not know the value: it reads your own ladder as armed for every model,
-and the plugin's table as off.
+model but Opus. The command is read as shell words, launch by launch, and passes as it is, away
+or not, when every launch in it at `max` names an Opus model (`opus`, `opus[1m]`,
+`claude-opus-5-5`; not `opusplan`) and no other: `--model` of `claude` or `flowkit-spawn`, the
+model of `flowkit-start … --confirm <model>/max`, or `ANTHROPIC_MODEL=` in front of a direct
+`claude`. A model named only in quoted text or in another command counts for nothing. Otherwise the
+whole command asks, and runs with every `max` at `xhigh` while you are away (an Opus launch beside
+a Fable one included). In a ladder of your own the line reads the same. An older release of the
+plugin does not know the value: it reads your own ladder as armed for every model, and the
+plugin's table as off.
 
 ## Tests
 

@@ -1128,7 +1128,8 @@ launch passes none of them, so the command carries two itself:
   environment, or by a session's process among the processes above the command, and where those
   cannot be listed (no `ps` on the `PATH`) the start is refused the same way; and the `ladder`
   plugin's effort gate asks before a Bash command that holds `flowkit-start` and `--confirm
-  <model>/max`, as it does for `--effort max`.
+  <model>/max`, as it does for `--effort max` (with `max: on except opus`, not when that model
+  is an Opus one).
 
 Both gate the call. A launch they let through that the capacity gate then queues starts when its
 turn comes, as every queued launch does, whether the away flag is set by then or not. `next` has

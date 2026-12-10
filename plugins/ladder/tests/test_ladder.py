@@ -135,7 +135,16 @@ class Ladder(unittest.TestCase):
                      "CLAUDE_CODE_EFFORT_LEVEL=max claude", "flowkit-start next st-s2 --confirm /max",
                      "flowkit-start coord shop --confirm fable/max",
                      "claude --model opus --effort max -p a; claude --effort max -p b",  # one launch names no model
-                     "claude --model opus --model sonnet --effort max"):
+                     "claude --model opus --model sonnet --effort max",
+                     "flowkit-spawn --subagent-model opus --effort max x", "MY_ANTHROPIC_MODEL=opus claude --effort max",
+                     'claude --effort max -p "compare --model opus with sonnet"',  # a model in text counts for nothing
+                     'flowkit-spawn --effort max --about "tried --model opus" x',
+                     'git commit -m "docs: ANTHROPIC_MODEL=opus" && claude --effort max',
+                     "echo --model opus; claude --effort max -p x",
+                     "ANTHROPIC_MODEL=opus claude --model opus --effort high -p a; claude --effort max -p b",
+                     "ANTHROPIC_MODEL=opus flowkit-spawn --effort max x",  # flowkit-spawn passes on only --model
+                     "claude --model opusplan --effort max -p hi", "claude --model 'opus --effort max",
+                     "flowkit-spawn --model opus --effort max a && flowkit-spawn --model fable --effort max b"):
             self.assertEqual(decision(said), "ask", said)
         for said in ("flowkit-spawn --model opus --effort max x", "ANTHROPIC_MODEL=claude-opus-5-5 claude --effort max",
                      "claude --model 'opus[1m]' --effort=max -p hi", "flowkit-start coord shop --confirm opus/max",
@@ -147,7 +156,15 @@ class Ladder(unittest.TestCase):
                          ("allow", "flowkit-spawn --model fable --effort xhigh x"))
         self.assertEqual(self.gate("claude --effort max")["updatedInput"]["command"], "claude --effort xhigh")
         self.assertIsNone(self.gate("flowkit-spawn --model opus --effort max x"), "Opus max runs as it is, away or not")
+        mixed = "flowkit-spawn --model opus --effort max a && flowkit-spawn --model fable --effort max b"
+        self.assertEqual(self.gate(mixed)["updatedInput"]["command"], mixed.replace("max", "xhigh"), "decided per command")
         self.assertEqual(self.run_("write", "planning=opus/max").returncode, 0)
+        self.run_("write", "max=on")
+        self.assertIn("max: on\n", self.file.read_text())
+        self.file.write_text(self.file.read_text().replace("max: on\n", "max: except-opus\n"))
+        self.assertIn("max: on\n", self.run_("show").stdout, "a max line it cannot read is armed")
+        (self.tmp / "claude" / "away").unlink()
+        self.assertEqual(self.gate("claude --model opus --effort max")["permissionDecision"], "ask")
 
     def test_except_opus_in_a_ladder_of_your_own(self):
         self.file.parent.mkdir(parents=True)
