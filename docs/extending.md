@@ -210,14 +210,15 @@ per event, each starting with `> `:
 | `> workspace <session> · <time> · <name>` | a launch found no workspace named in the file and wrote the one it belongs to ([Workspaces](#workspaces)); the last such line is the story's workspace |
 | `> dropped <name> · <time> · by <who>` | `flowkit-capacity drop` took a queued launch of the story out of the queue: nothing starts it. `<who>` as on a `> launched` line |
 | `> autoclosed <name> · <time> · <reason>` | the tick closed a session of the story by its last reply (`autoclose_reply=` in `handoff.conf`, the `handoff` README's "The tmux kit"); `~/.claude/flowkit/autoclosed.log` has the line that takes it up again |
-| `> about <name> · <time> · <line>` | what the task is for, a reminder for whoever comes back to it: `flowkit-spawn --about <line>` (and `flowkit-start session … --about`) writes it after its `> launched` line while the file has no such line of a launch yet, so a task's first launch that says it writes it, once; a queued launch keeps it until it starts. `flowkit-board apply` writes the To Do Check's, `> about to-do-check · <time> · <line>`, for a story with none at all ([The board's JSON](#the-boards-json)). Its text is everything after the second ` · `: one line (white space and control characters one space) of at most 200 characters, cut with `…`; no request link is read from it. The first line of a launch is the story's, else the check's first: the board's export gives it as the story's `about`. New in handoff 0.31.0 and board 0.10.0, and not yet stable |
+| `> about <name> · <time> · <line>` | what the task is for, a reminder for whoever comes back to it: `flowkit-spawn --about <line>` (and `flowkit-start session … --about`) writes it after its `> launched` line while the file has no such line of a launch yet, so a task's first launch that says it writes it, once; a queued launch keeps it until it starts. `flowkit-board apply` writes the To Do Check's, `> about to-do-check · <time> · <line>`, for a task with no goal, and new in board 0.15.0 with `replace` in place of its goal ([The board's JSON](#the-boards-json)). Its text is everything after the second ` · `: one line (white space and control characters one space) of at most 200 characters, cut with `…`; no request link is read from it. The task's goal, which the board's export gives as the story's `about`, is the line of the launch that started the story (its first `> launched` line, with no section above it), replaced by each line `apply` wrote after it, an `> unabout` taking it off; a later launch's line says what that launch was for. New in board 0.15.0; before, the first line of a launch, else the check's first. New in handoff 0.31.0 and board 0.10.0, and not yet stable |
+| `> unabout <name> · <time>` | `flowkit-board apply` took a task's goal off (its `unabout`, a To Do page's Remove): the task has none until a newer `> about` line of `apply`'s ([The board's JSON](#the-boards-json)). New in board 0.15.0, and not yet stable |
 | `> told <name> · <time> · <line>` | `flowkit-session tell` typed a line to the session: its text, one line (white space one space) of at most 200 characters, cut with `…`, everything after the second ` · `; no request link is read from it. New in handoff 0.32.0 and board 0.11.0, and not yet stable |
 | `> stopped <name> · <time>` | `flowkit-session stop` (or `tell --stop`) pressed Escape to end the session's turn. New in handoff 0.32.0, and not yet stable |
 | `> handover <id> · <name> · <time>` | where a hand-over of `flowkit-session hand` went: a launch for it, `<name>` the launched session's, written before its `> launched` line (before `> queued` for a launch the gate queues); `into` in place of the name for one sent into a task already running (`flowkit-session hand --into`). The file from it down to the next `> handover` line is that target's window, which the board works its state out from; no request link is read from it. New in handoff 0.32.0 and board 0.11.0, and not yet stable |
 | `> asked <name> · <time> · <who>, <where>` | a launch marked as a person's request, on your word (`flowkit-spawn --asked-by "Dana, Slack"`): written before its `> launched` line, once it starts (a queued launch keeps the mark until then). The mark rides that session and, by name alone, those its chain owes (the board README's "What a To Do page reads"); `<where>` is what follows the first comma, none without one. No request link is read from it. New in handoff 0.35.0 and board 0.13.0, and not yet stable |
 
 Stable: the file's place, the section heading, the `Next:` line of a close, and for each line above
-but `> discarded`, `> dropped`, `> autoclosed`, `> about`, `> told`, `> stopped`, `> handover` and `> asked` its first word and that a name follows
+but `> discarded`, `> dropped`, `> autoclosed`, `> about`, `> unabout`, `> told`, `> stopped`, `> handover` and `> asked` its first word and that a name follows
 it. The text after that is for people and may be reworded, but for the `· by <who>` that ends a
 `> launched` line and the whole of a `> about` line, which are data, new and not yet stable.
 `> discarded`, `> dropped`, `> autoclosed` and `> about` are new and not yet stable, as what writes
@@ -1564,8 +1565,9 @@ More verbs, new and not yet stable too (the `board` README has each in full):
   on stdin as a JSON list, each with the step's `at` as the check saw it, makes them under the ticks'
   file's lock and reports each one: `applied`, `already`, `gone` (the step as the check saw it is not
   there now: its story's file changed since, and nothing is made for it) or `refused` (a drop of a
-  watch's line, which is only ticked, or a title that is no one shorter line). Nothing starts a check
-  by itself. New in board 0.10.0, and not yet stable: what a task is for. The digest's `stories` each
+  watch's line, which is only ticked, or a title that is no one shorter line). Up to board 0.14.0
+  nothing started a check by itself; new in 0.15.0, with `handoff` 0.38.0, `check --auto` does (the
+  board README, "The To Do Check by itself"). New in board 0.10.0, and not yet stable: what a task is for. The digest's `stories` each
   have the story's `about` (null with none), its text says `About: <line>` or `About: none yet.`
   under each task, and the session writes `about <task>: <line>` for a task with none: `check`
   prints them in `abouts`, `[{"story", "text"}]`, one a task at most, made one line of at most 200
@@ -1574,7 +1576,11 @@ More verbs, new and not yet stable too (the `board` README has each in full):
   <text>` to that story's file while it has no `> about` line at all; its result has `story` where a
   step's has `key`: `applied`, `already` (the file has one, a launch's or the check's), `gone` (no such
   story file), or `refused` (`why`: `text`, nothing left of it once made one line; `story`, its file
-  could not be read). An about is no tick: it leaves the ticks' file as it is.
+  could not be read). An about is no tick: it leaves the ticks' file as it is. New in board 0.15.0:
+  it appends while the task has no goal (the story's `about`), and with `"replace": true` whatever
+  goal it has, `already` for the same text; `{"do": "unabout", "story": "<slug>"}` appends `> unabout
+  to-do-check · <time>` while the task has a goal, `already` while it has none (the board README,
+  "`flowkit-board digest`, `check` and `apply`").
 - `flowkit-board version [--json]` prints the plugin's version, the snapshot's and the ticks'
   file's, and the runtime it found (`bun`, `node` or none). It answers without a runtime: that is
   how a caller learns one is missing. New in board 0.9.0: `check`, the version of the To Do Check's

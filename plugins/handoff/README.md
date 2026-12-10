@@ -2333,9 +2333,11 @@ after the launch's `> launched` line, while the file has no such line of a launc
 task's first launch that says it writes it, once. The line is made one line (white space and
 control characters one space) of at most 200 characters, cut with `…`; a queued launch keeps it
 until it starts; a one-off writes none; an empty one is refused (exit 2). The To Do Check writes
-one for a task without, `> about to-do-check · …`, which a launch's line comes before (the board
-README's "The To Do Check"; [`docs/extending.md`](../../docs/extending.md), "The story file's
-lines").
+one for a task without, `> about to-do-check · …` (the board README's "The To Do Check";
+[`docs/extending.md`](../../docs/extending.md), "The story file's lines"). New in 0.38.0, with
+board 0.15.0: the board takes a launch's line as the task's goal only where that launch started the
+story (its first `> launched` line, with no section above it), and a line the check's `apply` writes
+after it replaces it, or takes it off (`> unabout`); a later launch's line says what that launch was for.
 
 `flowkit-spawn --asked-by "<name>, <where>"` (new in 0.35.0, not yet stable) marks a launch as a person's
 request, on your word alone (a colleague's message you pasted, with whom it is from: `--asked-by
