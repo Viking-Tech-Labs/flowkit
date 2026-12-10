@@ -1327,6 +1327,7 @@ test("the check's answer names who waits on a step, and gives no parts to a line
       '2 parts: a | b | c', // a line of a watch: unread
       '3 outdated: replaced',
       '3 parts: x',
+      '3 person: None.', // names nobody: passed over
       '4 unsure: no word',
       '4 parts: d | e | f',
       '- **4 person:** `Sam Doe`',

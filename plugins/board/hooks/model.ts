@@ -2488,9 +2488,11 @@ export const CHECK_AUTO_PROMPT = checkPrompt(true)
 // (`parts`), a second `again`. It is a proposal of its own after its step's answer, and no answer: a step it alone
 // names is unanswered; the parts of a step answered done or outdated are passed over. A `<n> person: <name>` line
 // is who waits on step n (`people`), made one line of at most PERSON_MAX characters: no answer either; one for no
-// step's number is unread, a second `again`, one with no name passed over. With `auto` (the automatic run's), a
-// `shorter` is `keep`, and so is a `done` or an `outdated` of a step noted under `unticked` after its `at`.
+// step's number is unread, a second `again`, one with no name, or one that names nobody (NOBODY), passed over. With
+// `auto` (the automatic run's), a `shorter` is `keep`, and so is a `done` or an `outdated` of a step noted under
+// `unticked` after its `at`.
 const PERSON_MAX = 60
+const NOBODY = /^(?:none|n\/?a|nobody|no[ -]?one|unknown|[-–—]+)\.?$/i
 const PERSON_ANSWER = /^\s*(?:[-*]\s+)?(?:\*\*)?#?(\d+)(?:\*\*)?\s*[.):—–-]?\s*(?:\*\*)?person(?:\*\*)?\s*:(?:\*\*)?\s*(.*)$/i
 const PARTS_ANSWER = /^\s*(?:[-*]\s+)?(?:\*\*)?#?(\d+)(?:\*\*)?\s*[.):—–-]?\s*(?:\*\*)?parts(?:\*\*)?\s*:(?:\*\*)?\s*(.*)$/i
 const NUMBERED = /^\s*(?:[-*]\s+)?(?:\*\*)?#?(\d+)\b/
@@ -2538,7 +2540,7 @@ export const answersOf = (
       const name = aboutLine(unquote((person[2] ?? '').replace(/^\*\*\s*|\s*\*\*$/g, '').trim()), PERSON_MAX)
       if (!byNumber.has(n)) unread.push({ line, why: 'number' })
       else if (persons.has(n)) unread.push({ line, why: 'again' })
-      else if (name !== '') persons.set(n, name)
+      else if (name !== '' && !NOBODY.test(name)) persons.set(n, name)
       continue
     }
     const about = ABOUT_ANSWER.exec(line)
