@@ -253,10 +253,11 @@ class Handoff(unittest.TestCase):
             story = handoff.story_read(case["story"].encode("utf-8"))
             steps = handoff.story_steps("st", story)
             self.assertEqual([{"key": step["key"], "text": step["text"]} for step in steps], case["steps"], case["case"])
-            if "ticks" in case:  # a Final report's step ticked under the key of the section that wrote it (report_ticks)
+            if "ticks" in case:  # a Final report's step ticked under the key of the section that wrote it, or no longer as its own (report_ticks)
                 handoff.BOARD_TICKS = self.tmp / "board-ticks.json"
                 handoff.BOARD_TICKS.write_text(json.dumps(case["ticks"]))
-                self.assertEqual(sorted(handoff.report_ticks("st", story, *handoff.board_tick_marks())), case["reportTicks"], case["case"])
+                carried, stale = handoff.report_ticks("st", story, *handoff.board_tick_marks())
+                self.assertEqual((sorted(carried), sorted(stale)), (case["reportTicks"], case.get("staleTicks", [])), case["case"])
 
     def test_record_refuses_a_for_me_step_an_earlier_close_still_holds_or_one_the_board_would_hide(self):
         story = self.tmp / "claude" / "stories" / "my-story.md"

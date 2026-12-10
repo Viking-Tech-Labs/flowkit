@@ -293,11 +293,13 @@ const ticks = text(`${root}/flowkit/board-ticks.json`)
 // runs): this command writes nothing.
 const marks = ticksOf(ticks)
 const carried = marks !== undefined && stories !== undefined && isCarryDue(ticks) ? carryOf(stories, marks) : []
-// a final report's step copied whole from a section whose listing you ticked is ticked too (reportTicksOf)
+// a final report's step copied whole from a section whose listing you ticked is ticked too, and a report's key whose
+// own tick a later listing of its words outdated is not, its time, drop and send with it (reportTicksOf)
 const reported =
   marks === undefined || stories === undefined
     ? undefined
     : reportTicksOf(stories, { ...marks, ...Object.fromEntries(carried.map(key => [key, true])) }, tickTimesOf(ticks), dropsOf(ticks), sentOf(ticks), untickedOf(ticks))
+const own = map => Object.fromEntries(Object.entries(map).filter(([key]) => reported?.stale.includes(key) !== true))
 const beside = {
   workspaces: workspacesOf(text(`${env.XDG_CONFIG_HOME || `${homedir()}/.config`}/flowkit/workspaces.conf`) ?? ''),
   filed: filedOf(entries),
@@ -315,12 +317,12 @@ const beside = {
   restore,
   asked,
   parked,
-  ticks: marks === undefined ? undefined : { ...marks, ...Object.fromEntries(carried.map(key => [key, true])), ...reported?.ticks },
-  tickedAt: { ...tickTimesOf(ticks), ...reported?.at },
-  drops: { ...dropsOf(ticks), ...reported?.drops },
+  ticks: marks === undefined ? undefined : { ...own(marks), ...Object.fromEntries(carried.map(key => [key, true])), ...reported?.ticks },
+  tickedAt: { ...own(tickTimesOf(ticks)), ...reported?.at },
+  drops: { ...own(dropsOf(ticks)), ...reported?.drops },
   titles: titlesOf(ticks),
   parts: checkedPartsOf(ticks),
-  sent: { ...sentOf(ticks), ...reported?.sent },
+  sent: { ...own(sentOf(ticks)), ...reported?.sent },
   unticked: untickedOf(ticks),
   // the To Do Check's automatic run's file, and whether its run under way lives (a process of this boot)
   checks,

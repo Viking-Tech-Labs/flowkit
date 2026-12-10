@@ -3958,22 +3958,28 @@ def board_tick_marks():
 
 
 def report_ticks(slug, story, ticks, at, unticked):
-    """The keys of the story's newest Final report that count as ticked though the ticks file does not
-    hold them, as the board's reportTicksOf reads them: a step copied whole, whose newest listing in a
-    section before the report that is no Final report has it ticked under that section's key, unless an
-    untick of the report's key came after that tick."""
+    """The keys of the story's newest Final report as the board's reportTicksOf reads them, (carried,
+    stale). Carried, counted ticked though the ticks file does not hold them: a step copied whole, whose
+    newest listing in a section before the report that is no Final report has it ticked under that
+    section's key, unless an untick of the report's key came after that tick. Stale, held by the file
+    and not counted: every Final report's step of those words has the report's key, so its own tick
+    counts only while no section that is no Final report lists the words from the tick's minute on."""
     sections = story["sections"] if story else []
     finals = [n for n, section in enumerate(sections) if section["final"]]
-    carried = set()
+    carried, stale = set(), set()
     for text in sections[finals[-1]]["forMe"] if finals else []:
         words = step_words(step_head(text))
         key = f"{slug}|{sections[finals[-1]]['name']}|{words}"
-        source = next((x for x in reversed(sections[:finals[-1]])
-                       if not x["final"] and any(step_words(step_head(t)) == words for t in x["forMe"])), None)
+        lists = [x for x in sections if not x["final"] and any(step_words(step_head(t)) == words for t in x["forMe"])]
+        since = at.get(key)
+        if key in ticks and since is not None and any(
+                datetime.strptime(x["at"], "%Y-%m-%d %H:%M").timestamp() * 1000 >= since - since % 60000 for x in lists):
+            stale.add(key)
+        source = next((x for x in reversed(sections[:finals[-1]]) if x in lists), None)
         src = source and f"{slug}|{source['name']}|{words}"
-        if key not in ticks and src in ticks and not unticked.get(key, -math.inf) > at.get(src, -math.inf):
+        if (key not in ticks or key in stale) and src in ticks and not unticked.get(key, -math.inf) > at.get(src, -math.inf):
             carried.add(key)
-    return carried
+    return carried, stale
 
 
 STEP_LABELS = ("What happened", "Why you", "What to do", "What to expect")  # a step's four parts, in their order
@@ -4016,7 +4022,8 @@ def for_me_again(slug, path, text):
         story = story_read(path.read_bytes())
     except OSError:
         story = None
-    ticks = marks[0] | report_ticks(slug, story, *marks)
+    carried, stale = report_ticks(slug, story, *marks)
+    ticks = marks[0] - stale | carried
     held = {}
     for step in story_steps(slug, story):
         if step["key"] not in ticks:
