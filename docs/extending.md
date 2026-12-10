@@ -1259,6 +1259,13 @@ tmux set-option -g @flowkit_restored "$(date +%s)"     # the restore is over
 tmux set-option -gu @flowkit_restored                  # a restore starts
 ```
 
+`capacity.conf`'s `restore_cmd` (new in `handoff` 0.37.0, beside `restore_check`) is the command
+`flowkit-capacity restore` runs to bring your sessions back after a restart (the `handoff` README,
+"After a restart"): it starts what it needs, a tmux server too, from an allowlisted environment and
+with no terminal. A restore it starts is one these lines are for: set the option at its end, so
+that launches into the server it started need not wait for its third minute. What it brings back is
+told by `claude agents`, not by the option: `restore` waits for the sessions themselves.
+
 A new server starts without the option, so with nothing that sets it a missing session is made
 from the server's third minute on. flowkit never starts a tmux server by itself: `flowkit-start
 tmux` runs the command you name for that ([above](#flowkit-start-a-start-by-a-program)). Until the session may be
