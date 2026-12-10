@@ -1349,9 +1349,11 @@ cap test = 2                # at most 2 test chains at once; without a cap line 
   as when a device it needs is busy. A launch into a chain of the kind already, or the next slice
   of one, adds no chain and does not wait. `start`, `--over-cap` and a watch's launch go over the
   cap as over the slots, logged `over-cap`.
-- A launch that waits for its kind's cap holds back no later launch of another kind, unlike one
-  that waits for a slot: none waits behind it for a slot or for a resource it needs, so a review
-  starts beside it. Launches of its kind keep their order.
+- A launch that waits for its kind's cap holds back no later launch of another kind: none waits
+  behind it for a slot or for a resource it needs, so a review starts beside it. Launches of its
+  kind keep their order. One that waits for a slot holds back no resource either (new in
+  0.36.0), but once it has waited `wait_minutes` every later launch that needs a slot waits behind
+  it.
 - `take` of a resource that would make the session's chain one chain too many of a capped kind
   is refused with exit 1, as a busy one is: `cap test 2/2 (a, yours): take it again once one of
   them is done`. A chain of that kind already takes more. Your own `hold` is never refused, and it
@@ -1468,7 +1470,8 @@ after the refusals and before anything is typed:
 - The queue keeps its order: a watch's launches, those `start` put first, priority, the rest,
   each oldest first ("Priority, and what passes in the queue" below). A launch never passes an
   earlier one that waits for a resource it needs too; since 0.34.0 it passes one that waits for a
-  slot when it fits itself, until that one has waited `wait_minutes`. `flowkit-capacity start`
+  slot when it fits itself, until that one has waited `wait_minutes`, and since 0.36.0 one that
+  waits for a slot wants none of its needs until it has room. `flowkit-capacity start`
   puts a launch first in line, behind a watch's launches, and over the cap; a chain's next slice
   whose closer holds a resource such a launch needs is queued behind it, as behind a watch's launch.
 - A launch that waits in the queue already is not made twice: one whose story and name, or whose
@@ -1511,9 +1514,13 @@ and the rest, and a launch that fits starts ahead of one that waits for slots:
   needs a slot waits behind it, as all of them did before. That ends the passing, not the wait:
   the chains that started meanwhile run their next slices, which never wait for a slot, so it
   still waits for them to end, as a launch always waited for the chains already running.
-  Resources keep their rule: a launch never passes an earlier one that waits for a resource it
-  needs too, and one that waits for a slot still wants what its `Needs:` line names. With the
-  slots full, everything that needs one waits, or starts on `flowkit-capacity start`.
+  Resources keep their rule: a launch never passes an earlier one that has room and waits for a
+  resource it needs too, and such a one wants every need on its `Needs:` line. With the slots
+  full, everything that needs one waits, or starts on `flowkit-capacity start`.
+- A launch that waits for slots wants none of its needs until it has room, whatever its wait
+  (new in 0.36.0). A launch that fits, or a chain's next slice that needs no slot, takes them
+  meanwhile, so a repository's one checkout no longer sits free behind a launch that waits for
+  room. Once that launch has room it wants them again, and waits for the chain that took one.
 - Priority changes the order only: it stops nothing that runs, keeps no slot back and lifts no
   cap. A chain's next slice still takes over what its closer holds, the one checkout of a
   `checkouts = 1` repository included, so a priority launch that needs it waits for that chain.
@@ -1622,7 +1629,8 @@ chain at the weight it counts now), every item for all its needs at once and for
 in the drain's order at each moment (a launch of the rest joins priority once it has waited
 `wait_minutes`, and an item in a `priority` folder is priority); a launch that fits passes an
 earlier one that waits for a slot until that one has waited `wait_minutes`, and nobody passes an
-earlier one that wants the same resource. A slice lasts its repo's
+earlier one that wants the same resource; one that waits for a slot wants none (new in
+0.36.0). A slice lasts its repo's
 median from the log (from a slice's launch to its own gate call for the next one, the minutes that
 call sat in a load hold taken off, spans over 12 hours left out), or `slice_minutes` until a repo
 has three spans. A running slice already past its median is given ten minutes yet. Every time is
