@@ -1146,7 +1146,7 @@ def plain(what):
 
 WHY_YOU = {"red": "the watch starts one fix slice for a red, and the request is red again after it",
            "red of no request": "the watch starts a fix slice for a merge or pull request alone, and the red of a check or a branch ends it",
-           "blocked":"the merge waits for a hand the watch does not have",
+           "blocked": "the merge waits for a hand the watch does not have",
            "report": "the watch has ended, and nothing else looks at it"}
 
 
@@ -1229,7 +1229,7 @@ def section(arm, t):
     if "worktree" in arm["did"]:
         done.append(arm["kept"] or "the fix worktree removed")
     left = left_line(arm)
-    mine ="FOR ME\n" + "\n".join(f"{n}. {text}" for n, text in enumerate(for_me, 1)) if len(for_me) > 1 else \
+    mine = "FOR ME\n" + "\n".join(f"{n}. {text}" for n, text in enumerate(for_me, 1)) if len(for_me) > 1 else \
         f"FOR ME - {'1. ' + for_me[0] if for_me else 'nothing new'}"
     watch = " · ".join(filter(None, [f"Watch: {out['what']} {clock(out['at'])}", arm["sha"] and f"sha {arm['sha'][:7]}",
                                      f"{minutes_of(arm, out['at'])} min", arm.get("url")]))
