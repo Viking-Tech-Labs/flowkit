@@ -1242,11 +1242,14 @@ export const freeWatchesOf = (running: string | undefined, record: string | unde
 }
 
 // The export's `restore`: the sessions that ran before the machine last booted and are missing (`missing`,
-// capacity.py's missing()), when the last pass before it ran (`before.at`), whether capacity.conf names a
-// restore_cmd (`command`), and the last run of `flowkit-capacity restore` (`run`). Null when nothing is
-// missing and no run is known. The board has no boot id: a running.json written before this boot
-// (`booted`) is turned as a pass would turn it (capacity.py's turned()). A run that says `running` while its
-// worker is gone, or that began before this boot, ended with no result.
+// capacity.py's missing(), each with the role and story the turn gave it), when the last pass before it ran
+// (`before.at`), whether capacity.conf names a restore_cmd (`command`), the last run of `flowkit-capacity
+// restore` (`run`), and until when launches wait for them (`hold`, capacity.py's boot_hold(): `offText` is
+// capacity/restart-hold-off). Null when nothing is missing and no run is known. The board has no boot id: a
+// running.json written before this boot (`booted`) is turned as a pass would turn it (capacity.py's
+// turned()), with no role, and holds nothing; the off mark counts by its time. A run that says `running`
+// while its worker is gone, or that began before this boot, ended with no result.
+const BOOT_HOLD = 15 * 60_000 // capacity.py's BOOT_HOLD: how long after the boot's first pass launches wait at most
 export const restoreOf = (
   runningText: string | undefined,
   restoreText: string | undefined,
@@ -1255,6 +1258,7 @@ export const restoreOf = (
   now: number,
   booted: number | undefined,
   isAlive: (pid: number) => boolean,
+  offText?: string,
 ): Restore | null => {
   const file = jsonOf(runningText, RUNNING_VERSION)
   const run = jsonOf(restoreText, RESTORE_VERSION)
@@ -1281,15 +1285,17 @@ export const restoreOf = (
   const terminal = (live ?? []).filter(a => a.pid && a.kind !== 'background')
   const isLive = (s: Obj): boolean =>
     terminal.some(a => a.sessionId === s.id || (typeof s.name === 'string' && s.name !== '' && a.name === s.name && a.cwd === s.cwd))
-  const missing = listed(before?.sessions)
-    .filter(s => !((s.id as string) in back) && !closed.has(s.id as string) && (secOf(s.until) ?? 0) > t && !isLive(s))
-    .map(s => {
-      const id = s.id as string
-      const cwd = typeof s.cwd === 'string' ? s.cwd : ''
-      const pane = typeof s.pane === 'string' && s.pane !== '' ? s.pane : null
-      const name = (typeof s.name === 'string' && s.name) || cwd.replace(/\/+$/, '').split('/').pop() || id.slice(0, 8)
-      return { id, name, cwd, pane, restorable: pane !== null, tried: tried.has(id) }
-    })
+  const looked = listed(before?.sessions).filter(
+    s => !((s.id as string) in back) && !closed.has(s.id as string) && (secOf(s.until) ?? 0) > t && !isLive(s),
+  )
+  const textOf = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null)
+  const missing = looked.map(s => {
+    const id = s.id as string
+    const cwd = typeof s.cwd === 'string' ? s.cwd : ''
+    const pane = typeof s.pane === 'string' && s.pane !== '' ? s.pane : null
+    const name = (typeof s.name === 'string' && s.name) || cwd.replace(/\/+$/, '').split('/').pop() || id.slice(0, 8)
+    return { id, name, cwd, pane, restorable: pane !== null, tried: tried.has(id), role: isOld ? null : textOf(s.role), story: isOld ? null : textOf(s.story) }
+  })
   const pid = secOf(run.pid)
   const isGone = run.state === 'running' && (!isThisBoot || pid === null || !isAlive(pid))
   const last: RestoreRun | null =
@@ -1299,31 +1305,68 @@ export const restoreOf = (
           started: msOfSec(run.started),
           ended: isGone ? null : msOfSec(run.ended),
           result: isGone || typeof run.result !== 'string' ? null : run.result,
+          said: textOf(objOf(run.ran).said),
         }
       : null
+  // The hold after the boot, once the boot's first pass wrote the file: a missing session ran in a tmux pane
+  // just before the boot (not `carried`), no run of this boot ended (a declined one did not), no
+  // `restart-hold off` since the boot, and the quarter hour from that pass is not over.
+  let mark: Obj = {}
+  try {
+    mark = objOf(JSON.parse(offText ?? 'null'))
+  } catch {}
+  const turned = secOf(objOf(file.before).turned)
+  const lifted = secOf(mark.at)
+  const until = turned === null ? null : Math.round(turned * 1000) + BOOT_HOLD
+  const hold =
+    until !== null &&
+    now < until &&
+    booted !== undefined &&
+    (secOf(file.at) ?? -Infinity) * 1000 >= booted &&
+    file.command === true &&
+    looked.some(s => typeof s.pane === 'string' && s.pane !== '' && s.carried !== true) &&
+    !(isThisBoot && last?.state === 'done' && last.result !== 'declined') &&
+    !(lifted !== null && lifted * 1000 >= booted)
+      ? { until }
+      : null
   if (missing.length === 0 && last === null) return null
-  return { before: before === null ? null : { at: msOfSec(before.at) }, missing, command: file.command === true, run: last }
+  return { before: before === null ? null : { at: msOfSec(before.at) }, missing, command: file.command === true, run: last, hold }
 }
 
-// The Pane's line of a restore: who is missing since the boot and what brings them back, and the last run.
-export const restoreLine = (r: Restore): string => {
+// The Pane's line of a restore: who is missing since the boot (by role once every one's is known) and what
+// brings them back, and the last run; after a run since the boot (`booted`) that declined, what its command said
+// in place of both.
+const ROLES = ['coordinator', 'slice', 'reporter', 'one-off']
+export const restoreLine = (r: Restore, booted?: number): string => {
   const panes = r.missing.filter(s => s.restorable)
   const tried = panes.filter(s => s.tried).length
   const run = r.run
+  const roles = r.missing.every(s => s.role !== null && ROLES.includes(s.role))
+    ? ROLES.flatMap(role => {
+        const n = r.missing.filter(s => s.role === role).length
+        return n === 0 ? [] : [`${n} ${role}${n === 1 ? '' : 's'}`]
+      })
+    : []
+  const isDeclined = run?.state === 'done' && run.result === 'declined' && (booted === undefined || (run.started ?? 0) >= booted)
+  const at = run?.ended ?? run?.started ?? null
   return [
     ...(r.missing.length === 0
       ? []
       : [
-          `${r.missing.length} ${r.missing.length === 1 ? 'session' : 'sessions'} from before the restart missing`,
+          `${r.missing.length} ${r.missing.length === 1 ? 'session' : 'sessions'} from before the restart missing${roles.length === 0 ? '' : ` (${roles.join(', ')})`}`,
           `${panes.length} in a tmux pane${tried === 0 ? '' : ` (${tried} tried)`}`,
-          panes.length === 0 ? 'none to bring back' : r.command ? '`flowkit-capacity restore` brings them back' : 'no restore_cmd in capacity.conf',
+          ...(isDeclined
+            ? []
+            : [panes.length === 0 ? 'none to bring back' : r.command ? '`flowkit-capacity restore` brings them back' : 'no restore_cmd in capacity.conf']),
         ]),
     ...(run === null
       ? []
       : [
-          run.state === 'running'
-            ? `restore running since ${run.started === null ? '?' : clockOf(run.started / 1000)}`
-            : `last restore ${run.started === null ? '' : `${clockOf(run.started / 1000)} `}${run.result ?? 'ended with no result'}`,
+          isDeclined
+            ? `restore_cmd declined${at === null ? '' : ` at ${clockOf(at / 1000)}`}${run.said === null ? '' : `: ${run.said}`}`
+            : run.state === 'running'
+              ? `restore running since ${run.started === null ? '?' : clockOf(run.started / 1000)}`
+              : `last restore ${run.started === null ? '' : `${clockOf(run.started / 1000)} `}${run.result ?? 'ended with no result'}`,
         ]),
   ].join(' · ')
 }
@@ -1828,10 +1871,16 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
       : {
           capacity: {
             ...gate.capacity,
-            // a queued launch's mark: the one it keeps until it starts (--asked-by), else that of the chain that queued it
+            // a queued launch's mark: the one it keeps until it starts (--asked-by), else that of the chain that queued it;
+            // while launches wait for the sessions from before a restart, no start before the hold's end
             queue: gate.capacity.queue.map(q => {
               const kept = (beside.status as CapacityStatus).queue.find(r => r.id === q.id)?.asked
-              return { ...q, askedBy: typeof kept === 'string' && strip(kept) !== '' ? whoOf(kept) : markOf(q.story, c => c.names.has(q.name)) }
+              const hold = beside.restore?.hold ?? null
+              return {
+                ...q,
+                eta: hold === null || q.eta === null ? q.eta : Math.max(q.eta, hold.until),
+                askedBy: typeof kept === 'string' && strip(kept) !== '' ? whoOf(kept) : markOf(q.story, c => c.names.has(q.name)),
+              }
             }),
             restartHold: beside.restartHold ?? null,
           },
@@ -2177,21 +2226,27 @@ const dayOf = (seconds: number): string => {
   const d = new Date(seconds * 1000)
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
-export const capacityParts = (status: CapacityStatus, now: number): string[] => {
+export const capacityParts = (status: CapacityStatus, now: number, restore?: Restore | null): string[] => {
   if (status.version !== STATUS_VERSION) return [`status.json version ${status.version}, this board reads ${STATUS_VERSION}`]
   // the soonest start: a light launch may pass the first in line; one that waits for a tmux server, or whose
-  // start lies before the file was written (the forecast could not place it), says nothing of the next
+  // start lies before the file was written (the forecast could not place it), says nothing of the next; while
+  // launches wait for the sessions from before a restart (restoreOf's hold), none starts before its end
+  const hold = restore?.hold ?? null
   const next = Math.min(...status.queue.flatMap(q => (q.eta === null || q.waits || q.eta < status.at ? [] : [q.eta])))
   const stalled = status.chains.flatMap(c => c.sessions.filter(s => s.stalled).map(s => s.name))
+  const back = restore?.missing.filter(s => s.restorable).length ?? 0
   return [
     `slots ${status.agents === 'known' ? status.used : '?'}/${status.slots}`,
     // a kind's cap only while it is reached: an over-cap launch can pass it (3/2); unknown liveness shows none
     ...(status.agents === 'known' && Array.isArray(status.caps) ? status.caps : []).flatMap(c =>
       typeof c?.used === 'number' && c.used >= c.cap ? [`cap ${c.kind} ${c.used}/${c.cap}`] : [],
     ),
+    ...(hold === null
+      ? []
+      : [`restart hold until ${clockOf(hold.until / 1000)}: ${back} ${back === 1 ? 'session' : 'sessions'} from before the restart not back`]),
     ...(status.queue.length === 0
       ? []
-      : [`queued ${status.queue.length}${next === Infinity ? '' : ` (next ~${clockOf(next)})`}`]),
+      : [`queued ${status.queue.length}${next === Infinity ? '' : ` (next ~${clockOf(hold === null ? next : Math.max(next, hold.until / 1000))})`}`]),
     ...status.resources.map(r =>
       r.session === null
         ? `${r.name} free`
