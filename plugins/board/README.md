@@ -354,7 +354,7 @@ else `default`) and `tests`, its lines. A line has the fields of a story's `test
 
 - `yours`: whether it waits on you, by the rule `handoff`'s reminders apply: its `stage` is `ready`
   or `testing` and its gate does not start `merges on green` ("What a To Do page reads" below; up
-  to `board` 0.11.0 its `state` had to say `to test`). The gate's words alone count for nothing: a
+  to `board` 0.12.0 its `state` had to say `to test`). The gate's words alone count for nothing: a
   line long tested still says `Gate: your device test`. A line stands on its own stage, whatever
   state its story is in.
 - `story`: the story its item names by its first word: that word is the story's name, or starts
@@ -406,7 +406,7 @@ Every story whose `state` is `needs-you` has an item. A story's reporter that wa
 one too, though it does not turn its story's card. A kind whose source cannot be read (no pending
 record, no `status.json`, no sessions) is not listed, and the others still are.
 
-**What a To Do page reads** (new, not yet stable, with `handoff`'s test-queue stages, device
+**What a To Do page reads** (new in 0.13.0, not yet stable, with `handoff`'s test-queue stages, device
 notes and marks of the same release). Every field here is added to an object described above; a
 reader that does not know one reads the rest as before. `tests/fixtures/todo.json` holds one of
 each, with the lines of the files that make them and the commands run on them: the plugin's tests
@@ -556,7 +556,7 @@ be read; `digest` then prints nothing on stdout and a line on stderr.
 | `version` | `1`; raised when a field here is renamed or dropped |
 | `at` | when it was taken, epoch milliseconds |
 | `isAgentsKnown` | as the snapshot's: `false` when `claude agents` gave no list. A story's `state` and `why` and a session's `state` are then read from the story files and the watches alone, so a session at work reads `closed` or `named`; `text` says so, and the session is told to rest no `done` or `outdated` on them |
-| `steps` | the open steps, numbered from 1 in the snapshot's order (story by story, newest first within one): `n`, `key`, `story`, `text`, `from`, `at`, `title` (the one `apply` kept, else `null`), `requests`, `watch` and `later` as in the snapshot, `parts` as in the snapshot (new, not yet stable: `null` for a step whose text has no labels and that the check gave none), and `sessions`, below |
+| `steps` | the open steps, numbered from 1 in the snapshot's order (story by story, newest first within one): `n`, `key`, `story`, `text`, `from`, `at`, `title` (the one `apply` kept, else `null`), `requests`, `watch` and `later` as in the snapshot, `parts` as in the snapshot (new in 0.13.0, not yet stable: `null` for a step whose text has no labels and that the check gave none), and `sessions`, below |
 | `stories` | one per story that has a step there: `story`, `workspace`, `state`, `why`, `closes` and (new in 0.10.0) `about` as in the snapshot, `since`: the sections of its file after the oldest of its steps' sections, oldest first, the newest eight of them, each `name`, `at`, `final` (a final report), `next` (its `Next:` text, at most 80 characters, else `null`) and `watch` (the words of a watch's `Watch:` line, else `null`), and `earlier`: how many older ones `since` leaves out |
 | `skipped` | the keys asked for that are no open step now, and the open steps past the 150, each `key` and `why` |
 | `text` | what the check's session reads: the same, in words, with the time it was taken |
@@ -586,7 +586,7 @@ nothing of yours runs and nothing of yours is told about it; it needs a Claude C
 `--safe-mode`. The session reads the digest and nothing else, and answers each number on a line of
 its own: `<n> keep`, `<n> done: <why>`, `<n> outdated: <why>`, `<n> shorter: <a title>` or `<n>
 unsure: <why>`; and (new in 0.10.0) for a task whose `about` is `null` one line `about <task>: <what
-it is for>`, the digest's `text` saying `About: none yet.` under it; and (new, not yet stable) for a step whose `parts` is `null` one line `<n> parts: <what happened> | <why you> | <what to do>`, the digest's `text` saying `Parts: none yet.` under it. A step with labels of its own, or with the parts an earlier check gave it, gets none. Its answer names numbers only: flowkit maps each back to its step's key, so an
+it is for>`, the digest's `text` saying `About: none yet.` under it; and (new in 0.13.0, not yet stable) for a step whose `parts` is `null` one line `<n> parts: <what happened> | <why you> | <what to do>`, the digest's `text` saying `Parts: none yet.` under it. A step with labels of its own, or with the parts an earlier check gave it, gets none. Its answer names numbers only: flowkit maps each back to its step's key, so an
 answer can name no step the digest did not number, and a step's text, whatever it says, cannot
 make the session write anything. The check prints one JSON object, every key there whatever
 happened:
@@ -595,10 +595,10 @@ happened:
 |---|---|
 | `version`, `at`, `isAgentsKnown` | as the digest's |
 | `count` | how many steps the session was given |
-| `proposals` | in the order of their numbers, one per step the session proposes something for: `n`, `key`, `story`, `text`, `at` (the step's, to hand to `apply`), `answer` (`done`, `outdated`, `shorter` or `unsure`), `do` (what `apply` would do: `tick`, `drop`, `title`, or `null` for nothing), `title` (for `shorter`, else `null`) and `why` (the session's words, else `null`). New, and not yet stable: a step's `parts` line is a proposal of its own, after its answer's, with `answer` and `do` `parts`, `title` and `why` `null`, and `parts`, `{happened, why, todo}`, each made one line as `apply` keeps it (`null` where the session left it empty), to hand to `apply` as they are, at the top of its change (`{"key", "do": "parts", "at", "happened", "why", "todo"}`), never as the proposal whole, whose own `why` is the session's; every other proposal has `parts` `null`. A `parts` line is no answer: a step it alone names is in `unanswered` |
+| `proposals` | in the order of their numbers, one per step the session proposes something for: `n`, `key`, `story`, `text`, `at` (the step's, to hand to `apply`), `answer` (`done`, `outdated`, `shorter` or `unsure`), `do` (what `apply` would do: `tick`, `drop`, `title`, or `null` for nothing), `title` (for `shorter`, else `null`) and `why` (the session's words, else `null`). New in 0.13.0, and not yet stable: a step's `parts` line is a proposal of its own, after its answer's, with `answer` and `do` `parts`, `title` and `why` `null`, and `parts`, `{happened, why, todo}`, each made one line as `apply` keeps it (`null` where the session left it empty), to hand to `apply` as they are, at the top of its change (`{"key", "do": "parts", "at", "happened", "why", "todo"}`), never as the proposal whole, whose own `why` is the session's; every other proposal has `parts` `null`. A `parts` line is no answer: a step it alone names is in `unanswered` |
 | `kept` | the numbers it answered `keep` |
 | `unanswered` | the numbers it gave no answer that was read: nothing, or only lines in `unread` |
-| `unread` | its lines that begin with a number and answer nothing, each `line` and `why`: `number` (no step has that number), `again` (a second answer for a number), `word` (none of the five answers, or one with other words after it than a why or a title behind a `:`, a dash or a full stop), `title` (`shorter` without a title shorter than the step's text), and (new) `parts` (a `parts` line for a step whose `parts` is not `null`, with no word in any part, or with more than three parts; a second one for a number is `again`) |
+| `unread` | its lines that begin with a number and answer nothing, each `line` and `why`: `number` (no step has that number), `again` (a second answer for a number), `word` (none of the five answers, or one with other words after it than a why or a title behind a `:`, a dash or a full stop), `title` (`shorter` without a title shorter than the step's text), and (new in 0.13.0) `parts` (a `parts` line for a step whose `parts` is not `null`, with no word in any part, or with more than three parts; a second one for a number is `again`) |
 | `abouts` | new in 0.10.0: what the session says a task with no `about` is for, a task at most once, each `story` and `text` (made one line, white space and control characters one space, at most 200 characters, cut with `…`), to hand to `apply`. A line for a task that has one, that the digest does not list, or with no text is passed over |
 | `skipped` | as the digest's |
 | `session` | `null` when none was started (no open step), else `model` and `effort` as started, and `id`, `costUsd` and `ms` as the session said them (each `null` where it did not) |
@@ -649,7 +649,7 @@ before it. Its result has `story` in the place of `key`: `applied`; `already` (t
 `story` (its file could not be read). An about is no tick: a list of them alone leaves the ticks'
 file as it is and creates none.
 
-New, and not yet stable: `{"key": "<key>", "do": "parts", "happened": "<line>", "why": "<line>",
+New in 0.13.0, and not yet stable: `{"key": "<key>", "do": "parts", "happened": "<line>", "why": "<line>",
 "todo": "<line>"}`, the three parts of an older step whose text has none ("What a To Do page reads"
 above), kept in the ticks' file beside the titles under `parts` (its key's `{happened, why, todo,
 at}`) and given by the export as the step's `parts` with `by` `to-do-check`; a later call replaces
@@ -658,7 +658,7 @@ part left out or empty is `null`. Its result: `applied`; `already` (the same thr
 above; `refused` with `why` `parts` (none of the three has a word) or `labelled` (the step's text
 has parts of its own, which stand).
 
-New, and not yet stable: `{"key": "<key>", "do": "sent"}`, a To Do page's Sent on a message: the
+New in 0.13.0, and not yet stable: `{"key": "<key>", "do": "sent"}`, a To Do page's Sent on a message: the
 step is ticked and its tick notes the send, under `sent` in the ticks' file (its key's time), which
 the export gives as the step's `sentAt`; `untick` takes the note with the tick. Its result: `applied`;
 `already` (sent before); `gone` as above.
