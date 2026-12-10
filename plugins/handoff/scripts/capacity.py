@@ -1366,8 +1366,9 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
     next slice never waits for a slot, and --over-cap skips the slot count. A launch of a kind with
     a `cap`, a chain's next slice too, is queued while that many chains of the kind run, unless it
     joins or follows one (capped); --over-cap skips that count as well, and a launch that waits for
-    its kind's cap holds back no later one that does not. One that waits for a slot wants none of
-    its needs until it has room (turn), so a later launch takes them meanwhile. The launch counts as
+    its kind's cap holds back no later one that does not. One that waits for a slot, by its own room
+    or behind one that has waited the wait limit for one (outside its retry wait, which the drain
+    skips), wants none of its needs until it has room (turn), so a later launch takes them meanwhile. The launch counts as
     its prompt's `Kind:` and what its needs imply (weigh); the kind goes on the log line, the
     marker and the queue entry as `work`. A `queue` and an `over-cap` log line name the chains
     counted then (holders). Resources are taken all or none, for
@@ -1458,7 +1459,14 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
             else:
                 why = room
         mine = {n for n, lease in leased.items() if sid and lease["session"] == sid}
-        wanted = {n for e in earlier if not on_cap(e) and not on_slots(e) for n in e.get("needs", [])}
+        slot_wait, wanted = False, set()
+        for e in earlier:  # in line, as the drain: behind one that has waited the limit for a slot, none has room
+            if on_cap(e):
+                continue
+            if on_slots(e) or slot_wait and not (e.get("continuation") or e.get("over_cap")):
+                slot_wait = slot_wait or (e.get("retry") or 0) <= t and waited(cfg, e, t)
+            else:
+                wanted.update(e.get("needs", []))
         busy = {n: leased[n] for n in needs if n in leased and not (cont and n in mine)}
         later = sorted(n for n in needs - set(leased) if n in wanted)
         fixes = {n for e in waiting if e.get("watch") for n in e.get("needs", [])}

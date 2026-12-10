@@ -2144,6 +2144,31 @@ class Capacity(unittest.TestCase):
                          "g has room and waits for the port f holds: it wants the cache as well")
         self.assertEqual(sorted(self.held()), ["db", "port"])
 
+    def test_the_gate_lets_a_launch_take_what_one_behind_a_slot_waiter_past_the_limit_needs(self):
+        """As the drain: behind a launch that has waited the limit for slots, a later one that needs a
+        slot has no room and wants nothing, unless the first is in its retry wait, which the drain skips."""
+        self.weighted()
+        self.conf.write_text("wait_minutes = 30\n" + self.conf.read_text() + "resource port = a dev server\nresource db = a database\n")
+        rows = []
+        self.four_chains(rows)
+        a, b = ({"sessionId": r["sessionId"], "name": r["name"], "cwd": r["cwd"]} for r in rows[:2])
+        self.assertEqual(capacity.take(rows, a["sessionId"], {"port"})[0], 0)
+        self.assertRegex(self.launch(rows, "e1", "Kind: implementation")[1], r" · id=1 · slots 7/8, implementation needs 2$")
+        self.assertEqual(self.launch(rows, "e2", "Kind: light\nNeeds: port, db")[0], capacity.QUEUED)
+        self.assertRegex(self.queue()[1][1], r"^busy: port", "e2 has room and waits for the port a holds")
+        later = time.time() + 31 * 60
+        slice_ = self.prompt("Kind: implementation\nNeeds: db")
+        path = capacity.state_dir() / "queue" / f"{capacity.entries()[0]['id']}.json"
+        entry = json.loads(path.read_text())
+        capacity.write_json(path, {**entry, "retry": later + capacity.RETRY})
+        code, msg = capacity.gate(rows, str(self.sleeper()), b["cwd"], "b", "b-s2", slice_, [], b, dry=True, t=later)
+        self.assertRegex(msg, r"^QUEUED #3, .* · db wanted by an earlier launch \(dry run",
+                         "e1 is in its retry wait, which the drain skips: e2 has room and wants the db, as the drain holds it")
+        capacity.write_json(path, entry)
+        self.assertEqual(capacity.gate(rows, str(self.sleeper()), b["cwd"], "b", "b-s2", slice_, [], b, t=later),
+                         (0, "continuation"), "e1 has waited the limit for slots, so e2 has no room either and wants no db")
+        self.assertEqual(sorted(self.held()), ["db", "port"])
+
     def test_the_forecast_lets_a_launch_take_what_one_that_waits_for_slots_needs(self):
         f1, a, b, x = (self.repo(n) for n in ("f1", "a", "b", "x"))
         cfg = {**capacity.DEFAULTS, "slots": 4, "weights": {"light": 1, "implementation": 2, "test": 4}, "repos": {}}
