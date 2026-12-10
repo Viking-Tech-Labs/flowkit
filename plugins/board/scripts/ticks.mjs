@@ -221,6 +221,7 @@ try {
         if (next[c.key] !== true) return done('already')
         delete next[c.key]
         dropped.delete(c.key)
+        sending.delete(c.key) // a send of this call goes with the tick, as a drop does
         unticked.add(c.key)
       } else if (c.do === 'title') {
         if (titles[c.key]?.title === c.title.trim()) return done('already')
