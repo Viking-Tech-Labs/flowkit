@@ -127,6 +127,35 @@ class Ladder(unittest.TestCase):
         self.assertEqual(out["permissionDecision"], "allow")
         self.assertEqual(out["updatedInput"]["command"], "flowkit-spawn --effort 'xhigh' x")
 
+    def test_except_opus_lets_opus_max_through_and_asks_for_the_rest(self):
+        self.run_("write", "max=except-opus")
+        self.assertIn("max: on except opus", self.run_("show").stdout)
+        decision = lambda c: (self.gate(c) or {}).get("permissionDecision")
+        for said in ("flowkit-spawn --model fable --effort max x", "claude --effort max -p hi",
+                     "CLAUDE_CODE_EFFORT_LEVEL=max claude", "flowkit-start next st-s2 --confirm /max",
+                     "flowkit-start coord shop --confirm fable/max",
+                     "claude --model opus --effort max -p a; claude --effort max -p b",  # one launch names no model
+                     "claude --model opus --model sonnet --effort max"):
+            self.assertEqual(decision(said), "ask", said)
+        for said in ("flowkit-spawn --model opus --effort max x", "ANTHROPIC_MODEL=claude-opus-5-5 claude --effort max",
+                     "claude --model 'opus[1m]' --effort=max -p hi", "flowkit-start coord shop --confirm opus/max",
+                     "flowkit-spawn --model fable --effort xhigh x", "claude --effort high -p hi"):
+            self.assertIsNone(self.gate(said), said)
+        (self.tmp / "claude" / "away").write_text(time.strftime("%Y-%m-%d %H:%M") + "\n")
+        out = self.gate("flowkit-spawn --model fable --effort max x")
+        self.assertEqual((out["permissionDecision"], out["updatedInput"]["command"]),
+                         ("allow", "flowkit-spawn --model fable --effort xhigh x"))
+        self.assertEqual(self.gate("claude --effort max")["updatedInput"]["command"], "claude --effort xhigh")
+        self.assertIsNone(self.gate("flowkit-spawn --model opus --effort max x"), "Opus max runs as it is, away or not")
+        self.assertEqual(self.run_("write", "planning=opus/max").returncode, 0)
+
+    def test_except_opus_in_a_ladder_of_your_own(self):
+        self.file.parent.mkdir(parents=True)
+        self.file.write_text("# my own ladder\n\nmax: on except opus\n")
+        self.assertEqual(self.run_("show").stdout.splitlines()[1:], ["managed: no", "max: on except opus"])
+        self.assertEqual(self.gate("claude --model fable --effort max")["permissionDecision"], "ask")
+        self.assertIsNone(self.gate("claude --model opus --effort max"))
+
 
 if __name__ == "__main__":
     unittest.main()

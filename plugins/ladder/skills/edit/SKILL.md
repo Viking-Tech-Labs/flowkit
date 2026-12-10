@@ -11,12 +11,13 @@ Change the table `/ladder:setup` wrote. The helper is
    this skill does not edit it; stop.
 2. Work out the change from what the user asked, as arguments: `<kind>=<model>/<effort>` per
    row (kinds planning, investigation, implementation, review, docs, config; efforts low, medium,
-   high, xhigh, max; a model alias such as `sonnet` or `opus`, or a full model id), and `max=on`
-   or `max=off`. A row at effort `max` needs `max=on` in the same change. If the ask is unclear,
+   high, xhigh, max; a model alias such as `sonnet` or `opus`, or a full model id), and `max=on`,
+   `max=off` or `max=except-opus`. A row at effort `max` needs `max=on` or `max=except-opus` in
+   the same change. If the ask is unclear,
    show the table and ask with AskUserQuestion which rows change, a proposal first.
 3. Run `ladder.py diff <arguments>` and show the diff. When it turns `max` on, say what that
    arms: a launch at `--effort max` will ask for the user's yes, and runs at `xhigh` while they
-   are away.
+   are away; with `except-opus`, a launch that names an Opus model passes without asking.
 4. Ask with AskUserQuestion: write it (recommended), or leave it. Without the AskUserQuestion
    tool, write nothing: print the diff and the command that would write it, and stop.
 5. On a yes, run `ladder.py write <arguments>` and relay its line. The next close uses it.

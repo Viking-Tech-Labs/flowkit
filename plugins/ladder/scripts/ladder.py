@@ -5,12 +5,14 @@ plain arguments; nothing here asks. A ladder.md this script did not write is nev
 
   ladder.py show                              the file, whether this plugin wrote it, the table
   ladder.py plan                              the user's plan (claude auth status) and its defaults
-  ladder.py diff|write [--reset] [kind=model/effort ...] [max=on|off]
+  ladder.py diff|write [--reset] [kind=model/effort ...] [max=on|off|except-opus]
                                               the change as a diff, or write it; the base is the
                                               table there, or the plan's defaults (--reset, or
                                               no table yet)
   ladder.py gate                              PreToolUse hook on Bash: a max launch asks, while
-                                              max is on (stdin: the hook input)
+                                              max is on; with `except opus`, one whose every
+                                              launch names an Opus model passes (stdin: the
+                                              hook input)
 """
 import difflib
 import json
@@ -57,6 +59,9 @@ FULL_PLANS = {"max", "team", "enterprise"}
 # the rung flowkit-start is told the person said yes to (--confirm <model>/max).
 LAUNCH = re.compile(r"flowkit-spawn|flowkit-start|(^|[^\w.`-])claude(\s|$)")
 MAX = re.compile(r"(--effort[= ]+|CLAUDE_CODE_EFFORT_LEVEL=|--confirm[= ]+[\"']?[\w.:\[\]-]*/)([\"']?)max([^\w-]|$)")
+# The model a launch names: --model, ANTHROPIC_MODEL=, or the model half of --confirm <model>/.
+MODEL = re.compile(r"(?:--model[= ]+|ANTHROPIC_MODEL=)[\"']?([\w.:/\[\]-]+)|--confirm[= ]+[\"']?([\w.:\[\]-]+)/")
+MODES = {"on": "on", "off": "off", "except-opus": "on except opus"}
 
 
 def fail(msg, code=2):
@@ -81,12 +86,13 @@ def read():
     """(text, managed, rows, max_on) of the ladder file; rows and max only from a managed one."""
     text = LADDER.read_text() if LADDER.is_file() else ""
     managed = text.startswith(MARKER)
-    rows, max_on = {}, False
+    rows, max_on = {}, "off"
     if managed:
         for kind, model, effort in re.findall(r"^\|\s*([a-z]+)\s*\|\s*(\S+)\s*\|\s*([a-z]+)\s*\|$", text, re.M):
             if kind in KINDS:
                 rows[kind] = f"{model}/{effort}"
-        max_on = re.search(r"^max: on$", text, re.M) is not None
+        line = re.search(r"^max: (on|off|on except opus)$", text, re.M)
+        max_on = line[1] if line else "off"
     return text, managed, rows, max_on
 
 
@@ -108,7 +114,7 @@ defaults: leave Model, Effort and Why out.
 |---|---|---|
 {table}
 
-max: {"on" if max_on else "off"}
+max: {max_on}
 
 ## Close step
 
@@ -126,13 +132,13 @@ def change(args):
         rows = defaults(plan())
     for arg in (a for a in args if a != "--reset"):
         key, _, value = arg.partition("=")
-        if key == "max" and value in ("on", "off"):
-            max_on = value == "on"
+        if key == "max" and value in MODES:
+            max_on = MODES[value]
         elif key in KINDS and re.fullmatch(r"[a-z0-9][a-z0-9.\-\[\]]*/[a-z]+", value) and value.split("/")[1] in EFFORTS:
             rows[key] = value
         else:
-            fail(f"not a ladder setting: {arg} (kinds: {', '.join(KINDS)}; efforts: {', '.join(EFFORTS)}; max=on|off)")
-    if not max_on and any(v.endswith("/max") for v in rows.values()):
+            fail(f"not a ladder setting: {arg} (kinds: {', '.join(KINDS)}; efforts: {', '.join(EFFORTS)}; max=on|off|except-opus)")
+    if max_on == "off" and any(v.endswith("/max") for v in rows.values()):
         fail("a row at effort max needs max=on first")
     return text, render(rows, max_on)
 
@@ -154,26 +160,36 @@ def away():
 
 
 def max_on():
-    """Whether the gate is armed. The ladder file's `max: on` or `max: off` line says so, in the
-    plugin's table and in a ladder of the user's own alike; without the line the plugin's table
-    means off (as every table written before the line existed), and a ladder of the user's own
-    means on: a file that never heard of the line must not switch the gate off. No file: off."""
+    """How the gate is armed: "on", "on except opus" or "off". The ladder file's `max: ...` line
+    says so, in the plugin's table and in a ladder of the user's own alike; without the line the
+    plugin's table means off (as every table written before the line existed), and a ladder of the
+    user's own means on: a file that never heard of the line must not switch the gate off. No
+    file: off."""
     text, managed, _, _ = read()
-    line = re.search(r"^max: (on|off)$", text, re.M)
-    return line[1] == "on" if line else bool(text) and not managed
+    line = re.search(r"^max: (on|off|on except opus)$", text, re.M)
+    return line[1] if line else "on" if text and not managed else "off"
+
+
+def all_opus(cmd):
+    """Every launch in the command names its model, and each named model is an Opus one."""
+    models = [m for pair in MODEL.findall(cmd) for m in pair if m]
+    return bool(models) and all("opus" in m.lower() for m in models) \
+        and len(models) >= len(LAUNCH.findall(cmd))
 
 
 def gate():
     """Ask before a launch at effort max while max is on (max_on); while the away flag is set, run
-    it at xhigh instead. Everything else passes silently."""
-    if not max_on():
+    it at xhigh instead. With `max: on except opus`, a launch whose models are all Opus (all_opus)
+    passes as it is, away or not. Everything else passes silently."""
+    mode = max_on()
+    if mode == "off":
         return
     try:
         data = json.load(sys.stdin)
     except ValueError:
         return
     cmd = (data.get("tool_input") or {}).get("command") or ""
-    if not (LAUNCH.search(cmd) and MAX.search(cmd)):
+    if not (LAUNCH.search(cmd) and MAX.search(cmd)) or mode == "on except opus" and all_opus(cmd):
         return
     out = {"hookEventName": "PreToolUse"}
     if away():
@@ -196,7 +212,7 @@ def main(argv):
             if k in rows:
                 print(f"{k}: {rows[k]}")
         if text:
-            print(f"max: {'on' if max_on() else 'off'}")
+            print(f"max: {max_on()}")
     elif cmd == "plan" and not args:
         name = plan()
         print(f"plan: {name}")

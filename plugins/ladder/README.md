@@ -35,8 +35,8 @@ nothing.
 
 ## Edit
 
-`/ladder:edit` changes a row (`implementation=opus/high`) or turns `max` on or off, as a diff
-you approve. A row at `max` needs `max` on. The helper does the same by hand:
+`/ladder:edit` changes a row (`implementation=opus/high`) or turns `max` on, off or on except
+Opus (`max=except-opus`), as a diff you approve. A row at `max` needs `max` on (either kind). The helper does the same by hand:
 
 ```
 python3 <plugin dir>/scripts/ladder.py show
@@ -67,6 +67,14 @@ must not switch the gate off, and a ladder you wrote yourself is the one that ma
 Until 0.1.2 the gate never fired for such a file, so if you have one and this plugin installed, a
 launch at effort max now asks (and runs at `xhigh` while you are away); `max: off` in the file
 brings the old behaviour back. `ladder.py show` prints which it is.
+
+New in 0.3.0: `max: on except opus` (`ladder.py write max=except-opus`) arms the gate for every
+model but Opus. A `max` launch passes as it is, away or not, when every launch in the command
+names its model (`--model`, `ANTHROPIC_MODEL=`, or the model of `--confirm <model>/max`) and each
+of those names contains `opus`; any other `max` launch (another model, or none named) asks, and
+runs at `xhigh` while you are away. In a ladder of your own the line reads the same. An older
+release of the plugin does not know the value: it reads your own ladder as armed for every model,
+and the plugin's table as off.
 
 ## Tests
 
