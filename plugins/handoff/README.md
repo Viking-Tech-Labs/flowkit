@@ -2406,7 +2406,8 @@ flowkit-start todo-walk --name <its name> --end            the walkthrough says 
 The start is `session <workspace> --kind investigation --single` with a brief of its own: the
 plugin's `scripts/todo-walk.md`, one fixed text, which the start saves as
 `~/.claude/spawned/<name>.md` with the session's name put in and, given `--order`, the tasks in
-that order (an app passes its page's order, the most urgent group first) as its last line. Its
+that order (an app passes its page's order, the most urgent group first) as its last line; a
+start that neither started nor queued takes it away again. Its
 name is `todo-walk-<MMDD>-<HHMMSS>`, the start's local time. Everything `session` does applies:
 the away flag (exit 12), the effort gate (exit 13; `--confirm` as there), the rung of an
 investigation (`rung_cmd`, else the ladder file's row, else your own defaults; exit 14 when
