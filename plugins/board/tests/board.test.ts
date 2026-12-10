@@ -513,6 +513,7 @@ const STATUS = status as CapacityStatus
 test('the capacity block reads the shared status.json fixture: slots, queue, each resource, stalled, how old', () => {
   expect(capacityParts(STATUS, STATUS.at * 1000)).toEqual([
     'slots 2/3',
+    'cap test 1/1',
     `queued 1 (next ~${at(1786703100)})`,
     `emulator: you, test hold until ${at(1786701800)}`,
     `simulator: demo-s2 since ${at(1786700000)} (take)`,
@@ -522,10 +523,10 @@ test('the capacity block reads the shared status.json fixture: slots, queue, eac
   // before the file was written, is left out
   const row = STATUS.queue[0] as CapacityStatus['queue'][number]
   const etas = [{ eta: 1786703100 }, { eta: 1786702000 }, { eta: 1786700500, waits: 'server' }, { eta: 1786699000 }, { eta: null }]
-  expect(capacityParts({ ...STATUS, queue: etas.map((q, n) => ({ ...row, id: n, ...q })) }, STATUS.at * 1000)[1]).toBe(
+  expect(capacityParts({ ...STATUS, queue: etas.map((q, n) => ({ ...row, id: n, ...q })) }, STATUS.at * 1000)[2]).toBe(
     `queued 5 (next ~${at(1786702000)})`,
   )
-  expect(capacityParts({ ...STATUS, queue: [{ ...row, eta: 1786699000 }] }, STATUS.at * 1000)[1]).toBe('queued 1')
+  expect(capacityParts({ ...STATUS, queue: [{ ...row, eta: 1786699000 }] }, STATUS.at * 1000)[2]).toBe('queued 1')
   const later = {
     ...STATUS,
     agents: 'unknown' as const,
@@ -534,6 +535,7 @@ test('the capacity block reads the shared status.json fixture: slots, queue, eac
   }
   expect(capacityParts(later, STATUS.at * 1000 + 6 * MIN)).toEqual([
     'slots ?/3',
+    'cap test 1/1',
     `emulator: you, test hold until ${at(1786701800)}`,
     `simulator: demo-s2 since ${at(1786700000)} (take)`,
     'backend free',
@@ -542,9 +544,24 @@ test('the capacity block reads the shared status.json fixture: slots, queue, eac
   ])
   expect(capacityParts({ ...STATUS, version: 2 }, NOW)).toEqual(['status.json version 2, this board reads 3'])
   const lines = capacityLines(capacityParts(STATUS, STATUS.at * 1000), 60)
-  expect(lines[0]?.startsWith('CAPACITY  slots 2/3 · queued 1')).toBe(true)
+  expect(lines[0]?.startsWith('CAPACITY  slots 2/3 · cap test 1/1 · queued 1')).toBe(true)
   expect(lines.slice(1).every(l => l.startsWith(' '.repeat(10)) && !l.startsWith(' '.repeat(11)))).toBe(true)
   for (const line of lines) expect(line.length).toBeLessThanOrEqual(60)
+})
+
+test("a kind's cap shows after the slots only while it is reached, over it too; unknown, under or absent shows none", () => {
+  const test = { kind: 'test', cap: 2, chains: ['a', 'b'] }
+  const caps = (rows: CapacityStatus['caps']) => capacityParts({ ...STATUS, queue: [], caps: rows }, STATUS.at * 1000).slice(0, 3)
+  expect(caps([{ ...test, used: 2 }, { kind: 'ui', cap: 1, used: 1, chains: ['c'] }])).toEqual([
+    'slots 2/3',
+    'cap test 2/2',
+    'cap ui 1/1',
+  ])
+  expect(caps([{ ...test, used: 3 }])[1]).toBe('cap test 3/2')
+  expect(caps([{ ...test, used: 1 }])[1]).toBe(`emulator: you, test hold until ${at(1786701800)}`)
+  expect(caps([{ ...test, used: null }])[1]).toBe(`emulator: you, test hold until ${at(1786701800)}`)
+  const { caps: _, ...old } = STATUS
+  expect(capacityParts({ ...old, queue: [] }, STATUS.at * 1000)[1]).toBe(`emulator: you, test hold until ${at(1786701800)}`)
 })
 
 const MR = 'https://gitlab.com/g/p/-/merge_requests'
@@ -2201,7 +2218,7 @@ test('/board, /where and /forme register as immediate and answer from the stubbe
   expect(board).toContain('  5-hour    51%  resets in 2h 14m')
   expect(board).toContain('STORIES  1 need you, 0 stalled, 1 running, 1 done')
   expect(board).toMatch(
-    /\n\nCAPACITY {2}slots 2\/3 · queued 1 \(next ~\d\d:\d\d\) · emulator: you, test hold until .*\n(?: {10}\S.*\n)*WATCHES {3}app!12 · demo · pending · armed \d\d:\d\d\n {10}lib!9 · side · fixing \(side-fix-1 started\) · armed \d\d:\d\d\n {10}lib!10 · next · waiting-base \(lib!9\) · armed \d\d:\d\d\n {10}rerun-cut · rerun · waiting-at \(from \d{4}-\d\d-\d\d \d\d:\d\d\) · armed \d\d:\d\d\n {10}smoke-up · smoke · pending · armed \d\d:\d\d\n\nSTORIES /,
+    /\n\nCAPACITY {2}slots 2\/3 · cap test 1\/1 · queued 1 \(next ~\d\d:\d\d\) · emulator: you, test hold until .*\n(?: {10}\S.*\n)*WATCHES {3}app!12 · demo · pending · armed \d\d:\d\d\n {10}lib!9 · side · fixing \(side-fix-1 started\) · armed \d\d:\d\d\n {10}lib!10 · next · waiting-base \(lib!9\) · armed \d\d:\d\d\n {10}rerun-cut · rerun · waiting-at \(from \d{4}-\d\d-\d\d \d\d:\d\d\) · armed \d\d:\d\d\n {10}smoke-up · smoke · pending · armed \d\d:\d\d\n\nSTORIES /,
   )
   expect(board).not.toContain('draft')
   expect(board).toMatch(
@@ -2330,7 +2347,7 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
     })
     const all = (await ui.findAll({ type: 'Text' })).map(t => t.text).join('\n')
     expect(all).toContain('BOARD')
-    expect(all).toMatch(/CAPACITY[\s\S]*slots 2\/3 · queued 1/)
+    expect(all).toMatch(/CAPACITY[\s\S]*slots 2\/3 · cap test 1\/1 · queued 1/)
     expect(all).toContain('NEEDS YOU')
     expect(all).toContain('needy')
     expect(all).toContain('chain')

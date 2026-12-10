@@ -53,6 +53,9 @@ export type CapacityStatus = {
   agents: 'known' | 'unknown'
   slots: number
   used: number | null
+  // per `cap` line of the config: its kind, cap and counted chains (used null while claude agents did not
+  // answer); a status.json of handoff 0.32.0 or older has none
+  caps?: { kind: string; cap: number; used: number | null; chains: string[] }[]
   chains: { story: string; sessions: { name: string; stalled: boolean }[] }[]
   resources: {
     name: string
