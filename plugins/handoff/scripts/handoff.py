@@ -4090,8 +4090,9 @@ def waits(slug, by, text):
     none (a reporter writes that report while the session still waits, its launch line under
     FOR ME), but for the section of a watch added again (watch.py's rearmed), which is recorded
     under the name of the end it took over and so ends the entry that end left. Then an entry for
-    the record's `Next: pending <name>` with its `Prompt:` line, whose launch line gives the folder,
-    the model and the effort as the close picked them; the kind is the saved prompt's own `Kind:`, the workspace the one a launch by
+    the record's `Next: pending <name>` with its
+    `Prompt:` line, whose launch line gives the folder, the model and the effort as the close
+    picked them; the kind is the saved prompt's own `Kind:`, the workspace the one a launch by
     this session would be filed under, and a `Waits:` line says why nothing launched it. The
     names written."""
     for path in backend.WAITING.glob("*.json"):
