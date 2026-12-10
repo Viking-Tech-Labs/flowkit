@@ -562,9 +562,10 @@ lines that make them and the export they give, as `checked.json` does, and the `
   report lists those words from that tick's minute on: a close that asks again shows in the next
   report, and a tick of it there is a tick anew. `flowkit-board untick <the report's key>` (an
   app's Untick) after that tick ends it, by the time the ticks' file notes under `unticked`, though
-  the file holds no tick of that key. The digest, the check and
-  `handoff`'s `record` count such a step ticked too (`handoff`'s
-  `tests/fixtures/for-me.json`, which the board's tests read as well). Of a report's step copied
+  the file holds no tick of that key. The digest, the check,
+  `handoff`'s `record` and its watch poller's asks count such a step ticked too (`handoff`'s
+  `tests/fixtures/for-me.json`, which the board's tests read as well); the Pane does not: it counts
+  a step as the ticks' file and its own store of fresh ticks hold it. Of a report's step copied
   whole, `origin` names the section that wrote it by these words, so a report no longer names a
   session in an aside; a report written before keeps the aside rule above.
 
