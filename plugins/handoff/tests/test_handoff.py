@@ -4681,7 +4681,7 @@ esac
         hands = self.tmp / "claude" / "flowkit" / "handovers.jsonl"
         hands.parent.mkdir(parents=True, exist_ok=True)
         hands.write_text("".join(json.dumps({"id": hid, "at": (at + n) * 1000, "session": sid, "name": "coord", "workspace": "default",
-                                             "text": hid}) + "\n" for n, hid in enumerate(("0123abcd", "4567cdef"))))
+                                             "text": hid}) + "\n" for n, hid in enumerate(("0123abcd", "4567cdef", "89abcdef"))))
         stamp = lambda t: datetime.fromtimestamp(t, timezone.utc).isoformat().replace("+00:00", "Z")
         said = lambda t, mid, text, **more: {"type": "assistant", "timestamp": stamp(t), **more,
                                              "message": {"id": mid, "content": [{"type": "text", "text": text}]}}
@@ -4713,6 +4713,17 @@ esac
         self.handoff("handover-reply", sid)
         second = json.loads(replies.read_text().splitlines()[1])
         self.assertEqual((second["id"], second["at"], len(second["text"]), second["text"][-1]), ("4567cdef", (at + 30) * 1000, 4000, "…"))
+        # a turn that read one and said nothing gives it no reply: the text of the turn before is not its, nor a line
+        # Claude Code wrote itself
+        with path.open("a") as f:
+            for r in ({"type": "user", "timestamp": stamp(at + 40), "message": {"content": "Quick one [hand-over 89abcdef]"}},
+                      {"type": "assistant", "timestamp": stamp(at + 41), "message": {"id": "m4", "content": [{"type": "tool_use", "id": "t2", "name": "Bash", "input": {}}]}},
+                      {"type": "user", "timestamp": stamp(at + 42), "message": {"content": [{"type": "tool_result", "tool_use_id": "t2", "content": "ok"}]}},
+                      {"type": "assistant", "timestamp": stamp(at + 43),
+                       "message": {"id": "m5", "model": "<synthetic>", "content": [{"type": "text", "text": "No response requested."}]}}):
+                f.write(json.dumps(r) + "\n")
+        self.handoff("handover-reply", sid)
+        self.assertEqual(len(replies.read_text().splitlines()), 2, "a turn with no text of its own")
 
     def test_hand_into_a_running_task_writes_its_line(self):
         """`hand --into`: `> handover <id> · into · <time>` in the story's file, the id named, else the calling session's
