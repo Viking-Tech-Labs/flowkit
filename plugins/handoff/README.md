@@ -1784,7 +1784,7 @@ shows the command's last line.
 `--json` prints one object always: `version`, `result`, `why` (with `refused`, else null), `state`,
 `pid`, `bootId`, `started`, `ended`, `sessions` and `ran` (`code`, `why`, `lines`: what the command
 did, or null before it ran; new in 0.38.0, `said`: the last line it printed, its errors' first when it
-exited other than 0, else its output's, from the whole of each, with terminal sequences and control
+exited other than 0, else its output's first, from the whole of each, with terminal sequences and control
 characters taken out, cut to 200 characters, null for none). A session is `id`, `name` (else its
 folder, else the start of its id), `cwd`, `pane`, `restorable`, `tried`, new in 0.38.0 `role` and
 `story` (as `before` has them), and once back `as` (the id it runs as, when that is another) and
