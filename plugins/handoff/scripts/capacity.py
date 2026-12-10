@@ -19,6 +19,7 @@ import signal
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
@@ -55,13 +56,19 @@ RESTORE_LINES = 10  # the most lines of its output restart-check takes, each cut
 RESTORE_WIDTH = 200
 RUNNING_VERSION = 1  # running.json's schema; the board reads it, plugins/board/tests/fixtures/running.ts shows it
 WATCHES = ("monitor", "cron", "wakeup")  # background work that only waits for something: no work of the session's
-BOOT_SLACK = 60  # seconds a boot time may move by (the clock set) before it counts as another boot
+GONE = 10 * 60  # seconds a session that left `running` stays in `gone`: a shutdown that ends it before the last pass loses none
 RESTORE_HOURS = 24  # hours after a boot in which `restore` looks for the sessions that ran before it
 RESTORE_RUN = 120  # seconds restore_cmd has before its process group goes
-RESTORE_SETTLE = 90  # seconds `restore` waits for the sessions to be listed again once its command is over
-RESTORE_LOOK = 3  # seconds between two looks
+RESTORE_QUIET = 30  # seconds the wait for the sessions goes on with none new once the command is over
+RESTORE_MOST = 120  # seconds that wait takes at most
+RESTORE_LOOK = 3  # seconds between two looks; a session counts as back when listed at two in a row
+RESTORE_VERSION = 1  # restore.json's schema, and restore --json's
 RESTORE_PARTLY = 22  # `restore`'s exit code when a session did not come back
-RESTORE_REFUSED = 23  # `restore`'s exit code when it ran nothing: no command, one at work already, no sessions known
+RESTORE_REFUSED = 23  # `restore`'s exit code when it ran nothing: no command, one at work already, `claude agents` unknown
+RESTORE_UNKNOWN = 24  # `restore`'s exit code when `claude agents` did not answer at the end
+# restore_cmd's environment, with every XDG_ and LC_ name and a PATH of its own: nothing else of the process that asks
+RESTORE_ENV = ("HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TMUX_TMPDIR", "SSH_AUTH_SOCK", "TZ", "CLAUDE_CONFIG_DIR", "LANG")
+RESTORE_SETTLE = 90  # seconds `restore` waits for the sessions to be listed again once its command is over
 # what marks the process that asks, left out of restore_cmd's environment: a session of Claude Code's, flowkit's own markers
 CALLER = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_EXECPATH", "CLAUDE_PLUGIN_ROOT",
           "CLAUDE_PROJECT_DIR", "CLAUDE_ENV_FILE", OWN_MARK, "FLOWKIT_WORKSPACE", "FLOWKIT_ROLE")
@@ -1909,6 +1916,21 @@ def booted():
     return None
 
 
+def boot_id():
+    """This boot's id: `sysctl -n kern.bootsessionuuid` (macOS), else /proc/sys/kernel/random/boot_id
+    (Linux); None when neither answers. Unlike the boot's time, no clock moves it.
+    FLOWKIT_CAPACITY_BOOT_ID stands in for it in tests."""
+    if os.environ.get("FLOWKIT_CAPACITY_BOOT_ID"):
+        return os.environ["FLOWKIT_CAPACITY_BOOT_ID"]
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        out = subprocess.run(["sysctl", "-n", "kern.bootsessionuuid"], capture_output=True, text=True, timeout=5).stdout.strip()
+        if out:
+            return out
+    with contextlib.suppress(OSError):
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip() or None
+    return None
+
+
 def restart_hold():
     """The restart hold, {at, by}, while capacity/restart-hold is set and younger than the last boot
     (with the boot unknown it holds); None without one, and for one set before the last boot, which
@@ -2217,6 +2239,19 @@ def read_running():
     return data if isinstance(data, dict) and data.get("version") == RUNNING_VERSION else {}
 
 
+def restore_path():
+    return state_dir() / "restore.json"
+
+
+def read_restore():
+    """capacity/restore.json, the last restore's run, {} without one of this version."""
+    try:
+        data = json.loads(restore_path().read_text())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) and data.get("version") == RESTORE_VERSION else {}
+
+
 def in_terminal(row):
     """A live session in a terminal: a process, and not one of Claude Code's background sessions."""
     return bool(row.get("pid")) and row.get("kind") != "background"
@@ -2289,17 +2324,20 @@ def turn_over(row, kept, running_shells, t):
 
 def pass_running(rows, t):
     """`running`, the tick's pass, apart from anything that polls the board: capacity/running.json
-    with the live sessions in a terminal (`running`), the entry of each that `claude agents` calls
-    busy while its turn is over (`background`, by its process's pid, turn_over()), and, once the
-    machine has booted since the last pass, the sessions that ran then (`before`) and those of them
-    seen live since (`back`). A later boot puts the newer ones in `before`. One pass at a time
-    (running.lock): one that finds another at work writes nothing, as with `claude agents` unknown.
-    Returns what it wrote, None when it wrote nothing."""
+    with this boot's id (`bootId`) and time (`boot`), the live sessions in a terminal (`running`),
+    the entry of each that `claude agents` calls busy while its turn is over (`background`, by its
+    process's pid, turn_over()), and turned()'s `gone`, `before` and `back`. One pass at a time
+    (running.lock): one that finds another at work writes nothing, as does one that cannot read the
+    boot id, and none runs with `claude agents` unknown. Returns what it wrote, None when it wrote
+    nothing."""
     state_dir().mkdir(parents=True, exist_ok=True)
     with open(state_dir() / "running.lock", "w") as held:
         try:
             fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
+            return None
+        ident = boot_id()
+        if ident is None:
             return None
         old, boot, counted = read_running(), booted(), shells()
         live = [r for r in rows if in_terminal(r)]
@@ -2311,27 +2349,86 @@ def pass_running(rows, t):
                 background[str(r["pid"])] = entry
         sessions = [{"id": r["sessionId"], "name": r.get("name") or "", "cwd": r.get("cwd") or "", "pid": r["pid"],
                      "pane": session_file(r["pid"]).get("tmux") or None} for r in live]
-        before, back = old.get("before") if isinstance(old.get("before"), dict) else None, old.get("back") or []
-        if isinstance(old.get("boot"), (int, float)) and boot is not None and boot > old["boot"] + BOOT_SLACK:
-            before, back = {"at": old.get("at"), "boot": old["boot"], "sessions": old.get("running") or []}, []
-        if before:
-            ids = {s["id"] for s in sessions}
-            back = sorted(set(back) | {s.get("id") for s in before.get("sessions") or [] if s.get("id") in ids})
-        data = {"version": RUNNING_VERSION, "at": t, "boot": boot, "command": bool(load_config().get("restore_cmd")),
-                "running": sessions, "background": background, "before": before, "back": back}
+        data = {"version": RUNNING_VERSION, "at": t, "bootId": ident, "boot": boot,
+                "command": bool(load_config().get("restore_cmd")), "running": sessions, "background": background,
+                **turned(old, ident, boot, live, t)}
         write_json(running_path(), data)
     return data
 
 
+def turned(old, ident, boot, live, t):
+    """running.json's `gone`, `before` and `back` as a pass at `t` writes them after the file `old`,
+    with `live` the rows of the sessions in a terminal now. In the same boot, a session that left
+    `running` since joins `gone`, which keeps each, with when it was last seen (`seen`), GONE seconds
+    after that; `before` stays. A new boot id (`ident`) turns the last pass's `running` and `gone`,
+    with the old `before` sessions not back yet and still looked for, into `before` ({at: the last
+    pass's time, sessions}), each new one looked for until RESTORE_HOURS after this boot (`until`);
+    `gone` and `back` start empty. Either way `back` ({id: the id it runs as}) takes the `before`
+    sessions that run now (returned()). A reader that finds the file of an older boot applies the
+    same turn (running_now())."""
+    prior = old.get("before") if isinstance(old.get("before"), dict) else None
+    back = dict(old["back"]) if isinstance(old.get("back"), dict) else {}
+    last = [{**s, "seen": old.get("at")} for s in old.get("running") or [] if isinstance(s, dict) and s.get("id")] + \
+        [s for s in old.get("gone") or [] if isinstance(s, dict) and s.get("id")]
+    if old.get("bootId") not in (None, ident):
+        until = (t if boot is None else boot) + RESTORE_HOURS * 3600
+        carried = [s for s in (prior or {}).get("sessions") or []
+                   if isinstance(s, dict) and s.get("id") and s["id"] not in back and (s.get("until") or 0) > t]
+        sessions = {}
+        for s in [{**s, "until": until} for s in last] + carried:
+            sessions.setdefault(s["id"], s)
+        prior, back, gone = {"at": old.get("at"), "sessions": list(sessions.values())}, {}, []
+    else:
+        ids = {r["sessionId"] for r in live}
+        gone = [s for s in last if s["id"] not in ids and t - (s.get("seen") or 0) <= GONE]
+    if prior:
+        back.update({k: r["sessionId"] for k, r in returned([s for s in prior["sessions"] if s["id"] not in back], live).items()})
+    return {"gone": gone, "before": prior, "back": back}
+
+
+def returned(sessions, live):
+    """{id: the live row}, for each of the `sessions` (running.json's) that a live session in a
+    terminal stands for: its own id, else the same name, not empty, and folder (one started afresh
+    in its place)."""
+    by_id = {r.get("sessionId"): r for r in live}
+    by_name = {(r.get("name"), r.get("cwd")): r for r in live if r.get("name")}
+    found = {}
+    for s in sessions:
+        row = by_id.get(s.get("id")) or (by_name.get((s.get("name"), s.get("cwd"))) if s.get("name") else None)
+        if row:
+            found[s["id"]] = row
+    return found
+
+
+def running_now(rows, t):
+    """running.json as at `t`: a pass's, run here; when it wrote nothing (another at work, the boot
+    id unknown), the file, turned as a pass would turn it when it is of an older boot than this one."""
+    data = pass_running(rows, t)
+    if data is not None:
+        return data
+    data, ident = read_running(), boot_id()
+    if ident is not None and data.get("bootId") not in (None, ident):
+        data = {**data, "bootId": ident, **turned(data, ident, booted(), [r for r in rows if in_terminal(r)], t)}
+    return data
+
+
 def missing(data, rows, t):
-    """The sessions running.json `data` says ran before the last boot and that have not been live
-    since: neither in its `back` nor among `rows`, `claude agents` now. None of them once
-    RESTORE_HOURS have passed since that boot."""
-    before, boot = data.get("before"), data.get("boot")
-    if not isinstance(before, dict) or not isinstance(boot, (int, float)) or t - boot > RESTORE_HOURS * 3600:
+    """The sessions running.json `data` says ran before the boot and are not back: not in its
+    `back`, not live in `rows` (returned()), of no recorded close (stories()) and still looked for at
+    `t` (their `until`). Each with `restorable` (a tmux pane was recorded) and `tried` (the last
+    restore in this boot did not bring it back, restore.json)."""
+    prior = data.get("before")
+    if not isinstance(prior, dict):
         return []
-    seen = set(data.get("back") or []) | {r.get("sessionId") for r in rows if in_terminal(r)}
-    return [s for s in before.get("sessions") or [] if isinstance(s, dict) and s.get("id") not in seen]
+    back = data.get("back") if isinstance(data.get("back"), dict) else {}
+    closed = stories()[1]
+    looked = [s for s in prior.get("sessions") or [] if isinstance(s, dict) and s.get("id") and s["id"] not in back
+              and s["id"] not in closed and (s.get("until") or 0) > t]
+    live = returned(looked, [r for r in rows if in_terminal(r)])
+    run = read_restore()
+    tried = {s.get("id") for s in run.get("sessions") or [] if isinstance(s, dict) and s.get("tried")} \
+        if run.get("bootId") == data.get("bootId") else set()
+    return [{**s, "restorable": bool(s.get("pane")), "tried": s["id"] in tried} for s in looked if s["id"] not in live]
 
 
 def restore_env():
@@ -2381,7 +2478,7 @@ def restore(rows, t=None):
     said = {"version": RUNNING_VERSION, "at": t, "verdict": "refused", "why": "", "command": None, "back": [], "missing": []}
     if rows is None:
         return RESTORE_REFUSED, {**said, "why": "claude agents did not answer"}
-    gone = missing(pass_running(rows, t), rows, t)
+    gone = missing(running_now(rows, t), rows, t)
     if not gone:
         return 0, {**said, "verdict": "none", "why": "every session that ran before the restart runs, or has run since"}
     command = load_config().get("restore_cmd")
