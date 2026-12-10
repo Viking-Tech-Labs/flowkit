@@ -20,6 +20,8 @@ from unittest import mock
 PLUGIN = Path(__file__).resolve().parent.parent
 CAPACITY = PLUGIN / "scripts" / "capacity.py"
 FIXTURE = PLUGIN.parent / "board" / "tests" / "fixtures" / "capacity-status.ts"  # the board reads it in its own tests
+RUNNING_FIXTURE = FIXTURE.with_name("running.ts")  # running.json, which the board and backend.watches() read
+RESTORE_FIXTURE = FIXTURE.with_name("restore.ts")  # restore.json, which the board reads
 spec = importlib.util.spec_from_file_location("capacity", CAPACITY)
 capacity = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(capacity)
@@ -38,6 +40,16 @@ def shape(value):
                     merged[k] = v if merged.get(k) in (None, "*") else merged[k]
         return [merged]
     return "*"
+
+
+def fixture(path):
+    """A board fixture's JSON: what follows its `export default`."""
+    return json.loads(path.read_text().split("\nexport default ", 1)[1])
+
+
+def keyed(running):
+    """running.json with its maps by pid and by id made lists, so that shape() compares their entries."""
+    return {**running, "background": list(running["background"].values()), "back": list(running["back"].values())}
 
 
 def git(*args):
@@ -3186,6 +3198,18 @@ class Capacity(unittest.TestCase):
                          "yet, each looked for a day after its own boot")
         self.assertEqual([s["name"] for s in capacity.missing(data, [], T + 600 + 86400 + 1)], ["idle-1", "coord-1"])
 
+    def test_the_boards_running_fixture_is_what_the_pass_writes(self):
+        rows = self.sessions_world()
+        live = lambda *names: [r for r in rows if r["name"] in names]
+        capacity.pass_running(rows, T)
+        with self.booting(2, T + 600):
+            capacity.pass_running(live("coord-1", "idle-1", "deep-1"), T + 700)
+            data = capacity.pass_running(live("coord-1", "idle-1"), T + 715)  # deep-1 is gone in this boot
+        self.assertTrue(data["background"] and data["gone"] and data["before"] and data["back"])
+        board = fixture(RUNNING_FIXTURE)
+        self.assertEqual(board["version"], capacity.RUNNING_VERSION)
+        self.assertEqual(shape(keyed(board)), shape(keyed(data)))  # change the fixture with the schema, and the board with it
+
     def test_a_pass_that_cannot_read_the_boot_id_writes_nothing_and_a_reader_turns_an_older_boots_file(self):
         rows = self.sessions_world()
         capacity.pass_running(rows, T)
@@ -3307,6 +3331,9 @@ class Capacity(unittest.TestCase):
             {"id": sid("6"), "name": "work-1", "cwd": "/w/app", "pane": "main:@1.%3", "restorable": True, "tried": True, "as": None,
              "status": None}])
         self.assertEqual(done["ran"], {"code": 0, "why": "one pane was gone", "lines": ["restored 1 window"]})
+        board = fixture(RESTORE_FIXTURE)
+        self.assertEqual(board["version"], capacity.RESTORE_VERSION)
+        self.assertEqual(shape(board), shape(done))  # change the fixture with the schema, and the board with it
         self.assertEqual(capacity.restore_lines(done), ["Restore: 1 of 2 came back", "came back: slice-1", "did not come back: work-1",
                                                         "restore_cmd: exit 0", "note · restored 1 window"])
         self.assertEqual(self.log_events()[-1], {"t": T + 730, "event": "restore", "result": "partly", "code": 0, "back": 1,
