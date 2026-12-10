@@ -4,6 +4,7 @@ Each answer a program builds on has a golden file under fixtures/start/, which t
 the commands to: the folder this test works in reads there as /Users/me, a time of day as 09:30,
 a stamp as 20261201-093000 and the test's tmux server as `default`.
 """
+import fcntl
 import importlib.util
 import json
 import os
@@ -145,6 +146,8 @@ class Workspaces(Case):
                      "flowkit-start waiting", "flowkit-start found", "flowkit-start next <name>", "flowkit-start tmux <workspace>", "tmux_cmd=",
                      "flowkit-start new <name> --folder <path>", "--take <session>", "--story <slug>…",
                      "flowkit-start discard (<name> [--story <slug>] | --story <slug>) [--why <text>]",
+                     "flowkit-start todo-walk [<workspace>] [--repo <folder>] [--order <task>[,<task>…]]",
+                     "flowkit-start todo-walk --name <its name> (--at <task> | --end)", "todo-walk: a walkthrough runs",
                      *KEYS, *PLACE, *TMUX, *WAITING, *NEW, *DISCARD, "12  away", "13  the effort", "14  rung_cmd", "15  a launch hold",
                      "16  no session of that name waits", "17  tmux is not started from inside", "18  new --take"):
             self.assertIn(word, out)
@@ -1224,6 +1227,147 @@ class Found(Case):
                               ("cat <<EOF > b.md\nflowkit-spawn --story no\nEOF\nflowkit-spawn --story yes", [("story", "yes")]),
                               ("true\nflowkit-watch add --story st --mr u#7 --on-green b.md # done", [("story", "st")])):
             self.assertEqual(calls(command), made, command)
+
+
+class TodoWalk(Case):
+    """flowkit-start todo-walk (handoff README, "Walk Me Through"): one walkthrough of the To Do list at a time."""
+
+    def setUp(self):
+        super().setUp()
+        self.walk = self.tmp / ".claude" / "flowkit" / "todo-walk.jsonl"
+        self.walk.parent.mkdir(parents=True)
+
+    def lines(self):
+        return [json.loads(line) for line in self.walk.read_text().splitlines()] if self.walk.exists() else []
+
+    def started_at(self, name, ago, *more):
+        """A walkthrough started `ago` seconds back, and the lines after it."""
+        at = round((time.time() - ago) * 1000)
+        self.walk.write_text("".join(json.dumps(row) + "\n" for row in [
+            {"op": "start", "name": name, "at": at, "workspace": "shop", "repo": str(self.shop), "order": [], "result": "started"},
+            *({**row, "name": name, "at": at + 1000} for row in more)]))
+
+    def test_it_starts_a_one_off_investigation_with_its_brief_and_writes_its_start(self):
+        before = time.time() * 1000
+        code, answer, err = self.start("todo-walk", "--order", "shop, billing")
+        self.assertEqual((code, answer["result"], answer["kind"], answer["story"], answer["workspace"], answer["repo"]),
+                         (0, "started", "investigation", None, "shop", str(self.shop)), err)
+        name = answer["name"]
+        self.assertRegex(name, r"^todo-walk-\d{4}-\d{6}$")
+        (line,) = self.started()
+        self.assertEqual(line[line.index("--name") + 1], name)
+        brief = (self.tmp / ".claude" / "spawned" / f"{name}.md").read_text()
+        self.assertTrue(brief.startswith(f"You are {name}, the walkthrough of a To Do list."), brief)
+        self.assertTrue(brief.endswith("\nOrder: shop, billing\n"), brief)
+        self.assertNotIn("<name>", brief)
+        self.assertIn(f"`flowkit-start todo-walk --name {name} --at <task>`", brief)
+        self.assertEqual(line[-1].rstrip("\n"), brief.rstrip("\n"), "the brief as saved is the session's prompt")
+        (start,) = self.lines()
+        self.assertTrue(before <= start["at"] <= time.time() * 1000)
+        self.assertEqual(start, {"op": "start", "name": name, "at": start["at"], "workspace": "shop", "repo": str(self.shop),
+                                 "order": ["shop", "billing"], "result": "started"})
+        # the shape of the lines the board's contract fixture reads (board tests/fixtures/steps.json)
+        fixture = PLUGIN.parent / "board" / "tests" / "fixtures" / "steps.json"
+        if fixture.is_file():
+            first = json.loads(json.loads(fixture.read_text(encoding="utf-8"))["lines"]["flowkit/todo-walk.jsonl"][0])
+            self.assertEqual([(k, type(v)) for k, v in start.items()], [(k, type(v)) for k, v in first.items()])
+
+    def test_a_second_start_is_refused_while_the_one_started_last_runs(self):
+        cases = [  # (its start, how long ago; the lines after it; what `claude agents` lists; the state the text gives)
+            (10, [], [], "starting"),
+            (600, [], [{"name": "todo-walk-1210-100000", "kind": "interactive", "status": "waiting", "sessionId": SID}], "needs-you"),
+            (600, [{"op": "at", "task": "billing"}], [{"name": "todo-walk-1210-100000", "kind": "background", "state": "working",
+                                                       "sessionId": SID}], "working, at billing"),
+            (600, [], None, "whether its session runs is unknown"),
+        ]
+        for ago, more, rows, state in cases:
+            self.started_at("todo-walk-1210-100000", ago, *more)
+            if rows is None:
+                (self.tmp / "agents.json").write_text("not json")
+            else:
+                self.agents(rows)
+            code, answer, err = self.start("todo-walk")
+            self.assertEqual((code, answer["result"], answer["refused"], answer["name"]), (4, "refused", "running", "todo-walk-1210-100000"),
+                             state)
+            self.assertIn(f"a walkthrough runs: todo-walk-1210-100000, {state}", answer["text"])
+            self.assertEqual(self.started(), [], state)
+            self.assertEqual(len(self.lines()), 1 + len(more), "a refusal writes no line")
+        queue = self.tmp / ".claude" / "capacity" / "queue"
+        queue.mkdir(parents=True)
+        (queue / "7.json").write_text(json.dumps({"name": "todo-walk-1210-100000", "story": ""}))
+        self.agents([])
+        code, answer, err = self.start("todo-walk")
+        self.assertEqual((code, answer["refused"]), (4, "running"))
+        self.assertIn("todo-walk-1210-100000, queued", answer["text"])
+        (queue / "7.json").unlink()
+        # ended: its session is gone after its two minutes, or it said so
+        for ago, more in ((600, []), (10, [{"op": "end"}])):
+            self.started_at("todo-walk-1210-100000", ago, *more)
+            code, answer, err = self.start("todo-walk")
+            self.assertEqual((code, answer["result"]), (0, "started"), (ago, more, err))
+            self.assertEqual(len(self.started()), 1)
+            self.assertEqual(self.lines()[-1]["name"], answer["name"])
+            time.sleep(1)  # the next start's name has a second of its own
+
+    def test_a_dry_run_says_the_same_and_writes_nothing(self):
+        code, answer, err = self.start("todo-walk", "notes", "--repo", str(self.shop), "--dry-run")
+        self.assertEqual((code, answer["result"], answer["kind"], answer["workspace"]), (0, "dry-run", "investigation", "notes"), err)
+        self.assertEqual((self.started(), sorted(p.name for p in self.walk.parent.glob("todo-walk*"))), ([], []))
+        self.assertFalse((self.tmp / ".claude" / "spawned" / f"{answer['name']}.md").exists())
+        self.started_at("todo-walk-1210-100000", 10)
+        code, answer, err = self.start("todo-walk", "--dry-run")
+        self.assertEqual((code, answer["refused"], answer["name"]), (4, "running", "todo-walk-1210-100000"))
+
+    def test_a_start_waits_for_the_lock_another_holds_and_then_looks_again(self):
+        """Two presses at one moment start one walkthrough: the second waits for the first's start line."""
+        lock = (self.walk.with_suffix(".lock")).open("a")
+        self.addCleanup(lock.close)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        second = subprocess.Popen([str(START), "todo-walk"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                  env=self.env, cwd=self.tmp)
+        time.sleep(1)
+        self.assertIsNone(second.poll(), "it waits for the lock")
+        self.started_at("todo-walk-1210-100000", 0)  # the first start's line
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        out, err = second.communicate(timeout=60)
+        answer = json.loads(out)
+        self.assertEqual((second.returncode, answer["refused"], answer["name"]), (4, "running", "todo-walk-1210-100000"), err)
+        self.assertEqual(self.started(), [])
+
+    def test_the_walkthrough_notes_where_it_is_and_its_end(self):
+        self.started_at("todo-walk-1210-100000", 600)
+        before = time.time() * 1000
+        code, answer, err = self.start("todo-walk", "--name", "todo-walk-1210-100000", "--at", "shop")
+        self.assertEqual((code, answer["result"], answer["name"], answer["exit"]), (0, "noted", "todo-walk-1210-100000", 0), err)
+        at = self.lines()[-1]
+        self.assertTrue(before <= at["at"] <= time.time() * 1000)
+        self.assertEqual(at, {"op": "at", "name": "todo-walk-1210-100000", "task": "shop", "at": at["at"]})
+        code, answer, err = self.start("todo-walk", "--name", "todo-walk-1210-090000", "--at", "shop")
+        self.assertEqual((code, answer["refused"]), (16, "gone"), "not the one started last")
+        self.assertIn("the last is todo-walk-1210-100000, not ended", answer["text"])
+        code, answer, err = self.start("todo-walk", "--name", "todo-walk-1210-100000", "--end")
+        self.assertEqual((code, answer["result"]), (0, "noted"), err)
+        self.assertEqual({k: v for k, v in self.lines()[-1].items() if k != "at"}, {"op": "end", "name": "todo-walk-1210-100000"})
+        for more in (["--at", "billing"], ["--end"]):
+            code, answer, err = self.start("todo-walk", "--name", "todo-walk-1210-100000", *more)
+            self.assertEqual((code, answer["refused"]), (16, "gone"), f"{more}: it ended")
+        self.assertEqual(len(self.lines()), 3)
+        self.walk.unlink()
+        self.assertEqual(self.start("todo-walk", "--name", "todo-walk-1210-100000", "--end")[0], 16, "none started")
+        self.away()
+        self.started_at("todo-walk-1210-100000", 600)
+        self.assertEqual(self.start("todo-walk", "--name", "todo-walk-1210-100000", "--at", "shop")[0], 0, "they pass no gate")
+        self.assertEqual(self.start("todo-walk")[0], 12, "a start does: the away flag")
+
+    def test_a_wrong_call(self):
+        for args in (["--name", "todo-walk-1210-100000"], ["--at", "shop"], ["--end"], ["shop", "notes"],
+                     ["--name", "todo-walk-1210-100000", "--at", "shop", "--end"], ["--name", "x", "--at", "shop", "--repo", "/r"],
+                     ["--name", "x", "--end", "--dry-run"], ["--name", "x", "--end", "shop"], ["--name", "x", "--at", "../x"],
+                     ["--order", "shop,../x"], ["--order", " , "], ["--order", "--dry-run"], ["--repo", " "], ["--confirm", ""],
+                     ["--name", "../x", "--end"], ["--story", "st"], ["--dry-run", "--dry-run"]):
+            code, answer, err = self.start("todo-walk", *args)
+            self.assertEqual((code, answer["refused"], list(answer)), (2, "usage", KEYS), args)
+        self.assertEqual((self.started(), self.lines()), ([], []))
 
 
 if __name__ == "__main__":

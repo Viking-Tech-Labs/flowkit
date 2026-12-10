@@ -792,6 +792,9 @@ flowkit-start new <name> --folder <path> [--folder <path>…] [--target <server>
                   [--story <slug>…] (--take <session> | [<prompt file>] [--confirm <model>/<effort>])
                   [--dry-run]
 flowkit-start discard (<name> [--story <slug>] | --story <slug>) [--why <text>] [--dry-run]
+flowkit-start todo-walk [<workspace>] [--repo <folder>] [--order <task>[,<task>…]]
+                        [--confirm <model>/<effort>] [--dry-run]
+flowkit-start todo-walk --name <its name> (--at <task> | --end)
 ```
 
 It needs no terminal and no `$TMUX`, and it answers with one JSON object on standard output and
@@ -1106,6 +1109,38 @@ the board files its row:
 A launch that waits in the capacity queue for a tmux server (the board's `launch` item) is no
 start a close left, and `discard` does not end it: it starts by itself once tmux runs.
 
+**`todo-walk`** (new in `handoff` 0.39.0, and not yet stable) starts the walkthrough of the To Do
+list, an app's Walk Me Through (the `handoff` README's "Walk Me Through"): `session <workspace>
+--kind investigation --single`, named `todo-walk-<MMDD>-<HHMMSS>` (the start's local time), whose
+prompt is the plugin's `scripts/todo-walk.md` with that name put in and, given `--order`, the tasks
+in that order as its last line (`Order: <task>, …`; an app passes its page's order), saved as
+`~/.claude/spawned/<name>.md`. A task is a story's name. Without `<workspace>` it starts in the
+first one `workspaces.conf` lists with a folder, else `default`. Every gate of `session` applies,
+and its answer is `session`'s. One runs at a time: while the walkthrough started last has not
+ended, a start is exit 4, `running`, its `name` the one that runs and its `text` its state
+(`starting`, `queued`, `working`, `needs-you`, `idle`, or unknown while `claude agents` gives no
+list) and the task it is at. It has ended once it said so, or once its session is gone and its
+launch is not queued; one not listed yet runs for two minutes from its start. A lock,
+`~/.claude/flowkit/todo-walk.lock`, is held from that look to the start's line, so a second press
+at the same moment waits for it (two minutes at most) and is refused, exit 4. A dry run takes no
+lock and writes no prompt, and is refused the same.
+
+The walkthrough says where it is, by the name its prompt carries: `--at <task>` before each task,
+`--end` once the person stops or the list is through. They start nothing and pass no gate, and
+answer `"result": "noted"` (exit 0), or exit 16, `gone`, when the name is not the walkthrough
+started last or it has ended. Each call is one line of `~/.claude/flowkit/todo-walk.jsonl`, times
+in epoch milliseconds; a start's is written once `flowkit-spawn` started or queued it, and a
+refusal and a dry run write none:
+
+```json
+{"op": "start", "name": "todo-walk-1210-183000", "at": 1796927400000, "workspace": "shop", "repo": "/Users/me/shop", "order": ["billing", "shop"], "result": "started"}
+{"op": "at", "name": "todo-walk-1210-183000", "task": "billing", "at": 1796927520000}
+{"op": "end", "name": "todo-walk-1210-183000", "at": 1796928300000}
+```
+
+The board's export reads them as its `todoWalk` (the `board` README): the walkthrough started last,
+its state and the task it is at.
+
 The folder is `--repo`, else the first folder the workspace lists. The rung is found as
 `flowkit-launch` finds it, so `rung_cmd` and `account_cmd` of `handoff.conf` are run by this
 command too, with the same environment and the same 30 seconds, at a dry run and again at the
@@ -1147,7 +1182,7 @@ refusal a start would get, or `up` as the start itself would.
 
 | Key | Holds |
 |---|---|
-| `result` | `started`, `queued`, `refused` or `dry-run`; from `tmux` also `up`: a server runs and nothing was done; from `new --take` also `taken`; from `discard` also `discarded` |
+| `result` | `started`, `queued`, `refused` or `dry-run`; from `tmux` also `up`: a server runs and nothing was done; from `new --take` also `taken`; from `discard` also `discarded`; from `todo-walk --at` and `--end` also `noted` |
 | `exit` | the exit code |
 | `refused` | why not, one word (below) |
 | `text` | the sentence that goes with a refusal or a queued launch, for a person: it names the way out where there is one |
@@ -1176,11 +1211,11 @@ refusal a start would get, or `up` as the start itself would.
 
 | Exit | `refused` | Means |
 |---|---|---|
-| 0 | | started, a dry run answered, a list printed, a tmux server that runs already (`up`), a session taken (`taken`), or a start discarded (`discarded`) |
+| 0 | | started, a dry run answered, a list printed, a tmux server that runs already (`up`), a session taken (`taken`), a start discarded (`discarded`), or a walkthrough's line written (`noted`) |
 | 1 | `server`, `restore`, `lock`, `unstarted`, `failed` | not started and not queued: a coordinator or a one-off whose tmux server does not run (`server`) or may still be restoring its sessions (`restore`), one that stood behind another launch for a minute, a typed line that never ran, anything else. For `tmux`: `tmux_cmd` failed, took too long or left no server (`failed`), or another call is starting it (`lock`) |
 | 2 | `usage`, `workspace`, `folder`, `conf`, `exists`, `story` | called wrongly; a workspace that is not listed; no folder (the workspace lists none and `--repo` gave none, or it is no folder); a value of `handoff.conf` that cannot be used, or for `tmux` no `tmux_cmd` line; for `new` a name that is listed already; for `new` and `discard` a story with no file |
 | 3 | `outside`, `nowhere` | no place to launch in: the tmux driver, run outside tmux, for a workspace with no `target`; a target with nothing to launch in |
-| 4 | `running`, `coordinator` | a session of that name runs or is being started; the workspace has a coordinator; for `new --take`, the session is another workspace's coordinator; for `discard`, a session of that name runs |
+| 4 | `running`, `coordinator` | a session of that name runs or is being started; the workspace has a coordinator; for `new --take`, the session is another workspace's coordinator; for `discard`, a session of that name runs; for `todo-walk`, the walkthrough started last has not ended |
 | 5 | `busy` | the place is another launch's |
 | 6 | `dirty` | the folder has uncommitted changes (a story's session; a one-off and a coordinator share the tree as it is) |
 | 7 | `driver` | the launch driver `handoff.conf` names is not available |
@@ -1192,7 +1227,7 @@ refusal a start would get, or `up` as the start itself would.
 | 13 | `effort` | the rung needs `--confirm`, or cannot be confirmed from inside a session |
 | 14 | `rung` | `rung_cmd` is set and gave no rung |
 | 15 | `held` | a launch hold is set: start again once it is gone |
-| 16 | `gone` | `next`, `discard`: no session of that name waits |
+| 16 | `gone` | `next`, `discard`: no session of that name waits; `todo-walk --at`, `--end`: the name is not the walkthrough started last, or it ended |
 | 17 | `inside` | `tmux`: not from inside a Claude Code session |
 | 18 | `session` | `new --take`: no running session answers to the word, or more than one does |
 | 19 | `queued` | the launch waits in the capacity queue already (an entry with its story and name, or its prompt file), so no second one is made; `text` is `already queued as id=<n> (#<position>, ~HH:MM): flowkit-capacity start <n> launches it now`, and for a launch given `--priority` (new in `handoff` 0.34.0) `; flowkit-capacity priority <n> on\|off sets its group` after it. New, and not yet stable |
