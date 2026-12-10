@@ -1995,13 +1995,15 @@ LEFT - <the registering close's LEFT>
 ```
 
 The board and `handoff.py` then read no start as left there, and list no FOR ME step of a watch's
-section that a later watch's section of its name follows. What a green left (a Draft the watch could
-not lift, an on-green command that failed, a start it could not make) is not taken over, nor is a
-start the new watch does not make, nor a request's end after its merge (`merged; …`, reported and
-never fixed), nor one whose step says how to add it again (`to watch it again: …`) by a watch that
-lacks one of that line's `--ready`, `--until merged` and on-green: a bare add would drop them. A check still ends red when it exits 1, its FOR ME step says so,
-with the 2 of a check whose event has not happened yet, and that adding the watch again takes the
-step off your list.
+section that a later watch's section of its name follows; the reporter's next Final report leaves
+them out too, and one written before the watch was added again keeps its list until then. What a
+green left (a Draft the watch could not lift, an on-green command that failed, a start it could not
+make) is not taken over, nor is a start the new watch does not make, nor a request's end after its
+merge (`merged; …`, reported and never fixed), nor one whose step says how to add it again
+(`to watch it again: …`) by a watch that lacks one of that line's `--ready`, `--until merged` and
+on-green: a bare add would drop them. A check still ends red when it exits 1, its FOR ME step says
+so, with the 2 of a check whose event has not happened yet, and that adding the watch again takes
+the step off your list.
 
 **Registering.** `add` runs in the tree that was pushed and arms the sha of `@{u}`, not `HEAD`: a
 close commits its docs after the push. It asks the code host nothing, so a close never waits for the
