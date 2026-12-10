@@ -308,6 +308,35 @@ class Jobs(Tick):
             self.assertEqual(popen.call_count, 2, "a minute on")
 
 
+    def test_the_tick_starts_the_to_do_check_while_a_look_is_due_with_todo_check_on(self):
+        stamp, kept = self.tmp / "flowkit" / ".todo-check", self.tmp / "flowkit" / "board-check.json"
+        now = time.time() * 1000
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        with mock.patch.object(self.tk.subprocess, "Popen") as popen:
+            self.tk.tick()
+            self.assertEqual(popen.call_count, 0, "no handoff.conf: off")
+            (self.tmp / "handoff.conf").write_text("todo_check=on\n")
+            self.tk.todo()
+            self.assertEqual(popen.call_args[0][0][1:], [str(PLUGIN / "scripts" / "handoff.py"), "todo-check"], "no file of the check's: due")
+            self.tk.todo()
+            self.assertEqual(popen.call_count, 1, "at most once a minute")
+            for file, due in (({"next": now + 60_000}, False),
+                              ({"next": now - 1, "checking": {"pid": os.getpid(), "at": now}}, False),
+                              ({"next": now - 1, "checking": {"pid": os.getpid(), "at": now - 11 * 60_000}}, True),
+                              ({"next": now - 1, "checking": {"pid": gone.pid, "at": now}}, True),
+                              ({"next": None, "checking": None}, True)):
+                os.utime(stamp, (0, 0))
+                kept.write_text(json.dumps(file))
+                before = popen.call_count
+                self.tk.todo()
+                self.assertEqual(popen.call_count - before, int(due), file)
+            later = time.time() + 3600
+            os.utime(stamp, (later, later))
+            kept.unlink()
+            self.tk.todo()
+            self.assertEqual(popen.call_count, before + 1, "a board that could not be reached: an hour on")
+
 class Pass(Tick):
     """A pass keeps its status line and who ran it; the status bar prints that line, and runs a
     pass itself only where no timer does."""

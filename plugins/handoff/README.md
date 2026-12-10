@@ -1025,16 +1025,20 @@ on only
 - while no launch hold (`~/.claude/load-hold`, younger than two hours) and no restart hold
   (`flowkit-capacity restart-hold`) stands;
 
-and then runs `flowkit-board check --auto` and waits for it: a look (the snapshot, which asks `claude
+and then runs `flowkit-board check --auto` and waits for it, seven minutes at most: a look (the snapshot, which asks `claude
 agents`), and a check of every open step when something changed since the last run. So while you
 are away nothing runs, and the first minute you are back a look runs. It reaches the board through
 `~/.local/bin/flowkit-board`'s way to the newest board plugin; with no board, or one that cannot start
-(no `bun` nor a Node that runs it), it tries again an hour later. The tick keeps when it last started
+(no `bun` nor a Node that runs it), or one that prints no answer (an older board that knows no
+`--auto`), it tries again an hour later. The tick keeps when it last started
 one in the time of `~/.claude/flowkit/.todo-check`, set an hour ahead after a run that could not
 reach the board. Its session runs on the login of
 the tick's environment, the timer's (`CLAUDE_CONFIG_DIR` where `/handoff:setup` found it set).
 
-`handoff.py todo-check --dry-run` says whether a run would go on now, and why not; it starts nothing.
+`handoff.py todo-check --dry-run` says whether a run would go on now, and why not (`todo-check: would
+wait, not at the computer (last input 60 min ago)`); it starts nothing. Run without it, it runs the
+look now when nothing holds it, whatever the board's file says of the next one, and prints what the
+board printed.
 
 ## Keeping the computer awake
 

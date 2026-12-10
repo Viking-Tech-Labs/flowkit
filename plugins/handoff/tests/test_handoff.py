@@ -5170,6 +5170,46 @@ esac
             f"#!/bin/sh\n[ \"$1\" = list-clients ] && printf '%s\\n' {int(time.time()) - 4000} {int(time.time()) - 30}\n")
         self.assertRegex(first()[0], r"^remind: silent, at the computer \(last input 3\d s ago\)$")
 
+    def todo_board(self, body):
+        """A copy of this plugin's scripts beside a shims/flowkit-board that runs the shell `body` with its arguments."""
+        root = self.tmp / "plugin"
+        if not root.exists():
+            shutil.copytree(PLUGIN / "scripts", root / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+            (root / "shims").mkdir()
+        (root / "shims" / "flowkit-board").write_text(
+            f"import os, sys\nos.execv('/bin/sh', ['/bin/sh', '-c', {body!r}, 'flowkit-board', *sys.argv[1:]])\n")
+        return lambda *args: subprocess.run(["python3", str(root / "scripts" / "handoff.py"), "todo-check", *args],
+                                            capture_output=True, text=True, env=self.env)
+
+    def test_todo_check_runs_the_board_s_automatic_check_at_the_computer_with_nothing_held(self):
+        self.env.pop("FLOWKIT_IGNORE_HOLD", None)
+        run = self.todo_board(f'echo "$@" >> {self.calls}; echo \'{{"news": true}}\'')
+        stamp = self.tmp / "claude" / "flowkit" / ".todo-check"
+        self.idle(3600)
+        self.assertEqual(run("--dry-run").stdout, "todo-check: would wait, not at the computer (last input 60 min ago)\n")
+        self.assertEqual((run().returncode, self.calls.exists()), (0, False), "not at the computer: nothing runs")
+        self.idle(30)
+        self.assertEqual(run("--dry-run").stdout, "todo-check: would run flowkit-board check --auto now\n")
+        self.assertFalse(self.calls.exists(), "a dry run starts nothing")
+        out = run()
+        self.assertEqual((out.returncode, out.stdout, self.calls.read_text()), (0, '{"news": true}\n', "check --auto\n"))
+        for held, why in ((self.flag, "away since 2026-12-10 09:00"), (self.tmp / "claude" / "load-hold", "launch held: free memory 9%"),
+                          (self.tmp / "claude" / "capacity" / "restart-hold", "the restart hold stands (flowkit-capacity restart-hold)")):
+            held.parent.mkdir(parents=True, exist_ok=True)
+            held.write_text("2026-12-10 09:00\n" if held == self.flag else
+                            f"{datetime.now().isoformat()}\nfree memory 9%\n" if held.name == "load-hold" else "{}")
+            self.assertEqual(run("--dry-run").stdout, f"todo-check: would wait, {why}\n", why)
+            run()
+            self.assertEqual(self.calls.read_text(), "check --auto\n", why)
+            held.unlink()
+        # a board it cannot reach: the tick's stamp goes an hour ahead; one that answered, or ran already, leaves it
+        for body, code, ahead in (("echo 'flowkit-board: the board plugin is not installed' >&2; exit 1", 1, True),
+                                  ("echo 'flowkit-board: needs bun, or Node 22.18 or newer, on PATH' >&2; exit 127", 127, True),
+                                  ("echo '{\"error\": \"failed\"}'; exit 1", 1, False), ("exit 3", 3, False)):
+            stamp.unlink(missing_ok=True)
+            self.assertEqual(self.todo_board(body)().returncode, code, body)
+            self.assertEqual(stamp.exists() and stamp.stat().st_mtime > time.time() + 3500, ahead, body)
+
     def test_remind_says_at_once_once_and_the_digest_only_when_the_set_changed(self):
         T, H = time.time(), 3600
         self.remind_world(T)

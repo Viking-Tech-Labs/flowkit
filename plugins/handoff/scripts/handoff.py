@@ -113,6 +113,10 @@ saved prompts and story files. The skills call this with plain arguments; nothin
                                                  oldest idle reporter, else notify=, else a macOS
                                                  notification; --dry-run says what it would say now and
                                                  why it would stay silent, sends nothing, keeps no state
+  handoff.py todo-check [--dry-run]              the tick's, with todo_check=on: while the user is at the
+                                                 computer and no launch or restart hold stands, the board's
+                                                 `flowkit-board check --auto`, waited for; --dry-run says
+                                                 whether it would run now, and why not
   handoff.py usage [--json]                      the plan's usage left (bin/flowkit-usage)
   handoff.py statusline diff|install <root>      the status line that records context and cost
   handoff.py tmux diff|install <root>            the tmux kit and the line that sources it
@@ -3465,6 +3469,65 @@ def remind_quiet(now):
     return why
 
 
+TODO_TICK = CLAUDE / "flowkit" / ".todo-check"  # the tick's stamp of its last todo-check, an hour ahead after one that could not reach the board
+TODO_WAIT = 7 * 60  # seconds a todo-check waits for the board's run, whose session has five minutes
+
+
+def todo_quiet(now):
+    """Why the To Do Check by itself does not run now, a few words each: the user is away, or not at the
+    computer (no keyboard or mouse input in the last REMIND_IDLE minutes, as the reminders read it), or
+    a launch hold (younger than two hours) or the restart hold stands."""
+    why = []
+    since = away_since()
+    if since:
+        why.append(f"away since {since}")
+    idle = idle_seconds(now)
+    if idle is None or idle >= REMIND_IDLE * 60:
+        why.append("not at the computer (" + ("no idle time known" if idle is None else f"last input {int(idle // 60)} min ago") + ")")
+    hold = backend.hold_info(CLAUDE / "load-hold")
+    if hold and hold[0] < 7200 and not os.environ.get("FLOWKIT_IGNORE_HOLD"):
+        why.append(f"launch held: {hold[1]}")
+    if (CLAUDE / "capacity" / "restart-hold").exists():
+        why.append("the restart hold stands (flowkit-capacity restart-hold)")
+    return why
+
+
+def todo_check(dry):
+    """The board's To Do Check by itself (README "The To Do Check by itself"): while todo_quiet finds
+    nothing, `flowkit-board check --auto` through the board's command as ~/.local/bin/flowkit-board finds
+    it (shims/flowkit-board), waited for TODO_WAIT at most, its process group stopped then; its JSON
+    and its lines passed on, and its exit code. A board it cannot reach (none installed, none that
+    starts, exit 127; one that printed no answer) sets the tick's stamp an hour ahead. --dry-run says
+    whether it would run now, and why not, and starts nothing."""
+    quiet = todo_quiet(time.time())
+    if dry:
+        print(f"todo-check: would wait, {'; '.join(quiet)}" if quiet else "todo-check: would run flowkit-board check --auto now")
+        return 0
+    if quiet:
+        return 0
+    child = subprocess.Popen([sys.executable, str(Path(__file__).resolve().parent.parent / "shims" / "flowkit-board"), "check", "--auto"],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             errors="replace", start_new_session=True)
+    try:
+        out, err = child.communicate(timeout=TODO_WAIT)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(OSError):
+            os.killpg(child.pid, signal.SIGTERM)
+        out, err = child.communicate()
+    sys.stdout.write(out)
+    sys.stderr.write(err)
+    try:
+        answered = isinstance(json.loads(out), dict)
+    except ValueError:
+        answered = False
+    if child.returncode not in (0, 3) and not answered:
+        later = time.time() + 3600
+        TODO_TICK.parent.mkdir(parents=True, exist_ok=True)
+        TODO_TICK.touch()
+        os.utime(TODO_TICK, (later, later))
+    return child.returncode
+
+
 def remind_found(now):
     """What waits on the user, one (key, at once, text) each, and whether parked.json is too old to
     say anything. At once: what Claude Code's own pushes cannot see (a pane parked at a start-up
@@ -5712,6 +5775,8 @@ def main(argv):
             pass
     elif cmd == "remind" and args in ([], ["--dry-run"]):
         (remind_dry if args else remind)()
+    elif cmd == "todo-check" and args in ([], ["--dry-run"]):
+        sys.exit(todo_check(bool(args)))
     elif cmd == "usage" and args in ([], ["--json"]):
         sys.exit(usage(*args))
     elif cmd == "wake" and len(args) == 2:

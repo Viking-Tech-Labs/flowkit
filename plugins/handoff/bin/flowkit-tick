@@ -17,6 +17,8 @@
                               the sessions that lost it (`handoff.py reconnect`);
                             - with remind=on in handoff.conf, sends the reminders
                               (`handoff.py remind`);
+                            - with todo_check=on in handoff.conf, starts the board's To Do
+                              Check by itself when a look is due (`handoff.py todo-check`);
                             - where tmux is installed, has `flowkit-tmux marks` mark the panes
                               and tabs and close what autoclose=on lets it close, and keeps the
                               status line it prints.
@@ -349,6 +351,50 @@ def remind():
         pass
 
 
+def todo():
+    """With todo_check=on in handoff.conf, `handoff.py todo-check` starts detached at most once a minute
+    while a look of the board's To Do Check by itself is due: no file of its yet, or the file's `next`
+    passed and no run of it under way (`checking`: a process that lives, of this boot, that began less
+    than ten minutes ago). The stamp `.todo-check` keeps when it last started one; a todo-check that
+    could not reach the board sets it an hour ahead. Off costs one read of handoff.conf."""
+    if setting("todo_check") != "on":
+        return
+    state = CLAUDE / "flowkit"
+    try:
+        if time.time() - (state / ".todo-check").stat().st_mtime < 60:
+            return
+    except OSError:
+        pass
+    try:
+        kept = json.loads((state / "board-check.json").read_text())
+    except (OSError, ValueError):
+        kept = None
+    if isinstance(kept, dict):
+        due, checking = kept.get("next"), kept.get("checking")
+        if isinstance(due, (int, float)) and time.time() * 1000 < due:
+            return
+        if isinstance(checking, dict) and isinstance(checking.get("at"), (int, float)) and checking.get("pid"):
+            try:
+                os.kill(int(checking["pid"]), 0)
+                if 0 <= time.time() - checking["at"] / 1000 < 600 and checking["at"] / 1000 >= time.time() - uptime():
+                    return
+            except (OSError, ValueError, TypeError):
+                pass
+    try:
+        state.mkdir(parents=True, exist_ok=True)
+        (state / ".todo-check").touch()
+        subprocess.Popen([sys.executable, str(plugin_root() / "scripts" / "handoff.py"), "todo-check"],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    except OSError:
+        pass
+
+
+def uptime():
+    """Seconds since this machine booted, its sleep included: macOS's monotonic clock, Linux's boot clock."""
+    return time.clock_gettime(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC))
+
+
 def marks():
     """The status line `flowkit-tmux marks` prints once it has marked the panes and tabs and closed
     what autoclose lets it close; "" where tmux is not installed and handoff.conf names no outside
@@ -366,7 +412,7 @@ def marks():
     return out.stdout
 
 
-JOBS = (drain, idle, running, watch, limits, logins, remind)  # each starts its work detached: none waits on tmux or claude
+JOBS = (drain, idle, running, watch, limits, logins, remind, todo)  # each starts its work detached: none waits on tmux or claude
 
 
 def cached():
