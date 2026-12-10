@@ -26,7 +26,8 @@
           "isReporter": false,
           "workspace": "default",
           "limit": null,
-          "closedAt": 1786546800000
+          "closedAt": 1786546800000,
+          "watches": null
         },
         {
           "id": "99999999-5555-5555-5555-555555555555",
@@ -39,7 +40,8 @@
           "isReporter": false,
           "workspace": "default",
           "limit": null,
-          "closedAt": null
+          "closedAt": null,
+          "watches": null
         }
       ],
       "forMeFrom": null,
@@ -147,7 +149,8 @@
           "isReporter": false,
           "workspace": "notes",
           "limit": null,
-          "closedAt": null
+          "closedAt": null,
+          "watches": null
         }
       ],
       "forMeFrom": null,
@@ -326,7 +329,8 @@
           "isReporter": true,
           "workspace": "billing",
           "limit": null,
-          "closedAt": null
+          "closedAt": null,
+          "watches": null
         },
         {
           "id": "aaaaaaaa-5555-5555-5555-555555555555",
@@ -340,7 +344,8 @@
           "isReporter": false,
           "workspace": "billing",
           "limit": null,
-          "closedAt": null
+          "closedAt": null,
+          "watches": null
         },
         {
           "id": "bbbbbbbb-5555-5555-5555-555555555555",
@@ -366,7 +371,8 @@
             },
             "claim": null
           },
-          "closedAt": null
+          "closedAt": null,
+          "watches": null
         }
       ],
       "forMeFrom": "demo-s1",
@@ -601,7 +607,8 @@
       "cwd": "/Users/me/notes",
       "isReporter": false,
       "workspace": "notes",
-      "limit": null
+      "limit": null,
+      "watches": null
     },
     {
       "id": "dddddddd-5555-5555-5555-555555555555",
@@ -612,7 +619,8 @@
       "cwd": "/Users/me/elsewhere",
       "isReporter": false,
       "workspace": "default",
-      "limit": null
+      "limit": null,
+      "watches": null
     },
     {
       "id": "77777777-5555-5555-5555-555555555555",
@@ -624,7 +632,8 @@
       "cwd": "/Users/me/app",
       "isReporter": false,
       "workspace": "billing",
-      "limit": null
+      "limit": null,
+      "watches": null
     },
     {
       "id": "66666666-5555-5555-5555-555555555555",
@@ -636,7 +645,8 @@
       "cwd": "/Users/me/app",
       "isReporter": false,
       "workspace": "billing",
-      "limit": null
+      "limit": null,
+      "watches": null
     }
   ],
   "testQueues": [
@@ -1028,5 +1038,6 @@
     ],
     "stalled": [],
     "restartHold": null
-  }
+  },
+  "restore": null
 }

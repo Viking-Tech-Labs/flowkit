@@ -9,6 +9,7 @@ import {
   capacityParts,
   countsOf,
   formeLines,
+  freeWatchesOf,
   isCarryDue,
   isShown,
   isStoryFile,
@@ -16,6 +17,8 @@ import {
   openSteps,
   parkedOf,
   pruneTicks,
+  restoreLine,
+  restoreOf,
   sessionLines,
   stateLabel,
   stateWord,
@@ -26,6 +29,7 @@ import {
   parseTests,
   usageLines,
   usd,
+  watchesLabel,
 } from './model'
 import type { Agent, Stats, Story, Ticks } from './model'
 
@@ -140,6 +144,45 @@ const settle = async ($: EngineInterface, held: Held, files: readonly string[] |
 
 type World = { snap: Snapshot; files: string[] | undefined; held: Held; marks: Ticks }
 
+// The machine's boot time (epoch ms) and whether a restore's worker (`pid`) lives, asked of the system only
+// while running.json or restore.json is there to read: unknown, a run is taken as its file says it.
+const system = async ($: EngineInterface, pid: number | undefined): Promise<{ booted?: number; isAlive: boolean }> => {
+  const alive = pid === undefined ? '' : `; kill -0 ${pid} 2>/dev/null && echo alive`
+  const ran = await soft($.process.run(['/bin/sh', '-c', `{ sysctl -n kern.boottime || grep '^btime' /proc/stat; } 2>/dev/null${alive}`], { timeoutMs: 5000 }))
+  const boot = /sec = (\d+)|^btime (\d+)/m.exec(ran?.stdout ?? '')
+  return {
+    ...(boot === null ? {} : { booted: Number(boot[1] ?? boot[2]) * 1000 }),
+    isAlive: ran === undefined || pid === undefined || /^alive$/m.test(ran.stdout),
+  }
+}
+
+// The working sessions that only keep watches, by id, and the restore: from handoff's running.json and
+// restore.json and Claude Code's own record of each busy process, never a transcript.
+const sessionsOf = async ($: EngineInterface, root: string, agents: readonly Agent[] | undefined, stories: readonly Story[] | undefined, now: number) => {
+  const [running, restored] = await Promise.all([soft($.fs.read(`${root}/capacity/running.json`)), soft($.fs.read(`${root}/capacity/restore.json`))])
+  const free: Record<string, number> = {}
+  if (running !== undefined) {
+    await Promise.all(
+      (agents ?? [])
+        .filter(a => a.status === 'busy' && a.pid !== undefined && a.sessionId !== undefined)
+        .map(async a => {
+          const n = freeWatchesOf(running, await soft($.fs.read(`${root}/sessions/${a.pid}.json`)), a, now)
+          if (n > 0) free[a.sessionId ?? ''] = n
+        }),
+    )
+  }
+  if (running === undefined && restored === undefined) return { free }
+  let pid: number | undefined
+  try {
+    const run = JSON.parse(restored ?? '{}') as { state?: unknown; pid?: unknown }
+    if (run.state === 'running' && Number.isInteger(run.pid)) pid = run.pid as number
+  } catch {}
+  const { booted, isAlive } = await system($, pid)
+  const closed = new Set((stories ?? []).flatMap(s => s.closedIds ?? []))
+  const restore = restoreOf(running, restored, agents, closed, now, booted, () => isAlive)
+  return restore === null ? { free } : { free, restore }
+}
+
 // Everything the board and the text commands draw from: the sessions, the story files, the stats the
 // status line writes, the ticks. A part that cannot be read leaves the rest.
 const gather = async ($: EngineInterface): Promise<World> => {
@@ -190,6 +233,9 @@ const gather = async ($: EngineInterface): Promise<World> => {
   const snap = buildSnapshot(loaded?.stories, agents, stats, now, watches, stuck === undefined ? [] : parkedOf(stuck, now))
   if (capacity !== undefined) snap.capacity = capacity
   if (watches.length > 0) snap.watches = watches
+  const found = await soft(sessionsOf($, root, agents, loaded?.stories, now))
+  if (found !== undefined && Object.keys(found.free).length > 0) snap.free = found.free
+  if (found?.restore !== undefined) snap.restore = found.restore
   return { snap, files: loaded?.files, held: marked, marks: mergeTicks(marked.text, marked.store, marked.base).ticks }
 }
 
@@ -230,10 +276,11 @@ const linkLabel = (href: string): string => {
 
 const COLOR = { 'needs-you': 'warning', stalled: 'error', running: 'success', done: 'inactive' } as const
 
-const chipLine = (c: Chip, now: number): string =>
+const chipLine = (c: Chip, now: number, free?: Record<string, number>): string =>
   [
     c.isReporter ? `${c.name} (reporter)` : c.name,
     stateLabel(c),
+    c.state === 'working' && (free?.[c.id] ?? 0) > 0 ? watchesLabel(free?.[c.id] ?? 0) : '',
     c.ctx === undefined ? '' : `ctx ${c.ctx}%`,
     c.cost === undefined ? '' : usd(c.cost),
     c.startedAt === undefined ? '' : age(now - c.startedAt),
@@ -354,7 +401,7 @@ export const register: Register = on => {
           {live.map(chip => (
             <Text key={`chip:${chip.id || chip.name}`} color={chip.state === 'needs-you' ? 'warning' : undefined} wrap="truncate-end">
               {chip.state === 'needs-you' ? '! ' : '● '}
-              {chipLine(chip, snap.at)}
+              {chipLine(chip, snap.at, snap.free)}
             </Text>
           ))}
           {idle.length > 0 && (
@@ -444,6 +491,11 @@ export const register: Register = on => {
         {snap.capacity !== undefined && (
           <Text>
             <Text weight="bold">CAPACITY</Text> <Text dimColor>{snap.capacity.join(' · ')}</Text>
+          </Text>
+        )}
+        {snap.restore !== undefined && (
+          <Text color={snap.restore.missing.some(s => s.restorable) ? 'warning' : undefined}>
+            <Text weight="bold">RESTORE</Text> <Text dimColor>{restoreLine(snap.restore)}</Text>
           </Text>
         )}
         {!snap.isStoriesKnown && <Text color="error">~/.claude/stories could not be read</Text>}

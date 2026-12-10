@@ -42,6 +42,9 @@ import {
   headOf,
   pruneTicks,
   restartHoldOf,
+  freeWatchesOf,
+  restoreLine,
+  restoreOf,
   rolesOf,
   sessionLines,
   stepsOf,
@@ -626,6 +629,7 @@ test('the export for scripts names each card\'s sessions, the section of its new
       workspace: 'default',
       limit: null,
       closedAt: null,
+      watches: null,
     },
   ])
   const chain = out.stories.find(s => s.story === 'chain')
@@ -647,6 +651,7 @@ test('the export for scripts names each card\'s sessions, the section of its new
     workspaces: ['default'],
     needsYou: [],
     handovers: [],
+    restore: null,
   })
 })
 
@@ -845,7 +850,7 @@ test('the export carries the open watches and the capacity of status.json, each 
   // no status.json, one of another version or of another shape: these two keys are not there, the rest is
   for (const status of [undefined, null, 'x', { ...STATUS, version: 2 }, { version: 3 }]) {
     const bare = exportOf(stories(), snap(), { status })
-    expect(Object.keys(bare).sort()).toEqual(['at', 'handovers', 'isAgentsKnown', 'isStoriesKnown', 'loose', 'needsYou', 'stories', 'testQueues', 'version', 'workspaces'])
+    expect(Object.keys(bare).sort()).toEqual(['at', 'handovers', 'isAgentsKnown', 'isStoriesKnown', 'loose', 'needsYou', 'restore', 'stories', 'testQueues', 'version', 'workspaces'])
     expect(bare.stories).toEqual(out.stories)
   }
 })
@@ -1427,6 +1432,124 @@ test('the restart hold is its file until the machine has booted since; one that 
   expect(restartHoldOf('nope', 30000, 20000)).toEqual({ at: 30000, by: '' })
 })
 
+// running.json as handoff's tick pass writes it: s3 (c-s3, pid 703) keeps a Monitor with no end and a wakeup that is past
+const RUNNING = {
+  version: 1,
+  at: NOW / 1000 - 30,
+  bootId: 'boot-2',
+  boot: NOW / 1000 - DAY / 1000,
+  command: true,
+  running: [{ id: 's3', name: 'c-s3', cwd: '/w/app', pid: 703, pane: '%3' }],
+  background: { 703: { session: 's3', statusAt: 111, work: [], shells: 1, watches: [['monitor', 'b1', 'tail the log', null], ['wakeup', 'w1', 'look again', NOW / 1000 - 5]] } },
+  gone: [],
+  before: null,
+  back: {},
+}
+const SHELL = JSON.stringify({ pid: 703, sessionId: 's3', status: 'shell', statusUpdatedAt: 111 })
+
+test('a busy session counts free with its watches while its own record still says shell at the time the pass saw', () => {
+  const busy = { ...(AGENTS[1] as Agent), pid: 703 }
+  const running = JSON.stringify(RUNNING)
+  expect(freeWatchesOf(running, SHELL, busy, NOW)).toBe(1)
+  expect(freeWatchesOf(running, SHELL, busy, NOW - 10_000)).toBe(2)
+  expect(freeWatchesOf(running, JSON.stringify({ ...JSON.parse(SHELL), statusUpdatedAt: 112 }), busy, NOW)).toBe(0)
+  expect(freeWatchesOf(running, JSON.stringify({ ...JSON.parse(SHELL), status: 'busy' }), busy, NOW)).toBe(0)
+  expect(freeWatchesOf(running, undefined, busy, NOW)).toBe(0)
+  expect(freeWatchesOf(JSON.stringify({ ...RUNNING, version: 2 }), SHELL, busy, NOW)).toBe(0)
+  expect(freeWatchesOf(running, SHELL, { ...busy, status: 'idle' }, NOW)).toBe(0)
+  expect(freeWatchesOf(running, SHELL, { ...busy, kind: 'background' }, NOW)).toBe(0)
+  expect(freeWatchesOf(running, SHELL, { ...busy, sessionId: 's4' }, NOW)).toBe(0)
+  // the board keeps it working; the export alone says idle, with its watches, and null on every other session
+  const out = exportOf(stories(), snap(), { free: new Map([['s3', 1], ['s5', 2]]) })
+  const sessions = out.stories.flatMap(c => c.sessions)
+  expect(sessions.find(c => c.id === 's3')).toMatchObject({ state: 'idle', watches: 1 })
+  expect(sessions.find(c => c.id === 's5')).toMatchObject({ state: 'needs-you', watches: null })
+  expect(sessions.filter(c => c.id !== 's3').every(c => c.watches === null)).toBe(true)
+  expect(out.loose.every(c => c.watches === null)).toBe(true)
+  expect(out.stories.find(c => c.story === 'chain')?.state).toBe(card('chain')?.state)
+})
+
+const UUID = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+const until = NOW / 1000 + 3600
+const BEFORE = {
+  ...RUNNING,
+  before: {
+    at: NOW / 1000 - 2 * 3600,
+    sessions: [
+      { id: UUID(1), name: 'a-s1', cwd: '/w/app', pid: 11, pane: '%1', seen: 0, until },
+      { id: UUID(2), name: '', cwd: '/w/notes/', pid: 12, pane: null, seen: 0, until },
+      { id: UUID(3), name: 'c-s1', cwd: '/w/app', pid: 13, pane: '%2', seen: 0, until },
+      { id: UUID(4), name: 'd-s1', cwd: '/w/app', pid: 14, pane: '%4', seen: 0, until },
+      { id: UUID(5), name: 'e-s1', cwd: '/w/app', pid: 15, pane: '%5', seen: 0, until: NOW / 1000 - 1 },
+      { id: UUID(6), name: 'f-s1', cwd: '/w/lib', pid: 16, pane: '%6', seen: 0, until },
+    ],
+  },
+  back: { [UUID(3)]: 'c3' },
+}
+const RUN = { version: 1, result: 'partly', why: null, state: 'done', pid: 99999, bootId: 'boot-2', started: NOW / 1000 - 600, ended: NOW / 1000 - 500, ran: null }
+
+test('the restore lists who ran before the boot and is missing: not back, not live, of no recorded close, still looked for', () => {
+  const alive = () => true
+  const booted = NOW - DAY
+  expect(restoreOf(undefined, undefined, AGENTS, new Set(), NOW, booted, alive)).toBeNull()
+  expect(restoreOf(JSON.stringify(RUNNING), undefined, AGENTS, new Set(), NOW, booted, alive)).toBeNull()
+  // f-s1 started afresh in its place: the same name and folder
+  const live = [...AGENTS, { kind: 'interactive', status: 'idle', name: 'f-s1', sessionId: 'f9', cwd: '/w/lib', pid: 61 }]
+  // d-s1's close is recorded: a slice that ended on purpose
+  const closed = parseStory('d', `## d-s1 · ${stamp(3 * HOUR)}\nSession: ${UUID(4)} · Repo: /w/app\nNext: none\n`, NOW)?.closedIds ?? []
+  expect(closed).toEqual([UUID(4)])
+  const tried = { ...RUN, sessions: [{ id: UUID(1), tried: true }] }
+  const said = restoreOf(JSON.stringify(BEFORE), JSON.stringify(tried), live, new Set(closed), NOW, booted, alive)
+  expect(said).toEqual({
+    before: { at: NOW - 2 * HOUR },
+    missing: [
+      { id: UUID(1), name: 'a-s1', cwd: '/w/app', pane: '%1', restorable: true, tried: true },
+      { id: UUID(2), name: 'notes', cwd: '/w/notes/', pane: null, restorable: false, tried: false },
+    ],
+    command: true,
+    run: { state: 'done', started: NOW - 600_000, ended: NOW - 500_000, result: 'partly' },
+  })
+  expect(restoreLine(said as NonNullable<typeof said>)).toMatch(
+    /^2 sessions from before the restart missing · 1 in a tmux pane \(1 tried\) · `flowkit-capacity restore` brings them back · last restore \d\d:\d\d partly$/,
+  )
+  // a run of another boot tried nobody of this one
+  const other = restoreOf(JSON.stringify(BEFORE), JSON.stringify({ ...tried, bootId: 'boot-1' }), live, new Set(closed), NOW, booted, alive)
+  expect(other?.missing.map(s => s.tried)).toEqual([false, false])
+  // without restore_cmd
+  const bare = restoreOf(JSON.stringify({ ...BEFORE, command: false }), undefined, live, new Set(closed), NOW, booted, alive)
+  expect([bare?.run, restoreLine(bare as NonNullable<typeof bare>)]).toEqual([null, '2 sessions from before the restart missing · 1 in a tmux pane · no restore_cmd in capacity.conf'])
+})
+
+test('a running.json written before the boot is turned as the pass would turn it, and a run whose worker is gone ended with no result', () => {
+  const booted = NOW - 5 * MIN
+  const written = {
+    ...BEFORE,
+    at: booted / 1000 - 60,
+    running: [{ id: UUID(7), name: 'g-s1', cwd: '/w/app', pid: 17, pane: '%7' }],
+    gone: [{ id: UUID(8), name: 'h-s1', cwd: '/w/app', pid: 18, pane: '%8', seen: booted / 1000 - 300 }],
+  }
+  const running = { ...RUN, state: 'running', result: null, ended: null, started: NOW / 1000 - 30 }
+  const said = restoreOf(JSON.stringify(written), JSON.stringify({ ...running, started: booted / 1000 - 120, sessions: [{ id: UUID(7), tried: true }] }), AGENTS, new Set(), NOW, booted, () => true)
+  // the last pass's running and gone, then the old before not back and still looked for (c-s1 was back, e-s1 is past)
+  expect(said?.before).toEqual({ at: booted - 60_000 })
+  expect(said?.missing.map(s => [s.name, s.tried])).toEqual([
+    ['g-s1', false],
+    ['h-s1', false],
+    ['a-s1', false],
+    ['notes', false],
+    ['d-s1', false],
+    ['f-s1', false],
+  ])
+  // begun before this boot: its worker is gone whatever its pid
+  expect(said?.run).toEqual({ state: 'done', started: booted - 120_000, ended: null, result: null })
+  // of this boot: running while its worker lives, ended with no result once it is gone
+  const now = (alive: boolean) => restoreOf(JSON.stringify(BEFORE), JSON.stringify(running), AGENTS, new Set(), NOW, NOW - DAY, () => alive)?.run
+  expect(now(true)).toEqual({ state: 'running', started: NOW - 30_000, ended: null, result: null })
+  expect(now(false)).toEqual({ state: 'done', started: NOW - 30_000, ended: null, result: null })
+  expect(restoreLine({ before: null, missing: [], command: true, run: now(false) ?? null })).toMatch(/^last restore \d\d:\d\d ended with no result$/)
+  expect(restoreLine({ before: null, missing: [], command: true, run: now(true) ?? null })).toMatch(/^restore running since \d\d:\d\d$/)
+})
+
 test("a session's limit is the retry record of its live process, as handoff wrote it (limit-records)", () => {
   for (const c of limitRecords) expect([c.case, limitOf(c.record, c.pid, c.now * 1000, c.waiter, c.account)]).toEqual([c.case, c.limit])
 })
@@ -1854,6 +1977,27 @@ test('an answer that is not a list of sessions costs only the sessions block', a
   const board = (await $.command.run({ ...run, command: 'where' })).text ?? ''
   expect(board).toContain('SESSIONS  `claude agents --json` did not answer')
   expect(board).toContain('STORIES  0 need you, 2 stalled, 0 running, 1 done')
+})
+
+test('the pane says which working session only keeps watches, and who from before the restart is missing', async ($, on) => {
+  const agents = AGENTS.map(a => (a.sessionId === 's3' ? { ...a, pid: 703 } : a))
+  const { files } = stubWorld(on, JSON.stringify(agents))
+  files['/home/n/.claude/capacity/running.json'] = JSON.stringify(BEFORE)
+  files['/home/n/.claude/sessions/703.json'] = SHELL
+  files['/home/n/.claude/capacity/restore.json'] = JSON.stringify({ ...RUN, sessions: [{ id: UUID(1), tried: true }] })
+  await $.session.start({ cwd: '/w/app', surface: 'terminal', isInteractive: true })
+  await $.command.run({ ...run, command: 'board' })
+  const ui = await $.ui.mount({
+    plugin: 'board',
+    surface: 'terminal',
+    component: 'Pane',
+    requestId: 'board',
+    props: { title: 'Board', isFocused: false, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
+    viewport: { columns: 100, rows: 40, isFullscreen: true },
+  })
+  const all = (await ui.findAll({ type: 'Text' })).map(t => t.text).join('\n')
+  expect(all).toContain('c-s3 · working · free, 1 watch only')
+  expect(all).toMatch(/RESTORE 4 sessions from before the restart missing · 3 in a tmux pane \(1 tried\) · `flowkit-capacity restore` brings them back · last restore \d\d:\d\d partly/)
 })
 
 for (const surface of ['terminal', 'desktop', 'vscode'] as const) {

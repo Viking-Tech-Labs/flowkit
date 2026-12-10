@@ -21,6 +21,7 @@ import {
   dropsOf,
   exportOf,
   filedOf,
+  freeWatchesOf,
   handedOf,
   isCarryDue,
   isKey,
@@ -29,6 +30,7 @@ import {
   parseStory,
   parseTests,
   restartHoldOf,
+  restoreOf,
   rolesOf,
   sentOf,
   tickTimesOf,
@@ -190,6 +192,17 @@ for (const a of agents ?? []) {
   const account = record.kind === 'rate_limit' && 'config' in record ? accountOf(record.config) : undefined
   retries.set(a.sessionId, { record, pid: a.pid, isWaiterAlive: Number.isInteger(waiter) && waiter > 0 && isAlive(waiter), account })
 }
+// The sessions that only keep watches (handoff's capacity.py writes running.json, Claude Code its own record of
+// each process), and the sessions from before the boot with the last restore's run: no transcript is read.
+const booted = env.FLOWKIT_CAPACITY_BOOT ? Number(env.FLOWKIT_CAPACITY_BOOT) * 1000 : now - uptime() * 1000
+const running = text(`${root}/capacity/running.json`)
+const free = new Map()
+for (const a of agents ?? []) {
+  const n = running === undefined || !Number.isInteger(a?.pid) ? 0 : freeWatchesOf(running, text(`${root}/sessions/${a.pid}.json`), a, now)
+  if (n > 0) free.set(a.sessionId, n)
+}
+const closed = new Set((stories ?? []).flatMap(s => s.closedIds ?? []))
+const restore = restoreOf(running, text(`${root}/capacity/restore.json`), agents, closed, now, booted, isAlive)
 const entries = json(text(`${root}/flowkit/sessions.json`))
 const ticks = text(`${root}/flowkit/board-ticks.json`)
 // A file not carried yet is shown as the carry will leave it (`flowkit-board carry`, which the Pane
@@ -207,8 +220,10 @@ const beside = {
   restartHold: restartHoldOf(
     text(`${root}/capacity/restart-hold`),
     soft(() => statSync(`${root}/capacity/restart-hold`).mtimeMs),
-    env.FLOWKIT_CAPACITY_BOOT ? Number(env.FLOWKIT_CAPACITY_BOOT) * 1000 : now - uptime() * 1000,
+    booted,
   ),
+  free,
+  restore,
   asked,
   parked,
   ticks: marks === undefined ? undefined : { ...marks, ...Object.fromEntries(carried.map(key => [key, true])) },
