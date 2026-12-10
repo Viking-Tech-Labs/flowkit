@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 from datetime import datetime
 from pathlib import Path
 
@@ -66,6 +67,9 @@ RESTORE_VERSION = 1  # restore.json's schema, and restore --json's; the board re
 RESTORE_PARTLY = 22  # `restore`'s exit code when a session did not come back
 RESTORE_REFUSED = 23  # `restore`'s exit code when it ran nothing: no command, one at work already, `claude agents` unknown
 RESTORE_UNKNOWN = 24  # `restore`'s exit code when `claude agents` did not answer at the end
+RESTORE_DECLINED = 25  # `restore`'s exit code when restore_cmd declined: it exited NOTHING_RESTORED
+NOTHING_RESTORED = 75  # restore_cmd's exit code, on purpose only, for "nothing restored here" (EX_TEMPFAIL; 25 is
+# ENOTTY, which a Perl `die` exits with when no terminal is attached)
 BOOT_HOLD = 15 * 60  # seconds after a boot's first pass that launches wait at most for the sessions from before it (boot_hold)
 # restore_cmd's environment, with every XDG_ and LC_ name and a PATH of its own: nothing else of the process that asks
 RESTORE_ENV = ("HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TMUX_TMPDIR", "SSH_AUTH_SOCK", "TZ", "CLAUDE_CONFIG_DIR", "LANG")
@@ -103,6 +107,7 @@ FORGE_CLI = re.compile(r"^(glab|gh)\s*=\s*(.+)$")  # the CLI the watch poller as
 FORGE_HOSTS = re.compile(r"^forge_hosts\s*=\s*(.+)$")  # the hosts it asks so beside gitlab.com and github.com (watch.py, forge_tools)
 RESTORE = re.compile(r"^\s*(restore_check|restore_cmd)\s*=\s*(\S.*?)\s*$")  # the user's commands for tmux's save (restart-check's)
 # and for the sessions a restart stopped (`restore`'s), each read raw: its `#` stays
+CSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")  # a terminal's control sequence (a colour, a cursor move)
 AUDIT = re.compile(r"^audit\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*=\s*(.+)$")  # a resource's commands, for the audit hook
 STOP = re.compile(r"^stop\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*=\s*(.+)$")  # the command that stops a resource left free
 WEIGHT = re.compile(r"^weight\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*=\s*(\S+)$")  # the slots a chain of a kind counts
@@ -2534,11 +2539,12 @@ def restore_env():
 
 def run_restore(command):
     """restore_cmd through the shell from the home folder, with no terminal and restore_env():
-    {code, why, lines}. Its output goes to files and its process is waited for, not its output: a
+    {code, why, lines, said}. Its output goes to files and its process is waited for, not its output: a
     process it leaves behind (a tmux server) holds nothing of ours open. After RESTORE_RUN seconds
     its process group goes and code is None; a tmux server it started has a group of its own and
-    stays, its restore maybe still at work. lines are its output's first, why its last error line."""
-    ran = {"code": None, "why": "", "lines": []}
+    stays, its restore maybe still at work. lines are its output's first, why its last error line, said
+    the last line it printed (last_line()): its errors' first when it exited other than 0, else its output's."""
+    ran = {"code": None, "why": "", "lines": [], "said": None}
     with tempfile.TemporaryFile("w+", errors="replace") as out, tempfile.TemporaryFile("w+", errors="replace") as err:
         try:
             proc = subprocess.Popen(command, shell=True, start_new_session=True, cwd=str(Path.home()), env=restore_env(),
@@ -2554,9 +2560,22 @@ def run_restore(command):
             ran["why"] = str(e)
         out.seek(0)
         err.seek(0)
-        ran["lines"] = [" ".join(line.split())[:RESTORE_WIDTH] for line in out.read().splitlines() if line.strip()][:RESTORE_LINES]
-        ran["why"] = " ".join((ran["why"] or (err.read().strip().splitlines() or [""])[-1]).split())[:RESTORE_WIDTH]
+        output, errors = out.read(), err.read()
+        ran["lines"] = [" ".join(line.split())[:RESTORE_WIDTH] for line in output.splitlines() if line.strip()][:RESTORE_LINES]
+        ran["why"] = " ".join((ran["why"] or (errors.strip().splitlines() or [""])[-1]).split())[:RESTORE_WIDTH]
+        ran["said"] = last_line(errors) or last_line(output) if ran["code"] != 0 else last_line(output) or last_line(errors)
     return ran
+
+
+def last_line(text):
+    """The last line of `text` with anything in it, terminal sequences and control and format characters
+    (Unicode Cc, Cf) taken out, its spaces made single, cut to RESTORE_WIDTH; None for none."""
+    for line in reversed(text.splitlines()):
+        line = " ".join("".join(" " if c.isspace() else "" if unicodedata.category(c) in ("Cc", "Cf") else c
+                                for c in CSI.sub("", line)).split())
+        if line:
+            return line[:RESTORE_WIDTH]
+    return None
 
 
 def restore_view(s, row=None):
@@ -2610,7 +2629,8 @@ def restore(rows, detach=False, t=None):
     done = read_restore()
     if done.get("pid") != proc.pid or done.get("state") != "done":
         return RESTORE_UNKNOWN, {**run, "result": "unknown"}
-    return {"done": 0, "partly": RESTORE_PARTLY}.get(done.get("result"), RESTORE_UNKNOWN), {**done, "why": None}
+    return {"done": 0, "partly": RESTORE_PARTLY, "declined": RESTORE_DECLINED}.get(done.get("result"), RESTORE_UNKNOWN), \
+        {**done, "why": None}
 
 
 def restore_worker():
@@ -2626,7 +2646,7 @@ def restore_worker():
         done = restore_run(command, gone, run)
     except Exception as e:  # nobody reads this process's output: restore.json says it
         done = {**run, "state": "done", "ended": now(), "result": "unknown",
-                "ran": {"code": None, "why": f"the restore failed: {e}"[:RESTORE_WIDTH], "lines": []}}
+                "ran": {"code": None, "why": f"the restore failed: {e}"[:RESTORE_WIDTH], "lines": [], "said": None}}
     write_json(restore_path(), done)
     return 0
 
@@ -2636,8 +2656,12 @@ def restore_run(command, gone, run):
     every restorable session of `gone` (missing()'s) is back, listed at two looks in a row (its own
     id, else its name and folder: returned()), or RESTORE_QUIET seconds pass with none new, or
     RESTORE_MOST seconds. Returns `run` done: its result (done; partly, the rest now `tried`; unknown
-    when `claude agents` did not answer the last look) and each session's view."""
+    when `claude agents` did not answer the last look; declined, at once, when the command exited
+    NOTHING_RESTORED: nobody looked for, nobody tried anew) and each session's view."""
     ran = run_restore(command)
+    if ran["code"] == NOTHING_RESTORED:
+        log("restore", now(), result="declined", code=ran["code"])
+        return {**run, "state": "done", "ended": now(), "result": "declined", "sessions": [restore_view(s) for s in gone], "ran": ran}
     want = {s["id"] for s in gone if s["restorable"]}
     back, first, rows = {}, {}, None
     start = last = time.monotonic()
@@ -2661,8 +2685,8 @@ def restore_run(command, gone, run):
 
 
 def restore_lines(data):
-    """`restore`'s text: a first line that says how it went, then who came back, who did not, who
-    ran in no tmux pane, and what the command said."""
+    """`restore`'s text: a first line that says how it went (after a declined run, the command's last
+    line), then who came back, who did not, who ran in no tmux pane, and what the command said."""
     result, why, sessions = data["result"], data.get("why"), data["sessions"]
     want = [s for s in sessions if s["restorable"]]
     if result == "refused":
@@ -2674,12 +2698,14 @@ def restore_lines(data):
         head = f"started (pid {data['pid']}); {restore_path()} says how it went once it is over"
     elif result == "unknown" and not data.get("ended"):
         head = "unknown: it ended with no result"
+    elif result == "declined":
+        head = "declined" + (f": {data['ran']['said']}" if (data.get("ran") or {}).get("said") else "")
     else:
         head = f"{sum(bool(s['status']) for s in want)} of {len(want)} came back" + \
             ("; claude agents did not answer at the end" if result == "unknown" else "")
     lines = [f"Restore: {head}"]
     names = lambda group: ", ".join(s["name"] + (f" (as {s['as'][:8]})" if s["as"] else "") for s in group)
-    waits = {"partly": "did not come back", "unknown": "not seen back", "started": "waits for",
+    waits = {"partly": "did not come back", "unknown": "not seen back", "started": "waits for", "declined": "not restored",
              "refused": "waits for" if why == "running" else "not running"}.get(result, "")
     for words, group in (("came back", [s for s in sessions if s["status"]]), (waits, [s for s in want if not s["status"]]),
                          ("in no tmux pane", [s for s in sessions if not s["restorable"] and not s["status"]])):
@@ -2689,7 +2715,7 @@ def restore_lines(data):
     if ran:
         lines.append("restore_cmd: " + ("exit 0" if ran["code"] == 0 else
                                         f"failed ({ran['why'] or ('exit ' + str(ran['code']))})" if ran["code"] is None
-                                        else f"exit {ran['code']}" + (f": {ran['why']}" if ran["why"] else "")))
+                                        else f"exit {ran['code']}" + (f": {ran['why']}" if ran["why"] and result != "declined" else "")))
         lines += [f"note · {line}" for line in ran["lines"]]
     return lines
 
@@ -3607,7 +3633,8 @@ def main(argv=None):
     sub.add_parser("running", help="the tick's pass: which sessions in a terminal only keep a watch, and which ran "
                    "before the last restart")
     p = sub.add_parser("restore", help="bring back the sessions that ran before the last restart, by capacity.conf's "
-                       "restore_cmd: exit 0 all back, nothing to bring back or started, 22 not all, 23 not run, 24 unknown")
+                       "restore_cmd: exit 0 all back, nothing to bring back or started, 22 not all, 23 not run, 24 unknown, "
+                       "25 declined")
     p.add_argument("--json", action="store_true", help="print it as one JSON object (new, not yet stable)")
     p.add_argument("--detach", action="store_true", help="return once it runs; capacity/restore.json has how it went")
     p.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)  # the detached run itself
