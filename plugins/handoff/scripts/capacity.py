@@ -55,7 +55,7 @@ RESTORE_LINES = 10  # the most lines of its output restart-check takes, each cut
 RESTORE_WIDTH = 200
 ITEM = re.compile(r"^(?P<name>[^=\s]+)=(?P<tree>.+?)(?::(?P<slices>\d+)(?::(?P<needs>[A-Za-z0-9._+,-]*)"
                   r"(?::(?P<kind>[A-Za-z0-9][A-Za-z0-9._-]*))?)?)?$")
-TO_TEST = re.compile(r"\bto test\b", re.I)  # how a test-queue state said it waited on the user up to 0.32.0 (the report's old log)
+TO_TEST = re.compile(r"\bto test\b", re.I)  # how a test-queue state said it waited on the user up to 0.34.0 (the report's old log)
 STAGES = ("building", "running", "queued", "ready", "testing", "fixing", "passed", "merged", "dropped")  # a state's first word
 FIRST_WORD = re.compile(r"^\s*([A-Za-z]+)")
 YOURS = ("ready", "testing")  # the stages of a line that waits on the user, unless its gate merges on green

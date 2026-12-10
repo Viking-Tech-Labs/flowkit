@@ -1110,7 +1110,7 @@ requests hear nothing, and without the status line the hook stays silent.
   file, and one that names a `<slug>.<name>.md` that is not there (but the test queue,
   `<slug>.tests.md`, which goes with its last line). The board and the story readers skip every
   dotted name in that folder, so the file is never read as a story. New in 0.27.0.
-- **A step in three parts** (new, not yet stable): a FOR ME step is its one line, what to do
+- **A step in three parts** (new in 0.35.0, not yet stable): a FOR ME step is its one line, what to do
   with a verb first and the person or the request it is about, then three labelled lines
   under it, each indented: `What happened:` (what the session did or found that leaves this to
   you), `Why you:` (why no session can do it: a device, a console, a person, your word) and `What
@@ -1228,10 +1228,10 @@ resource simulator = install a build, run a device check, hand over a test
 resource backend   = start the local stack; release once it is stopped
 audit simulator    = xcrun simctl (install|launch)|maestro test   # optional: the audit hook's pattern
 stop simulator     = /Users/me/bin/stop-simulators                # optional: what stops it once it sat free
-label simulator    = iPhone 15 simulator                          # optional: what to call it (new, not yet stable)
+label simulator    = iPhone 15 simulator                          # optional: what to call it (new in 0.35.0, not yet stable)
 ```
 
-A `label <name> = <words>` line (new, not yet stable) is what `status` and the board's export call
+A `label <name> = <words>` line (new in 0.35.0, not yet stable) is what `status` and the board's export call
 a resource and the words a test-queue line names its device by; without one, the first
 comma-separated part of the first bracket in its `resource` line's words is its label (`resource
 phone = install a build on the test phone (Pixel 8, USB)` is `Pixel 8`), and with neither it has
@@ -1307,7 +1307,7 @@ counts; the prompt is the one the launch starts with, your file when it lies in
   weights, in the chain's repo, and the chain counts nothing. A hold placed from your shell or a
   coordinator records no story and counts on its own, as does the chain of any other story;
   renewed from there, a hold keeps the story it has. A forecast counts the two together until the
-  later of their ends. New, not yet stable: `hold --story <story>` records that story from
+  later of their ends. New in 0.35.0, not yet stable: `hold --story <story>` records that story from
   anywhere, and a hold that records a story joins that story's chain while one is counted, as
   above, and counts nothing while none is (`chain yours · test hold until 20:40 · with <story>,
   counts 0`): your test of a task is no test chain of its own, so a question queued meanwhile is
@@ -1384,8 +1384,8 @@ read high until the chains started that way reach their next slice.
 |---|---|
 | `flowkit-capacity status [--json]` | One line for the slots, then one per kind's cap (new in 0.33.0, "A kind's cap"), one per repo limit, the restart hold while it is in effect (when, by whom, and that `restart-hold off` lifts it; not in the JSON), chain, resource, queued launch (numbered in the order the drain takes them, with its `id=`; new in 0.34.0, the group of one that is not of the rest after `queue`, `queue watch #1`, `queue first #2`, `queue priority #3`, `queue #4`, and a line of the rest ends with when it joins priority, "Priority, and what passes in the queue") and open watch. |
 | `flowkit-capacity take simulator,backend` | Leases the set to this session, or nothing if any of it is held; refused while the session holds something outside the set (release first: nobody waits for more while holding some), and (new in 0.33.0) when it would make the session's chain one too many of a kind with a `cap`. |
-| `flowkit-capacity release [names] [--left "<item> <request>"]` | Gives back what this session holds, all of it without names. New, not yet stable: `--left`, with the names of what it gives back (exit 2 without names), notes on each the build it leaves there (`release phone --left "Login fix https://gitlab.com/g/p/-/merge_requests/93"`), with when and by whom, which `status` and the board's export show until a session's next lease of that resource (`take`, a launch's `Needs:`) or a command a session runs on it without one (an `audit` match); your own hold keeps it. A rig that installs a build on a phone and hands it over to you releases the phone so, and the rest as before. |
-| `flowkit-capacity hold simulator --for me --minutes 60 [--story <story>]` | Your test hold: no slice takes it until the minutes run out or `release --for me`; run it again to renew. Run from a story's session, it records the story ("Slots by weight"); new, not yet stable: `--story` names the story whose test it is from anywhere (the app, a coordinator), and such a hold counts no slots of its own (below). It says when a resource it holds was stopped while free: the session you tell starts it. |
+| `flowkit-capacity release [names] [--left "<item> <request>"]` | Gives back what this session holds, all of it without names. New in 0.35.0, not yet stable: `--left`, with the names of what it gives back (exit 2 without names), notes on each the build it leaves there (`release phone --left "Login fix https://gitlab.com/g/p/-/merge_requests/93"`), with when and by whom, which `status` and the board's export show until a session's next lease of that resource (`take`, a launch's `Needs:`) or a command a session runs on it without one (an `audit` match); your own hold keeps it. A rig that installs a build on a phone and hands it over to you releases the phone so, and the rest as before. |
+| `flowkit-capacity hold simulator --for me --minutes 60 [--story <story>]` | Your test hold: no slice takes it until the minutes run out or `release --for me`; run it again to renew. Run from a story's session, it records the story ("Slots by weight"); new in 0.35.0, not yet stable: `--story` names the story whose test it is from anywhere (the app, a coordinator), and such a hold counts no slots of its own (below). It says when a resource it holds was stopped while free: the session you tell starts it. |
 | `flowkit-capacity drain` | Launches what the queue holds that can start now (it also runs on its own, see below). |
 | `flowkit-capacity start <id\|name>` | Launches a queued launch now, over the cap and first in line (behind a watch's launches only): its id, from the `QUEUED` line, the story file or `status`, or its name when one queued launch alone has it. While a resource it needs is held or wanted by a launch ahead of it, a launch hold is set, or it waits for its tmux server (`waits`), it launches nothing, says what it waits for and when, and exits 11: it starts first once that is gone. One the drain is starting says since when. Logged as `start`, and as `over-cap` with the chains counted when it had no slot. |
 | `flowkit-capacity drop <id\|name>` | Takes a waiting launch out of the queue: its test-queue tie goes, `drop` is logged and the story file gets `> dropped <name> · <time> · by <who>`. One the drain is starting is refused. Both commands refuse when the lock stays busy (exit 1), and exit 2, listing the ids queued now, for an id or a name that names no queued launch, or a name more than one has. |
@@ -1432,7 +1432,7 @@ for `stop_minutes` (20):
   `free · stopped 14:20` or `free · stop failed (exit 1) 14:25` until the resource's next lease,
   and the `take` that follows a stop says `simulator was stopped at 14:20, left free: start it
   first`.
-- New, not yet stable: your own hold is the lease that keeps the mark. A resource stopped while
+- New in 0.35.0, not yet stable: your own hold is the lease that keeps the mark. A resource stopped while
   free and then held for you stays `stopped 14:20` under your hold (`held for you until 15:30 ·
   stopped 14:20`, and `hold` says so), so the session you tell still starts it; a command a session
   runs on it (an `audit` match) ends the mark, as it does on a free one. Once your hold ends, its
@@ -1639,7 +1639,7 @@ once what starts now has started, `slots 3/3 · cap test 1/2`. With `--write`, e
 test-queue line (`queued, wave 2, needs simulator`, its ready time) tied to its launch name.
 
 **The test queue's fields.** A line is `item · MR · device · state · ETA`; a sixth field and on
-are notes, kept as written whatever `testq set` changes. New, and not yet stable: the **state**
+are notes, kept as written whatever `testq set` changes. New in 0.35.0, and not yet stable: the **state**
 starts with one fixed word, its **stage**, and any words after it are free: `building`, `running`,
 `queued`, `ready`, `testing`, `fixing`, `passed`, `merged` or `dropped` (`ready to test`, `fixing:
 the e2e job failed`). `testq set --state` refuses another first word (exit 2, the line unchanged):
@@ -1652,7 +1652,7 @@ full link (`--mr https://gitlab.com/g/p/-/merge_requests/93`): the poller asks t
 (a merged one turns `merged`, "A request no watch looks at" under "Watches"). A bare `!93` is kept
 and asked about only where the story's sections name one request of that number (the story of the
 item's first word, else the queue's), and a watch that moves the line writes its full link over it. A line **waits on you** while its stage is `ready` or `testing` and its gate
-does not start `merges on green`, whatever its task's state (up to 0.32.0, while its state said `to
+does not start `merges on green`, whatever its task's state (up to 0.34.0, while its state said `to
 test`): the reminders, the plan line and the board's `yours` count those. The **gate** is what the item waits for
 between a green pipeline and its merge: a whole field that starts `Gate:`, set with `testq set
 <item> --gate "<text>"` (an empty text removes it). The first such field after the item counts; a
@@ -1663,7 +1663,7 @@ it makes it a device test; and one whose words say `after the release`, `after r
 next release`, `after the merge`, `after merge`, `after the deploy`, `after deploy`, `after
 deployment`, `QA on develop` or `QA on staging` waits for something after the merge: a To Do page
 counts such a line as yours once its request has merged (the board's `afterMerge` and `request`; the
-reminders and the plan line count it by its stage alone), and a merge does not end it (new, not yet stable). Which gates a repository has is the repository's to say, in its
+reminders and the plan line count it by its stage alone), and a merge does not end it (new in 0.35.0, not yet stable). Which gates a repository has is the repository's to say, in its
 `CLAUDE.local.md` or `CLAUDE.md`; a coordinator reads them there at planning (the `coordinate`
 plugin, `/coordinate:start`).
 
@@ -1679,7 +1679,7 @@ denies and prints nothing; with no `capacity.conf`, or no `audit` line, it costs
 - launch holds (launches that sat in a load hold first) and their minutes;
 - queued launches, the minutes they waited, the median launch ETA error (the queued line's time
   against the drain) and the median ready ETA error (a test-queue line's first ETA against the
-  moment its stage first turns `ready` or `testing`, or, in a log of 0.32.0 or older, its state first says
+  moment its stage first turns `ready` or `testing`, or, in a log of 0.34.0 or older, its state first says
   `to test`). A wait counts when it ended (its `dequeue`) or while
   its entry is still in the queue, to the window's end; a launch that left the queue by hand
   (its `queue/<id>.json` removed) counts nothing and is told beside them, `1 more left the queue
@@ -1991,7 +1991,7 @@ with none, the tick starts it once that file is ten minutes old, it makes one pa
 requests and ends. `flowkit-watch requests` makes a pass now and prints each request with what is
 known of it.
 
-New, and not yet stable: the poller asks as well about the request of every test-queue line
+New in 0.35.0, and not yet stable: the poller asks as well about the request of every test-queue line
 ("The test queue's fields") whose stage is not `merged` or `dropped` and whose MR field is a full
 link, or a bare `!93` that the links of its story's sections resolve to one request, as it asks
 about a step's. Once it hears that such a request merged it sets each of those lines `merged` with
@@ -2008,11 +2008,11 @@ and `status.json` lists them as `watches`, rewritten whenever one opens, changes
 the [`board`](../board/README.md) plugin reads them there, so a story of two repositories is not
 done while its second watch runs. A line of a story's test queue that names the merge request
 moves with it: `building` with an ETA (the repository's median from registering to green, once
-the log has three), `fixing`, `ready to test`; new, not yet stable, a line that names it by a bare
+the log has three), `fixing`, `ready to test`; new in 0.35.0, not yet stable, a line that names it by a bare
 `!<iid>` gets its full link then (one whose field holds the link keeps the field as written). A line that is `merged` or `dropped` stays as it is, and so does, on
 green, one you are `testing` or `passed`: with `--until merged` that green comes after the merge.
 
-New, and not yet stable: every FOR ME step a watch writes in its own section comes in three parts,
+New in 0.35.0, and not yet stable: every FOR ME step a watch writes in its own section comes in three parts,
 from the watch's own facts, under the step's one line: `What happened:` (which request, what its
 pipeline did, which job failed, what merged), `Why you:` (what is blocked on you, or why no session
 can do it) and `What to do:` (the one thing, with its link), as "What a close writes" has them.
@@ -2225,7 +2225,7 @@ one for a task without, `> about to-do-check · …`, which a launch's line come
 README's "The To Do Check"; [`docs/extending.md`](../../docs/extending.md), "The story file's
 lines").
 
-`flowkit-spawn --asked-by "<name>, <where>"` (new, not yet stable) marks a launch as a person's
+`flowkit-spawn --asked-by "<name>, <where>"` (new in 0.35.0, not yet stable) marks a launch as a person's
 request, on your word alone (a colleague's message you pasted, with whom it is from: `--asked-by
 "Dana, Slack"`): `> asked <name> · <time> · Dana, Slack` in the story's file, before the
 launch's `> launched` line, as a hand-over's line goes. A queued launch keeps it until it starts; a

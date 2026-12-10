@@ -830,7 +830,7 @@ test('the export carries the open watches and the capacity of status.json, each 
     { state: 'failed', at: 1786699200000, code: 'timeout' },
     null,
   ])
-  // a device's label and kind; a status.json of handoff 0.32.0 or older has none of label, kind and left: null
+  // a device's label and kind; a status.json of handoff 0.34.0 or older has none of label, kind and left: null
   const phone = { ...(STATUS.resources[1] as CapacityStatus['resources'][number]), label: 'Pixel 8', kind: 'test' }
   const unlabelled = STATUS.resources.slice(2).map(({ label, kind, left, ...r }) => r)
   expect(
