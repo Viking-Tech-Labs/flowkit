@@ -2821,11 +2821,12 @@ class Capacity(unittest.TestCase):
     # restart-check and the restart hold
 
     def restart_env(self):
-        """restart-check's stand-ins: the boot a day before T and an empty process list, so that no
-        test reads this machine's."""
+        """restart-check's stand-ins: the boot a day before T, its id and an empty process list, so
+        that no test reads this machine's."""
         ps = self.tmp / "ps.txt"
         ps.write_text("")
-        patch = mock.patch.dict(os.environ, {"FLOWKIT_CAPACITY_BOOT": str(T - 86400), "FLOWKIT_CAPACITY_PS": str(ps)})
+        patch = mock.patch.dict(os.environ, {"FLOWKIT_CAPACITY_BOOT": str(T - 86400), "FLOWKIT_CAPACITY_BOOT_ID": "boot-1",
+                                             "FLOWKIT_CAPACITY_PS": str(ps)})
         patch.start()
         self.addCleanup(patch.stop)
         return ps
@@ -3138,25 +3139,98 @@ class Capacity(unittest.TestCase):
         self.assertEqual(self.cli("running", at=T + 60).returncode, 0)
         self.assertEqual(json.loads(capacity.running_path().read_text())["at"], T + 45, "claude agents unknown: nothing written")
 
-    def test_after_a_boot_the_pass_keeps_who_ran_before_it_and_who_came_back(self):
+    def booting(self, n, at):
+        """The machine as it is after its nth boot, at `at`: the boot's id and time."""
+        return mock.patch.dict(os.environ, {"FLOWKIT_CAPACITY_BOOT_ID": f"boot-{n}", "FLOWKIT_CAPACITY_BOOT": str(at)})
+
+    def test_a_new_boot_turns_who_ran_into_before_and_the_pass_keeps_who_came_back(self):
         rows = self.sessions_world()
         live = lambda *names: [r for r in rows if r["name"] in names]
         first = capacity.pass_running(rows, T)
-        self.assertEqual((first["boot"], first["before"], first["back"]), (T - 86400, None, []))
+        self.assertEqual((first["bootId"], first["boot"], first["gone"], first["before"], first["back"]),
+                         ("boot-1", T - 86400, [], None, {}))
         with mock.patch.dict(os.environ, {"FLOWKIT_CAPACITY_BOOT": str(T - 86400 + 30)}):
-            self.assertIsNone(capacity.pass_running(rows, T + 15)["before"], "a boot time the clock moved is the same boot")
-        with mock.patch.dict(os.environ, {"FLOWKIT_CAPACITY_BOOT": str(T + 600)}):
+            self.assertIsNone(capacity.pass_running(rows, T + 15)["before"], "a boot time the clock moved: the same boot id")
+        afresh = {**live("coord-1")[0], "id": sid("e")[:8], "sessionId": sid("e"), "pid": 52007}  # coord-1 started anew
+        with self.booting(2, T + 600):
             data = capacity.pass_running(live("idle-1"), T + 700)
-            self.assertEqual((data["before"]["at"], data["before"]["boot"], data["back"]), (T + 15, T - 86400 + 30, [sid("1")]))
-            self.assertEqual([s["name"] for s in data["before"]["sessions"]], ["coord-1", "slice-1", "work-1", "deep-1", "idle-1"])
-            capacity.pass_running(live("idle-1", "coord-1"), T + 715)
+            self.assertEqual((data["bootId"], data["before"]["at"], data["back"], data["gone"]),
+                             ("boot-2", T + 15, {sid("1"): sid("1")}, []), "the turning pass: idle-1 runs again")
+            self.assertEqual([(s["name"], s["pane"], s["seen"], s["until"]) for s in data["before"]["sessions"]],
+                             [(name, f"main:@1.%{n}", T + 15, T + 600 + 86400) for name, n in (
+                                 ("coord-1", 1), ("slice-1", 2), ("work-1", 3), ("deep-1", 4), ("idle-1", 6))])
+            capacity.pass_running(live("idle-1") + [afresh], T + 715)
             data = capacity.pass_running([], T + 730)
-            self.assertEqual(data["back"], sorted([sid("c"), sid("1")]), "seen since the boot: back, live or not")
+            self.assertEqual(data["back"], {sid("1"): sid("1"), sid("c"): sid("e")},
+                             "back by its id, else as the session of its name in its folder; live now or not")
             self.assertEqual([s["name"] for s in capacity.missing(data, live("deep-1"), T + 730)], ["slice-1", "work-1"])
             self.assertEqual(capacity.missing(data, [], T + 600 + capacity.RESTORE_HOURS * 3600 + 1), [], "a day on: none")
-        with mock.patch.dict(os.environ, {"FLOWKIT_CAPACITY_BOOT": str(T + 9000)}):
-            data = capacity.pass_running([], T + 9100)
-            self.assertEqual((data["before"]["sessions"], capacity.missing(data, [], T + 9100)), ([], []), "a later boot: those of then")
+        with self.booting(3, T + 9000):
+            data = capacity.pass_running(live("slice-1"), T + 9100)
+        self.assertEqual((data["before"]["at"], data["back"]), (T + 730, {sid("5"): sid("5")}))
+        self.assertEqual([(s["name"], s["id"], s["until"]) for s in data["before"]["sessions"]],
+                         [("idle-1", sid("1"), T + 9000 + 86400), ("coord-1", sid("e"), T + 9000 + 86400),
+                          ("slice-1", sid("5"), T + 600 + 86400), ("work-1", sid("6"), T + 600 + 86400),
+                          ("deep-1", sid("d"), T + 600 + 86400)],
+                         "a second boot: those that left just before the last pass, then those of the first not back "
+                         "yet, each looked for a day after its own boot")
+        self.assertEqual([s["name"] for s in capacity.missing(data, [], T + 600 + 86400 + 1)], ["idle-1", "coord-1"])
+
+    def test_a_pass_that_cannot_read_the_boot_id_writes_nothing_and_a_reader_turns_an_older_boots_file(self):
+        rows = self.sessions_world()
+        capacity.pass_running(rows, T)
+        with self.booting(2, T + 600), mock.patch.object(capacity, "boot_id", return_value=None):
+            self.assertIsNone(capacity.pass_running([], T + 700), "a reboot whose id it cannot read: nothing written")
+            self.assertIsNone(capacity.running_now([], T + 700)["before"], "nor turned by a reader")
+        self.assertEqual(json.loads(capacity.running_path().read_text())["at"], T)
+        with self.booting(2, T + 600), open(capacity.state_dir() / "running.lock", "w") as held:
+            capacity.fcntl.flock(held, capacity.fcntl.LOCK_EX)
+            data = capacity.running_now([r for r in rows if r["name"] == "idle-1"], T + 700)
+        self.assertEqual((data["bootId"], [s["name"] for s in data["before"]["sessions"]], data["back"]),
+                         ("boot-2", ["coord-1", "slice-1", "work-1", "deep-1", "idle-1"], {sid("1"): sid("1")}),
+                         "no pass since the boot (another at work): the reader turns the file itself")
+        self.assertEqual(json.loads(capacity.running_path().read_text())["bootId"], "boot-1", "and writes nothing")
+        with mock.patch.dict(os.environ, {"FLOWKIT_CAPACITY_BOOT_ID": ""}):
+            with mock.patch.object(capacity.subprocess, "run", return_value=mock.Mock(stdout="0F1E2D3C-4B5A-4978-8796-A5B4C3D2E1F0\n")):
+                self.assertEqual(capacity.boot_id(), "0F1E2D3C-4B5A-4978-8796-A5B4C3D2E1F0", "macOS's sysctl kern.bootsessionuuid")
+            with mock.patch.object(capacity.subprocess, "run", side_effect=OSError), \
+                    mock.patch.object(capacity.Path, "read_text", side_effect=OSError):
+                self.assertIsNone(capacity.boot_id())
+
+    def test_a_shutdown_that_ends_the_sessions_before_the_last_pass_loses_none(self):
+        rows = self.sessions_world()
+        live = lambda *names: [r for r in rows if r["name"] in names]
+        capacity.pass_running(rows, T)
+        data = capacity.pass_running(live("idle-1"), T + 15)  # the restart routine kills the tmux server
+        self.assertEqual([(s["name"], s["seen"]) for s in data["gone"]],
+                         [("coord-1", T), ("slice-1", T), ("work-1", T), ("deep-1", T)])
+        last = capacity.pass_running([], T + 30)
+        self.assertEqual([(s["name"], s["seen"]) for s in last["gone"]],
+                         [("idle-1", T + 15), ("coord-1", T), ("slice-1", T), ("work-1", T), ("deep-1", T)])
+        with self.booting(2, T + 600):
+            data = capacity.pass_running([], T + 700)
+        self.assertEqual(([s["name"] for s in data["before"]["sessions"]], data["before"]["at"]),
+                         (["idle-1", "coord-1", "slice-1", "work-1", "deep-1"], T + 30), "the pass before the boot saw none run")
+        capacity.write_json(capacity.running_path(), last)  # had the machine run on instead
+        data = capacity.pass_running(live("work-1"), T + capacity.GONE + 1)
+        self.assertEqual([(s["name"], s["seen"]) for s in data["gone"]], [("idle-1", T + 15)],
+                         f"kept {capacity.GONE} s after it was last seen, and work-1 runs again")
+
+    def test_missing_leaves_out_a_session_with_a_recorded_close_and_says_which_can_be_restored_and_which_were_tried(self):
+        rows = self.sessions_world()
+        (self.claude / "sessions" / "52003.json").write_text(json.dumps(  # work-1 runs in no tmux pane
+            {"pid": 52003, "sessionId": sid("6"), "status": "shell", "statusUpdatedAt": 53003}))
+        capacity.pass_running(rows, T)
+        self.story("demo", f"## slice-1 · 2026-12-10 04:00\nSession: {sid('5')} · Repo: /w/app\nNext: none\n")
+        with self.booting(2, T + 600):
+            data = capacity.pass_running([], T + 700)
+        capacity.write_json(capacity.restore_path(), {"version": 1, "bootId": "boot-2", "sessions": [
+            {"id": sid("d"), "tried": True}, {"id": sid("c"), "tried": False}]})
+        self.assertEqual([(s["name"], s["restorable"], s["tried"]) for s in capacity.missing(data, [], T + 700)],
+                         [("coord-1", True, False), ("work-1", False, False), ("deep-1", True, True), ("idle-1", True, False)],
+                         "slice-1 closed: it is not missing")
+        capacity.write_json(capacity.restore_path(), {"version": 1, "bootId": "boot-1", "sessions": [{"id": sid("d"), "tried": True}]})
+        self.assertFalse([s for s in capacity.missing(data, [], T + 700) if s["tried"]], "a restore in another boot tried none")
 
     def restore_world(self, command=None):
         """slice-1 and work-1 ran before the boot and do not run, coord-1, deep-1 and idle-1 run again; the
@@ -3174,7 +3248,7 @@ class Capacity(unittest.TestCase):
         if command is not False:
             self.conf.write_text(f"restore_cmd = {script}   # the save of tonight\n")
         self.agents(again)
-        os.environ["FLOWKIT_CAPACITY_BOOT"] = str(T + 600)
+        os.environ.update({"FLOWKIT_CAPACITY_BOOT": str(T + 600), "FLOWKIT_CAPACITY_BOOT_ID": "boot-2"})
         return again, seen
 
     def test_restore_runs_the_users_command_and_says_who_came_back(self):
@@ -3208,9 +3282,9 @@ class Capacity(unittest.TestCase):
         self.assertFalse(seen.exists(), "nothing was run")
         self.assertEqual(capacity.restore(None, T + 700)[0], capacity.RESTORE_REFUSED)
         self.agents([])
-        os.environ["FLOWKIT_CAPACITY_BOOT"] = str(T - 86400)
+        capacity.running_path().unlink()
         out = self.cli("restore", "--json", at=T + 700)
-        self.assertEqual((out.returncode, json.loads(out.stdout)["verdict"]), (0, "none"), "no boot since: nothing to bring back")
+        self.assertEqual((out.returncode, json.loads(out.stdout)["verdict"]), (0, "none"), "no pass before the boot: nothing to bring back")
         out = self.cli("restore", at=T + 700)
         self.assertEqual((out.returncode, out.stdout.splitlines()[0]), (0, "Restore: nothing to bring back: every session that "
                                                                          "ran before the restart runs, or has run since"))
