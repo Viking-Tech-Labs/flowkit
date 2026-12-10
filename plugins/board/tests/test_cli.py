@@ -1042,6 +1042,10 @@ class ToDoCheck(unittest.TestCase):
         self.assertEqual(self.board("untick", BY_HAND).returncode, 0)
         file = json.loads(ticks.read_text())
         self.assertEqual((file["sent"], file["parts"], step(TICK)["parts"], step(labelled)["sentAt"]), ({}, {}, None, None))
+        # a send and an untick of it in one call leave no send for a later tick to show
+        self.assertEqual(results([{"key": TICK, "do": "sent"}, {"key": TICK, "do": "untick"}]), [("applied", None), ("applied", None)])
+        self.assertEqual(self.board("tick", TICK).returncode, 0)
+        self.assertEqual((json.loads(ticks.read_text())["sent"], step(TICK)["sentAt"]), ({}, None))
         for stdin in (json.dumps([{"key": TICK, "do": "parts", "why": 3}]), json.dumps([{"key": TICK, "do": "sends"}])):
             out = self.board("apply", "-", stdin=stdin)
             self.assertEqual((out.returncode, out.stdout), (2, ""), stdin)
