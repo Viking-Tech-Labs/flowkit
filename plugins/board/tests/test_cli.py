@@ -517,11 +517,26 @@ class BoardCommand(unittest.TestCase):
         self.assertEqual(out["command"], True)
         self.assertEqual([(s["name"], s["restorable"], s["tried"]) for s in out["missing"]],
                          [("s1", True, True), ("s2", False, False), ("s4", True, False)], "s3's close is recorded")
-        self.assertEqual(out["run"], {"state": "done", "started": round((now - 60) * 1000), "ended": None, "result": None},
-                         "its worker is gone: ended with no result")
+        self.assertEqual(out["run"], {"state": "done", "started": round((now - 60) * 1000), "ended": None, "result": None,
+                                      "said": None}, "its worker is gone: ended with no result")
+        self.assertIsNone(out["hold"], "the board turned the file itself: nothing holds")
         restore["pid"] = os.getpid()
         (self.claude / "capacity" / "restore.json").write_text(json.dumps(restore))
         self.assertEqual(said()[2]["run"]["state"], "running", "its worker lives")
+
+        # the boot's first pass wrote the file two minutes ago: launches wait for s1 and s4 a quarter hour from it,
+        # a restore at work ends nothing, and `restart-hold off` since the boot lifts the hold
+        (self.claude / "capacity" / "running.json").write_text(json.dumps(
+            {**running, "at": now - 15, "before": {"at": now - 3600, "turned": now - 120,
+                                                   "sessions": [{**s, "until": now + 86400} for s in before]}}))
+        restore["bootId"] = "boot-2"
+        (self.claude / "capacity" / "restore.json").write_text(json.dumps(restore))
+        self.assertEqual(said()[2]["hold"], {"until": round((now - 120) * 1000) + 15 * 60000})
+        off = self.claude / "capacity" / "restart-hold-off"
+        off.write_text(json.dumps({"at": now - 700, "by": "you", "bootId": "boot-1"}))
+        self.assertIsNotNone(said()[2]["hold"], "lifted before this boot: it holds")
+        off.write_text(json.dumps({"at": now - 60, "by": "you", "bootId": "boot-2"}))
+        self.assertIsNone(said()[2]["hold"], "lifted since the boot")
 
     def test_the_limit_record_cases_are_handoff_s_own_fixture(self):
         self.assertEqual(module("limit-records.ts"), json.loads(LIMIT_RECORDS.read_text(encoding="utf-8")))

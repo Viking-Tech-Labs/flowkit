@@ -118,10 +118,26 @@ export type Watch = {
 export type Parked = { story: string; line: string; pane?: string; since?: number }
 
 // The sessions from before the machine last booted that are missing, and the last run of `flowkit-capacity
-// restore` (handoff's capacity/running.json and capacity/restore.json); times in epoch milliseconds.
-export type RestoreSession = { id: string; name: string; cwd: string; pane: string | null; restorable: boolean; tried: boolean }
-export type RestoreRun = { state: 'running' | 'done'; started: number | null; ended: number | null; result: string | null }
-export type Restore = { before: { at: number | null } | null; missing: RestoreSession[]; command: boolean; run: RestoreRun | null }
+// restore` (handoff's capacity/running.json and capacity/restore.json), and until when launches wait for them
+// (`hold`, capacity.py's boot_hold, also capacity/restart-hold-off); times in epoch milliseconds.
+export type RestoreSession = {
+  id: string
+  name: string
+  cwd: string
+  pane: string | null
+  restorable: boolean
+  tried: boolean
+  role: string | null
+  story: string | null
+}
+export type RestoreRun = { state: 'running' | 'done'; started: number | null; ended: number | null; result: string | null; said: string | null }
+export type Restore = {
+  before: { at: number | null } | null
+  missing: RestoreSession[]
+  command: boolean
+  run: RestoreRun | null
+  hold: { until: number } | null
+}
 
 export type Snapshot = {
   at: number

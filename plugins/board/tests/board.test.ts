@@ -73,7 +73,7 @@ import {
   workspacesOf,
 } from '../hooks/model'
 import type { Agent, Checks, Digest, DigestStep, Story } from '../hooks/model'
-import type { CapacityStatus } from '../types'
+import type { CapacityStatus, RestoreRun } from '../types'
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
@@ -1797,11 +1797,12 @@ test('the restore lists who ran before the boot and is missing: not back, not li
   expect(said).toEqual({
     before: { at: NOW - 2 * HOUR },
     missing: [
-      { id: UUID(1), name: 'a-s1', cwd: '/w/app', pane: '%1', restorable: true, tried: true },
-      { id: UUID(2), name: 'notes', cwd: '/w/notes/', pane: null, restorable: false, tried: false },
+      { id: UUID(1), name: 'a-s1', cwd: '/w/app', pane: '%1', restorable: true, tried: true, role: null, story: null },
+      { id: UUID(2), name: 'notes', cwd: '/w/notes/', pane: null, restorable: false, tried: false, role: null, story: null },
     ],
     command: true,
-    run: { state: 'done', started: NOW - 600_000, ended: NOW - 500_000, result: 'partly' },
+    run: { state: 'done', started: NOW - 600_000, ended: NOW - 500_000, result: 'partly', said: null },
+    hold: null,
   })
   expect(restoreLine(said as NonNullable<typeof said>)).toMatch(
     /^2 sessions from before the restart missing · 1 in a tmux pane \(1 tried\) · `flowkit-capacity restore` brings them back · last restore \d\d:\d\d partly$/,
@@ -1821,6 +1822,7 @@ test('a running.json written before the boot is turned as the pass would turn it
     at: booted / 1000 - 60,
     running: [{ id: UUID(7), name: 'g-s1', cwd: '/w/app', pid: 17, pane: '%7' }],
     gone: [{ id: UUID(8), name: 'h-s1', cwd: '/w/app', pid: 18, pane: '%8', seen: booted / 1000 - 300 }],
+    before: { ...BEFORE.before, turned: booted / 1000 - 7200, sessions: BEFORE.before.sessions.map(s => ({ ...s, role: 'slice', story: 'w' })) },
   }
   const running = { ...RUN, state: 'running', result: null, ended: null, started: NOW / 1000 - 30 }
   const said = restoreOf(JSON.stringify(written), JSON.stringify({ ...running, started: booted / 1000 - 120, sessions: [{ id: UUID(7), tried: true }] }), AGENTS, new Set(), NOW, booted, () => true)
@@ -1835,13 +1837,15 @@ test('a running.json written before the boot is turned as the pass would turn it
     ['f-s1', false],
   ])
   // begun before this boot: its worker is gone whatever its pid
-  expect(said?.run).toEqual({ state: 'done', started: booted - 120_000, ended: null, result: null })
+  expect(said?.run).toEqual({ state: 'done', started: booted - 120_000, ended: null, result: null, said: null })
+  // the board turned the file itself: no role is known, and nothing holds
+  expect([said?.missing.every(s => s.role === null && s.story === null), said?.hold]).toEqual([true, null])
   // of this boot: running while its worker lives, ended with no result once it is gone
   const now = (alive: boolean) => restoreOf(JSON.stringify(BEFORE), JSON.stringify(running), AGENTS, new Set(), NOW, NOW - DAY, () => alive)?.run
-  expect(now(true)).toEqual({ state: 'running', started: NOW - 30_000, ended: null, result: null })
-  expect(now(false)).toEqual({ state: 'done', started: NOW - 30_000, ended: null, result: null })
-  expect(restoreLine({ before: null, missing: [], command: true, run: now(false) ?? null })).toMatch(/^last restore \d\d:\d\d ended with no result$/)
-  expect(restoreLine({ before: null, missing: [], command: true, run: now(true) ?? null })).toMatch(/^restore running since \d\d:\d\d$/)
+  expect(now(true)).toEqual({ state: 'running', started: NOW - 30_000, ended: null, result: null, said: null })
+  expect(now(false)).toEqual({ state: 'done', started: NOW - 30_000, ended: null, result: null, said: null })
+  expect(restoreLine({ before: null, missing: [], command: true, run: now(false) ?? null, hold: null })).toMatch(/^last restore \d\d:\d\d ended with no result$/)
+  expect(restoreLine({ before: null, missing: [], command: true, run: now(true) ?? null, hold: null })).toMatch(/^restore running since \d\d:\d\d$/)
 })
 
 test('running.json and restore.json as handoff writes them (running, restore): one free with its Monitor, two missing, one tried', () => {
@@ -1857,12 +1861,91 @@ test('running.json and restore.json as handoff writes them (running, restore): o
   expect(said).toEqual({
     before: { at: runningFile.before.at * 1000 },
     missing: [
-      { id: '00000000-0000-4000-8000-000000000001', name: 'a-s1', cwd: '/Users/me/repo', pane: 'main:@1.%1', restorable: true, tried: false },
-      { id: '00000000-0000-4000-8000-000000000002', name: 'b-s1', cwd: '/Users/me/notes', pane: 'main:@1.%2', restorable: true, tried: true },
+      { id: '00000000-0000-4000-8000-000000000001', name: 'a-s1', cwd: '/Users/me/repo', pane: 'main:@1.%1', restorable: true, tried: false, role: 'slice', story: 'a' },
+      { id: '00000000-0000-4000-8000-000000000002', name: 'b-s1', cwd: '/Users/me/notes', pane: 'main:@1.%2', restorable: true, tried: true, role: 'slice', story: 'b' },
     ],
     command: true,
-    run: { state: 'done', started: restoreFile.started * 1000, ended: restoreFile.ended * 1000, result: 'partly' },
+    run: { state: 'done', started: restoreFile.started * 1000, ended: restoreFile.ended * 1000, result: 'partly', said: 'restored 1 window' },
+    hold: null,
   })
+  expect(restoreLine(said as NonNullable<typeof said>)).toMatch(/^2 sessions from before the restart missing \(2 slices\) · 2 in a tmux pane \(1 tried\) · /)
+})
+
+test('after a restart launches wait for the sessions from before it until they are back, a restore ended, it is lifted or a quarter hour passed', () => {
+  const booted = NOW - 10 * MIN
+  const turned = booted / 1000 + 60 // the tick's first pass of the boot
+  const until = turned * 1000 + 15 * MIN
+  const file = { ...BEFORE, at: NOW / 1000 - 15, before: { ...BEFORE.before, turned } }
+  type Case = { over?: object; run?: object; off?: object; now?: number; boot?: number; alive?: boolean }
+  const hold = (c: Case = {}) =>
+    restoreOf(
+      JSON.stringify({ ...file, ...c.over }),
+      c.run === undefined ? undefined : JSON.stringify({ ...RUN, ...c.run }),
+      AGENTS,
+      new Set(),
+      c.now ?? NOW,
+      'boot' in c ? c.boot : booted,
+      () => c.alive ?? true,
+      c.off === undefined ? undefined : JSON.stringify(c.off),
+    )?.hold
+  // a-s1, d-s1 and f-s1 ran in a tmux pane just before the boot and are missing
+  expect(hold()).toEqual({ until })
+  expect(hold({ now: until - 1 })).toEqual({ until })
+  expect(hold({ now: until })).toBeNull()
+  expect(hold({ over: { command: false } })).toBeNull()
+  const carried = BEFORE.before.sessions.map(s => ({ ...s, carried: s.pane !== null }))
+  expect(hold({ over: { before: { ...file.before, sessions: carried } } })).toBeNull()
+  // a restore of this boot that ended, its worker gone too; not one that declined, one at work or one of another boot
+  expect(hold({ run: { result: 'partly' } })).toBeNull()
+  expect(hold({ run: { result: 'declined' } })).toEqual({ until })
+  expect(hold({ run: { state: 'running', result: null, ended: null } })).toEqual({ until })
+  expect(hold({ run: { state: 'running', result: null, ended: null }, alive: false })).toBeNull()
+  expect(hold({ run: { bootId: 'boot-1' } })).toEqual({ until })
+  // `flowkit-capacity restart-hold off` since the boot, by its time
+  expect(hold({ off: { at: booted / 1000 + 120, by: 'you', bootId: 'x' } })).toBeNull()
+  expect(hold({ off: { at: booted / 1000 - 120, by: 'you', bootId: 'x' } })).toEqual({ until })
+  // the boot's first pass has not written the file, a turn of handoff 0.37.0, or the boot unknown: nothing holds
+  expect(hold({ over: { at: booted / 1000 - 60 } })).toBeNull()
+  expect(hold({ over: { before: BEFORE.before } })).toBeNull()
+  expect(hold({ boot: undefined })).toBeNull()
+  // while it holds, the CAPACITY line says so and shows no start before its end; the export's queue too
+  const restore = restoreOf(JSON.stringify(file), undefined, AGENTS, new Set(), NOW, booted, () => true)
+  const later = { ...(restore as NonNullable<typeof restore>), hold: { until: 1786704000000 } }
+  expect(capacityParts(STATUS, STATUS.at * 1000, later).slice(0, 4)).toEqual([
+    'slots 2/3',
+    'cap test 1/1',
+    `restart hold until ${at(1786704000)}: 3 sessions from before the restart not back`,
+    `queued 1 (next ~${at(1786704000)})`,
+  ])
+  expect(capacityParts(STATUS, STATUS.at * 1000, { ...later, hold: { until: 1786700500000 } })[3]).toBe(`queued 1 (next ~${at(1786703100)})`)
+  expect(capacityParts(STATUS, STATUS.at * 1000, { ...later, hold: null })).toEqual(capacityParts(STATUS, STATUS.at * 1000))
+  const first = STATUS.queue[0] as CapacityStatus['queue'][number]
+  const waiting = { ...first, id: 8, eta: null, waits: 'server' }
+  expect(exportOf(stories(), snap(), { status: { ...STATUS, queue: [first, waiting] }, restore: later }).capacity?.queue.map(q => q.eta)).toEqual([
+    1786704000000,
+    null,
+  ])
+  expect(exportOf(stories(), snap(), { status: STATUS, restore: { ...later, hold: { until: 1786700500000 } } }).capacity?.queue[0]?.eta).toBe(1786703100000)
+})
+
+test('the RESTORE line counts the missing by role once every role is known, and says what a restore_cmd that declined said', () => {
+  const session = { cwd: '/w/app', pane: '%1', restorable: true, tried: false, story: null }
+  const missing = (...roles: (string | null)[]) => roles.map((role, n) => ({ ...session, id: UUID(n), name: `s${n}`, role }))
+  const line = (roles: (string | null)[], run: RestoreRun | null = null, booted?: number) =>
+    restoreLine({ before: { at: NOW - HOUR }, missing: missing(...roles), command: true, run, hold: null }, booted)
+  expect(line(['slice', 'coordinator', 'slice'])).toBe('3 sessions from before the restart missing (1 coordinator, 2 slices) · 3 in a tmux pane · `flowkit-capacity restore` brings them back')
+  expect(line(['one-off', 'reporter', 'one-off', 'slice'])).toMatch(/^4 sessions from before the restart missing \(1 slice, 1 reporter, 2 one-offs\) · /)
+  expect(line(['slice', null])).toMatch(/^2 sessions from before the restart missing · /)
+  expect(line(['slice', 'helper'])).toMatch(/^2 sessions from before the restart missing · /)
+  const declined: RestoreRun = { state: 'done', started: NOW - 2 * MIN, ended: NOW - MIN, result: 'declined', said: 'a tmux server runs already' }
+  expect(line(['slice', 'slice'], declined, NOW - HOUR)).toBe(
+    `2 sessions from before the restart missing (2 slices) · 2 in a tmux pane · restore_cmd declined at ${at(NOW / 1000 - 60)}: a tmux server runs already`,
+  )
+  expect(line(['slice'], { ...declined, said: null }, NOW - HOUR)).toBe(`1 session from before the restart missing (1 slice) · 1 in a tmux pane · restore_cmd declined at ${at(NOW / 1000 - 60)}`)
+  // one of an older boot: the hint stays, and the run is told as any other
+  expect(line(['slice'], declined, NOW - MIN)).toBe(
+    `1 session from before the restart missing (1 slice) · 1 in a tmux pane · \`flowkit-capacity restore\` brings them back · last restore ${at(NOW / 1000 - 120)} declined`,
+  )
 })
 
 test("a session's limit is the retry record of its live process, as handoff wrote it (limit-records)", () => {

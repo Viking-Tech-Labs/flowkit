@@ -161,10 +161,14 @@ const system = async ($: EngineInterface, pid: number | undefined): Promise<{ bo
   }
 }
 
-// The working sessions that only keep watches, by id, and the restore: from handoff's running.json and
-// restore.json and Claude Code's own record of each busy process, never a transcript.
+// The working sessions that only keep watches, by id, and the restore: from handoff's running.json,
+// restore.json and restart-hold-off and Claude Code's own record of each busy process, never a transcript.
 const sessionsOf = async ($: EngineInterface, root: string, agents: readonly Agent[] | undefined, stories: readonly Story[] | undefined, now: number) => {
-  const [running, restored] = await Promise.all([soft($.fs.read(`${root}/capacity/running.json`)), soft($.fs.read(`${root}/capacity/restore.json`))])
+  const [running, restored, off] = await Promise.all([
+    soft($.fs.read(`${root}/capacity/running.json`)),
+    soft($.fs.read(`${root}/capacity/restore.json`)),
+    soft($.fs.read(`${root}/capacity/restart-hold-off`)),
+  ])
   const free: Record<string, number> = {}
   if (running !== undefined) {
     await Promise.all(
@@ -184,7 +188,7 @@ const sessionsOf = async ($: EngineInterface, root: string, agents: readonly Age
   } catch {}
   const { booted, isAlive } = await system($, pid)
   const closed = new Set((stories ?? []).flatMap(s => s.closedIds ?? []))
-  const restore = restoreOf(running, restored, agents, closed, now, booted, () => isAlive)
+  const restore = restoreOf(running, restored, agents, closed, now, booted, () => isAlive, off)
   return restore === null ? { free } : { free, restore }
 }
 
@@ -222,13 +226,14 @@ const gather = async ($: EngineInterface): Promise<World> => {
   )
   // Read last: a tick made while the slow reads ran is not overwritten.
   const marked = await loadTicks($, root)
+  const found = await soft(sessionsOf($, root, agents, loaded?.stories, now))
   // No status.json is no capacity gate set up: the block is left out.
   let status: CapacityStatus | undefined
   let capacity: string[] | undefined
   try {
     if (held !== undefined) {
       status = JSON.parse(held) as CapacityStatus
-      capacity = capacityParts(status, now)
+      capacity = capacityParts(status, now, found?.restore)
     }
   } catch {
     status = undefined
@@ -238,7 +243,6 @@ const gather = async ($: EngineInterface): Promise<World> => {
   const snap = buildSnapshot(loaded?.stories, agents, stats, now, watches, stuck === undefined ? [] : parkedOf(stuck, now))
   if (capacity !== undefined) snap.capacity = capacity
   if (watches.length > 0) snap.watches = watches
-  const found = await soft(sessionsOf($, root, agents, loaded?.stories, now))
   if (found !== undefined && Object.keys(found.free).length > 0) snap.free = found.free
   if (found?.restore !== undefined) snap.restore = found.restore
   return { snap, files: loaded?.files, held: marked, marks: mergeTicks(marked.text, marked.store, marked.base).ticks }
@@ -500,7 +504,7 @@ export const register: Register = on => {
         )}
         {snap.restore !== undefined && (snap.restore.missing.length > 0 || snap.restore.run?.state === 'running') && (
           <Text color={snap.restore.missing.some(s => s.restorable) ? 'warning' : undefined}>
-            <Text weight="bold">RESTORE</Text> <Text dimColor>{restoreLine(snap.restore)}</Text>
+            <Text weight="bold">RESTORE</Text> <Text dimColor>{restoreLine(snap.restore, bootedMs)}</Text>
           </Text>
         )}
         {!snap.isStoriesKnown && <Text color="error">~/.claude/stories could not be read</Text>}

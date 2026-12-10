@@ -277,7 +277,8 @@ for (const a of agents ?? []) {
   retries.set(a.sessionId, { record, pid: a.pid, isWaiterAlive: Number.isInteger(waiter) && waiter > 0 && isAlive(waiter), account })
 }
 // The sessions that only keep watches (handoff's capacity.py writes running.json, Claude Code its own record of
-// each process), and the sessions from before the boot with the last restore's run: no transcript is read.
+// each process), and the sessions from before the boot with the last restore's run and the hold after the boot
+// (restart-hold-off lifts it): no transcript is read.
 const running = text(`${root}/capacity/running.json`)
 const free = new Map()
 for (const a of agents ?? []) {
@@ -285,7 +286,7 @@ for (const a of agents ?? []) {
   if (n > 0) free.set(a.sessionId, n)
 }
 const closed = new Set((stories ?? []).flatMap(s => s.closedIds ?? []))
-const restore = restoreOf(running, text(`${root}/capacity/restore.json`), agents, closed, now, booted, isAlive)
+const restore = restoreOf(running, text(`${root}/capacity/restore.json`), agents, closed, now, booted, isAlive, text(`${root}/capacity/restart-hold-off`))
 const entries = json(text(`${root}/flowkit/sessions.json`))
 const checks = checksOf(text(`${root}/flowkit/board-check.json`))
 const ticks = text(`${root}/flowkit/board-ticks.json`)
