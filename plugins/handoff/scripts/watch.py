@@ -1220,7 +1220,7 @@ def section(arm, t):
             else WHY_YOU.get(out["kind"], WHY_YOU["report"]),
             (f"look at {link}" if "://" in link else "see what it waited for") + again
             + (f"; start {on['name']} yourself: `{by_hand(arm)}`" if back else "")
-            + (f"; adding the watch again with its --name{' and --on-green' if back else ''} takes this step"
+            + (f"; adding the watch again with the same --name{' and --on-green' if back else ''} takes this step"
                f"{' and the start' if back else ''} off your list" if check else ""),
             expect + (f"; {on['name']} starts where you run its line" if back else "")))
         still = out["what"] + (f"; {arm['heir']} waits for the merge" if out["kind"] == "blocked" else "")
