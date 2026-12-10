@@ -536,8 +536,8 @@ def verdict(status, what, link):
     return answer("pending", str(status))
 
 
-def pipeline_of(arm, ref, sha, t):
-    """A ref's newest pipeline at a sha."""
+def pipeline_of(arm, ref, sha, t, merged=False):
+    """A ref's newest pipeline at a sha; after the merge (`merged`) as merged_target() judges it."""
     rows = glab_api(arm, f"projects/{quote(arm['project'], safe='')}/pipelines?ref={quote(ref, safe='')}&sha={sha}")
     if not isinstance(rows, list):
         raise Broken("glab api: not a list of pipelines")
@@ -545,7 +545,48 @@ def pipeline_of(arm, ref, sha, t):
         if t - arm["targeted"] > NO_PIPELINE:
             return answer("report", f"no pipeline for {sha[:7]} on {ref} after 15 min")
         return answer("pending", "no pipeline yet")
+    if merged:
+        return merged_target(arm, ref, rows[0])
     return verdict(rows[0].get("status"), f"{ref} pipeline", rows[0].get("web_url") or "")
+
+
+def merged_target(arm, ref, row):
+    """The target branch's pipeline at the merge commit. One that ends `manual` with only manual
+    jobs left open (a publish, a release) is green when none of its jobs or trigger jobs failed or
+    was cancelled with `allow_failure` false, red otherwise, and a report while jobs still wait
+    behind a manual one; before the merge a manual job is a real gate and stays a report. One
+    `canceled` while the branch's newest pipeline of the same source is another, at a commit that
+    holds the merge (a later push superseded it), is judged by that newest one; a lookup that fails
+    leaves it the report it was."""
+    project = quote(arm["project"], safe="")
+    later = ""
+    if row.get("status") == "canceled":
+        try:
+            rows = glab_api(arm, f"projects/{project}/pipelines?ref={quote(ref, safe='')}"
+                                 f"&source={row.get('source') or 'push'}&per_page=1")
+            newest = rows[0] if isinstance(rows, list) and rows and isinstance(rows[0], dict) else {}
+            if newest.get("id") not in (None, row.get("id")) and isinstance(newest.get("sha"), str) and newest["sha"]:
+                base = glab_api(arm, f"projects/{project}/repository/merge_base?refs[]={arm['merged_sha']}&refs[]={newest['sha']}")
+                if isinstance(base, dict) and base.get("id") == arm["merged_sha"]:
+                    row, later = newest, f" (a later pipeline, at {newest['sha'][:7]})"
+        except Broken:
+            pass
+    what, link = f"{ref} pipeline", row.get("web_url") or ""
+    if row.get("status") != "manual":
+        found = verdict(row.get("status"), what, link)
+        return {**found, "text": found["text"] + later} if found["is"] != "pending" else found
+    jobs = []
+    for kind in ("jobs", "bridges"):
+        some = glab_api(arm, f"projects/{project}/pipelines/{row.get('id')}/{kind}"
+                             "?scope[]=failed&scope[]=canceled&scope[]=created&per_page=100")
+        if not isinstance(some, list):
+            raise Broken(f"glab api: not a list of {kind}")
+        jobs += [job for job in some if isinstance(job, dict)]
+    if any(job.get("status") in ("failed", "canceled") and not job.get("allow_failure") for job in jobs):
+        return answer("red", f"{what} manual, with a failed job{later}", link=link)
+    if any(job.get("status") == "created" for job in jobs):
+        return answer("report", f"{what} manual, jobs wait behind a manual one{later}", link=link)
+    return answer("green", f"{what} green, manual jobs left{later}", link=link)
 
 
 def command(arm, cmd):
@@ -714,7 +755,8 @@ def ask(arm, t):
         return (pull_request if github(arm) else merge_request)(arm, t)
     if not arm["target"]:
         raise Broken("the MR named no target branch")
-    found = of(arm, arm["target"], arm["merged_sha"], t)
+    found = checks_of(arm, arm["target"], arm["merged_sha"], t) if github(arm) else \
+        pipeline_of(arm, arm["target"], arm["merged_sha"], t, merged=True)
     if found["is"] == "pending":
         return found
     # a red target is reported, never fixed: a fix there is a new MR

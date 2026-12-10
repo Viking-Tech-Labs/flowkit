@@ -2006,7 +2006,13 @@ which stands for no promise.
   ```
   `app!12#2` still waits for the merge, with the first watch's `--on-green` and its seven days;
   one reason is reported once per head. Once merged it watches the target branch's pipeline at
-  the merge commit and reports the result; a red target is reported, never fixed (a fix there is a
+  the merge commit and reports the result. A target pipeline that ends `manual` with only manual
+  jobs left open (a publish, a release) is green when none of its jobs or trigger jobs failed or
+  was cancelled with `allow_failure` false, red when one did, and reported while jobs still wait
+  behind a manual one; one `canceled` while the branch's newest pipeline of the same source is
+  another, at a commit that holds the merge (a later push superseded it), is judged by that newest
+  one, and its line says so. Both on GitLab only; before the merge a `manual` pipeline stays a
+  report, since a manual job there is a real gate. A red target is reported, never fixed (a fix there is a
   new merge request: your call), with the `--on-green` that was not run printed in FOR ME as
   your call too. Every end after the merge begins `merged; ` (new in 0.28.0), no result in six
   hours, a broken and a dropped watch too: the board reads the request as merged there.
@@ -2034,8 +2040,8 @@ which stands for no promise.
   for it (`waiting-base`): the base is fixed in its own story, and the base's green pipeline, not
   its merge, starts the one slice that merges the base in.
 - **Reported**, each a section with `Next: none`: no pipeline for the armed head after 15 minutes;
-  a pipeline that is `manual`, `canceled` or `skipped`; 15 asks failed in a row (`watch broken:`
-  with the error: `glab`'s login, the network, a command that cannot run; while a watch waits for
+  a pipeline that is `manual`, `canceled` or `skipped` (after the merge, only as said above); 15
+  asks failed in a row (`watch broken:` with the error: `glab`'s login, the network, a command that cannot run; while a watch waits for
   its merge, only once the first of them is also six hours old; a timed watch's, at the end of
   its six hours, as no result, unless its check cannot run); six hours with no result since
   the watch last moved (registered, a new head, the merge), the time it spent waiting for a

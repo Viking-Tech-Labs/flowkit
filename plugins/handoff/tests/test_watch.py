@@ -588,6 +588,55 @@ class Green(Watch):
         self.assertNotIn("exit 0", self.story())
         self.assertEqual(self.ops(), ["add", "merged", "report", "done"], "a red target is his call: a fix there is a new MR")
 
+    def test_a_target_left_on_manual_jobs_is_green_unless_a_failed_job_blocks_it(self):
+        mark = self.tmp / "labelled"
+        self.add("--mr", MR, "--until", "merged", "--on-green-run", f"echo x > {mark}")
+        self.poll(T0 + 60, self.merged())
+        manual = [{"id": 9, "status": "manual", "web_url": "https://gitlab.com/g/p/-/pipelines/9"}]
+        self.poll(T0 + 120, manual, [{"id": 41, "status": "failed", "allow_failure": True}], [])
+        scope = "?scope[]=failed&scope[]=canceled&scope[]=created&per_page=100"
+        self.assertEqual(self.calls()[-2:], [f"{self.repo}|api projects/g%2Fp/pipelines/9/jobs{scope}",
+                                             f"{self.repo}|api projects/g%2Fp/pipelines/9/bridges{scope}"])
+        self.assertIn("\nWatch: merged; main pipeline green, manual jobs left ", self.story())
+        self.until(mark.exists, "the on-green run")
+        self.assertEqual(self.ops(), ["add", "merged", "done"])
+        for n, (jobs, bridges, said) in enumerate([
+                ([{"id": 42, "status": "failed", "allow_failure": False}], [], "manual, with a failed job"),
+                ([{"id": 43, "status": "canceled", "allow_failure": False}], [], "manual, with a failed job"),
+                ([], [{"id": 44, "status": "failed", "allow_failure": False}], "manual, with a failed job"),
+                ([{"id": 45, "status": "created", "allow_failure": False}], [], "manual, jobs wait behind a manual one")]):
+            name = f"again{n}"
+            self.add("--mr", MR, "--until", "merged", "--name", name)
+            self.poll(T0 + 180, self.merged(), name=name)
+            self.poll(T0 + 240, manual, jobs, bridges, name=name)
+            self.assertIn(f"FOR ME - 1. merged; main pipeline {said}: https://gitlab.com/g/p/-/pipelines/9", self.story(), said)
+            self.assertEqual(self.ops(name), ["add", "merged", "report", "done"], said)
+
+    def test_a_target_cancelled_by_a_later_push_is_judged_by_the_pipeline_that_holds_the_merge(self):
+        self.add("--mr", MR, "--until", "merged")
+        self.poll(T0 + 60, self.merged())
+        cancelled = [{"id": 9, "sha": self.pushed, "status": "canceled", "source": "push"}]
+        later = [{"id": 10, "sha": "c" * 40, "status": "running", "web_url": "https://gitlab.com/g/p/-/pipelines/10"}]
+        self.poll(T0 + 120, cancelled, later, {"id": self.pushed})
+        self.assertEqual(self.calls()[-2:], [f"{self.repo}|api projects/g%2Fp/pipelines?ref=main&source=push&per_page=1",
+                                             f"{self.repo}|api projects/g%2Fp/repository/merge_base?refs[]={self.pushed}"
+                                             f"&refs[]={'c' * 40}"])
+        self.assertEqual((self.arm()["phase"], self.ops()), ("target", ["add", "merged"]), "the later one still runs")
+        self.poll(T0 + 180, cancelled, [{**later[0], "status": "manual"}], {"id": self.pushed}, [], [])
+        self.assertIn("\nWatch: merged; main pipeline green, manual jobs left (a later pipeline, at ccccccc) ", self.story())
+        self.assertEqual(self.ops(), ["add", "merged", "done"])
+        for n, (answers, said) in enumerate([
+                (([{**later[0], "status": "failed"}], {"id": self.pushed}), "red (a later pipeline, at ccccccc)"),
+                (([{**later[0], "status": "success"}], {"id": "d" * 40}), "canceled"),
+                ((cancelled,), "canceled"),
+                (("glab: 404 Not Found",), "canceled")]):
+            name = f"again{n}"
+            self.add("--mr", MR, "--until", "merged", "--name", name)
+            self.poll(T0 + 240, self.merged(), name=name)
+            self.poll(T0 + 300, cancelled, *answers, name=name)
+            self.assertIn(f"\nWatch: merged; main pipeline {said} ", self.story(), said)
+            self.assertEqual(self.ops(name), ["add", "merged", "report", "done"], said)
+
     def test_every_end_after_the_merge_says_merged_first(self):
         self.add("--mr", MR, "--until", "merged")
         git(self.origin, "update-ref", "refs/heads/main", self.pushed)
