@@ -487,11 +487,11 @@ export const stepsOf = (story: Story): Step[] => stepsIn(story, cutOf(story))
 
 // A step's head: the words before its first label (What happened:, Why you:, What to do:), wherever
 // that stands in its text (a close writes each part on a line of its own, which the step's text joins
-// with a space); its whole text without one.
+// with a space); its whole text without one, or with nothing before it (so such steps keep keys apart).
 const LABEL = /(?:^|\s)(What happened|Why you|What to do):/
 export const headOf = (text: string): string => {
   const m = LABEL.exec(text)
-  return m === null ? text : text.slice(0, m.index).trim()
+  return (m === null ? '' : text.slice(0, m.index).trim()) || text
 }
 
 // A step in three parts, from its labels: the words after each up to the next label (null where its

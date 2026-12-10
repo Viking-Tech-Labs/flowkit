@@ -4640,9 +4640,9 @@ STEP_LABEL = re.compile(rf"(?:^|{JS_S})(What happened|Why you|What to do):")  # 
 
 def step_head(text):
     """A step's head, the board's headOf: the words before its first label (What happened:, Why you:,
-    What to do:), wherever it stands in its text; its whole text without one."""
+    What to do:), wherever it stands in its text; its whole text without one, or with nothing before it."""
     m = STEP_LABEL.search(text)
-    return text if m is None else js_trim(text[:m.start()])
+    return (js_trim(text[:m.start()]) if m else "") or text
 
 
 def story_steps(slug, story):
