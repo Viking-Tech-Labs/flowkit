@@ -242,6 +242,16 @@ class Capacity(unittest.TestCase):
             self.assertIsNone(capacity.chains(None))
             self.assertIsNone(capacity.slots(capacity.load_config(), None))
 
+    def test_a_kill_at_the_timeout_that_finds_the_group_gone_is_unknown(self):
+        # `claude agents` ends just after the timeout: its leader exited, not yet reaped, and killpg says EPERM
+        proc = mock.Mock(pid=4242)
+        proc.communicate.side_effect = [subprocess.TimeoutExpired("claude", 15), ("", None)]
+        with mock.patch.object(capacity.subprocess, "Popen", return_value=proc), \
+                mock.patch.object(capacity.os, "killpg", side_effect=PermissionError(1, "Operation not permitted")) as kill:
+            self.assertIsNone(capacity.snapshot())
+        kill.assert_called_once_with(4242, signal.SIGKILL)
+        self.assertEqual(proc.communicate.call_count, 2)
+
     def test_slot_count(self):
         app, lib, other = self.repo("app"), self.repo("lib"), self.repo("other")
         tree = self.tmp / "app-wt"
