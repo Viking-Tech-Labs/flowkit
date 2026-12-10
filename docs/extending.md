@@ -226,6 +226,12 @@ them.
 New, and not yet stable: a close's `Next: pending <name>` with the `Prompt:` line under it is also
 kept as data, which `flowkit-start waiting` prints ([below](#flowkit-start-a-start-by-a-program)),
 and so is a watch's section that leaves its start to you the same way.
+New in the next release, and not yet stable: a watch added again that takes over what an end of the
+same watch left you writes a section under that end's name,
+`## <name> (re-armed as <new>) · <time>`, with `Next: watching <new>` (the `handoff` README's
+"Watches"). A reader takes the part in brackets off the name, as of any heading, reads that `Next:`
+as a close's like any other, and lists no FOR ME step of a watch's section that a later watch's
+section of its name follows, as the board and `handoff.py` do.
 
 A line of your own: append `> <word> <session> · <YYYY-MM-DD HH:MM> · <text>` with a word that is
 not in the table (your tool's name is a good one). flowkit reads past a line it does not know.

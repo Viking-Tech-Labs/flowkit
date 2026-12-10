@@ -1991,7 +1991,7 @@ Next: watching cut#2
 DONE - cut#2 watches again and starts st-next on green: what cut left you at 23:11 (check red: not yet) is the watch's again
 FOR ME - nothing new
 OPEN - nothing
-LEFT - <the registering close's LEFT>
+LEFT - see the close that registered this watch
 ```
 
 The board and `handoff.py` then read no start as left there, and list no FOR ME step of a watch's
