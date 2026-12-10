@@ -1764,7 +1764,9 @@ def forge_lines():
             if not url and bare:
                 head = line[0].split()[0] if line[0].split() else ""
                 story = next((n for n in names if head == n or head.startswith(f"{n}-")), queue)
-                found = [u for u in links.setdefault(story, forge_links(story)) if u.endswith(f"/{bare.group(2)}")
+                if story not in links:  # a story's file read once for all its lines
+                    links[story] = forge_links(story)
+                found = [u for u in links[story] if u.endswith(f"/{bare.group(2)}")
                          and (not bare.group(1) or u.split("/")[-4 if "/-/" in u else -3].lower() == bare.group(1).lower())]
                 url = found[0] if len(found) == 1 else None
             out.append((queue, line, url))
