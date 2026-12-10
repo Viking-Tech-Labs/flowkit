@@ -1645,6 +1645,19 @@ class Forge(Watch):
         self.assertEqual(self.asks()[3:], [self.api(21)], "a merged request is never asked again, and a merged line not at all")
         self.assertEqual(queue.read_text().splitlines()[1].split(" · ")[3], "merged", "a bare !21 the story names is its request")
 
+    def test_a_story_s_links_are_read_once_for_all_its_bare_lines(self):
+        mr = MR[:-2]
+        self.steps(f"Look at {mr}21 when you can.")
+        (self.claude / "stories" / "fs.tests.md").write_text("fs-s2 a · !21 · sim · ready\nfs-s3 b · !21 · sim · testing\n"
+                                                             "fs-s4 c · !24 · sim · ready\n")
+        spec = importlib.util.spec_from_file_location("flowkit_watch_links", WATCH)
+        watch = importlib.util.module_from_spec(spec)
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.claude), "HOME": str(self.tmp)}):
+            spec.loader.exec_module(watch)
+            with mock.patch.object(watch, "forge_links", wraps=watch.forge_links) as read:
+                self.assertEqual([url for _, _, url in watch.forge_lines()], [f"{mr}21", f"{mr}21", None])
+        self.assertEqual(read.call_count, 1, "the story's file is read once for its three lines")
+
     def test_a_request_an_open_watch_looks_at_or_a_ticked_step_names_is_not_asked(self):
         mr = MR[:-2]
         self.add()
