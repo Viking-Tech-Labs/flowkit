@@ -5,7 +5,7 @@ export default [
   {
     "case": "a Draft the watch could not lift",
     "site": 1,
-    "section": "## repo!12 · 2027-01-15 08:46\nWatch: pipeline green 08:45 · sha fffffff · 45 min · https://gitlab.com/g/p/-/merge_requests/12\nNext: none\nDONE - pipeline green; MR still Draft\nFOR ME - 1. take the MR out of Draft, the watch could not (glab exited 1): https://gitlab.com/g/p/-/merge_requests/12\n   What happened: pipeline green at 08:45, and taking the MR out of Draft failed: glab exited 1.\n   Why you: the watch tries it once.\n   What to do: mark the MR ready on the forge: https://gitlab.com/g/p/-/merge_requests/12.\nOPEN - nothing\nLEFT - nothing left",
+    "section": "## repo!12 · 2027-01-15 08:46\nWatch: pipeline green 08:45 · sha fffffff · 45 min · https://gitlab.com/g/p/-/merge_requests/12\nNext: none\nDONE - pipeline green; MR still Draft\nFOR ME - 1. take the MR out of Draft, the watch could not (glab exited 1): https://gitlab.com/g/p/-/merge_requests/12\n   What happened: pipeline green at 08:45, and taking the MR out of Draft failed: glab exited 1.\n   Why you: the watch tries it once.\n   What to do: mark the MR ready on the forge: https://gitlab.com/g/p/-/merge_requests/12\nOPEN - nothing\nLEFT - nothing left",
     "alarm": false
   },
   {
@@ -23,19 +23,19 @@ export default [
   {
     "case": "a second red",
     "site": 4,
-    "section": "## repo!12 · 2027-01-15 08:46\nWatch: red again after one fix: rspec 08:45 · sha fffffff · 45 min · https://gitlab.com/g/p/-/merge_requests/12\nNext: none\nDONE - nothing new\nFOR ME - 1. red again after one fix: rspec: https://gitlab.com/g/p/-/pipelines/7; to watch it again: `flowkit-watch add --story st --mr https://gitlab.com/g/p/-/merge_requests/12 --name 'repo!12' --tree /Users/me/repo --until merged --on-green-run 'echo pin' --on-green /Users/me/st-next.md --repo /Users/me/repo --on-green-name st-next --left 'nothing left'`\n   What happened: red again after one fix: rspec at 08:45, for https://gitlab.com/g/p/-/merge_requests/12.\n   Why you: the watch starts one fix slice for a red, and the request is red again after it.\n   What to do: look at https://gitlab.com/g/p/-/pipelines/7, then run what the line above names, if you want it.\nOPEN - red again after one fix: rspec\nLEFT - nothing left",
+    "section": "## repo!12 · 2027-01-15 08:46\nWatch: red again after one fix: rspec 08:45 · sha fffffff · 45 min · https://gitlab.com/g/p/-/merge_requests/12\nNext: none\nDONE - nothing new\nFOR ME - 1. red again after one fix: rspec: https://gitlab.com/g/p/-/pipelines/7; to watch it again: `flowkit-watch add --story st --mr https://gitlab.com/g/p/-/merge_requests/12 --name 'repo!12' --tree /Users/me/repo --until merged --on-green-run 'echo pin' --on-green /Users/me/st-next.md --repo /Users/me/repo --on-green-name st-next --left 'nothing left'`\n   What happened: red again after one fix: rspec at 08:45, for https://gitlab.com/g/p/-/merge_requests/12\n   Why you: the watch starts one fix slice for a red, and the request is red again after it.\n   What to do: look at https://gitlab.com/g/p/-/pipelines/7, then run what the line above names, if you want it.\nOPEN - red again after one fix: rspec\nLEFT - nothing left",
     "alarm": false
   },
   {
     "case": "a conflict",
     "site": 4,
-    "section": "## repo!12 · 2027-01-15 08:46\nWatch: merge blocked: conflict 08:45 · sha fffffff · 45 min · https://gitlab.com/g/p/-/merge_requests/12\nNext: none\nDONE - nothing new\nFOR ME - 1. merge blocked: conflict: https://gitlab.com/g/p/-/merge_requests/12\n   What happened: merge blocked: conflict at 08:45.\n   Why you: the merge waits for a hand the watch does not have.\n   What to do: look at https://gitlab.com/g/p/-/merge_requests/12.\nOPEN - merge blocked: conflict; repo!12#2 waits for the merge\nLEFT - nothing left",
+    "section": "## repo!12 · 2027-01-15 08:46\nWatch: merge blocked: conflict 08:45 · sha fffffff · 45 min · https://gitlab.com/g/p/-/merge_requests/12\nNext: none\nDONE - nothing new\nFOR ME - 1. merge blocked: conflict: https://gitlab.com/g/p/-/merge_requests/12\n   What happened: merge blocked: conflict at 08:45.\n   Why you: the merge waits for a hand the watch does not have.\n   What to do: look at https://gitlab.com/g/p/-/merge_requests/12\nOPEN - merge blocked: conflict; repo!12#2 waits for the merge\nLEFT - nothing left",
     "alarm": false
   },
   {
     "case": "auto-merge off",
     "site": 4,
-    "section": "## repo!12 · 2027-01-15 08:46\nWatch: auto-merge is off 08:45 · sha fffffff · 45 min · https://gitlab.com/g/p/-/merge_requests/12\nNext: none\nDONE - nothing new\nFOR ME - 1. auto-merge is off: https://gitlab.com/g/p/-/merge_requests/12\n   What happened: auto-merge is off at 08:45.\n   Why you: the merge waits for a hand the watch does not have.\n   What to do: look at https://gitlab.com/g/p/-/merge_requests/12.\nOPEN - auto-merge is off; repo!12#2 waits for the merge\nLEFT - nothing left",
+    "section": "## repo!12 · 2027-01-15 08:46\nWatch: auto-merge is off 08:45 · sha fffffff · 45 min · https://gitlab.com/g/p/-/merge_requests/12\nNext: none\nDONE - nothing new\nFOR ME - 1. auto-merge is off: https://gitlab.com/g/p/-/merge_requests/12\n   What happened: auto-merge is off at 08:45.\n   Why you: the merge waits for a hand the watch does not have.\n   What to do: look at https://gitlab.com/g/p/-/merge_requests/12\nOPEN - auto-merge is off; repo!12#2 waits for the merge\nLEFT - nothing left",
     "alarm": false
   },
   {
@@ -53,7 +53,7 @@ export default [
   {
     "case": "a pipeline cancelled",
     "site": 4,
-    "section": "## repo!12 · 2027-01-15 08:46\nWatch: pipeline canceled 08:45 · sha fffffff · 45 min · https://gitlab.com/g/p/-/merge_requests/12\nNext: none\nDONE - nothing new\nFOR ME - 1. pipeline canceled: https://gitlab.com/g/p/-/pipelines/7; to watch it again: `flowkit-watch add --story st --mr https://gitlab.com/g/p/-/merge_requests/12 --name 'repo!12' --tree /Users/me/repo --until merged --on-green-run 'echo pin' --on-green /Users/me/st-next.md --repo /Users/me/repo --on-green-name st-next --left 'nothing left'`\n   What happened: pipeline canceled at 08:45, for https://gitlab.com/g/p/-/merge_requests/12.\n   Why you: the watch has ended, and nothing else looks at it.\n   What to do: look at https://gitlab.com/g/p/-/pipelines/7, then run what the line above names, if you want it.\nOPEN - pipeline canceled\nLEFT - nothing left",
+    "section": "## repo!12 · 2027-01-15 08:46\nWatch: pipeline canceled 08:45 · sha fffffff · 45 min · https://gitlab.com/g/p/-/merge_requests/12\nNext: none\nDONE - nothing new\nFOR ME - 1. pipeline canceled: https://gitlab.com/g/p/-/pipelines/7; to watch it again: `flowkit-watch add --story st --mr https://gitlab.com/g/p/-/merge_requests/12 --name 'repo!12' --tree /Users/me/repo --until merged --on-green-run 'echo pin' --on-green /Users/me/st-next.md --repo /Users/me/repo --on-green-name st-next --left 'nothing left'`\n   What happened: pipeline canceled at 08:45, for https://gitlab.com/g/p/-/merge_requests/12\n   Why you: the watch has ended, and nothing else looks at it.\n   What to do: look at https://gitlab.com/g/p/-/pipelines/7, then run what the line above names, if you want it.\nOPEN - pipeline canceled\nLEFT - nothing left",
     "alarm": false
   },
   {
@@ -77,13 +77,13 @@ export default [
   {
     "case": "a fix slice that did not start",
     "site": 4,
-    "section": "## repo!12 · 2027-01-15 08:46\nWatch: pipeline red; no fix slice started: session x works there 08:45 · sha fffffff · 45 min · https://gitlab.com/g/p/-/merge_requests/12\nNext: none\nDONE - nothing new\nFOR ME - 1. pipeline red; no fix slice started: session x works there: https://gitlab.com/g/p/-/pipelines/7; to watch it again: `flowkit-watch add --story st --mr https://gitlab.com/g/p/-/merge_requests/12 --name 'repo!12' --tree /Users/me/repo --until merged --on-green-run 'echo pin' --on-green /Users/me/st-next.md --repo /Users/me/repo --on-green-name st-next --left 'nothing left'`\n   What happened: pipeline red; no fix slice started: session x works there at 08:45, for https://gitlab.com/g/p/-/merge_requests/12.\n   Why you: the watch has ended, and nothing else looks at it.\n   What to do: look at https://gitlab.com/g/p/-/pipelines/7, then run what the line above names, if you want it.\nOPEN - pipeline red; no fix slice started: session x works there\nLEFT - nothing left",
+    "section": "## repo!12 · 2027-01-15 08:46\nWatch: pipeline red; no fix slice started: session x works there 08:45 · sha fffffff · 45 min · https://gitlab.com/g/p/-/merge_requests/12\nNext: none\nDONE - nothing new\nFOR ME - 1. pipeline red; no fix slice started: session x works there: https://gitlab.com/g/p/-/pipelines/7; to watch it again: `flowkit-watch add --story st --mr https://gitlab.com/g/p/-/merge_requests/12 --name 'repo!12' --tree /Users/me/repo --until merged --on-green-run 'echo pin' --on-green /Users/me/st-next.md --repo /Users/me/repo --on-green-name st-next --left 'nothing left'`\n   What happened: pipeline red; no fix slice started: session x works there at 08:45, for https://gitlab.com/g/p/-/merge_requests/12\n   Why you: the watch has ended, and nothing else looks at it.\n   What to do: look at https://gitlab.com/g/p/-/pipelines/7, then run what the line above names, if you want it.\nOPEN - pipeline red; no fix slice started: session x works there\nLEFT - nothing left",
     "alarm": true
   },
   {
     "case": "a red after the merge",
     "site": 4,
-    "section": "## repo!12 · 2027-01-15 08:46\nWatch: merged; main pipeline red 08:45 · sha fffffff · 45 min · https://gitlab.com/g/p/-/merge_requests/12\nNext: none\nDONE - nothing new\nFOR ME - 1. merged; main pipeline red: https://gitlab.com/g/p/-/pipelines/7; its on-green was not run, your call: `echo pin`, `flowkit-spawn --story st --repo /Users/me/repo --name st-next /Users/me/st-next.md`\n   What happened: merged; main pipeline red at 08:45, for https://gitlab.com/g/p/-/merge_requests/12.\n   Why you: the request has merged, and what its target branch does after is reported, never fixed.\n   What to do: look at https://gitlab.com/g/p/-/pipelines/7, then run what the line above names, if you want it.\nOPEN - merged; main pipeline red\nLEFT - nothing left",
+    "section": "## repo!12 · 2027-01-15 08:46\nWatch: merged; main pipeline red 08:45 · sha fffffff · 45 min · https://gitlab.com/g/p/-/merge_requests/12\nNext: none\nDONE - nothing new\nFOR ME - 1. merged; main pipeline red: https://gitlab.com/g/p/-/pipelines/7; its on-green was not run, your call: `echo pin`, `flowkit-spawn --story st --repo /Users/me/repo --name st-next /Users/me/st-next.md`\n   What happened: merged; main pipeline red at 08:45, for https://gitlab.com/g/p/-/merge_requests/12\n   Why you: the request has merged, and what its target branch does after is reported, never fixed.\n   What to do: look at https://gitlab.com/g/p/-/pipelines/7, then run what the line above names, if you want it.\nOPEN - merged; main pipeline red\nLEFT - nothing left",
     "alarm": true
   },
   {

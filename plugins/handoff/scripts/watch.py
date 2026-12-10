@@ -1054,8 +1054,10 @@ def left_of(arm):
 
 def parts(happened, why, todo):
     """A FOR ME step's three parts from the watch's own facts, each on an indented line under the step's
-    one line (the handoff README's "A step in three parts")."""
-    return f"\n   What happened: {happened}.\n   Why you: {why}.\n   What to do: {todo}."
+    one line (the handoff README's "A step in three parts"), with a full stop unless it ends in one or in
+    a link, which a full stop would break."""
+    return "".join(f"\n   {label}: {text}" + ("" if re.search(r"(?:[.!?]|https?://\S+)$", text) else ".")
+                   for label, text in (("What happened", happened), ("Why you", why), ("What to do", todo)))
 
 
 WHY_YOU = {"red": "the watch starts one fix slice for a red, and the request is red again after it",
