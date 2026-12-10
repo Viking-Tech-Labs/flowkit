@@ -912,7 +912,26 @@
           "outputs": [],
           "closedAt": null
         }
-      ]
+      ],
+      "reply": {
+        "text": "Started **demo-s2** on it: it bills from the meter's readings.",
+        "at": 1786696900000
+      }
+    },
+    {
+      "id": "1a2b3c4d",
+      "at": 1786696860000,
+      "session": "66666666-5555-5555-5555-555555555555",
+      "name": "billing-coord",
+      "workspace": "billing",
+      "text": "Which tenant goes first?",
+      "state": "answered",
+      "doneAt": 1786697000000,
+      "targets": [],
+      "reply": {
+        "text": "Acme first: its contract renews on the 1st.",
+        "at": 1786697000000
+      }
     }
   ],
   "watches": [

@@ -419,6 +419,25 @@ export const handedOf = (text: string | undefined): Handed[] =>
       return []
     }
   })
+// handoff's flowkit/handover-replies.jsonl (entry 34): each hand-over's reply, the last text of the session's turn
+// that read it, by its id: `text` (at most REPLY_MAX characters, cut with `…`) and `at` (epoch milliseconds). The
+// first line of an id counts; a line of another shape is passed over.
+const REPLY_MAX = 4000
+export type Reply = { text: string; at: number }
+export const repliesOf = (text: string | undefined): Map<string, Reply> => {
+  const found = new Map<string, Reply>()
+  for (const line of (text ?? '').split('\n')) {
+    try {
+      const { id, at, text: said } = (JSON.parse(line) ?? {}) as Record<string, unknown>
+      if (typeof id !== 'string' || found.has(id) || typeof at !== 'number' || !Number.isInteger(at) || typeof said !== 'string' || said.trim() === '') continue
+      const chars = [...said]
+      found.set(id, { text: chars.length <= REPLY_MAX ? said : `${chars.slice(0, REPLY_MAX - 1).join('').trimEnd()}…`, at })
+    } catch {
+      continue
+    }
+  }
+  return found
+}
 // A text a session saved beside its story for the user (handoff's `save-text`, <story>.<name>.md), with the time of
 // its file's last change.
 export type Output = { name: string; path: string; at: number }
@@ -1246,6 +1265,7 @@ export type Beside = {
   isChecking?: boolean
   queues?: readonly { name: string; tests: readonly TestLine[] }[]
   handed?: readonly Handed[]
+  replies?: ReadonlyMap<string, Reply>
   windows?: readonly Window[]
   outputs?: ReadonlyMap<string, readonly Output[]>
 }
@@ -1542,11 +1562,14 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
         .filter(w => w.id === h.id)
         .sort((a, b) => a.at - b.at || a.story.localeCompare(b.story))
         .map(targetOf)
-      const state: HandState | 'sent' = targets.length === 0 ? 'sent' : least(targets.map(t => t.state))
+      // entry 34: one no launch is tied to that the session answered reads answered, with the done ones
+      const reply = beside.replies?.get(h.id) ?? null
+      const state: HandState | 'sent' | 'answered' = targets.length > 0 ? least(targets.map(t => t.state)) : reply === null ? 'sent' : 'answered'
       const times = targets.flatMap(t => [t.closedAt ?? 0, ...t.requests.filter(r => r.state === 'merged').map(r => r.seenAt ?? 0)])
-      return { ...h, workspace: named(h.workspace ?? undefined), state, doneAt: state === 'done' ? Math.max(0, ...times) || null : null, targets }
+      const doneAt = state === 'done' ? Math.max(0, ...times) || null : state === 'answered' ? (reply?.at ?? null) : null
+      return { ...h, workspace: named(h.workspace ?? undefined), state, doneAt, targets, reply }
     })
-    .sort((a, b) => Number(a.state === 'done') - Number(b.state === 'done') || a.at - b.at)
+    .sort((a, b) => Number(a.state === 'done' || a.state === 'answered') - Number(b.state === 'done' || b.state === 'answered') || a.at - b.at)
   return {
     version: EXPORT_VERSION,
     at: snap.at,

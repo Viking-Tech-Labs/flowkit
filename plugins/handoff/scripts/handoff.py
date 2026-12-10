@@ -2370,6 +2370,8 @@ HEXED = 256  # the most bytes `key --hex` hands over: one key's, a composed char
 LOOKS = 0.25  # seconds between two looks of `watch` at a place: about four frames a second
 GONE = 7  # `watch`'s exit code once the place it showed is gone
 HANDOVERS = CLAUDE / "flowkit" / "handovers.jsonl"  # what the user handed a session, a line each (`flowkit-session hand`)
+HANDOVER_REPLIES = CLAUDE / "flowkit" / "handover-replies.jsonl"  # each hand-over's reply: the last text of the turn that read it
+REPLY_MAX = 4000  # characters of a reply kept, cut with …
 HANDOVER_KEEP = 8  # days a hand-over's line stays in handovers.jsonl after its "at"; the board shows one for 7
 HANDOVER_ID = re.compile(r"[0-9a-f]{8}\Z")
 HANDOVER_MARK = re.compile(r"\[hand-over ([0-9a-f]{8})\][ \t]*$", re.M)  # a hand-over's id at the end of a line it typed
@@ -2611,15 +2613,15 @@ def handovers():
     return found
 
 
-def handover_add(row):
-    """A hand-over's line appended to handovers.jsonl under its lock. A file that holds a line older than
-    HANDOVER_KEEP days is written again without it, through a temporary file and os.replace, so that a
-    reader finds the file whole, before or after."""
-    HANDOVERS.parent.mkdir(parents=True, exist_ok=True)
+def handover_add(row, file=HANDOVERS):
+    """A hand-over's line appended to handovers.jsonl (or `file`, its replies') under its lock. A file that
+    holds a line older than HANDOVER_KEEP days is written again without it, through a temporary file and
+    os.replace, so that a reader finds the file whole, before or after."""
+    file.parent.mkdir(parents=True, exist_ok=True)
     with open(HANDOVERS.with_name("handovers.lock"), "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         try:
-            data = HANDOVERS.read_bytes()
+            data = file.read_bytes()
         except FileNotFoundError:
             data = b""
         since = (time.time() - HANDOVER_KEEP * 86400) * 1000
@@ -2634,14 +2636,14 @@ def handover_add(row):
         kept = [line for line in lines if not old(line)]
         new = json.dumps(row, ensure_ascii=False).encode() + b"\n"
         if len(kept) == len(lines):
-            with open(HANDOVERS, "ab") as f:
+            with open(file, "ab") as f:
                 f.write((b"\n" if data and not data.endswith(b"\n") else b"") + new)
             return
-        fd, tmp = tempfile.mkstemp(dir=HANDOVERS.parent, prefix=".handovers.", suffix=".tmp")
+        fd, tmp = tempfile.mkstemp(dir=file.parent, prefix=".handovers.", suffix=".tmp")
         try:
             with os.fdopen(fd, "wb") as f:
                 f.write(b"".join(line + b"\n" for line in kept) + new)
-            os.replace(tmp, HANDOVERS)
+            os.replace(tmp, file)
         except BaseException:
             Path(tmp).unlink(missing_ok=True)
             raise
@@ -2656,8 +2658,13 @@ def handover_read(sid):
     session's message) is not counted to a hand-over it read before. None for none."""
     mine = {r["id"]: r for r in handovers() if r.get("session") == sid}
     path = next(CLAUDE.glob(f"projects/*/{sid}.jsonl"), None) if mine and SAFE.match(sid) else None
+    return max(turn_handovers(transcript_tail(path, HANDOVER_BACK) if path else [], mine), key=lambda r: r["at"], default=None)
+
+
+def turn_handovers(rows, mine):
+    """Of the hand-overs `mine` (by id), those that the last turn in `rows`, a transcript's end, read (handover_read's rule)."""
     read = []
-    for row in reversed(transcript_tail(path, HANDOVER_BACK) if path else []):
+    for row in reversed(rows):
         try:
             said = [e for e in turn_said(row) if e[0] in ("prompt", "queued", "asked")] if not row.get("isSidechain") else []
         except (ValueError, KeyError, TypeError, AttributeError):
@@ -2675,7 +2682,61 @@ def handover_read(sid):
         read += [mine[h] for h in HANDOVER_MARK.findall(text) if h in mine and (at or 0) >= mine[h]["at"] - 1000]
         if kind == "prompt":
             break
-    return max(read, key=lambda r: r["at"], default=None)
+    return read
+
+
+def handover_replies():
+    """handover-replies.jsonl's ids: the hand-overs whose reply is kept."""
+    try:
+        lines = HANDOVER_REPLIES.read_bytes().split(b"\n")
+    except OSError:
+        return set()
+    found = set()
+    for line in lines:
+        with contextlib.suppress(ValueError, AttributeError):
+            found.add(json.loads(line).get("id"))
+    return found
+
+
+def last_text(rows):
+    """The newest text of the session's own in `rows` (a transcript's end), a subagent's aside, and when it was
+    written (epoch ms): its message's text blocks together, as Claude Code writes one row a block. ("", None) for none."""
+    for n in range(len(rows) - 1, -1, -1):
+        row = rows[n]
+        if row.get("type") != "assistant" or row.get("isSidechain") or row.get("isApiErrorMessage"):
+            continue
+        message = row.get("message") if isinstance(row.get("message"), dict) else {}
+        blocks = message.get("content") if isinstance(message.get("content"), list) else []
+        if not any(isinstance(b, dict) and b.get("type") == "text" and str(b.get("text") or "").strip() for b in blocks):
+            continue
+        same = [r for r in rows[:n + 1] if r.get("type") == "assistant" and message.get("id")
+                and isinstance(r.get("message"), dict) and r["message"].get("id") == message["id"]] or [row]
+        text = "\n\n".join(str(b.get("text") or "").strip() for r in same for b in r["message"].get("content") or []
+                            if isinstance(b, dict) and b.get("type") == "text" and str(b.get("text") or "").strip())
+        try:
+            at = int(datetime.fromisoformat(str(row.get("timestamp")).replace("Z", "+00:00")).timestamp() * 1000)
+        except ValueError:
+            at = None
+        return text, at
+    return "", None
+
+
+def handover_reply(sid):
+    """Entry 34 (amends decision 122): once a turn of `sid` ends, each hand-over to it that the turn read and whose
+    reply is not kept yet gets the turn's last text as its reply, a line of handover-replies.jsonl: {id, at (when that
+    text was written, epoch ms), session, text (at most REPLY_MAX characters, cut with …)}. The board shows it, and a
+    hand-over that no launch is tied to reads answered."""
+    kept = handover_replies()
+    mine = {r["id"]: r for r in handovers() if r.get("session") == sid and r["id"] not in kept}
+    path = next(CLAUDE.glob(f"projects/*/{sid}.jsonl"), None) if mine and SAFE.match(sid) else None
+    rows = transcript_tail(path, HANDOVER_BACK) if path else []
+    read = {r["id"]: r for r in turn_handovers(rows, mine)}
+    text, at = last_text(rows) if read else ("", None)
+    if not text or at is None:
+        return
+    said = text if len(text) <= REPLY_MAX else text[:REPLY_MAX - 1].rstrip() + "…"
+    for hid in read:
+        handover_add({"id": hid, "at": at, "session": sid, "text": said}, HANDOVER_REPLIES)
 
 
 def caller():
@@ -3379,6 +3440,10 @@ def api_ok_hook():
             (RETRY / f"{sid}.json").unlink(missing_ok=True)
     if SAFE.match(sid) and (REMOTE / f"{sid}.owed").exists():
         subprocess.Popen([sys.executable, __file__, "reconnect", sid], start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # a hand-over to it whose reply is not kept yet: the turn that ended may have answered it (handover_reply)
+    if SAFE.match(sid) and {r["id"] for r in handovers() if r.get("session") == sid} - handover_replies():
+        subprocess.Popen([sys.executable, __file__, "handover-reply", sid], start_new_session=True,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -5775,6 +5840,11 @@ def main(argv):
             pass
     elif cmd == "remind" and args in ([], ["--dry-run"]):
         (remind_dry if args else remind)()
+    elif cmd == "handover-reply" and len(args) == 1 and SAFE.match(args[0]):
+        try:
+            handover_reply(args[0])
+        except Exception:
+            pass
     elif cmd == "todo-check" and args in ([], ["--dry-run"]):
         sys.exit(todo_check(bool(args)))
     elif cmd == "usage" and args in ([], ["--json"]):

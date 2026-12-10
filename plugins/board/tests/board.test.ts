@@ -47,6 +47,7 @@ import {
   messageOf,
   headOf,
   pruneTicks,
+  repliesOf,
   restartHoldOf,
   freeWatchesOf,
   restoreLine,
@@ -1033,7 +1034,23 @@ test('each target\'s state is worked out from its window, and a hand-over with n
     targets: [
       { story: 'queued', at: NOW - 5 * HOUR, how: 'launch', name: 'queued-s1', askedBy: null, state: 'queued', queuePlace: 2, eta: 1786700200000, requests: [], outputs: [], closedAt: null },
     ],
+    reply: null,
   })
+  // entry 34: a reply makes a hand-over with no launch answered, listed with the done ones; one with a launch keeps its state
+  const replies = repliesOf(
+    [
+      JSON.stringify({ id: 'bbbbbbb1', at: NOW - HOUR, session: 'c0', text: 'Nothing to start: !5 merged.' }),
+      JSON.stringify({ id: 'bbbbbbb1', at: NOW, session: 'c0', text: 'a second line of an id' }),
+      JSON.stringify({ id: 'aaaaaaa1', at: NOW - 5 * HOUR, session: 'c0', text: 'x'.repeat(4100) }),
+      'not json',
+    ].join('\n'),
+  )
+  const answered = handedExport({ replies })
+  expect(answered.slice(-2).map(h => [h.id, h.state, h.doneAt, h.reply?.text])).toEqual([
+    ['aaaaaaa8', 'done', NOW - 4 * HOUR, undefined],
+    ['bbbbbbb1', 'answered', NOW - HOUR, 'Nothing to start: !5 merged.'],
+  ])
+  expect([answered[0]?.state, answered[0]?.reply?.text.length, answered[0]?.reply?.text.endsWith('…')]).toEqual(['queued', 4000, true])
   expect(out.find(h => h.id === 'aaaaaaa6')?.targets[0]?.requests.map(r => [r.url, r.state])).toEqual([[`${MRS}/6`, 'unknown']])
   expect(out.find(h => h.id === 'aaaaaaa7')?.targets[0]?.requests.map(r => [r.url, r.state, r.seenBy])).toEqual([[`${MRS}/7`, 'merged', 'app!7']])
   expect(out.find(h => h.id === 'aaaaaab1')?.targets[0]).toMatchObject({ how: 'into', name: null, closedAt: null })

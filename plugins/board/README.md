@@ -372,7 +372,12 @@ from its `at`, the open ones first, then the oldest first: `id`, `at`, `session`
 `closedAt`, its state worked out from the file below its line, down to the next such line, and
 from the closes further down of the sessions it owes; the hand-over shows its least advanced
 target's, `sent` while it has none. A `> handover` line is no
-part of a section either. `docs/extending.md` ("The board's JSON") has each field in full.
+part of a section either. New in 0.15.0, and not yet stable, with `handoff` 0.38.0 (entry 34, amending
+decision 122): `reply`, what the session it was handed to answered, `{text, at}` or `null`: the last
+text of its turn that read the hand-over (`~/.claude/flowkit/handover-replies.jsonl`, which handoff's
+Stop hook writes), at most 4,000 characters, cut with `…`; on every hand-over that has one. A
+hand-over with no target and a reply is `answered`, listed with the done ones, its `doneAt` the
+reply's `at`. `docs/extending.md` ("The board's JSON") has each field in full.
 
 New, and not yet stable: a story that a launch started and no session has closed yet has an
 object too (before, a story file without a close gave none). Its file holds `> launched` lines and
