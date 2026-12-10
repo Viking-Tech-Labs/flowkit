@@ -1386,7 +1386,7 @@ test("a look's facts are each step, the requests it names with a state, the sess
   expect(factsOf({ ...digest, isAgentsKnown: false }, stories).steps.get(key)).toEqual(own)
 
   // a run that answered keeps each answer by key; a step it left unanswered, its entry before while its `at` stands,
-  // and of its facts those the run before had; a goal it proposed
+  // of its facts those the run before had, and its mark; a goal it proposed
   const at = (n: number, t: number) => ({ ...step, n, key: `a|a-s1|step ${n}.`, story: 'a', text: `Step ${n}.`, at: t, requests: [], sessions: [], watch: null, parts: null })
   const three = { ...digest, steps: [at(1, 10), at(2, 20), at(3, 30)] } as unknown as Digest
   const read = answersOf('1 done: merged\n1 person: Sam\nabout a: Ship it', three.steps, three.stories)
@@ -1395,11 +1395,17 @@ test("a look's facts are each step, the requests it names with a state, the sess
     facts: ['step|a|a-s1|step 2.|20', 'step|a|a-s1|step 3.|29'],
     steps: { 'a|a-s1|step 2.': entry(20, 'unsure'), 'a|a-s1|step 3.': entry(29, 'keep') },
   } as unknown as Checks
-  expect(keptOf(before, three, stories, read, f => f)).toEqual({
+  const first = keptOf(before, three, stories, read, f => f)
+  expect(first).toEqual({
     steps: { 'a|a-s1|step 1.': { answer: 'done', why: 'merged', at: 10, parts: null, person: 'Sam', checkedAt: 100 }, 'a|a-s1|step 2.': entry(20, 'unsure') },
     stories: { a: { text: 'Ship it', at: 100 } },
-    facts: ['step|a|a-s1|step 1.|10', 'step|a|a-s1|step 2.|20', 'sec|a|a!12|9'],
+    facts: ['step|a|a-s1|step 1.|10', 'step|a|a-s1|step 2.|20', 'skip|a|a-s1|step 2.|20', 'skip|a|a-s1|step 3.|30', 'sec|a|a!12|9'],
   })
+  // left unanswered again by the next run, which that news started, a step keeps all its facts: it starts no run by itself
+  const again = keptOf({ ...before, ...first } as Checks, three, stories, answersOf('1 keep', three.steps), f => f)
+  expect(again.facts).toEqual(['step|a|a-s1|step 1.|10', 'step|a|a-s1|step 2.|20', 'skip|a|a-s1|step 2.|20', 'step|a|a-s1|step 3.|30', 'skip|a|a-s1|step 3.|30', 'sec|a|a!12|9'])
+  const look = factsOf(three, stories)
+  expect([...[...look.steps.values()].flat(), ...look.stories].filter(f => !again.facts.includes(f))).toEqual([])
 })
 
 test('the needs-you items are what waits for the user, each with its story and its workspace', () => {
