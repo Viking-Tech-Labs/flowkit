@@ -107,7 +107,8 @@ FORGE_CLI = re.compile(r"^(glab|gh)\s*=\s*(.+)$")  # the CLI the watch poller as
 FORGE_HOSTS = re.compile(r"^forge_hosts\s*=\s*(.+)$")  # the hosts it asks so beside gitlab.com and github.com (watch.py, forge_tools)
 RESTORE = re.compile(r"^\s*(restore_check|restore_cmd)\s*=\s*(\S.*?)\s*$")  # the user's commands for tmux's save (restart-check's)
 # and for the sessions a restart stopped (`restore`'s), each read raw: its `#` stays
-CSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")  # a terminal's control sequence (a colour, a cursor move)
+ESCAPES = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[ -/]*[0-~])")  # a terminal's sequences:
+# CSI (a colour, a cursor move), OSC to BEL or ST (a title, a link) and the other ESC ones (a charset)
 AUDIT = re.compile(r"^audit\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*=\s*(.+)$")  # a resource's commands, for the audit hook
 STOP = re.compile(r"^stop\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*=\s*(.+)$")  # the command that stops a resource left free
 WEIGHT = re.compile(r"^weight\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*=\s*(\S+)$")  # the slots a chain of a kind counts
@@ -2590,7 +2591,7 @@ def last_line(text):
     (Unicode Cc, Cf) taken out, its spaces made single, cut to RESTORE_WIDTH; None for none."""
     for line in reversed(text.splitlines()):
         line = " ".join("".join(" " if c.isspace() else "" if unicodedata.category(c) in ("Cc", "Cf") else c
-                                for c in CSI.sub("", line)).split())
+                                for c in ESCAPES.sub("", line)).split())
         if line:
             return line[:RESTORE_WIDTH]
     return None
