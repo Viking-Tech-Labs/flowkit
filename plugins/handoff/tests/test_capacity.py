@@ -3623,8 +3623,11 @@ class Capacity(unittest.TestCase):
         os.utime(stamp, (T + 500, T + 500))
         self.assertIsNone(capacity.boot_hold(rows, T + 700), "no tick in this boot: no first pass, nothing holds")
         os.utime(stamp, (T + 690, T + 690))
-        self.assertEqual(capacity.boot_hold(rows, T + 700), {"until": T + 700 + capacity.BOOT_HOLD, "names": ["slice-1", "work-1"]},
-                         "the tick's first pass is under way: a reader turns the file at its own time, and writes nothing")
+        self.assertEqual(capacity.boot_hold(rows, T + 700), {"until": T + 600 + capacity.BOOT_HOLD, "names": ["slice-1", "work-1"]},
+                         "the tick's first pass is under way: a reader turns the file from the boot's time, and writes nothing")
+        self.assertIsNone(capacity.boot_hold(rows, T + 600 + capacity.BOOT_HOLD), "a pass that never writes holds no longer")
+        with mock.patch.object(capacity, "booted", return_value=None):
+            self.assertIsNone(capacity.boot_hold(rows, T + 700), "the boot's time unknown: no tick known in this boot, nothing holds")
         self.assertEqual(capacity.read_running()["bootId"], "boot-1")
         self.assertEqual(capacity.pass_running(None, T + 705)["before"]["turned"], T + 705,
                          "claude agents unknown: the boot's first pass writes its turn all the same")

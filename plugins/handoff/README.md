@@ -1748,7 +1748,8 @@ off`, which lifts it for the rest of that boot (every `off` writes the time, who
 boot's id into `~/.claude/capacity/restart-hold-off`). Nothing writes the hold: each gate, drain,
 `start` and `status` works it out from the files and `claude agents`. Before the boot's first pass
 has written the file, a reader turns it itself and holds once the tick has started a pass in this
-boot; without a tick (no timer, no tmux status line), or with the boot's id unknown, nothing holds.
+boot, until 15 minutes after the boot at most (a pass that never writes the file holds no longer);
+without a tick (no timer, no tmux status line), or with the boot's id or time unknown, nothing holds.
 `flowkit-capacity status` has one line for it, `restart hold · after the restart · every launch
 waits in the queue until a-s1, b-s1 are back, a restore has run, or 10:15 · flowkit-capacity
 restart-hold off lifts it`, and no queued time it or the gate shows is earlier than its end;
