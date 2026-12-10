@@ -114,6 +114,12 @@ export type Watch = {
 // session existed, so no session row says it waits. `line` is the prompt's first line.
 export type Parked = { story: string; line: string; pane?: string; since?: number }
 
+// The sessions from before the machine last booted that are missing, and the last run of `flowkit-capacity
+// restore` (handoff's capacity/running.json and capacity/restore.json); times in epoch milliseconds.
+export type RestoreSession = { id: string; name: string; cwd: string; pane: string | null; restorable: boolean; tried: boolean }
+export type RestoreRun = { state: 'running' | 'done'; started: number | null; ended: number | null; result: string | null }
+export type Restore = { before: { at: number | null } | null; missing: RestoreSession[]; command: boolean; run: RestoreRun | null }
+
 export type Snapshot = {
   at: number
   cards: Card[]
@@ -122,6 +128,9 @@ export type Snapshot = {
   isStoriesKnown: boolean
   capacity?: string[]
   watches?: Watch[]
+  // by session id, the watches of each working session that only keeps watches
+  free?: Record<string, number>
+  restore?: Restore
 }
 
 declare module 'claude-code' {

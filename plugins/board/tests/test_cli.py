@@ -228,7 +228,8 @@ class BoardCommand(unittest.TestCase):
                          ("a", "running", "a-s2 working", "a-s1", ["a-report", "a-s1", "a-s2"]))
         self.assertEqual(story["sessions"], [{"id": "x1", "name": "a-s2", "state": "working", "ctx": 34,
                                               "cost": 2.5, "repo": "app", "cwd": "/w/app", "isReporter": False,
-                                              "workspace": "default", "limit": None, "closedAt": None}])
+                                              "workspace": "default", "limit": None, "closedAt": None,
+                                              "watches": None}])
         self.assertEqual(story["steps"], [{"key": KEY, "text": "Push main.", "from": "a-s1", "at": STEP_AT, **MARKS, "ticked": False,
                                            "tickedAt": None, "dropped": False, "title": None, "titledAt": None, "sentAt": None}])
         (self.claude / "flowkit").mkdir()
@@ -408,6 +409,54 @@ class BoardCommand(unittest.TestCase):
         hold.write_text("not json")
         os.utime(hold, (1786700200, 1786700200))
         self.assertEqual(held(1786690000), {"at": 1786700200000, "by": ""}, "a file that does not parse counts from its own time")
+
+    def test_running_json_and_restore_json_give_the_free_sessions_and_the_restore(self):
+        (self.claude / "stories").mkdir(parents=True)
+        (self.claude / "capacity").mkdir(parents=True)
+        (self.claude / "sessions").mkdir(parents=True)
+        boot, now = 1786690000, time.time()
+        old = [f"00000000-0000-4000-8000-00000000000{n}" for n in range(1, 5)]
+        # the third ran a slice whose close is recorded: it ended on purpose
+        (self.claude / "stories" / "a.md").write_text(STORY.replace("Next:", f"Session: {old[2]} · Repo: /w/app\nNext:"))
+        busy = [{**AGENTS[0], "pid": 703}]
+        running = {"version": 1, "at": now - 30, "bootId": "boot-2", "boot": boot, "command": True,
+                   "running": [{"id": "x1", "name": "a-s2", "cwd": "/w/app", "pid": 703, "pane": "%3"}],
+                   "background": {"703": {"session": "x1", "statusAt": 111, "work": [], "shells": 1,
+                                          "watches": [["monitor", "b1", "tail the log", None]]}},
+                   "gone": [], "before": None, "back": {}}
+        (self.claude / "capacity" / "running.json").write_text(json.dumps(running))
+        record = self.claude / "sessions" / "703.json"
+        record.write_text(json.dumps({"pid": 703, "sessionId": "x1", "status": "shell", "statusUpdatedAt": 111}))
+        self.env["FLOWKIT_CAPACITY_BOOT"] = str(boot)
+
+        def said():
+            out = self.snapshot("--agents", "-", agents=busy)
+            (story,) = out["stories"]
+            return story["state"], [(s["state"], s["watches"]) for s in story["sessions"]], out["restore"]
+
+        self.assertEqual(said(), ("running", [("idle", 1)], None), "free with its watch; nothing missing, no run")
+        record.write_text(json.dumps({"pid": 703, "sessionId": "x1", "status": "busy", "statusUpdatedAt": 112}))
+        self.assertEqual(said()[1], [("working", None)], "a new turn: no longer free")
+
+        # a restart since the last pass: the board turns the file by the boot time
+        before = [{"id": i, "name": f"s{n}", "cwd": "/w/app", "pid": 10 + n, "pane": None if n == 2 else f"%{n}"}
+                  for n, i in enumerate(old, 1)]
+        (self.claude / "capacity" / "running.json").write_text(json.dumps(
+            {**running, "at": now - 3600, "background": {}, "running": before[:3], "gone": [{**before[3], "seen": now - 3700}]}))
+        self.env["FLOWKIT_CAPACITY_BOOT"] = str(int(now - 600))
+        restore = {"version": 1, "result": None, "why": None, "state": "running", "pid": gone(), "bootId": "boot-3",
+                   "started": now - 60, "ended": None, "sessions": [{"id": old[0], "tried": True}], "ran": None}
+        (self.claude / "capacity" / "restore.json").write_text(json.dumps(restore))
+        _, _, out = said()
+        self.assertEqual(out["before"], {"at": round((now - 3600) * 1000)})
+        self.assertEqual(out["command"], True)
+        self.assertEqual([(s["name"], s["restorable"], s["tried"]) for s in out["missing"]],
+                         [("s1", True, True), ("s2", False, False), ("s4", True, False)], "s3's close is recorded")
+        self.assertEqual(out["run"], {"state": "done", "started": round((now - 60) * 1000), "ended": None, "result": None},
+                         "its worker is gone: ended with no result")
+        restore["pid"] = os.getpid()
+        (self.claude / "capacity" / "restore.json").write_text(json.dumps(restore))
+        self.assertEqual(said()[2]["run"]["state"], "running", "its worker lives")
 
     def test_the_limit_record_cases_are_handoff_s_own_fixture(self):
         self.assertEqual(module("limit-records.ts"), json.loads(LIMIT_RECORDS.read_text(encoding="utf-8")))

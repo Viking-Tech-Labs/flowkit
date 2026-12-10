@@ -1,4 +1,4 @@
-import type { CapacityStatus, Card, CardState, Chip, Parked, Snapshot, Step, TestLine, Watch } from '../types'
+import type { CapacityStatus, Card, CardState, Chip, Parked, Restore, RestoreRun, Snapshot, Step, TestLine, Watch } from '../types'
 
 export const DAY = 86_400_000
 // A session promised by a close has this long to come up (trust prompt, start-up) before the
@@ -17,6 +17,7 @@ export type Agent = {
   startedAt?: number
   cwd?: string
   waitingFor?: string | null
+  pid?: number
 }
 export type Stats = { ctx_pct?: number | null; cost_usd?: number | null }
 export type Limit = { kind: string; percentUsed: number; resetsAt?: string }
@@ -58,6 +59,8 @@ export type Story = {
   creator?: Creator
   about?: About
   asks?: Mark[]
+  // the session ids of its recorded closes, their `Session: <id>` lines (handoff's capacity.py, SESSION_LINE)
+  closedIds?: string[]
 }
 
 // The sections of a story file: "## <name> · <YYYY-MM-DD HH:MM>", as the handoff close writes them.
@@ -286,6 +289,7 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
     }
   }
   if (sections.length === 0 && !(isUnclosedRead && launched.length > 0)) return undefined
+  const closedIds = [...text.matchAll(/^Session: ([0-9a-f-]{36})\b/gm)].map(m => m[1] ?? '')
   for (const s of sections) s.forMe = s.forMe.filter(step => step !== '' && !NOTHING.test(step))
   const about = aboutOf(text)
   return {
@@ -298,6 +302,7 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
     ...(creator === undefined ? {} : { creator }),
     ...(about === undefined ? {} : { about }),
     ...(asks.length === 0 ? {} : { asks }),
+    ...(closedIds.length === 0 ? {} : { closedIds }),
   }
 }
 
@@ -1045,11 +1050,147 @@ export const restartHoldOf = (text: string | undefined, mtimeMs: number | undefi
   return booted !== undefined && at < booted ? null : { at, by: typeof file.by === 'string' ? file.by : '' }
 }
 
+// capacity/running.json, which the tick's pass alone writes (handoff's capacity.py, pass_running), and
+// capacity/restore.json, which `flowkit-capacity restore` alone writes (restore): read as capacity.py
+// reads them, never a transcript. Their times are epoch seconds; the board's, epoch milliseconds.
+const RUNNING_VERSION = 1
+const RESTORE_VERSION = 1
+const RESTORE_HOURS = 24
+type Obj = Record<string, unknown>
+const objOf = (v: unknown): Obj => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Obj) : {})
+const secOf = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+const msOfSec = (v: unknown): number | null => {
+  const n = secOf(v)
+  return n === null ? null : Math.round(n * 1000)
+}
+const jsonOf = (text: string | undefined, version: number): Obj => {
+  if (text === undefined) return {}
+  try {
+    const file = objOf(JSON.parse(text))
+    return file.version === version ? file : {}
+  } catch {
+    return {}
+  }
+}
+
+// How many watches (Monitors, crons, wakeups) alone keep busy a session in a terminal whose turn is
+// over (handoff's backend.py, watches): running.json's entry for its process, made while Claude Code's own
+// record of that process (~/.claude/sessions/<pid>.json, `record`) said `shell` at the statusUpdatedAt it
+// still says; every turn and compaction moves it. 0 for any other session, and when either file says nothing.
+export const freeWatchesOf = (running: string | undefined, record: string | undefined, agent: Agent, now: number): number => {
+  const mode = agent.status ?? ({ working: 'busy', blocked: 'waiting' } as Record<string, string>)[agent.state ?? ''] ?? 'idle'
+  if (mode !== 'busy' || agent.kind === 'background' || !agent.pid) return 0
+  const entry = objOf(objOf(jsonOf(running, RUNNING_VERSION).background)[String(agent.pid)])
+  let info: Obj = {}
+  try {
+    info = objOf(record === undefined ? null : JSON.parse(record))
+  } catch {}
+  const isSame =
+    entry.session === agent.sessionId &&
+    info.sessionId === agent.sessionId &&
+    info.status === 'shell' &&
+    'statusAt' in entry &&
+    'statusUpdatedAt' in info &&
+    info.statusUpdatedAt === entry.statusAt
+  const open = Array.isArray(entry.watches) ? entry.watches : []
+  return isSame ? open.filter(w => Array.isArray(w) && (w[3] === null || (typeof w[3] === 'number' && w[3] * 1000 > now))).length : 0
+}
+
+// The export's `restore`: the sessions that ran before the machine last booted and are missing (`missing`,
+// capacity.py's missing()), when the last pass before it ran (`before.at`), whether capacity.conf names a
+// restore_cmd (`command`), and the last run of `flowkit-capacity restore` (`run`). Null when nothing is
+// missing and no run is known. The board has no boot id: a running.json written before this boot
+// (`booted`) is turned as a pass would turn it (capacity.py's turned()). A run that says `running` while its
+// worker is gone, or that began before this boot, ended with no result.
+export const restoreOf = (
+  runningText: string | undefined,
+  restoreText: string | undefined,
+  live: readonly Agent[] | undefined,
+  closed: ReadonlySet<string>,
+  now: number,
+  booted: number | undefined,
+  isAlive: (pid: number) => boolean,
+): Restore | null => {
+  const file = jsonOf(runningText, RUNNING_VERSION)
+  const run = jsonOf(restoreText, RESTORE_VERSION)
+  const t = now / 1000
+  const listed = (v: unknown): Obj[] => (Array.isArray(v) ? v.map(objOf).filter(s => typeof s.id === 'string' && s.id !== '') : [])
+  const isOld = booted !== undefined && secOf(file.at) !== null && (secOf(file.at) ?? 0) * 1000 < booted
+  let before: Obj | null = Object.keys(objOf(file.before)).length > 0 ? objOf(file.before) : null
+  let back = objOf(file.back)
+  if (isOld) {
+    // a new boot: the last pass's `running` and `gone`, with the old `before` not back yet and still looked for
+    const until = (booted ?? now) / 1000 + RESTORE_HOURS * 3600
+    const last = [...listed(file.running).map(s => ({ ...s, seen: file.at })), ...listed(file.gone)].map(s => ({ ...s, until }))
+    const carried = listed(before?.sessions).filter(s => !((s.id as string) in back) && (secOf(s.until) ?? 0) > t)
+    const sessions = new Map<string, Obj>()
+    for (const s of [...last, ...carried]) if (!sessions.has(s.id as string)) sessions.set(s.id as string, s)
+    before = { at: file.at, sessions: [...sessions.values()] }
+    back = {}
+  }
+  // a run of this boot: of the same boot id as running.json, or begun since the boot where that is not known
+  const started = secOf(run.started)
+  const isThisBoot =
+    !isOld && typeof file.bootId === 'string' ? run.bootId === file.bootId : booted === undefined || (started ?? 0) * 1000 >= booted
+  const tried = new Set(isThisBoot ? listed(run.sessions).filter(s => s.tried === true).map(s => s.id as string) : [])
+  const terminal = (live ?? []).filter(a => a.pid && a.kind !== 'background')
+  const isLive = (s: Obj): boolean =>
+    terminal.some(a => a.sessionId === s.id || (typeof s.name === 'string' && s.name !== '' && a.name === s.name && a.cwd === s.cwd))
+  const missing = listed(before?.sessions)
+    .filter(s => !((s.id as string) in back) && !closed.has(s.id as string) && (secOf(s.until) ?? 0) > t && !isLive(s))
+    .map(s => {
+      const id = s.id as string
+      const cwd = typeof s.cwd === 'string' ? s.cwd : ''
+      const pane = typeof s.pane === 'string' && s.pane !== '' ? s.pane : null
+      const name = (typeof s.name === 'string' && s.name) || cwd.replace(/\/+$/, '').split('/').pop() || id.slice(0, 8)
+      return { id, name, cwd, pane, restorable: pane !== null, tried: tried.has(id) }
+    })
+  const pid = secOf(run.pid)
+  const isGone = run.state === 'running' && (!isThisBoot || pid === null || !isAlive(pid))
+  const last: RestoreRun | null =
+    run.state === 'running' || run.state === 'done'
+      ? {
+          state: isGone ? 'done' : run.state,
+          started: msOfSec(run.started),
+          ended: isGone ? null : msOfSec(run.ended),
+          result: isGone || typeof run.result !== 'string' ? null : run.result,
+        }
+      : null
+  if (missing.length === 0 && last === null) return null
+  return { before: before === null ? null : { at: msOfSec(before.at) }, missing, command: file.command === true, run: last }
+}
+
+// The Pane's line of a restore: who is missing since the boot and what brings them back, and the last run.
+export const restoreLine = (r: Restore): string => {
+  const panes = r.missing.filter(s => s.restorable)
+  const tried = panes.filter(s => s.tried).length
+  const run = r.run
+  return [
+    ...(r.missing.length === 0
+      ? []
+      : [
+          `${r.missing.length} ${r.missing.length === 1 ? 'session' : 'sessions'} from before the restart missing`,
+          `${panes.length} in a tmux pane${tried === 0 ? '' : ` (${tried} tried)`}`,
+          panes.length === 0 ? 'none to bring back' : r.command ? '`flowkit-capacity restore` brings them back' : 'no restore_cmd in capacity.conf',
+        ]),
+    ...(run === null
+      ? []
+      : [
+          run.state === 'running'
+            ? `restore running since ${run.started === null ? '?' : clockOf(run.started / 1000)}`
+            : `last restore ${run.started === null ? '' : `${clockOf(run.started / 1000)} `}${run.result ?? 'ended with no result'}`,
+        ]),
+  ].join(' · ')
+}
+
+// The Pane's words for a session that only keeps watches: the board still counts it working.
+export const watchesLabel = (n: number): string => `free, ${n} ${n === 1 ? 'watch' : 'watches'} only`
+
 // What the export reads beside the board's own: the listed workspaces, the sessions' entries,
 // status.json as it was parsed, whatever it holds, requests.json likewise, the pending records of the answer channel, the
 // parked panes, the ticks of a ticks file that could be read, with their times, drops and titles,
 // every test queue, <name>.tests.md, by its name, the retry record of each live session's process by its id,
-// and the restart hold.
+// the restart hold, the watches of each session that only keeps watches by its id (freeWatchesOf), and the restore.
 export type Beside = {
   workspaces?: readonly string[]
   filed?: ReadonlyMap<string, string>
@@ -1057,6 +1198,8 @@ export type Beside = {
   forge?: unknown
   retries?: ReadonlyMap<string, Retry>
   restartHold?: RestartHold | null
+  free?: ReadonlyMap<string, number>
+  restore?: Restore | null
   asked?: readonly unknown[]
   parked?: readonly Parked[]
   ticks?: Ticks
@@ -1101,6 +1244,11 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
   const limit = (id: string): SessionLimit | null => {
     const r = beside.retries?.get(id)
     return r === undefined ? null : limitOf(r.record, r.pid, snap.at, r.isWaiterAlive, r.account)
+  }
+  // A working session that only keeps watches is idle here, with how many; `watches` is null on every other.
+  const freed = (c: Chip): { state: 'idle'; watches: number } | { watches: null } => {
+    const n = c.state === 'working' ? (beside.free?.get(c.id) ?? 0) : 0
+    return n > 0 ? { state: 'idle', watches: n } : { watches: null }
   }
   // A test's task: the story whose name its item's first word is, or starts with before a `-`
   // (guest-notice-4242-s1 is guest-notice-4242's), the longest such; null for none.
@@ -1374,7 +1522,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
           }
         }),
         workspace,
-        sessions: chips.map(c => ({ ...c, workspace, limit: limit(c.id), closedAt: closedOf(story, c) })),
+        sessions: chips.map(c => ({ ...c, workspace, limit: limit(c.id), closedAt: closedOf(story, c), ...freed(c) })),
         forMeFrom: [...(story === undefined ? [] : cutOf(story))].reverse().find(s => s.forMe.length > 0)?.name ?? null,
         members: [
           ...new Set([
@@ -1395,7 +1543,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
         })),
       }
     }),
-    loose: snap.loose.map(c => ({ ...c, workspace: named(beside.filed?.get(c.id)), limit: limit(c.id) })),
+    loose: snap.loose.map(c => ({ ...c, workspace: named(beside.filed?.get(c.id)), limit: limit(c.id), ...freed(c) })),
     testQueues: (beside.queues ?? []).map(q => {
       const tests = linesOf(q.tests, q.name)
       const story = stories?.some(s => s.name === q.name) === true ? q.name : null
@@ -1418,6 +1566,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
             restartHold: beside.restartHold ?? null,
           },
         }),
+    restore: beside.restore ?? null,
   }
 }
 
