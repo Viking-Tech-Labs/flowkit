@@ -512,7 +512,8 @@ def rearmed(arm, t):
     of the base's arms, or whose start (`Next: pending`, with its `Prompt:` line) is this arm's
     on-green prompt. When no later watch's section of its name stands after it, it ended red or in a
     report (the log's `done`), and it left the user a start or a FOR ME step, any start being the one
-    this arm makes on green, a section under that end's name, `(re-armed as <this arm>)`, says `Next:
+    this arm makes on green and, of a merge or pull request, before its merge, any flag its step's
+    `to watch it again` line names (owed()) being this arm's too, a section under that end's name, `(re-armed as <this arm>)`, says `Next:
     watching <this arm>`: the board and handoff then read no start as left (pendingOf, left_pending)
     and none of that end's steps (listing, story_steps), and record ends the start's waiting entry. A
     line that says what was taken over, or None."""
@@ -554,6 +555,9 @@ def rearmed(arm, t):
             or pending and not (on["prompt"] and (on["name"] in pending or same)):
         return None
     what = re.sub(r"\s+\d{2}:\d{2}\s*$", "", block[0][len("Watch: "):].split(" · ")[0]).strip()
+    asked, mine = next((m.group(1) for text in section["forMe"] if (m := AGAIN.search(text))), None), AGAIN.search(owed(arm))
+    if what.startswith("merged;") or asked and not (mine and flags(asked) <= flags(mine.group(1))):
+        return None  # a request's end after its merge, or one whose step names flags this arm lacks: the step stays
     starts = f" and starts {on['name']} on green" if on["prompt"] else ""
     record(arm, "\n".join([
         f"## {section['name']} (re-armed as {arm['name']}) · {stamp(t)}",
@@ -1285,6 +1289,22 @@ def owed(arm):
             *(["--on-green", on["prompt"], "--repo", on["repo"], "--on-green-name", on["name"]] if on["prompt"] else []),
             *(["--session", by["session"]] if by["session"] else []), *(["--left", by["left"]] if by["left"] else [])]
     return f"; to watch it again: `{shlex.join(argv)}`"
+
+
+AGAIN = re.compile(r"; to watch it again: `(.+?)`(?=;|\s|$)")  # owed()'s line in a step
+
+
+def flags(line):
+    """What a `flowkit-watch add` line asks of a watch beyond its request, as owed() writes it: its
+    --ready, --until and on-green, each (flag, value), a prompt by its real path. A line that does not
+    parse is itself, which no other line's flags hold."""
+    try:
+        argv = shlex.split(line)
+    except ValueError:
+        return {("", line)}
+    return {(word, "") for word in argv if word == "--ready"} | {
+        (word, os.path.realpath(value) if word == "--on-green" else value) for word, value in zip(argv, argv[1:])
+        if word in ("--until", "--on-green-run", "--on-green", "--on-green-name")}
 
 
 def told(arm):
