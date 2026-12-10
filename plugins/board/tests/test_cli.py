@@ -1159,6 +1159,64 @@ class ToDoCheck(unittest.TestCase):
             path.write_text(json.dumps({**store, "checking": {"pid": os.getpid(), "at": began}}))
             self.assertEqual(self.snapshot("--agents", "-", agents=[])["todoCheck"]["state"], state, began)
 
+    def test_ask_hands_one_step_with_its_file_and_the_files_it_names_to_one_session(self):
+        """`flowkit-board ask <key>`: the step with what is known of it, its story's file from the section that listed it,
+        the files in the stories folder its text names, what was said before, and the question; it prints the answer."""
+        self.world()
+        stories = self.claude / "stories"
+        (stories / "shop.reply.md").write_text("Dear Sam, the export is ready.\n")
+        (stories / "notes.reply.md").write_text("n" * 25_000)
+        (self.tmp / "outside.md").write_text("not for the session\n")
+        shop = stories / "shop.md"
+        shop.write_text(shop.read_text() + "\n## shop-s4 · 2026-12-07 17:00\nNext: none\n\nFOR ME\n"
+                        f"1. Send {stories}/shop.reply.md and $CLAUDE_CONFIG_DIR/stories/notes.reply.md, not {self.tmp}/outside.md "
+                        f"nor {stories}/../outside.md, once shop-fix-1 is done.\n")
+        (key,) = [s["key"] for st in self.snapshot("--agents", "-", agents=[])["stories"] for s in st["steps"] if s["text"].startswith("Send ")]
+        (self.tmp / "said.md").write_text("Q: Who is Sam?\nA: The designer.\n" + "x" * 30_000 + "\nQ: Is it ready?\nA: Yes.\n")
+        self.fake(self.said("**Send it.** shop-fix-1 is still at work.\n"))
+        out = self.run_json("ask", key, "--question", "Is it sent?", "--before", str(self.tmp / "said.md"))
+        self.assertEqual(out, {"version": 1, "at": out["at"], "key": key, "answer": "**Send it.** shop-fix-1 is still at work.",
+                               "session": {"model": "sonnet", "effort": "high", "id": "c0ffee", "costUsd": 0.03, "ms": 4200},
+                               "error": None, "text": None})
+        args = (self.tmp / "args").read_text().split("\0")[:-1]
+        self.assertEqual(args[:13], ["-p", "--safe-mode", "--model", "sonnet", "--effort", "high", "--tools", "", "--strict-mcp-config",
+                                     "--disable-slash-commands", "--no-session-persistence", "--output-format", "json"])
+        self.assertEqual((args[13], "one step of a To do list" in args[14]), ("--system-prompt", True))
+        read = (self.tmp / "read").read_text()
+        self.assertIn(f"\nStep: Send {stories}/shop.reply.md and", read)
+        self.assertIn("\nIts task: shop. Its goal: none yet.\nFrom: shop-s4, a close, 2026-12-07 17:00. It is open on the To do list.\n"
+                      "Sessions: shop-fix-1 working 2026-12-07 12:53\n", read)
+        story = read.split("Its task's file, from the section that listed it to the end:\n<<<\n", 1)[1].split("\n>>>", 1)[0]
+        self.assertTrue(story.startswith("## shop-s4 · 2026-12-07 17:00\n") and story.endswith("once shop-fix-1 is done."), story)
+        self.assertIn(f"The file {stories}/shop.reply.md:\n<<<\nDear Sam, the export is ready.\n>>>", read)
+        self.assertIn(f"The file $CLAUDE_CONFIG_DIR/stories/notes.reply.md:\n<<<\n{'n' * 20_000}\n\n[its last 5000 characters left out]\n>>>", read)
+        self.assertNotIn("not for the session", read)
+        before = read.split("Asked and answered about it before:\n<<<\n", 1)[1].split("\n>>>", 1)[0]
+        self.assertTrue(before.startswith("[its first") and before.endswith("Q: Is it ready?\nA: Yes.") and "Who is Sam" not in before, before[:80])
+        self.assertTrue(read.endswith("\nQuestion: Is it sent?\n"))
+        # a ticked step too, and the question by default
+        self.run_json("ask", BY_HAND)
+        read = (self.tmp / "read").read_text()
+        self.assertIn("It is ticked on the To do list.", read)
+        self.assertTrue(read.endswith("\nQuestion: What is this step about, and what should I do about it?\n"))
+        self.assertNotIn("Asked and answered about it before", read)
+        # no such step: no session
+        (self.tmp / "args").unlink()
+        out = self.run_json("ask", "shop|shop-s9|no such step.", code=1)
+        self.assertEqual((out["error"], out["session"], out["answer"], bool(out["text"])), ("gone", None, None, True))
+        self.assertFalse((self.tmp / "args").exists())
+        # nothing said, and a session that takes too long
+        self.fake(self.said("  \n"))
+        self.assertEqual(self.run_json("ask", key, code=1)["error"], "answer")
+        self.stub(f'if [ "$1" = agents ]; then cat "{self.tmp}/agents.json"; exit 0; fi\nexec sleep 30')
+        self.env["FLOWKIT_SESSION_MS"] = "500"
+        out = self.run_json("ask", key, code=1)
+        self.assertEqual((out["error"], out["answer"], out["session"]["model"]), ("timeout", None, "sonnet"))
+        for wrong in (["ask"], ["ask", "no key"], ["ask", key, "--question"], ["ask", key, "--before", str(self.tmp / "none.md")],
+                      ["ask", key, "--question", "a", "--question", "b"], ["ask", key, "more"]):
+            out = self.board(*wrong)
+            self.assertEqual((out.returncode, out.stdout), (2, ""), wrong)
+
     def test_apply_makes_each_change_and_reports_each_step_it_no_longer_finds(self):
         self.world()
         self.fake(self.said(""))

@@ -1,6 +1,7 @@
 #!/bin/sh
 # flowkit-board snapshot [--agents -]: the board's stories as JSON, for scripts (README "Commands").
 # flowkit-board digest | check [<key>... | -]: the open FOR ME steps numbered, and one session's answer.
+# flowkit-board check --auto: the To Do Check by itself; flowkit-board ask <key>: one session's answer about one step.
 # flowkit-board tick <key>... | untick <key>... | carry | apply -: the FOR ME ticks, in their file.
 # flowkit-board version [--json]: the plugin's version, and the runtime found for the rest.
 # The board's model is TypeScript, so all but `version` need bun, or a Node that runs it as it is

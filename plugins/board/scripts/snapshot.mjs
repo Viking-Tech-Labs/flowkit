@@ -6,10 +6,13 @@
 // its own file (README "The To Do Check by itself").
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { linkSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir, uptime } from 'node:os'
 
 import {
+  ASK_FILES,
+  ASK_PROMPT,
+  ASK_VERSION,
   CHECKS_VERSION,
   CHECK_ARGS,
   CHECK_AUTO_PROMPT,
@@ -18,6 +21,7 @@ import {
   CHECK_PROMPT,
   CHECK_VERSION,
   answersOf,
+  askTextOf,
   buildSnapshot,
   carryOf,
   checkedPartsOf,
@@ -33,9 +37,11 @@ import {
   isKey,
   isStoryFile,
   keptOf,
+  namerOf,
   parkedOf,
   parseStory,
   parseTests,
+  pathsOf,
   restartHoldOf,
   restoreOf,
   rolesOf,
@@ -51,6 +57,7 @@ import {
 
 const USAGE = `flowkit-board snapshot [--agents -]
 flowkit-board digest [<key>... | -] | check [<key>... | -] | check --auto
+flowkit-board ask <key> [--question <text>] [--before <file>]
 flowkit-board tick <key>... | untick <key>... | carry | apply -
 flowkit-board version [--json]
 
@@ -61,17 +68,42 @@ digest prints the open FOR ME steps numbered, each with what happened since it w
 hands that to one Claude Code session on Sonnet and prints what it proposes for each step, by key.
 Both take keys to narrow the steps to, \`-\` for a JSON list on stdin, and write nothing. check --auto
 checks every open step when something changed since its last run, and keeps what it said in its own file.
+ask hands one step, with its story's file from the section that listed it and the files it names, to one
+session and prints its answer; --before names a file of what was asked and answered before.
 tick and untick set and take off the tick of a FOR ME step, named by its \`key\` in the snapshot;
 apply makes the changes you keep of a check's, read as a JSON list from stdin.`
 
 const TESTS = '.tests.md'
-// The check's session has this long: it answers a line per step.
-const CHECK_MS = 5 * 60_000
+// The check's session has this long: it answers a line per step (FLOWKIT_SESSION_MS, a test's).
+const CHECK_MS = Number(process.env.FLOWKIT_SESSION_MS) || 5 * 60_000
 const args = process.argv.slice(2)
 const verb = args[0]
 const isAuto = verb === 'check' && args[1] === '--auto'
 let keys
-if (isAuto) {
+// ask's key, question and what was said before (the --before file's text)
+let asking
+if (verb === 'ask') {
+  const [, key, ...rest] = args
+  const given = new Map()
+  for (let i = 0; i < rest.length; i += 2) {
+    if (!['--question', '--before'].includes(rest[i]) || rest[i + 1] === undefined || given.has(rest[i])) given.set('', '')
+    given.set(rest[i], rest[i + 1])
+  }
+  let before = null
+  if (given.has('--before')) {
+    try {
+      before = readFileSync(given.get('--before'), 'utf8')
+    } catch (e) {
+      console.error(`flowkit-board: --before ${given.get('--before')} cannot be read: ${e?.code ?? e}`)
+      process.exit(2)
+    }
+  }
+  if (!isKey(key) || given.has('')) {
+    console.error(USAGE)
+    process.exit(2)
+  }
+  asking = { key, question: given.get('--question') ?? null, before }
+} else if (isAuto) {
   if (args.length !== 2) {
     console.error(USAGE)
     process.exit(2)
@@ -324,6 +356,31 @@ const session = (input, prompt) =>
     })
   })
 
+// What a session's run said: its session as started and as it said it, and its result; or why it failed, a word
+// and a sentence (README "The To Do Check").
+const outcome = run => {
+  if (run.isMissing) return { session: null, error: ['claude', 'claude is not on PATH: no session was started'] }
+  const started = { model: CHECK_MODEL, effort: CHECK_EFFORT, id: null, costUsd: null, ms: null }
+  if (run.isLate) return { session: started, error: ['timeout', `the session took longer than ${CHECK_MS / 60_000} minutes: it was stopped`] }
+  const last = run.stderr.trim().split('\n').pop() ?? ''
+  if (run.code !== 0 && /unknown option/i.test(run.stderr)) return { session: started, error: ['old', `this claude does not know a flag the check passes: ${last}`] }
+  const said = json(run.stdout)
+  if (said === undefined || said === null || typeof said !== 'object' || Array.isArray(said)) {
+    return { session: started, error: ['answer', `the session printed no answer${run.code === 0 ? '' : ` (exit ${run.code})`}${last === '' ? '' : `: ${last}`}`] }
+  }
+  const told = {
+    ...started,
+    id: typeof said.session_id === 'string' ? said.session_id : null,
+    costUsd: typeof said.total_cost_usd === 'number' ? said.total_cost_usd : null,
+    ms: typeof said.duration_ms === 'number' ? said.duration_ms : null,
+  }
+  if (run.code !== 0 || said.is_error === true || typeof said.result !== 'string') {
+    const why = typeof said.result === 'string' && said.result.trim() !== '' ? said.result.trim() : typeof said.subtype === 'string' ? said.subtype : last || 'no result'
+    return { session: told, error: ['failed', `the session failed: ${why}`] }
+  }
+  return { session: told, result: said.result }
+}
+
 // A fact of a look, as the automatic run's file keeps it: a short sha1.
 const hash = fact => createHash('sha1').update(fact).digest('hex').slice(0, 12)
 
@@ -367,31 +424,59 @@ const check = async () => {
     answer.news = true
   }
   if (digest.steps.length === 0) return { out: answer, code: 0 }
-  const run = await session(digest.text, isAuto ? CHECK_AUTO_PROMPT : CHECK_PROMPT)
-  if (run.isMissing) return fail('claude', 'claude is not on PATH: no session was started')
-  answer.session = { model: CHECK_MODEL, effort: CHECK_EFFORT, id: null, costUsd: null, ms: null }
-  if (run.isLate) return fail('timeout', `the session took longer than ${CHECK_MS / 60_000} minutes: it was stopped`)
-  const last = run.stderr.trim().split('\n').pop() ?? ''
-  if (run.code !== 0 && /unknown option/i.test(run.stderr)) return fail('old', `this claude does not know a flag the check passes: ${last}`)
-  const said = json(run.stdout)
-  if (said === undefined || said === null || typeof said !== 'object' || Array.isArray(said)) {
-    return fail('answer', `the session printed no answer${run.code === 0 ? '' : ` (exit ${run.code})`}${last === '' ? '' : `: ${last}`}`)
-  }
-  answer.session = {
-    ...answer.session,
-    id: typeof said.session_id === 'string' ? said.session_id : null,
-    costUsd: typeof said.total_cost_usd === 'number' ? said.total_cost_usd : null,
-    ms: typeof said.duration_ms === 'number' ? said.duration_ms : null,
-  }
-  if (run.code !== 0 || said.is_error === true || typeof said.result !== 'string') {
-    const why = typeof said.result === 'string' && said.result.trim() !== '' ? said.result.trim() : typeof said.subtype === 'string' ? said.subtype : last || 'no result'
-    return fail('failed', `the session failed: ${why}`)
-  }
-  const read = answersOf(said.result, digest.steps, digest.stories, isAuto ? { unticked: beside.unticked } : undefined)
+  const told = outcome(await session(digest.text, isAuto ? CHECK_AUTO_PROMPT : CHECK_PROMPT))
+  answer.session = told.session
+  if (told.error !== undefined) return fail(...told.error)
+  const read = answersOf(told.result, digest.steps, digest.stories, isAuto ? { unticked: beside.unticked } : undefined)
   if (read.kept.length + read.proposals.length === 0) {
     return fail('answer', `the session's answer names none of the ${digest.steps.length} steps`, { unanswered: read.unanswered, unread: read.unread })
   }
   return { out: { ...answer, ...read }, code: 0, digest, read }
+}
+
+// The files in the stories folder a step's text names by path (pathsOf), its story's own aside, at most ASK_FILES:
+// each resolved, through a link too, and none that leads out of the folder.
+const namedFiles = (said, story) => {
+  const dir = soft(() => realpathSync(`${root}/stories`))
+  const own = soft(() => realpathSync(`${root}/stories/${story}.md`))
+  const files = []
+  for (const path of pathsOf(said)) {
+    const real = soft(() => realpathSync(path.replace(/^~(?=\/)/, homedir()).replace(/^\$\{?CLAUDE_CONFIG_DIR\}?(?=\/)/, root)))
+    if (dir === undefined || real === undefined || !real.startsWith(`${dir}/`) || real === own || files.some(f => f.real === real)) continue
+    const body = soft(() => statSync(real).isFile()) === true ? text(real) : undefined
+    if (body !== undefined) files.push({ real, path, text: body })
+    if (files.length === ASK_FILES) break
+  }
+  return files
+}
+
+// ask: one session's answer about one step of the snapshot, open or ticked; it writes nothing.
+const ask = async () => {
+  const answer = { version: ASK_VERSION, at: now, key: asking.key, answer: null, session: null, error: null, text: null }
+  const fail = (word, sentence, more = {}) => ({ out: { ...answer, ...more, error: word, text: sentence }, code: 1, said: sentence })
+  if (stories === undefined) return fail('stories', `${root}/stories cannot be read`)
+  const card = exported.stories.find(c => c.steps.some(s => s.key === asking.key))
+  const step = card?.steps.find(s => s.key === asking.key)
+  if (step === undefined) return fail('gone', `no step has the key ${asking.key} now`)
+  const told = outcome(
+    await session(
+      askTextOf({
+        at: now,
+        step,
+        story: card.story,
+        about: card.about,
+        sessions: namerOf(stories, exported)(step.text),
+        file: text(`${root}/stories/${card.story}.md`) ?? '',
+        files: namedFiles(step.text, card.story),
+        before: asking.before,
+        question: asking.question,
+      }),
+      ASK_PROMPT,
+    ),
+  )
+  if (told.error !== undefined) return fail(...told.error, { session: told.session })
+  if (told.result.trim() === '') return fail('answer', 'the session said nothing', { session: told.session })
+  return { out: { ...answer, answer: told.result.trim(), session: told.session }, code: 0 }
 }
 
 // What the automatic run keeps of how it went: a run that answered replaces the steps, goals and facts, a look that
@@ -417,7 +502,7 @@ const keep = ({ out, code, digest, read }) =>
 
 if (verb === 'snapshot') console.log(JSON.stringify(exported))
 else {
-  const result = await check()
+  const result = await (verb === 'ask' ? ask() : check())
   const { out, code, said } = result
   if (isAuto) keep(result)
   if (said !== undefined) console.error(`flowkit-board: ${said}`)
