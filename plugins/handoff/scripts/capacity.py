@@ -1258,8 +1258,9 @@ def forecast(cfg, found, waiting, items, t, log_events=None):
     nor does a continuation; every need free at once; a launch of a kind with a `cap` waits while
     the cap is reached, unless it went over the cap, and holds back nobody else, for a slot or a
     resource (capped); one that fits passes an earlier one that waits for a slot until that one has
-    waited the wait limit (waited); nobody passes an earlier one that wants the same resource; the
-    order is the drain's at each moment, in_line) over the running
+    waited the wait limit (waited); nobody passes an earlier one that wants the same resource, and
+    one that waits for a slot wants none until it fits; the order is the drain's at each moment,
+    in_line) over the running
     chains' remaining slices (`Left:` of their latest start) at per-repo medians, each at the
     weight it counts now; the user's hold counted with a chain counts until the later of the two
     ends. Items are {name, tree, slices, needs} and, optionally, kind. Returns
@@ -1325,7 +1326,7 @@ def forecast(cfg, found, waiting, items, t, log_events=None):
                 pending.remove(p)
             else:
                 slot_wait = slot_wait or not (fits or cap) and waited(cfg, p, at)
-                wanted |= set() if cap else p["needs"]
+                wanted |= p["needs"] if fits and not cap else set()
         limits = [p["queued"] + cfg["wait_minutes"] * 60 for p in pending]  # where in_line's order may change
         later = [r["end"] for r in running if r["end"] > at] + [u for _, u in others if u > at] + [u for u in limits if u > at]
         if not pending or not later:
@@ -1365,7 +1366,8 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
     next slice never waits for a slot, and --over-cap skips the slot count. A launch of a kind with
     a `cap`, a chain's next slice too, is queued while that many chains of the kind run, unless it
     joins or follows one (capped); --over-cap skips that count as well, and a launch that waits for
-    its kind's cap holds back no later one that does not. The launch counts as
+    its kind's cap holds back no later one that does not. One that waits for a slot wants none of
+    its needs until it has room (turn), so a later launch takes them meanwhile. The launch counts as
     its prompt's `Kind:` and what its needs imply (weigh); the kind goes on the log line, the
     marker and the queue entry as `work`. A `queue` and an `over-cap` log line name the chains
     counted then (holders). Resources are taken all or none, for
@@ -1434,9 +1436,11 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
         def on_cap(e):  # a queued launch that waits for its kind's cap now, which holds back nobody (turn)
             return not e.get("over_cap") and found is not None and bool(capped(
                 cfg, found, kinds_of(cfg, e.get("work") or "", e.get("needs", [])), e.get("tree") or "", e.get("story") or ""))
+        def on_slots(e):  # one that waits for a slot now, by its own room, which wants none of its needs (turn)
+            return not (e.get("continuation") or e.get("over_cap")) and (found is None or bool(full(
+                cfg, found, e.get("tree") or "", e.get("story") or "", *weigh(cfg, e.get("work") or "", e.get("needs", [])))))
         def passable(e):  # one that waits for a slot now, short of the wait limit: a launch that fits passes it
-            return not e.get("over_cap") and found is not None and not waited(cfg, e, t) and full(
-                cfg, found, e.get("tree") or "", e.get("story") or "", *weigh(cfg, e.get("work") or "", e.get("needs", [])))
+            return found is not None and not waited(cfg, e, t) and on_slots(e)
         why = forced or ("restart hold" if restart_hold() else None)
         if not why:
             room = None
@@ -1454,7 +1458,7 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
             else:
                 why = room
         mine = {n for n, lease in leased.items() if sid and lease["session"] == sid}
-        wanted = {n for e in earlier if not on_cap(e) for n in e.get("needs", [])}
+        wanted = {n for e in earlier if not on_cap(e) and not on_slots(e) for n in e.get("needs", [])}
         busy = {n: leased[n] for n in needs if n in leased and not (cont and n in mine)}
         later = sorted(n for n in needs - set(leased) if n in wanted)
         fixes = {n for e in waiting if e.get("watch") for n in e.get("needs", [])}
@@ -1645,7 +1649,7 @@ def turn(e, t, cfg, found, held, wanted, slot_wait, gap=None):
     (`at` saying since when), its marker and leases written for the pid, a tied test-queue line set
     running, and found counting it. Returns (the pid, None while it waits; its room, true while it
     waits for its kind's cap, which holds back nobody for a slot; its needs, none while it waits for
-    its cap, so it holds back nobody for a resource either)."""
+    its cap or for room, so it holds back nobody for a resource either)."""
     needs = set(e.get("needs", []))
     # the kind as the prompt says it now, a line added or changed since the gate included
     work = prompt_kind(e["prompt"]) if os.path.isfile(e.get("prompt") or "") else e.get("work") or ""
@@ -1656,7 +1660,7 @@ def turn(e, t, cfg, found, held, wanted, slot_wait, gap=None):
     room = e.get("continuation") or e.get("over_cap") or (
         found is not None and not slot_wait and full(cfg, found, e["tree"], e.get("story", ""), kind, weight) is None)
     if not room or needs & (held | wanted):
-        return None, room, needs
+        return None, room, needs if room else set()
     out = state_dir() / "launched" / f"{e['id']}.log"
     at = out.stat().st_size if out.exists() else 0
     pid = spawn(e)
@@ -1684,7 +1688,8 @@ def drain(rows, t=None, ending=()):
     the rest, each oldest first): launches every queued entry whose slot (a continuation needs none) and needs are free
     (turn), unless a load hold or the restart hold is set. An entry that fits passes an earlier one
     that waits for a slot, until that one has waited the wait limit (waited); it never passes one
-    that waits for a resource it needs too. Its marker and leases are written for the
+    that waits for a resource it needs too; one that waits for a slot wants none of its needs until
+    it has room (turn). Its marker and leases are written for the
     new flowkit-spawn's pid before the lock goes, so the next gate counts them, and its entry stays
     in the queue in flight under that pid (entries) until `launched` has the session's name: a
     launcher that ends any other way leaves it to be queued again. ending: session

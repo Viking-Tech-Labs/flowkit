@@ -1630,19 +1630,21 @@ class Capacity(unittest.TestCase):
         self.assertEqual(starts(self.T - 100 * self.M), [40, 90], "a joins priority 20 minutes on, ahead of b by its launch")
 
     def test_the_forecast_starts_a_launch_at_the_wait_limit_when_joining_priority_lets_it_start(self):
-        """q of the rest fits beside f1 and f2 but waits for the simulator that p, a priority launch that waits
-        for room, wants; at q's limit it goes ahead of p and starts, as the drain's tick starts it, not when
-        the next chain ends."""
+        """q of the rest fits beside f1 and f2 but waits for the emulator that p, a priority launch that has
+        room and waits for the simulator, wants; at q's limit it goes ahead of p and starts, as the drain's
+        tick starts it, not when the next chain ends."""
         f1, f2, q, p = (self.repo(n) for n in ("f1", "f2", "q", "p"))
-        cfg = {**capacity.DEFAULTS, "slots": 3, "weights": {"light": 1, "implementation": 2}, "repos": {}}
+        self.devices()
+        capacity.hold(None, {"simulator"}, 90, t=self.T)
+        cfg = {**capacity.DEFAULTS, "slots": 4, "weights": {"light": 1, "implementation": 2}, "repos": {}}
         log = [{"t": self.T - 10 * self.M, "event": "launch", "name": f"{n}-s1", "story": n, "tree": str(t), "left": 0}
                for n, t in (("f1", f1), ("f2", f2))]
-        waiting = [{"id": 1, "tree": str(q), "needs": ["simulator"], "left": 0, "work": "light", "queued": self.T - 110 * self.M},
-                   {"id": 2, "tree": str(p), "needs": ["simulator"], "left": 0, "work": "implementation",
+        waiting = [{"id": 1, "tree": str(q), "needs": ["emulator"], "left": 0, "work": "light", "queued": self.T - 110 * self.M},
+                   {"id": 2, "tree": str(p), "needs": ["simulator", "emulator"], "left": 0, "work": "implementation",
                     "queued": self.T - 5 * self.M, "priority": True}]
         out = capacity.forecast(cfg, [{**self.running(f1), "weight": 1}, {**self.running(f2), "weight": 1}], waiting, [], self.T, log)
-        self.assertEqual([round((out[("queue", n)]["start"] - self.T) / self.M) for n in (1, 2)], [10, 60],
-                         "q at its limit, 10 minutes on; p once q gives the simulator back")
+        self.assertEqual([round((out[("queue", n)]["start"] - self.T) / self.M) for n in (1, 2)], [10, 90],
+                         "q at its limit, 10 minutes on; p once your hold on the simulator ends")
 
     def test_the_gate_numbers_a_queued_launch_by_its_place_in_line(self):
         app, rows, _ = self.full_machine()
@@ -2089,19 +2091,81 @@ class Capacity(unittest.TestCase):
             capacity.drain(rows, t=later)
         self.assertEqual(launched, ["e-s1", "g-s1"])
 
-    def test_a_launch_that_fits_still_waits_for_a_resource_an_earlier_one_wants(self):
+    def test_the_drain_lets_a_launch_take_what_one_that_waits_for_slots_needs(self):
+        """A launch that waits for slots wants none of its needs until it has room; one that has room
+        and waits for a resource still holds back a later launch for every need it names (141)."""
         self.weighted()
-        self.conf.write_text(self.conf.read_text() + "resource port = a dev server\n")
+        self.conf.write_text("wait_minutes = 30\n" + self.conf.read_text() + "resource port = a dev server\nresource db = a database\n")
         rows = []
         self.four_chains(rows)
-        self.assertRegex(self.launch(rows, "e", "Kind: implementation\nNeeds: port")[1], r" · slots 7/8, implementation needs 2$")
-        self.assertEqual((self.launch(rows, "f", "Kind: light\nNeeds: port")[0], self.queue()[1]),
-                         (capacity.QUEUED, ("f-s1", "port wanted by an earlier launch")), "e waits for room and still wants the port")
-        self.assertEqual(self.launch(rows, "g", "Kind: light")[0], capacity.QUEUED, "the gate holds it behind f, as before")
+        self.assertEqual(capacity.take(rows, rows[0]["sessionId"], {"port"})[0], 0)
+        self.assertRegex(self.launch(rows, "e", "Kind: implementation\nNeeds: port, db")[1], r" · id=1 · slots 7/8, implementation needs 2$")
+        self.assertEqual(self.launch(rows, "f", "Kind: light\nNeeds: port")[0], capacity.QUEUED)
+        self.assertTrue(self.queue()[1][1].startswith("busy: port is held by a-s1"), self.queue())
+        capacity.release(rows, rows[0]["sessionId"], {"port"})
+        b = {"sessionId": rows[1]["sessionId"], "name": rows[1]["name"], "cwd": rows[1]["cwd"]}
         launched = []
         with mock.patch.object(capacity, "spawn", side_effect=lambda e: launched.append(e["name"]) or self.sleeper()):
             capacity.drain(rows)
-        self.assertEqual(launched, ["g-s1"], "f fits and waits for the port e wants; g needs nothing either wants")
+            self.assertEqual(launched, ["f-s1"], "e waits for room and wants no port meanwhile: f fits and takes it")
+            del rows[2]  # c's light chain has ended: room for a light launch
+            self.assertEqual(self.launch(rows, "g", "Kind: light\nNeeds: port, db")[0], capacity.QUEUED)
+            self.assertEqual(self.launch(rows, "h", "Kind: light\nNeeds: db")[0], capacity.QUEUED)
+            self.assertEqual(capacity.gate(rows, str(self.sleeper()), b["cwd"], "b", "b-s2", self.prompt("Kind: implementation\nNeeds: db"),
+                                           [], b)[0], capacity.QUEUED)
+            capacity.drain(rows)
+            self.assertEqual(launched, ["f-s1"], "g has room and waits for the port f holds: h and b's next slice wait for the db g wants")
+            capacity.drain(rows, t=time.time() + 30 * 60)
+        self.assertEqual(launched, ["f-s1", "b-s2"],
+                         "e has waited the limit for slots: g and h wait behind it for a slot, and none of the three wants the db")
+        self.assertEqual([n for n, _ in self.queue()], ["e-s1", "g-s1", "h-s1"])
+        self.assertEqual(sorted(self.held()), ["db", "port"])
+
+    def test_the_gate_lets_a_launch_take_what_one_that_waits_for_slots_needs(self):
+        """Past the wait limit too: such a launch holds back every later one that needs a slot, and
+        wants none of its needs (two next slices once waited hours behind such a claim)."""
+        self.weighted()
+        self.conf.write_text("wait_minutes = 30\n" + self.conf.read_text() +
+                             "resource port = a dev server\nresource db = a database\nresource cache = a cache\n")
+        rows = []
+        self.four_chains(rows)
+        self.assertRegex(self.launch(rows, "e", "Kind: implementation\nNeeds: port, db")[1], r" · id=1 · slots 7/8, implementation needs 2$")
+        self.assertEqual(self.launch(rows, "f", "Kind: light\nNeeds: port"), (0, "new chain"), "e waits for slots: it wants no port")
+        a, b = ({"sessionId": r["sessionId"], "name": r["name"], "cwd": r["cwd"]} for r in rows[:2])
+        later = time.time() + 30 * 60
+        self.assertEqual(capacity.gate(rows, str(self.sleeper()), a["cwd"], "a", "a-s2", self.prompt("Kind: implementation\nNeeds: db"),
+                                       [], a, t=later), (0, "continuation"),
+                         "e has waited the limit for slots and still wants no db: a's next slice takes it")
+        del rows[2]  # c's light chain has ended: room for a light launch
+        self.assertEqual(self.launch(rows, "g", "Kind: light\nNeeds: port, cache")[0], capacity.QUEUED)
+        code, msg = capacity.gate(rows, str(self.sleeper()), b["cwd"], "b", "b-s2", self.prompt("Kind: implementation\nNeeds: cache"),
+                                  [], b)
+        self.assertEqual((code, self.queue()[2]), (capacity.QUEUED, ("b-s2", "cache wanted by an earlier launch")),
+                         "g has room and waits for the port f holds: it wants the cache as well")
+        self.assertEqual(sorted(self.held()), ["db", "port"])
+
+    def test_the_forecast_lets_a_launch_take_what_one_that_waits_for_slots_needs(self):
+        f1, a, b, x = (self.repo(n) for n in ("f1", "a", "b", "x"))
+        cfg = {**capacity.DEFAULTS, "slots": 4, "weights": {"light": 1, "implementation": 2, "test": 4}, "repos": {}}
+        log = [{"t": self.T - 10 * self.M, "event": "launch", "name": "f1-s1", "story": "f1", "tree": str(f1), "left": 0}]
+
+        def starts(found, first, second):  # in minutes from now
+            waiting = [{"id": 1, "tree": str(a), "left": 0, **first}, {"id": 2, "tree": str(b), "left": 0, "queued": self.T, **second}]
+            out = capacity.forecast(cfg, found, waiting, [], self.T, log)
+            return [round((out[("queue", n)]["start"] - self.T) / self.M) for n in (1, 2)]
+        f1_runs = [{**self.running(f1), "weight": 2}]  # until 40 minutes on
+        self.assertEqual(starts(f1_runs, {"needs": ["port"], "work": "test", "queued": self.T - 20 * self.M},
+                                {"needs": ["port"], "work": "light"}), [50, 0],
+                         "the test waits for slots and wants no port: the light one takes it now")
+        self.assertEqual(starts(f1_runs, {"needs": ["port"], "work": "test", "queued": self.T - 120 * self.M},
+                                {"needs": ["port"], "work": "light", "continuation": True}), [50, 0],
+                         "past the wait limit too, for a next slice that needs no slot")
+        self.conf.write_text(f"[{x}]\nresource port = a dev server\nresource db = a database\n")
+        sid = "e" * 8 + "-2222-2222-2222-" + "2" * 12
+        self.assertEqual(capacity.take([self.row("x", sid, x)], sid, {"port"}, t=self.T)[0], 0)
+        self.assertEqual(starts([self.running(x, sid)], {"needs": ["port", "db"], "work": "light", "queued": self.T},
+                                {"needs": ["db"], "work": "light"}), [50, 100],
+                         "the first has room and waits for the port x holds: the second waits behind it for the db")
 
     def test_the_forecast_lets_a_launch_that_fits_pass_until_the_wait_limit(self):
         f1, a, b = (self.repo(n) for n in ("f1", "a", "b"))
