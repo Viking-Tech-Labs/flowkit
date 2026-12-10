@@ -1469,6 +1469,7 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
             or prompt and e.get("prompt") and os.path.realpath(e["prompt"]) == os.path.realpath(prompt)), None)
         if twin:
             start = forecast(cfg, found, waiting, [], t)[("queue", twin["id"])]["start"] or twin.get("eta") or t
+            start = max(start, after["until"]) if after else start
             return ALREADY, (f"already queued as id={twin['id']} (#{in_line(waiting, cfg, t).index(twin) + 1}, ~{clock(start)}): "
                              f"flowkit-capacity start {twin['id']} launches it now"
                              + ("" if priority is None else
@@ -1524,9 +1525,10 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
             position = len(earlier) + 1
             start = eta(cfg, found, waiting, {"tree": tree, "story": story, "needs": needs, "left": left, "continuation": cont,
                                               "over_cap": over_cap, "work": work, "watch": watch, **mark}, t)
-            start = max(start, t + RETRY) if forced else max(start, after["until"]) if after else start
+            start = max(start, t + RETRY) if forced else start
+            shown = max(start, after["until"]) if after else start  # the hold after a boot floors the time shown alone
             if dry:
-                return 0, f"QUEUED #{position}, ~{clock(start)} · {why} (dry run: nothing queued)"
+                return 0, f"QUEUED #{position}, ~{clock(shown)} · {why} (dry run: nothing queued)"
             if cont and mine:
                 for n in sorted(mine):
                     (state_dir() / "resources" / f"{n}.json").unlink(missing_ok=True)
@@ -1549,7 +1551,7 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
                 repo=repo_of(tree), left=left, launcher=me.get("name") or "", held=held, eta=start, work=work,
                 chains=holders(found, leased), **({"watch": watch} if watch else {}), **({"waits": waits} if waits else {}))
             write_status(rows, t)
-            return QUEUED, f"QUEUED #{position}, ~{clock(start)} · id={seq} · {why}"
+            return QUEUED, f"QUEUED #{position}, ~{clock(shown)} · id={seq} · {why}"
         kind = "continuation" if cont else "watch launch" if watch else "new chain"
         if dry:
             return 0, f"{kind}{', takes ' + ', '.join(sorted(needs)) if needs else ''}"

@@ -3637,6 +3637,15 @@ class Capacity(unittest.TestCase):
         code, msg = capacity.gate(rows, str(self.sleeper()), lib, "side", "side-s1", "", ["s1"], {}, t=T + 730)
         self.assertEqual((code, msg.rpartition(" · ")[2]), (capacity.QUEUED, "restart hold"))
         self.assertRegex(msg, rf"^QUEUED #1, ~{capacity.clock(until)} · ", "no earlier than the hold's end")
+        kept = [json.loads((self.claude / "capacity" / "queue" / "1.json").read_text())["eta"],
+                *[e["eta"] for e in self.log_events() if e["event"] == "queue"]]
+        self.assertTrue(len(kept) == 2 and max(kept) < until, "the entry and the log keep the forecast: the hold floors what is shown")
+        self.assertEqual(capacity.gate(rows, str(self.sleeper()), lib, "side", "side-s1", "", ["s1"], {}, t=T + 732),
+                         (capacity.ALREADY, f"already queued as id=1 (#1, ~{capacity.clock(until)}): "
+                                            f"flowkit-capacity start 1 launches it now"), "nor the line of one queued already")
+        self.assertRegex(capacity.gate(rows, str(self.sleeper()), lib, "side", "side-s2", "", ["s2"], {}, dry=True, t=T + 732,
+                                       forced="its line never ran")[1],
+                         rf"^QUEUED #\d+, ~{capacity.clock(until)} · its line never ran", "nor a forced one's")
         code, msg = capacity.gate(rows, str(self.sleeper()), lib, "side", "side-fix-1", "", ["fix"], {}, watch="lib!3", t=T + 730)
         self.assertEqual((code, msg.rpartition(" · ")[2]), (capacity.QUEUED, "restart hold"), "a watch's launch too")
         with mock.patch.object(capacity, "spawn") as spawned:
