@@ -733,6 +733,14 @@ the export gives as the step's `sentAt`; `untick` takes the note with the tick. 
 New in 0.15.0, and not yet stable: an `untick` that takes a tick off notes it under `unticked`
 ("The ticks' file" above), and so does the plain `flowkit-board untick`.
 
+`why` is `null` but for `refused` and that `gone`. `untick` and `untitle` need no step: they put
+back what the file holds for that key, whether a step has it now or not, and a list of them alone
+reads no story file. A file `apply` creates is born carried, as one a tick creates. It exits 0 with
+the results, whatever each was; 1 when the ticks' file is of another version or shape, when its lock
+stays held for five seconds, and when the stories folder cannot be read for a change to a step; 2 for
+anything that is not a list of such changes. On 1 and 2 it writes nothing and prints nothing on
+stdout, and a line on stderr.
+
 ### The To Do Check by itself: `check --auto` and its file
 
 New in 0.15.0, and not yet stable. `handoff` 0.38.0's minute pass starts it with `todo_check=on`, at
@@ -747,8 +755,8 @@ flowkit-board check --auto     # a look; a check of every open step when somethi
 last run that answered when the digest holds anything that run was not given: a step (a new one,
 one reworded, or one a newer section lists again: a new `key` or `at`); a state of a request a step
 names (`open`, `merged` or `closed`; `unknown` is none); a state of a session a step names (`working`,
-`needs-you` and `idle` count as one state, each other state as its own); a newer section of a task
-with a step there. A step ticked since is no news. With nothing changed, the look moves `at` and
+`needs-you` and `idle` count as one state, each other state as its own; none while `claude agents`
+gives no list, so a list that fails starts no run); a newer section of a task with a step there. A step ticked since is no news. With nothing changed, the look moves `at` and
 `next` and starts no session; else it runs the check over every open step, as `check` does, with two
 changes: its session is asked for no `shorter` (one it writes anyway reads `keep`), and a `done` or
 `outdated` of a step noted under `unticked` after its `at` reads `keep`. A request a step names
@@ -788,8 +796,9 @@ is written by this run alone, whole, through a rename. Read it as you like:
 | `stories` | each task with no goal that run proposed one for: `text` (one line, at most 200 characters) and `at` |
 
 A run that answered replaces `steps`, `stories` and `facts` whole; a failed run, and a look that
-found nothing changed, leave them as they were. A step the session left unanswered and that no run
-answered before is no fact of it: the next look counts it as news. Nothing else is written: no tick, no title, no
+found nothing changed, leave them as they were. A step the session left unanswered keeps, of its
+facts, those the run before had, and one that no run answered before has none: the next look counts
+what changed of it as news. Nothing else is written: no tick, no title, no
 parts, no goal. What you keep of it goes through `apply`, as a proposal of the check's does.
 
 **What the snapshot gives of it.** A step's `checked` is its entry while the step is open and its
@@ -832,14 +841,6 @@ It prints one JSON object, every key there whatever happened:
 check's, `stories` (the stories folder cannot be read) and `gone` (no step has that key now); `text`
 the sentence for a person. Exit 0 with an answer, 1 with an error, 2 for a wrong call, printing
 nothing. A run costs one turn of one session on Sonnet.
-
-`why` is `null` but for `refused` and that `gone`. `untick` and `untitle` need no step: they put
-back what the file holds for that key, whether a step has it now or not, and a list of them alone
-reads no story file. A file `apply` creates is born carried, as one a tick creates. It exits 0 with
-the results, whatever each was; 1 when the ticks' file is of another version or shape, when its lock
-stays held for five seconds, and when the stories folder cannot be read for a change to a step; 2 for
-anything that is not a list of such changes. On 1 and 2 it writes nothing and prints nothing on
-stdout, and a line on stderr.
 
 ### `flowkit-board version`
 

@@ -15,6 +15,8 @@ import runningFile from './fixtures/running'
 import testLineCases from './fixtures/test-lines'
 import watchLineCases from './fixtures/watch-lines'
 import {
+  CHECK_AUTO_PROMPT,
+  CHECK_PROMPT,
   aboutLine,
   aboutOf,
   answersOf,
@@ -24,6 +26,7 @@ import {
   capacityLines,
   capacityParts,
   exportOf,
+  factsOf,
   filedOf,
   formeLines,
   handedOf,
@@ -31,6 +34,7 @@ import {
   isShown,
   isStoryFile,
   isYours,
+  keptOf,
   limitOf,
   mergeTicks,
   openSteps,
@@ -61,7 +65,7 @@ import {
   windowsOf,
   workspacesOf,
 } from '../hooks/model'
-import type { Agent, DigestStep, Story } from '../hooks/model'
+import type { Agent, Checks, Digest, DigestStep, Story } from '../hooks/model'
 import type { CapacityStatus } from '../types'
 
 const HOUR = 3_600_000
@@ -1291,6 +1295,94 @@ test("the check's answer gives a step with no parts its three, each made one lin
     [2, 'parts', 'parts', { happened: 'merged', why: `${'y'.repeat(199)}…`, todo: 'ask Sam' }],
   ])
   expect([read.kept, read.unanswered, read.unread.map(u => u.why)]).toEqual([[], [1, 3], ['parts', 'again']])
+})
+
+test("the check's answer names who waits on a step, and gives no parts to a line of a watch or a step answered done or outdated", () => {
+  const step = (n: number, more: Partial<DigestStep> = {}): DigestStep =>
+    ({ n, key: `a|a-s1|step ${n}.`, story: 'a', text: `Step ${n}.`, from: 'a-s1', at: n, requests: [], watch: null, later: [], parts: null, title: null, sessions: [], ...more }) as DigestStep
+  const watch = { name: 'app!12', alarm: false, request: null } as unknown as DigestStep['watch']
+  const steps = [step(1), step(2, { watch }), step(3), step(4), step(5)]
+  const read = answersOf(
+    [
+      '1 done: merged',
+      '1 parts: a | b | c', // done: passed over
+      '2 keep',
+      '2 parts: a | b | c', // a line of a watch: unread
+      '3 outdated: replaced',
+      '3 parts: x',
+      '4 unsure: no word',
+      '4 parts: d | e | f',
+      '- **4 person:** `Sam Doe`',
+      '4 person: Alex',
+      '5 keep',
+      '5 person:  ',
+      `5 person: ${'n'.repeat(70)}`,
+      '9 person: Nobody',
+    ].join('\n'),
+    steps,
+  )
+  expect(read.proposals.map(p => [p.n, p.answer])).toEqual([
+    [1, 'done'],
+    [3, 'outdated'],
+    [4, 'unsure'],
+    [4, 'parts'],
+  ])
+  expect(read.people).toEqual([
+    { n: 4, key: 'a|a-s1|step 4.', story: 'a', at: 4, person: 'Sam Doe' },
+    { n: 5, key: 'a|a-s1|step 5.', story: 'a', at: 5, person: `${'n'.repeat(59)}…` },
+  ])
+  expect(read.unread.map(u => [u.line, u.why])).toEqual([
+    ['2 parts: a | b | c', 'parts'],
+    ['4 person: Alex', 'again'],
+    ['9 person: Nobody', 'number'],
+  ])
+  expect([read.kept, read.unanswered]).toEqual([[2, 5], []])
+  // the automatic run's: no titles, and a done or an outdated of a step unticked after its `at` is keep
+  const auto = answersOf('1 shorter: S1\n3 done: merged\n4 outdated: gone', steps, [], { unticked: { 'a|a-s1|step 3.': 4, 'a|a-s1|step 4.': 3 } })
+  expect([auto.kept, auto.proposals.map(p => [p.n, p.answer])]).toEqual([[1, 3], [[4, 'outdated']]])
+  expect(CHECK_AUTO_PROMPT.includes('shorter')).toBe(false)
+  expect(CHECK_PROMPT.includes('<n> shorter: <a title of at most 60 characters>\n<n> unsure:')).toBe(true)
+})
+
+test("a look's facts are each step, the requests it names with a state, the sessions it names, and each task's newest section", () => {
+  const key = 'a|a-s1|merge !12.'
+  const step = {
+    key,
+    at: 5,
+    requests: [
+      { ref: '!12', url: 'https://gitlab.com/g/p/-/merge_requests/12', state: 'merged' },
+      { ref: 'PR 7', url: null, state: 'open' },
+      { ref: '!13', url: null, state: 'unknown' },
+    ],
+    sessions: [
+      { name: 'a-s2', state: 'working' },
+      { name: 'a-s3', state: 'needs-you' },
+      { name: 'a-s4', state: 'closed' },
+    ],
+  }
+  const digest = { at: 100, isAgentsKnown: true, steps: [step], stories: [{ story: 'a', about: null }] } as unknown as Digest
+  const stories = [{ name: 'a', sections: [{ name: 'a-s1', at: 1 }, { name: 'a!12', at: 9 }] }] as unknown as Story[]
+  const own = [`step|${key}|5`, `req|${key}|https://gitlab.com/g/p/-/merge_requests/12|merged`, `req|${key}|PR 7|open`]
+  const facts = factsOf(digest, stories)
+  expect([[...facts.steps], facts.stories]).toEqual([[[key, [...own, `ses|${key}|a-s2|live`, `ses|${key}|a-s3|live`, `ses|${key}|a-s4|closed`]]], ['sec|a|a!12|9']])
+  // with no list of the sessions, their states are no fact: a flaky list starts no run
+  expect(factsOf({ ...digest, isAgentsKnown: false }, stories).steps.get(key)).toEqual(own)
+
+  // a run that answered keeps each answer by key; a step it left unanswered, its entry before while its `at` stands,
+  // and of its facts those the run before had; a goal it proposed
+  const at = (n: number, t: number) => ({ ...step, n, key: `a|a-s1|step ${n}.`, story: 'a', text: `Step ${n}.`, at: t, requests: [], sessions: [], watch: null, parts: null })
+  const three = { ...digest, steps: [at(1, 10), at(2, 20), at(3, 30)] } as unknown as Digest
+  const read = answersOf('1 done: merged\n1 person: Sam\nabout a: Ship it', three.steps, three.stories)
+  const entry = (t: number, answer: string) => ({ answer, why: null, at: t, parts: null, person: null, checkedAt: 50 })
+  const before = {
+    facts: ['step|a|a-s1|step 2.|20', 'step|a|a-s1|step 3.|29'],
+    steps: { 'a|a-s1|step 2.': entry(20, 'unsure'), 'a|a-s1|step 3.': entry(29, 'keep') },
+  } as unknown as Checks
+  expect(keptOf(before, three, stories, read, f => f)).toEqual({
+    steps: { 'a|a-s1|step 1.': { answer: 'done', why: 'merged', at: 10, parts: null, person: 'Sam', checkedAt: 100 }, 'a|a-s1|step 2.': entry(20, 'unsure') },
+    stories: { a: { text: 'Ship it', at: 100 } },
+    facts: ['step|a|a-s1|step 1.|10', 'step|a|a-s1|step 2.|20', 'sec|a|a!12|9'],
+  })
 })
 
 test('the needs-you items are what waits for the user, each with its story and its workspace', () => {

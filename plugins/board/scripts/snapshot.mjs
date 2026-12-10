@@ -2,13 +2,17 @@
 // the sessions' entries and the answer channel's pending records, and prints its stories, what
 // waits for the user, the open watches and the capacity as JSON. A part that cannot be read leaves
 // the rest, as on the board. digest and check number its open steps (README "The To Do Check"), and
-// check hands them to one session and reads its answer by number; neither writes anything.
+// check hands them to one session and reads its answer by number; neither writes anything, but `check --auto`
+// its own file (README "The To Do Check by itself").
 import { execFileSync, spawn } from 'node:child_process'
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { linkSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir, uptime } from 'node:os'
 
 import {
+  CHECKS_VERSION,
   CHECK_ARGS,
+  CHECK_AUTO_PROMPT,
   CHECK_EFFORT,
   CHECK_MODEL,
   CHECK_PROMPT,
@@ -21,12 +25,14 @@ import {
   digestOf,
   dropsOf,
   exportOf,
+  factsOf,
   filedOf,
   freeWatchesOf,
   handedOf,
   isCarryDue,
   isKey,
   isStoryFile,
+  keptOf,
   parkedOf,
   parseStory,
   parseTests,
@@ -44,7 +50,7 @@ import {
 } from '../hooks/model.ts'
 
 const USAGE = `flowkit-board snapshot [--agents -]
-flowkit-board digest [<key>... | -] | check [<key>... | -]
+flowkit-board digest [<key>... | -] | check [<key>... | -] | check --auto
 flowkit-board tick <key>... | untick <key>... | carry | apply -
 flowkit-board version [--json]
 
@@ -53,7 +59,8 @@ live sessions of no story. The sessions come from \`claude agents --json --all\`
 they are read from stdin instead (that command's JSON, for a caller that already has it).
 digest prints the open FOR ME steps numbered, each with what happened since it was written; check
 hands that to one Claude Code session on Sonnet and prints what it proposes for each step, by key.
-Both take keys to narrow the steps to, \`-\` for a JSON list on stdin, and write nothing.
+Both take keys to narrow the steps to, \`-\` for a JSON list on stdin, and write nothing. check --auto
+checks every open step when something changed since its last run, and keeps what it said in its own file.
 tick and untick set and take off the tick of a FOR ME step, named by its \`key\` in the snapshot;
 apply makes the changes you keep of a check's, read as a JSON list from stdin.`
 
@@ -62,8 +69,14 @@ const TESTS = '.tests.md'
 const CHECK_MS = 5 * 60_000
 const args = process.argv.slice(2)
 const verb = args[0]
+const isAuto = verb === 'check' && args[1] === '--auto'
 let keys
-if (verb === 'digest' || verb === 'check') {
+if (isAuto) {
+  if (args.length !== 2) {
+    console.error(USAGE)
+    process.exit(2)
+  }
+} else if (verb === 'digest' || verb === 'check') {
   const named = args.slice(1)
   if (named.length === 1 && named[0] === '-') {
     try {
@@ -153,6 +166,49 @@ const loadAgents = () => {
 }
 
 const now = Date.now()
+const booted = env.FLOWKIT_CAPACITY_BOOT ? Number(env.FLOWKIT_CAPACITY_BOOT) * 1000 : now - uptime() * 1000
+const isAlive = pid => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (e) {
+    return e?.code !== 'ESRCH'
+  }
+}
+// The automatic run's process, as its lock or its file's `checking` holds it: one that lives, in this boot (a pid
+// is used again after a restart), and began less than ten minutes ago (a run takes five at most).
+const CHECKING_MS = 10 * 60_000
+const isRunning = held =>
+  Number.isInteger(held?.pid) && held.pid > 0 && typeof held.at === 'number' && held.at >= booted && now - held.at < CHECKING_MS && isAlive(held.pid)
+// Its file, written by it alone, whole, through a rename; `before` is what it held when the run began.
+const STORE = `${root}/flowkit/board-check.json`
+const EMPTY = { at: null, state: 'done', error: null, text: null, next: null, session: null, checking: null, facts: [], steps: {}, stories: {} }
+const writeStore = kept => {
+  const { at, state, error, text: said, next, session: run, checking, facts, steps, stories: told } = { ...EMPTY, ...kept }
+  const fresh = `${STORE}.${process.pid}.tmp`
+  writeFileSync(fresh, `${JSON.stringify({ version: CHECKS_VERSION, at, state, error, text: said, next, session: run, checking, facts, steps, stories: told })}\n`)
+  renameSync(fresh, STORE)
+}
+let before
+if (isAuto) {
+  // One run at a time: flowkit/board-check.lock holds its process and its start, made whole beside it and linked in
+  // place; one a run holds stops this one at once, any other is taken over by a rename and read again, so that of
+  // two that take it over at once one goes on.
+  const lock = `${root}/flowkit/board-check.lock`
+  const mine = JSON.stringify({ pid: process.pid, at: now })
+  const beside = `${lock}.${process.pid}`
+  mkdirSync(`${root}/flowkit`, { recursive: true })
+  writeFileSync(beside, mine)
+  if (soft(() => linkSync(beside, lock) ?? true) === true) unlinkSync(beside)
+  else if (isRunning(json(text(lock)))) {
+    unlinkSync(beside)
+    process.exit(3)
+  } else renameSync(beside, lock)
+  if (text(lock) !== mine) process.exit(3)
+  process.on('exit', () => text(lock) === mine && soft(() => unlinkSync(lock)))
+  before = checksOf(text(STORE))
+  writeStore({ ...before, checking: { pid: process.pid, at: now } })
+}
 const { stories, queues, windows, outputs } = loadStories()
 const agents = loadAgents()
 const stats = new Map()
@@ -164,14 +220,6 @@ const status = json(text(`${root}/capacity/status.json`))
 const watches = (status !== undefined && soft(() => watchesOf(status))) || []
 const parked = parkedOf(text(`${root}/flowkit/parked.json`) ?? '', now)
 // The answer channel's pending records (docs/ask.md): one whose hook is gone is stale.
-const isAlive = pid => {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (e) {
-    return e?.code !== 'ESRCH'
-  }
-}
 const pending = `${root}/flowkit/ask/pending`
 const asked = (soft(() => readdirSync(pending)) ?? [])
   .filter(n => n.endsWith('.json') && !n.startsWith('.'))
@@ -196,7 +244,6 @@ for (const a of agents ?? []) {
 }
 // The sessions that only keep watches (handoff's capacity.py writes running.json, Claude Code its own record of
 // each process), and the sessions from before the boot with the last restore's run: no transcript is read.
-const booted = env.FLOWKIT_CAPACITY_BOOT ? Number(env.FLOWKIT_CAPACITY_BOOT) * 1000 : now - uptime() * 1000
 const running = text(`${root}/capacity/running.json`)
 const free = new Map()
 for (const a of agents ?? []) {
@@ -238,7 +285,7 @@ const beside = {
   unticked: untickedOf(ticks),
   // the To Do Check's automatic run's file, and whether its run under way lives (a process of this boot)
   checks,
-  isChecking: checks?.checking != null && checks.checking.at >= booted && isAlive(checks.checking.pid),
+  isChecking: isRunning(checks?.checking),
   queues,
   // what the user handed a session (handoff's `flowkit-session hand`) and where each went
   handed: handedOf(text(`${root}/flowkit/handovers.jsonl`)),
@@ -248,15 +295,15 @@ const beside = {
 const exported = exportOf(stories, buildSnapshot(stories, agents, stats, now, watches, parked, rolesOf(entries)), beside)
 
 // A check stopped by a signal stops its session too, and prints nothing.
-const session = digest =>
+const session = (input, prompt) =>
   new Promise(resolve => {
-    const child = spawn('claude', [...CHECK_ARGS, '--system-prompt', CHECK_PROMPT], { cwd: homedir(), env: withClaude })
+    const child = spawn('claude', [...CHECK_ARGS, '--system-prompt', prompt], { cwd: homedir(), env: withClaude })
     const out = { code: null, stdout: '', stderr: '', isMissing: false, isLate: false }
     child.stdout.setEncoding('utf8').on('data', chunk => (out.stdout += chunk))
     child.stderr.setEncoding('utf8').on('data', chunk => (out.stderr += chunk))
     // a session that ends before it read the digest says why on stderr
     child.stdin.on('error', () => {})
-    child.stdin.end(digest.text)
+    child.stdin.end(input)
     const timer = setTimeout(() => {
       out.isLate = true
       child.kill('SIGTERM')
@@ -277,8 +324,13 @@ const session = digest =>
     })
   })
 
+// A fact of a look, as the automatic run's file keeps it: a short sha1.
+const hash = fact => createHash('sha1').update(fact).digest('hex').slice(0, 12)
+
 // digest and check: what is open is known only from a ticks' file this version reads, and the story files.
-// Each answers {out, code, said}: what to print on stdout, the exit code, a line for stderr.
+// Each answers {out, code, said}: what to print on stdout, the exit code, a line for stderr; the automatic run's
+// check its digest and what it read of the answer too. That run looks first: with nothing its last run that
+// answered was not given (factsOf), it starts no session and says `news` false.
 const check = async () => {
   const unknown =
     marks === undefined
@@ -299,15 +351,23 @@ const check = async () => {
     unanswered: [],
     unread: [],
     abouts: [],
+    people: [],
     skipped: digest?.skipped ?? [],
     session: null,
     error: null,
     text: null,
+    ...(isAuto ? { news: false } : {}),
   }
   const fail = (word, sentence, more = {}) => ({ out: { ...answer, ...more, error: word, text: sentence }, code: 1, said: sentence })
   if (digest === undefined) return fail(...unknown)
+  if (isAuto) {
+    const had = new Set(before?.facts ?? [])
+    const facts = factsOf(digest, stories)
+    if (![...[...facts.steps.values()].flat(), ...facts.stories].some(f => !had.has(hash(f)))) return { out: { ...answer, count: 0, skipped: [] }, code: 0 }
+    answer.news = true
+  }
   if (digest.steps.length === 0) return { out: answer, code: 0 }
-  const run = await session(digest)
+  const run = await session(digest.text, isAuto ? CHECK_AUTO_PROMPT : CHECK_PROMPT)
   if (run.isMissing) return fail('claude', 'claude is not on PATH: no session was started')
   answer.session = { model: CHECK_MODEL, effort: CHECK_EFFORT, id: null, costUsd: null, ms: null }
   if (run.isLate) return fail('timeout', `the session took longer than ${CHECK_MS / 60_000} minutes: it was stopped`)
@@ -327,16 +387,39 @@ const check = async () => {
     const why = typeof said.result === 'string' && said.result.trim() !== '' ? said.result.trim() : typeof said.subtype === 'string' ? said.subtype : last || 'no result'
     return fail('failed', `the session failed: ${why}`)
   }
-  const read = answersOf(said.result, digest.steps, digest.stories)
+  const read = answersOf(said.result, digest.steps, digest.stories, isAuto ? { unticked: beside.unticked } : undefined)
   if (read.kept.length + read.proposals.length === 0) {
     return fail('answer', `the session's answer names none of the ${digest.steps.length} steps`, { unanswered: read.unanswered, unread: read.unread })
   }
-  return { out: { ...answer, ...read }, code: 0 }
+  return { out: { ...answer, ...read }, code: 0, digest, read }
 }
+
+// What the automatic run keeps of how it went: a run that answered replaces the steps, goals and facts, a look that
+// found nothing changed moves `at` and `next`, a failure keeps them and says why; the next look 15 minutes after
+// this one, an hour after a failure.
+const NEXT_MS = 15 * 60_000
+const FAILED_MS = 60 * 60_000
+const keep = ({ out, code, digest, read }) =>
+  writeStore(
+    code !== 0
+      ? { ...before, state: 'failed', error: out?.error ?? null, text: out?.text ?? null, next: Date.now() + FAILED_MS, checking: null }
+      : {
+          ...before,
+          ...(out.news ? { ...keptOf(before, digest, stories, read, hash), session: out.session } : {}),
+          at: out.at,
+          state: 'done',
+          error: null,
+          text: null,
+          next: out.at + NEXT_MS,
+          checking: null,
+        },
+  )
 
 if (verb === 'snapshot') console.log(JSON.stringify(exported))
 else {
-  const { out, code, said } = await check()
+  const result = await check()
+  const { out, code, said } = result
+  if (isAuto) keep(result)
   if (said !== undefined) console.error(`flowkit-board: ${said}`)
   if (out !== undefined) console.log(JSON.stringify(out))
   process.exitCode = code
