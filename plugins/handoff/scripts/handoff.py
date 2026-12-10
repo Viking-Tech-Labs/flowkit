@@ -3702,12 +3702,13 @@ def remind_push(heading, lines):
 
 
 def story_reported(slug):
-    """The story's last section is its reporter's final report: its reporter has nothing left to collect."""
+    """The story's last section is its reporter's final report, not one asked early: its reporter has nothing
+    left to collect."""
     try:
-        heads = re.findall(r"^## (.+?) · \d{4}-\d\d-\d\d", (STORIES / f"{slug}.md").read_text(errors="replace"), re.M)
+        heads = re.findall(r"^## (.+?) · \d{4}-\d\d-\d\d(.*)$", (STORIES / f"{slug}.md").read_text(errors="replace"), re.M)
     except OSError:
         return False
-    return bool(heads) and heads[-1] == "Final report"
+    return bool(heads) and heads[-1][0] == "Final report" and "(asked early)" not in heads[-1][1]
 
 
 def pushed(sid, after):

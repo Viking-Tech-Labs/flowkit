@@ -1670,6 +1670,21 @@ class Forge(Watch):
                 self.assertEqual([url for _, _, url in watch.forge_lines()], [f"{mr}21", f"{mr}21", None])
         self.assertEqual(read.call_count, 1, "the story's file is read once for its three lines")
 
+    def test_a_final_report_asked_early_is_a_section_whose_links_count(self):
+        """As the board's parseStory: either heading of a final report asked early is a section, another heading with
+        words after its time is none."""
+        mr = MR[:-2]
+        story = self.claude / "stories" / "fs.md"
+        story.parent.mkdir(parents=True, exist_ok=True)
+        spec = importlib.util.spec_from_file_location("flowkit_watch_early", WATCH)
+        watch = importlib.util.module_from_spec(spec)
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.claude), "HOME": str(self.tmp)}):
+            spec.loader.exec_module(watch)
+            for heading in ("## Final report · 2026-12-07 12:00 (asked early)", "## Final report (asked early) · 2026-12-07 12:00"):
+                story.write_text(f"# fs\n\n## fs-s1 · 2026-12-07 09:00\nNext: none\n\n{heading}\nMR: {mr}21\n\n"
+                                 f"## fs-s2 · 2026-12-07 13:00 (asked early)\nMR: {mr}22\n")
+                self.assertEqual(watch.forge_links("fs"), [f"{mr}21"], heading)
+
     def test_a_request_a_step_names_without_its_url_is_asked_as_the_board_resolves_it(self):
         """FB6-1: `PR 28` with no URL is the one pull request of that number among its story's links, and `app!31` the
         request the watch of that name looked at: each is asked, and what the forge said reaches the board."""

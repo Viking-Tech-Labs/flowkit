@@ -1682,6 +1682,14 @@ FORGE_REF = re.compile(rf"(https?://[^{JS_S})>\]`'\"]+/(?:merge_requests|pull)/[
                        r"|(?<![\w.!#/-])([A-Za-z0-9][\w.-]*)?!([0-9]+)(?:#[0-9]+)?(?!\w)", re.I | re.A)
 SECTION_LINK = re.compile(r"https?://[^\s)>\]]+/(?:merge_requests|pull)/[0-9]+")  # the board's LINK: a section's links
 STORY_HEAD = re.compile(r"^## (.+?) · [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}\s*$")  # a section's heading, as parseStory's
+STORY_EARLY = re.compile(r"^(## Final report · [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}) \(asked early\)(\s*)$")  # its EARLY
+
+
+def story_head(line):
+    """A section's heading, as parseStory's headingOf reads it: a final report asked early as the plain one."""
+    return STORY_HEAD.match(STORY_EARLY.sub(r"\1\2", line))
+
+
 ASIDE = re.compile(r"^> (?:about|told|stopped|handover|asked) ")  # people's words in a story file: no link of a section
 BARE_REF = re.compile(r"^([A-Za-z0-9][\w.-]*)?!([0-9]+)$")  # a test line's request named by its number alone
 FORGE_URL = re.compile(r"^https?://([^/\s]+)/(.+?)/(?:-/)?(merge_requests|pull)/([0-9]+)", re.I)  # the board's REQUEST
@@ -1752,7 +1760,7 @@ def forge_watched():
             url = forge_canonical(fields[-1].strip()) if len(fields) > 1 and re.fullmatch(r"https?://\S+", fields[-1].strip()) else None
             if url:
                 named[re.sub(r"#[0-9]+$", "", head)] = url
-            found = STORY_HEAD.match(line)
+            found = story_head(line)
             head = found and found.group(1)
     for arm in arms():
         url = forge_canonical(arm.get("url") or "")
@@ -1803,7 +1811,7 @@ def forge_links(story):
         return []
     found, inside = {}, False
     for line in text.split("\n"):
-        head = STORY_HEAD.match(line)
+        head = story_head(line)
         if head or line.startswith("## "):
             inside = bool(head) and not head.group(1).endswith(" — findings")
         elif inside and not ASIDE.match(line):
