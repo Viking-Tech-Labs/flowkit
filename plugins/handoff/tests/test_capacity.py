@@ -3536,6 +3536,99 @@ class Capacity(unittest.TestCase):
                 capacity.subprocess, "run", return_value=mock.Mock(stdout="{ sec = 1796568594, usec = 234222 } Sun Dec  6 16:49:54 2026\n")):
             self.assertEqual(capacity.booted(), 1796568594.0, "macOS's sysctl kern.boottime")
 
+    def test_after_a_restart_launches_wait_for_the_sessions_from_before_it_a_restore_or_a_quarter_hour(self):
+        rows, _ = self.restore_world()  # boot-2: slice-1 and work-1 ran in a tmux pane before it and are missing
+        lib = self.repo("lib")
+        stamp = self.claude / "capacity" / ".running"  # the tick's, when it starts a pass
+        stamp.touch()
+        os.utime(stamp, (T + 500, T + 500))
+        self.assertIsNone(capacity.boot_hold(rows, T + 700), "no tick in this boot: no first pass, nothing holds")
+        os.utime(stamp, (T + 690, T + 690))
+        self.assertEqual(capacity.boot_hold(rows, T + 700), {"until": T + 700 + capacity.BOOT_HOLD, "names": ["slice-1", "work-1"]},
+                         "the tick's first pass is under way: a reader turns the file at its own time, and writes nothing")
+        self.assertEqual(capacity.read_running()["bootId"], "boot-1")
+        self.assertEqual(capacity.pass_running(None, T + 705)["before"]["turned"], T + 705,
+                         "claude agents unknown: the boot's first pass writes its turn all the same")
+        self.assertIsNone(capacity.pass_running(None, T + 708), "and nothing more in the same boot")
+        self.assertEqual(capacity.pass_running(rows, T + 710)["before"]["turned"], T + 705, "kept within the boot")
+        until = T + 705 + capacity.BOOT_HOLD
+        code, msg = capacity.gate(rows, str(self.sleeper()), lib, "side", "side-s1", "", ["s1"], {}, t=T + 730)
+        self.assertEqual((code, msg.rpartition(" · ")[2]), (capacity.QUEUED, "restart hold"))
+        self.assertRegex(msg, rf"^QUEUED #1, ~{capacity.clock(until)} · ", "no earlier than the hold's end")
+        code, msg = capacity.gate(rows, str(self.sleeper()), lib, "side", "side-fix-1", "", ["fix"], {}, watch="lib!3", t=T + 730)
+        self.assertEqual((code, msg.rpartition(" · ")[2]), (capacity.QUEUED, "restart hold"), "a watch's launch too")
+        with mock.patch.object(capacity, "spawn") as spawned:
+            self.assertEqual(capacity.drain(rows, t=T + 740), [])
+            self.assertEqual(capacity.start(rows, "side-s1", {}, t=T + 740),
+                             (capacity.QUEUED, f"id=1 side-s1 waits for the restart hold after the restart: starts first once it ends, "
+                                               f"{capacity.clock(until)} at the latest, or once `flowkit-capacity restart-hold off` lifts it"))
+            spawned.assert_not_called()
+        said = f"restart hold · after the restart · every launch waits in the queue until slice-1, work-1 are back, a restore has run, " \
+               f"or {capacity.clock(until)} · flowkit-capacity restart-hold off lifts it"
+        lines = capacity.status_lines(capacity.status(rows, T + 740), rows)
+        self.assertIn(said, lines)
+        self.assertEqual([line.split(" · ")[-1] for line in lines if line.startswith("queue ")][:1], [f"~{capacity.clock(until)}"])
+        self.assertNotIn("hold", json.loads((self.claude / "capacity" / "status.json").read_text()), "status.json is as it was")
+        rows = rows + [r for r in self.world if r["name"] == "slice-1"]  # the restore brings slice-1 back
+        self.assertEqual(capacity.boot_hold(rows, T + 745)["names"], ["work-1"])
+        self.assertEqual(capacity.boot_hold(None, T + 745)["names"], ["slice-1", "work-1"], "claude agents unknown: the pass's back alone")
+        for run, holds in (({"state": "running", "pid": self.sleeper(), "bootId": "boot-2"}, True),
+                           ({"state": "running", "pid": self.gone(), "bootId": "boot-2"}, False),
+                           ({"state": "done", "pid": 1, "bootId": "boot-2", "result": "partly"}, False),
+                           ({"state": "done", "pid": 1, "bootId": "boot-2", "result": "declined"}, True),
+                           ({"state": "done", "pid": 1, "bootId": "boot-1"}, True)):
+            capacity.write_json(capacity.restore_path(), {"version": 1, **run})
+            self.assertEqual(bool(capacity.boot_hold(rows, T + 750)), holds, run)
+        capacity.restore_path().unlink()
+        self.assertEqual((bool(capacity.boot_hold(rows, until - 1)), capacity.boot_hold(rows, until)), (True, None), "a quarter hour on")
+        conf = self.conf.read_text()
+        self.conf.write_text("")
+        self.assertIsNone(capacity.boot_hold(rows, T + 750), "no restore_cmd: nothing to wait for")
+        self.conf.write_text(conf)
+        with mock.patch.object(capacity, "spawn", side_effect=lambda e: self.sleeper()) as spawned:
+            self.assertEqual(capacity.hold_restart(rows, False, {}, t=T + 760), (0, "restart hold lifted: the queue drains again"))
+            self.assertEqual([c[0][0]["name"] for c in spawned.call_args_list], ["side-fix-1", "side-s1"],
+                             "the watch's launch, then the one `start` put first")
+        mark = self.claude / "capacity" / "restart-hold-off"
+        self.assertEqual(json.loads(mark.read_text()), {"at": T + 760, "by": "you", "bootId": "boot-2"})
+        self.assertEqual((capacity.boot_hold(rows, T + 770), capacity.hold_restart(rows, False, {}, t=T + 770)),
+                         (None, (0, "no restart hold was set")), "lifted for the rest of this boot")
+        self.assertEqual(json.loads(mark.read_text())["at"], T + 770, "every off writes it")
+        mark.write_text(json.dumps({"at": T, "by": "you", "bootId": "boot-1"}))
+        self.assertTrue(capacity.boot_hold(rows, T + 770), "a lift in another boot lifts nothing")
+        data = capacity.read_running()
+        del data["before"]["turned"]
+        capacity.write_json(capacity.running_path(), data)
+        self.assertIsNone(capacity.boot_hold(rows, T + 770), "a boot the release before turned holds nothing")
+        self.assertEqual([(e["state"], e["by"]) for e in self.log_events() if e["event"] == "restart-hold"], [("off", "you")])
+        capacity.pass_running(rows, T + 1900)  # slice-1 runs again in boot-2
+        with self.booting(3, T + 2000):  # work-1, missing since boot-2, did not run just before boot-3
+            data = capacity.pass_running(rows, T + 2100)
+            self.assertEqual([(s["name"], s["carried"]) for s in data["before"]["sessions"] if s["name"] in ("slice-1", "work-1")],
+                             [("slice-1", False), ("work-1", True)])
+            self.assertIsNone(capacity.boot_hold(rows, T + 2110), "a session carried on from an older boot holds nothing")
+
+    def test_a_restart_hold_set_before_a_restart_goes_on_after_it_under_the_rule_of_the_hold_after_a_boot(self):
+        rows, _ = self.restore_world()
+        lib = self.repo("lib")
+        os.environ.update({"FLOWKIT_CAPACITY_BOOT": str(T - 86400), "FLOWKIT_CAPACITY_BOOT_ID": "boot-1"})
+        self.assertEqual(capacity.hold_restart(self.world, True, {}, t=T + 10)[0], 0)
+        self.assertEqual(capacity.gate(self.world, str(self.sleeper()), lib, "side", "side-s1", "", ["s1"], {}, t=T + 20)[0],
+                         capacity.QUEUED)
+        os.environ.update({"FLOWKIT_CAPACITY_BOOT": str(T + 600), "FLOWKIT_CAPACITY_BOOT_ID": "boot-2"})  # the restart
+        stamp = self.claude / "capacity" / ".running"  # the first tick starts a pass beside its drain
+        stamp.touch()
+        os.utime(stamp, (T + 690, T + 690))
+        capacity.void_hold(T + 700)
+        self.assertFalse((self.claude / "capacity" / "restart-hold").exists(), "its file goes at the first tick, as before")
+        with mock.patch.object(capacity, "spawn", side_effect=lambda e: self.sleeper()) as spawned:
+            self.assertEqual(capacity.drain(rows, t=T + 700), [], "slice-1 and work-1 are missing: the launch waits on")
+            self.assertTrue(capacity.status_lines(capacity.status(rows, T + 700), rows)[1].startswith("restart hold · after the restart"))
+            self.conf.write_text("")
+            self.assertEqual([e["name"] for e in capacity.drain(rows, t=T + 710)], ["side-s1"],
+                             "without a restore_cmd the hold ends at the boot, as before")
+            spawned.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()
