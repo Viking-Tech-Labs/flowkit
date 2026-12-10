@@ -1334,6 +1334,22 @@ class TodoWalk(Case):
         self.assertEqual((second.returncode, answer["refused"], answer["name"]), (4, "running", "todo-walk-1210-100000"), err)
         self.assertEqual(self.started(), [])
 
+    def test_its_first_line_waits_for_its_start_under_way(self):
+        """flowkit-spawn answers once the session is listed and shows its link, up to 45 s after the launch, so the
+        walkthrough's first --at can come before its start's line, which the start writes under the lock."""
+        lock = (self.walk.with_suffix(".lock")).open("a")
+        self.addCleanup(lock.close)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        at = subprocess.Popen([str(START), "todo-walk", "--name", "todo-walk-1210-100000", "--at", "shop"], stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True, env=self.env, cwd=self.tmp)
+        time.sleep(1)
+        self.assertIsNone(at.poll(), "it waits for the start's line")
+        self.started_at("todo-walk-1210-100000", 0)
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        out, err = at.communicate(timeout=60)
+        self.assertEqual((at.returncode, json.loads(out)["result"]), (0, "noted"), err)
+        self.assertEqual([row["op"] for row in self.lines()], ["start", "at"])
+
     def test_the_walkthrough_notes_where_it_is_and_its_end(self):
         self.started_at("todo-walk-1210-100000", 600)
         before = time.time() * 1000

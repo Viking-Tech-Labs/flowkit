@@ -2438,7 +2438,10 @@ task and `--end` once you stop or the list is through. Each is a line of
 "repo", "order", "result"}` (written once flowkit-spawn started or queued it; a refusal and a dry
 run write none), `{"op": "at", "name", "task", "at"}`, `{"op": "end", "name", "at"}`. They start
 nothing, pass no gate and answer `noted`; exit 16, `gone`, unless the name is the walkthrough
-started last and it has not ended, so a walkthrough left over from before can never end or move a newer one. The
+started last and it has not ended, so a walkthrough left over from before can never end or move a newer one. A
+name that is not the one started last first waits for a start under way to write its line (the
+lock, two minutes at most): flowkit-spawn answers only once the session shows its link, so the
+walkthrough's first `--at` may come before its own start's line. The
 board's export gives it as `todoWalk` (its README), for a page's head line: its session, its state
 and the task it is at.
 

@@ -1128,7 +1128,9 @@ lock and writes no prompt, and is refused the same.
 The walkthrough says where it is, by the name its prompt carries: `--at <task>` before each task,
 `--end` once the person stops or the list is through. They start nothing and pass no gate, and
 answer `"result": "noted"` (exit 0), or exit 16, `gone`, when the name is not the walkthrough
-started last or it has ended. Each call is one line of `~/.claude/flowkit/todo-walk.jsonl`, times
+started last or it has ended. A name that is not the one started last first waits for a start
+under way (the lock, two minutes at most), since `flowkit-spawn` answers only once the session
+shows its link: so the walkthrough's first `--at` finds its own start's line. Each call is one line of `~/.claude/flowkit/todo-walk.jsonl`, times
 in epoch milliseconds; a start's is written once `flowkit-spawn` started or queued it, and a
 refusal and a dry run write none:
 

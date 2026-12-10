@@ -5407,7 +5407,7 @@ def start_discard(name, opts, dry, listed, refuse, out):
 TODO_WALK = CLAUDE / "flowkit" / "todo-walk.jsonl"  # the To Do walkthrough's lines: its start, where it is, its end (the board's todoWalkOf)
 TODO_WALK_BRIEF = Path(__file__).resolve().parent / "todo-walk.md"  # its one fixed brief
 TODO_WALK_STARTING = 120  # seconds a start counts as running before its session is listed (the board's WALK_STARTING_MS)
-TODO_WALK_WAIT = 120  # seconds a start waits for the lock another start holds
+TODO_WALK_WAIT = 120  # seconds a start, or a line of a name not started last, waits for the lock a start holds
 
 
 def todo_walk_last():
@@ -5462,6 +5462,20 @@ def todo_walk_running(walk):
     return "unknown" if not isinstance(rows, list) else None
 
 
+def todo_walk_held(lock):
+    """Whether todo-walk.lock (`lock`, open) is held by this call within TODO_WALK_WAIT: a start holds it from its
+    look to its start's line."""
+    until = time.time() + TODO_WALK_WAIT
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except OSError:
+            if time.time() > until:
+                return False
+            time.sleep(0.2)
+
+
 def start_todo_walk(args, say, refuse, out, known):
     """`flowkit-start todo-walk`: an app's Walk Me Through, one session that takes the person through the To Do
     list a task at a time. The start is `session <workspace> --kind investigation --single` with the brief
@@ -5493,6 +5507,10 @@ def start_todo_walk(args, say, refuse, out, known):
     if note:
         name = opts["--name"]
         known.update(name=name)
+        if walk is None or walk["start"]["name"] != name:  # its start may be under way, which writes its line under the lock
+            with contextlib.suppress(OSError), open(TODO_WALK.with_suffix(".lock"), "a") as lock:
+                todo_walk_held(lock)
+            walk = todo_walk_last()
         if walk is None or walk["start"]["name"] != name or walk["end"]:
             last = walk and walk["start"]["name"]
             return refuse(16, "gone", f"{name} is not the walkthrough started last, or it ended: nothing is noted"
@@ -5530,16 +5548,9 @@ def start_todo_walk(args, say, refuse, out, known):
     except OSError as e:
         return refuse(1, "failed", f"{home_short(TODO_WALK.with_suffix('.lock'))} cannot be held: {e}")
     with lock:
-        until = time.time() + TODO_WALK_WAIT
-        while True:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except OSError:
-                if time.time() > until:
-                    return refuse(4, "running", f"another start of a walkthrough holds {home_short(Path(lock.name))}: one is "
-                                  "being started")
-                time.sleep(0.2)
+        if not todo_walk_held(lock):
+            return refuse(4, "running", f"another start of a walkthrough holds {home_short(Path(lock.name))}: one is "
+                          "being started")
         walk = todo_walk_last()  # as it is now that the lock is held
         refused = look()
         if refused is not None:
