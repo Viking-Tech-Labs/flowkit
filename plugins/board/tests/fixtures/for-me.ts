@@ -191,5 +191,19 @@ export default [
         "text": "Run the migration. What to do: run it once."
       }
     ]
+  },
+  {
+    "case": "a step with nothing before its first label is keyed by its whole text, so two such steps of one section stand apart",
+    "story": "## s1 · 2026-12-07 10:00\nFOR ME\n1. What happened: a. Why you: b. What to do: c.\n2. What happened: d. What to do: e.\n",
+    "steps": [
+      {
+        "key": "st|s1|what happened: a. why you: b. what to do: c.",
+        "text": "What happened: a. Why you: b. What to do: c."
+      },
+      {
+        "key": "st|s1|what happened: d. what to do: e.",
+        "text": "What happened: d. What to do: e."
+      }
+    ]
   }
 ]

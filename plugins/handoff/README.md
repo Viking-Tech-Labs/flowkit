@@ -1127,7 +1127,8 @@ FOR ME
 
   `handoff.py record` writes them as they are; the board reads the labels, wherever they stand in
   the step, into its parts and the mark into `message` (the board README, "What a To Do page
-  reads"). The step's tick key is made of its one line alone, the words before its first label, so
+  reads"). The step's tick key is made of its one line alone, the words before its first label (its whole
+  text where nothing stands before it), so
   a close that lists it again with its parts reworded asks the same step (and `record` refuses it
   while it is not ticked, as above). A step without labels is read as before.
 
