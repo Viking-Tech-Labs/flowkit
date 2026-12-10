@@ -162,6 +162,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -949,8 +950,8 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
             with open(os.path.join(CLAUDE, "stories", f"{slug}.md"), "w") as f:
                 f.write(f"# {slug}\n")
         brief = os.path.join(store, f"{reporter}-{stamp}.md")
-        with open(os.path.join(ME, "scripts", "reporter.md")) as f, open(brief, "w") as out:
-            out.write(f.read().replace("<slug>", slug))
+        with open(os.path.join(ME, "scripts", "reporter.md")) as f, open(brief, "w") as out:  # its record is this plugin's
+            out.write(f.read().replace("<slug>", slug).replace("<handoff.py>", shlex.quote(os.path.join(ME, "scripts", "handoff.py"))))
         asked.reporter_args = base + (f"--settings '{{{iso}}}' " if iso else "") + f"--model sonnet --name '{reporter}' \"$(cat {brief})\""
 
     def again_ok(who):

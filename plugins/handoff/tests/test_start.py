@@ -355,6 +355,9 @@ class Session(Case):
         report, line = self.started()
         self.assertEqual((report[report.index("--name") + 1], line[1:6], line[line.index("--name") + 1]),
                          ("st-report", ["--remote-control", "--model", "sonnet", "--effort", "high"], "st-s1"))
+        # the reporter's brief, filled: its story, and the record of the plugin that launched it, which checks its report
+        self.assertIn(f"`python3 {PLUGIN / 'scripts' / 'handoff.py'} record st`", report[-1])
+        self.assertNotRegex(report[-1], r"<slug>|<handoff\.py>")
         story = (self.tmp / ".claude" / "stories" / "st.md").read_text()
         self.assertRegex(story, r"> workspace st-s1 · [\d :-]+ · shop\n> launched st-s1 · ")
 

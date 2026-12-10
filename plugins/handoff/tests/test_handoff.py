@@ -189,12 +189,16 @@ class Handoff(unittest.TestCase):
         self.assertIn("\n## s1 · 2026-10-27 12:00\nSession: x · Repo: /r\nNext: none\n", text)
         self.assertEqual(self.handoff("chain-end", "my-story", "   ").returncode, 1)
 
-    def test_the_close_writes_a_step_in_three_parts_and_marks_a_message(self):
-        """Decisions 147 and 149: the close skill, which closes follow, writes each FOR ME step as its one line and its
-        three labelled parts, and a text to send a person with `(message to <Name>)`, which the board reads."""
+    def test_the_close_writes_a_step_in_four_parts_and_marks_a_message(self):
+        """Decisions 147, 149, 164 and 167: the close skill, which closes follow, writes each FOR ME step as its one plain
+        line and its four labelled parts, What to expect: last and saying what follows, and a text to send a person
+        with `(message to <Name>)`, which the board reads."""
         skill = " ".join((PLUGIN / "skills" / "close" / "SKILL.md").read_text().split())
-        for words in ("`What happened:`", "`Why you:`", "`What to do:`", "`(message to <Name>)`"):
+        for words in ("`What happened:`", "`Why you:`", "`What to do:`", "`What to expect:`", "`(message to <Name>)`",
+                      "a step that unblocks more work names what follows it here", "`What to expect:` comes last",
+                      "no path, no command, no reason in brackets and no session's name"):
             self.assertIn(words, skill)
+        self.assertLess(skill.index("`What to do:`"), skill.index("`What to expect:`"))
 
     def test_record_wants_a_close_heading_then_rings_in_one_call(self):
         story = self.tmp / "claude" / "stories" / "my-story.md"
@@ -344,6 +348,9 @@ class Handoff(unittest.TestCase):
         self.assertEqual(out.returncode, 1)
         self.assertIn("FOR ME step 1 of the Final report, 'Merge !12.", out.stderr)
         self.assertIn("lacks What to expect:.", out.stderr)
+        out = record("## Final report · 2026-12-07 13:00", "FOR ME\n1. Tap through the new screen.\n")
+        self.assertIn("FOR ME step 1 of the Final report, 'Tap through the new screen.', lacks What happened:, Why you:, What to do:, "
+                      "What to expect:.", out.stderr, "a step of one line, as reporters wrote them")
         out = record("## Final report · 2026-12-07 13:00", "FOR ME\n1. What happened: a. Why you: b. What to do: c. What to expect: d.\n")
         self.assertIn("has no line of its own before its labels", out.stderr)
         out = record("## Final report · 2026-12-07 13:00", "FOR ME\n1. Merge !12.\n   What happened: a.\n   What to expect: d.\n"

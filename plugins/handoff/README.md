@@ -152,7 +152,7 @@ file is UTF-8: `handoff.py conf` writes it so and reads it so, whatever the loca
 | Key | Default | Means |
 |---|---|---|
 | `driver` | `tmux` | How the next session starts: `tmux` (a tab per story), `background` (`claude --bg`), or the name of an outside driver, an executable `flowkit-driver-<name>` (`screen` ships with the plugin; [`docs/drivers.md`](../../docs/drivers.md)). |
-| `reporter` | `off` | `on` starts a `<story>-report` session whenever a story's launch finds none running (in the background with that driver): it collects the story's closes and writes one final report, with one merged FOR ME list, when the story is done; the story's `Chain end:` line is the yardstick of its LEFT and of the report's first line. Each close rings it: `handoff.py record` types `closed <session>` into its pane, or wakes the background one with it. |
+| `reporter` | `off` | `on` starts a `<story>-report` session whenever a story's launch finds none running (in the background with that driver): it collects the story's closes and writes one final report when the story is done, through `handoff.py record`, its FOR ME the steps still open, each copied whole from the section that wrote it (new in 0.39.0, "A Final report goes through `record` too"); the story's `Chain end:` line is the yardstick of its LEFT and of the report's first line. Each close rings it: `handoff.py record` types `closed <session>` into its pane, or wakes the background one with it. |
 | `permission_mode` | empty | The `--permission-mode` of spawned sessions; empty keeps your default. A chain that runs while you are away needs a mode that does not stop to ask. |
 | `autoclose` | `off` | `on` lets the tick close a finished story's tab on its own (see "The tmux kit"). `/handoff:setup` offers it. |
 | `autoclose_reply` | empty | A Python regular expression for the last line of a session's last reply: with `autoclose=on`, a story's or the adhoc tab's session whose reply ends on a line it matches whole closes once idle (see "The tmux kit"). Empty closes nothing that way. New and not yet stable. |
@@ -1142,7 +1142,13 @@ requests hear nothing, and without the status line the hook stays silent.
   ` (asked early)`, and `## Final report (asked early) · <YYYY-MM-DD HH:MM>`; no other words), and
   when a FOR ME step of it lacks one of the four labels below, has no line of its own before them,
   or has `What to expect:` anywhere but last: the refusal names the step by its number and what it
-  lacks. A close's refusals of a step asked again and of a call taken alone do not apply to a
+  lacks. Its FOR ME holds the steps `flowkit-board digest` lists open for the story (one you
+  ticked, under its own key or an earlier one, stays out), each copied whole from the section that
+  wrote it, its line and its parts, the newest wording where several ask the same, and given a
+  fourth part where that section wrote three; a step of the reporter's own (several folded into
+  one, a launch left pending) has the same four parts, and no step's line names the session it
+  came from (the board's `origin` does). `flowkit-spawn` writes the path of its own plugin's
+  `handoff.py` into the reporter's brief. A close's refusals of a step asked again and of a call taken alone do not apply to a
   report, whose list stands for the closes before it; a text's file it names must be there, as in a
   close. A report appended by an older reporter, outside `record`, is read as it is.
 - **A text for you to send or paste** (a chat reply, an e-mail, a review comment), whenever the
