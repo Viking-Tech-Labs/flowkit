@@ -1978,8 +1978,8 @@ New in the next release, and not yet stable: a watch added again takes over what
 A check whose `--on-green` start its red left to you (`Next: pending`, its FOR ME step, its line in
 `flowkit-start waiting`) stayed yours after the same watch was added again, though the new one makes
 that start on green; so did a request's report. Now `add` looks at the newest watch's section of the
-story whose name is one of the new watch's (its `--name`, or `<repo dir>!<iid>`, and their `#2`,
-`#3`), or whose `Prompt:` line is its `--on-green` prompt. When that watch ended red or in a report,
+story whose name is one of the new watch's (its `--name`, else `<repo dir>!<iid>` or
+`<repo dir>@<branch>`, and their `#2`, `#3`), or whose `Prompt:` line is its `--on-green` prompt. When that watch ended red or in a report,
 left you a start or a FOR ME step, and any start it left is one the new watch makes, `add` records a
 section under that end's name, prints `took over what <name> left you at <time> (…)` and ends the
 start's waiting record:
