@@ -226,8 +226,8 @@ them.
 New, and not yet stable: a close's `Next: pending <name>` with the `Prompt:` line under it is also
 kept as data, which `flowkit-start waiting` prints ([below](#flowkit-start-a-start-by-a-program)),
 and so is a watch's section that leaves its start to you the same way.
-New in the next release, and not yet stable: a watch added again that takes over what an end of the
-same watch left you writes a section under that end's name,
+New in handoff 0.40.0 and board 0.17.0, and not yet stable: a watch added again that takes over what
+an end of the same watch left you writes a section under that end's name,
 `## <name> (re-armed as <new>) · <time>`, with `Next: watching <new>` (the `handoff` README's
 "Watches"). A reader takes the part in brackets off the name, as of any heading, reads that `Next:`
 as a close's like any other, and lists no FOR ME step of a watch's section that a later watch's
@@ -905,8 +905,8 @@ workspace and what each of them launched, for a program that offers to make thei
 - **A task** is a story the board reads as one and would show as live: a session of it runs (its
   reporter aside) or a watch of it is open; else it is not over by its file and the file changed
   within the board's 7 days. Not over: its last section is no Final report, and it has no close
-  yet, a session a close started has not closed (new in the next release: a close of it in another
-  story counts from the minute of its newest promise here, of its launch in a story with no close
+  yet, a session a close started has not closed (new in handoff 0.40.0 and board 0.17.0: a close of
+  it in another story counts from the minute of its newest promise here, of its launch in a story with no close
   yet, where one whose every launch closed so is over), or its last close's `Next:` is `queued`,
   `watching` a watch whose section is not in, `pending` with a start that was not discarded, or
   words of none of the forms. A story filed under
