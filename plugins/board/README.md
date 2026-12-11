@@ -56,11 +56,11 @@ a step of theirs is still open), fold into one line that unfolds.
   Claude Code's own record of each busy session's process, `~/.claude/sessions/<pid>.json`, never a
   transcript. The Pane says `free, N watches only` beside a working session that only keeps
   watches, and, while sessions from before the restart are missing or a restore runs, a RESTORE
-  line under CAPACITY: how many are missing (new in 0.15.0, by role once every one's is known:
+  line under CAPACITY: how many are missing (new in 0.19.0, by role once every one's is known:
   `3 sessions from before the restart missing (1 coordinator, 2 slices)`), how many in a tmux pane
   (and tried), whether `flowkit-capacity restore` can bring them back, and the last restore's run
-  (new in 0.15.0, after one since the boot that declined, `restore_cmd declined at 10:02: <what it said>`
-  in place of the last two). New in 0.15.0, while `handoff`'s hold after a restart holds the queue (0.38.0),
+  (new in 0.19.0, after one since the boot that declined, `restore_cmd declined at 10:02: <what it said>`
+  in place of the last two). New in 0.19.0, while `handoff`'s hold after a restart holds the queue (0.41.0),
   the CAPACITY line says `restart hold until 10:15: 2 sessions from before the restart not back`,
   and its `next ~HH:MM` is no earlier than that; for it the board reads
   `~/.claude/capacity/restart-hold-off` too, which `flowkit-capacity restart-hold off` writes. To know
@@ -359,14 +359,14 @@ last pass before the boot ran, or `null`; `missing` the sessions that ran before
 not back: not seen since, not live now (by id, else the same name and folder), of no recorded
 close (a story file's `Session: <id>` line) and within 24 hours of the boot; each `id`, `name` (else
 its folder, else the start of its id), `cwd`, `pane` (`null` for none), `restorable` (a tmux pane
-was recorded), `tried` (the last restore of this boot did not bring it back) and, new in 0.15.0,
+was recorded), `tried` (the last restore of this boot did not bring it back) and, new in 0.19.0,
 `role` (`coordinator`, `slice`, `reporter` or `one-off`, as `handoff` worked it out when it turned
 the file; `null` before the boot's first pass and in a file of `handoff` 0.37.0) and `story` (a
 slice's story, else `null`). `command` is whether `capacity.conf` names a `restore_cmd`, and `run`
 the last restore, `{state, started, ended, result, said}` (`state` `running` or `done`; `result`
-`done`, `partly`, `unknown`, new in 0.15.0 `declined` (the command restored nothing here), or `null`;
-`said`, new in 0.15.0, the command's last line, `null` before it ran or when it printed none), else
-`null`. New in 0.15.0, `hold` is `{until}` (epoch milliseconds) while `handoff`'s hold after a restart
+`done`, `partly`, `unknown`, new in 0.19.0 `declined` (the command restored nothing here), or `null`;
+`said`, new in 0.19.0, the command's last line, `null` before it ran or when it printed none), else
+`null`. New in 0.19.0, `hold` is `{until}` (epoch milliseconds) while `handoff`'s hold after a restart
 holds the queue (its README's "After a restart": a `restore_cmd` is named, a session that ran in a
 tmux pane just before the boot is missing, no restore of this boot has ended but a declined one,
 `restart-hold off` has not run since the boot, and `until`, 15 minutes after the tick's first pass of
@@ -457,7 +457,7 @@ it sleeps until (its `state` is `waiting-at` until then, `pending` from its firs
 |---|---|
 | `at` | when `status.json` was written |
 | `slots`, `used` | how many sessions may run at once and how many do; `used` is `null` when the sessions could not be counted |
-| `queue` | the launches that wait, oldest first: `id`, `name`, `story`, `tree` (the folder it starts in), `needs` (the resources it asked for), `by` (who queued it), `why` (the sentence to show), `queuedAt`, `eta` (when it is expected to start, or `null`; new in 0.15.0, no earlier than `restore.hold`'s `until` while it holds) and `waits`: `null` for a slot or a resource, `restore` while a tmux server may still be restoring its sessions (it resolves by itself), `server` when no tmux server runs (this one is yours to start); new in 0.12.0, and not yet stable, `group`: the part of the line it waits in, `watch` (a watch's launch), `first` (put first by `flowkit-capacity start`), `priority` or `queue` (the rest), in the order the drain takes them: the rows sorted by `group` in that order, then by `id`, are numbered as `flowkit-capacity status` numbers them (a `status.json` of `handoff` 0.33.0 or older has no group: it is worked out from `by` and `first`, and is never `priority`) |
+| `queue` | the launches that wait, oldest first: `id`, `name`, `story`, `tree` (the folder it starts in), `needs` (the resources it asked for), `by` (who queued it), `why` (the sentence to show), `queuedAt`, `eta` (when it is expected to start, or `null`; new in 0.19.0, no earlier than `restore.hold`'s `until` while it holds) and `waits`: `null` for a slot or a resource, `restore` while a tmux server may still be restoring its sessions (it resolves by itself), `server` when no tmux server runs (this one is yours to start); new in 0.12.0, and not yet stable, `group`: the part of the line it waits in, `watch` (a watch's launch), `first` (put first by `flowkit-capacity start`), `priority` or `queue` (the rest), in the order the drain takes them: the rows sorted by `group` in that order, then by `id`, are numbered as `flowkit-capacity status` numbers them (a `status.json` of `handoff` 0.33.0 or older has no group: it is worked out from `by` and `first`, and is never `priority`) |
 | `resources` | each declared resource: `name`, `session` (the id of the session that holds it, `me` for a test hold of your own, `null` when free), `holder` (that session's name), `story`, `why`, `since`, `until`, and (new in 0.6.0, not yet stable) `stop`: on a free resource that `handoff`'s minute pass stopped after it sat free (its `stop` line), `{"state": "stopped", "at": <when>, "code": null}`, or `"state": "failed"` with the stop command's `code` in words (`"exit 1"`, `"timeout"`) once it gave up; `null` otherwise, from the first lease after, and once a session ran a command on it without one (a `status.json` of `handoff` 0.25.0 or older has none: `null`). It says what flowkit did, not whether the resource is down now: one you started by hand outside a session still says `stopped` |
 | `stalled` | the names of the sessions the gate counts as stalled |
 
