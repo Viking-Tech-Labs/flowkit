@@ -144,9 +144,9 @@ in `notes` and has `from: "restore"`; other reasons have no `from`.
 (epoch seconds) and `by`. While it is younger than the last boot, the gate queues every launch,
 a chain's next slice and a watch's launch too, with why `restart hold`; the drain starts none and
 `flowkit-capacity start` exits 11. Once the machine has booted again it counts no more, and the
-first tick removes it; new in `handoff` 0.38.0, with a `restore_cmd` the hold after a restart
+first tick removes it; new in `handoff` 0.41.0, with a `restore_cmd` the hold after a restart
 ([below](#after-a-restart-restore)) holds the queue from then on, under its own rule. Read the file to
-know that a restart is planned; write it only through the command. New in `handoff` 0.38.0: every
+know that a restart is planned; write it only through the command. New in `handoff` 0.41.0: every
 `off` also writes `~/.claude/capacity/restart-hold-off`, `{"at": <epoch seconds>, "by": "<who>",
 "bootId": "<the boot's id>"}`, which lifts the hold after a restart for the rest of that boot; a
 reader with no boot id takes it as of this boot when its `at` is at or after the boot. Full text: the
@@ -163,7 +163,7 @@ environment, its process group gone after 120 seconds, then waits for the missin
 ran in a tmux pane (`restorable`) to be listed again: until all are back, 30 seconds pass with none
 new, or 120 seconds. It runs nothing when none is restorable, and refuses a run while another's
 worker lives. With `--detach` it returns as soon as the worker has its job; without, once the run
-is over. New in `handoff` 0.38.0: your command exits 75 (`EX_TEMPFAIL`), on purpose only, when it
+is over. New in `handoff` 0.41.0: your command exits 75 (`EX_TEMPFAIL`), on purpose only, when it
 restored nothing here (a tmux server runs already, say): the run is `declined`, waits for nobody
 and marks nobody `tried`. It must not launch through `flowkit-spawn`: after a restart every launch
 waits for the sessions from before it, its own too.
@@ -174,7 +174,7 @@ waits for the sessions from before it, its own too.
 | 22 | `partly` | not all came back: the rest are `tried` |
 | 23 | `refused` | not run; `why` says why: `no-command` (no `restore_cmd`), `running` (a run is at work), `unknown` (`claude agents` did not answer) |
 | 24 | `unknown` | `claude agents` did not answer at the end, or the worker ended with no result |
-| 25 | `declined` | new in `handoff` 0.38.0: your command exited 75, it restored nothing here; nobody is tried |
+| 25 | `declined` | new in `handoff` 0.41.0: your command exited 75, it restored nothing here; nobody is tried |
 
 A crash exits 1 and a usage error 2, as with any command. `--json` prints one object always, with
 the same exit code:
@@ -190,14 +190,14 @@ the same exit code:
 
 `why` is set with `refused` alone; `state` is `running` or `done`; times are epoch seconds. A session
 is `id`, `name` (else its folder, else the start of its id), `cwd`, `pane`, `restorable`, `tried`,
-new in `handoff` 0.38.0 `role` (`coordinator`, `slice`, `reporter`, `one-off`, or null when the
+new in `handoff` 0.41.0 `role` (`coordinator`, `slice`, `reporter`, `one-off`, or null when the
 release before turned the file) and `story` (a slice's story, else null), and once back `as` (the id
 it runs as, when that is another) and `status`, both null while it is not; `ran` is what the command
-did (`code`, `why`, `lines`, and new in 0.38.0 `said`: its last line, of its errors first when it
+did (`code`, `why`, `lines`, and new in 0.41.0 `said`: its last line, of its errors first when it
 exited other than 0, else of its output first, with terminal sequences and control characters taken out,
 null for none), null before it ran. Pass over a key or a word you do not know.
 
-New in `handoff` 0.38.0, and not yet stable: launches wait after a restart. With a `restore_cmd`
+New in `handoff` 0.41.0, and not yet stable: launches wait after a restart. With a `restore_cmd`
 set, while a session that ran in a tmux pane just before the boot is missing, the gate queues every
 launch with why `restart hold`, the drain starts none and `flowkit-capacity start` exits 11, until
 they are back, a restore of this boot has ended (a `declined` one does not count), 15 minutes after
@@ -1378,7 +1378,7 @@ that launches into the server it started need not wait for its third minute. Wha
 told by `claude agents`, not by the option: `restore` waits for the sessions themselves. It brings
 them back in their panes and never through `flowkit-spawn`, whose launches wait after a restart for
 the very sessions it brings back ([After a restart](#after-a-restart-restore)); when a server runs
-already and it restores nothing into it, it exits 75 (new in `handoff` 0.38.0).
+already and it restores nothing into it, it exits 75 (new in `handoff` 0.41.0).
 
 A new server starts without the option, so with nothing that sets it a missing session is made
 from the server's third minute on. flowkit never starts a tmux server by itself: `flowkit-start
@@ -1595,7 +1595,7 @@ until a release's notes say they stay, and while they do `version` does not coun
   command, run}`, read from `capacity/running.json` and `capacity/restore.json` as `flowkit-capacity
   restore` reads them ([After a restart](#after-a-restart-restore)); `null` when nothing is missing
   and no run is known. A button that brings them back runs `flowkit-capacity restore --detach`.
-  New in board 0.15.0, with `handoff` 0.38.0: each missing session's `role` (`coordinator`,
+  New in board 0.19.0, with `handoff` 0.41.0: each missing session's `role` (`coordinator`,
   `slice`, `reporter`, `one-off`, or `null` while unknown) and `story` (a slice's story, else
   `null`); the run's `said` (the command's last line, `null` for none) and the result `declined`
   (it restored nothing here); and `hold`, `{"until": <ms>}` while launches wait for the sessions
