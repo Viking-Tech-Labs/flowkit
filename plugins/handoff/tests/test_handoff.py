@@ -2602,7 +2602,8 @@ esac
         typed = lambda prompt="carry on with the second one": self.context(10, prompt)
         self.idle(5)
         typed("Repo: /Users/me/repo   Session: demo-s1\n\nToday: …")
-        stamp = self.set_flag(time.time() - 31 * 60, by="coord-a")
+        effect = time.time() - 31 * 60  # one instant for both writes of this flag: a minute may roll over between them
+        stamp = self.set_flag(effect, by="coord-a")
         typed()
         self.assertTrue(self.flag.exists(), "off until idle_release=on")
         self.assertEqual(self.handoff("conf", "idle_release", "on").returncode, 0)
@@ -2616,10 +2617,10 @@ esac
         typed("<task-notification>\n<task-id>b1</task-id>")
         self.context(10)
         self.assertTrue(self.flag.exists(), "a task's notice and a batch of tool calls are not the user typing")
-        self.set_flag(time.time() - 29 * 60, by="coord-a")
+        self.set_flag(time.time() - 28 * 60, by="coord-a")  # 28: its stamp drops the seconds, up to a minute older
         typed()
         self.assertTrue(self.flag.exists(), "the first half hour of a flag: the goodnight prompts")
-        self.assertEqual(self.set_flag(time.time() - 31 * 60, by="coord-a"), stamp)
+        self.assertEqual(self.set_flag(effect, by="coord-a"), stamp)
         os.utime(self.flag)  # an unattended close re-stamped it since: the half hour still counts from its effect
         self.assertIn(f"in effect since {stamp}", self.context(10))
         heard = typed()
