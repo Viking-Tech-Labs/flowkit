@@ -14,9 +14,9 @@ useful with that plugin; a file in the same format from anywhere else works too.
 | Card | Meant when |
 |---|---|
 | **NEEDS YOU** | a session of the story waits on you (a question, a permission), or a pane of its tab sits at a start-up prompt (`parked at a start-up prompt: <its first line>`: no session exists yet, so none is listed), or the last close left a launch pending (`Next: pending <name>`, until `flowkit-start discard` ends it with a `> discarded <name>` line below that close) or a free-text `Next:` |
-| **STALLED** | no session of the story is working or waiting, and a session any close promised (`Next: started …`) never wrote its own close: it never came up, ended, or sits idle at its prompt. A new session gets 10 minutes to come up first; a stalled story nobody touches for seven days folds into the "more" line. New in the next release: a close of that session in another story, written at or after the minute of the story's newest close that promised it (of its launch, in a story with no close yet), counts too: a launch whose brief filed its close elsewhere |
+| **STALLED** | no session of the story is working or waiting, and a session any close promised (`Next: started …`) never wrote its own close: it never came up, ended, or sits idle at its prompt. A new session gets 10 minutes to come up first; a stalled story nobody touches for seven days folds into the "more" line. New in 0.17.0: a close of that session in another story, written at or after the minute of the story's newest close that promised it (of its launch, in a story with no close yet), counts too: a launch whose brief filed its close elsewhere |
 | **running** | a session of the story is working, or the promised one is still starting, or the last close queued its successor (`Next: queued <name>`: it waits for a slot, not for you, until a session of that name comes up; one that then ends without a close stalls the story), or a watch of the story is open (`watching <name>`: a script polls a pipeline and no session waits, see "Watches") |
-| **done** | a `## Final report` newer than the last close (not one asked early), or the last close says `Next: none` with nothing working, or every launch it left pending was discarded (`launch discarded: <names>`; new in 0.4.0), or the sessions it started closed in another story (`closed in <stories>`; new in the next release) |
+| **done** | a `## Final report` newer than the last close (not one asked early), or the last close says `Next: none` with nothing working, or every launch it left pending was discarded (`launch discarded: <names>`; new in 0.4.0), or the sessions it started closed in another story (`closed in <stories>`; new in 0.17.0) |
 
 A story's sessions are the names in its file: every close's section name and every name a `Next:`
 line gives, plus `<story>-report`. Sessions idle at their prompt do not hold a story open. A
@@ -25,7 +25,7 @@ session that belongs to no story shows only when it needs you.
 The FOR ME list is every close's steps, newest first, a step repeated in a later close folded into
 that one. A final report cuts it (new in 0.6.0): the newest `## Final report`'s own list stands for
 every section before it, and the steps of each section after it (a watch's, a fix's close) join
-it. New in the next release: a watch's section that a later watch's section of its name follows
+it. New in 0.17.0: a watch's section that a later watch's section of its name follows
 lists none, since that later one is the watch added again (handoff's "Watches"), which took over
 the start and the steps its end left you. Click a `[ ]`
 or its text, press its number key while the Pane has the keyboard (`ctrl+x` then `tab`, or a
@@ -404,7 +404,7 @@ object too (before, a story file without a close gave none). Its file holds `> l
 no section, so `closes` is `0`, `next` is empty, and `sessions` and `members` are the names those
 lines carry. Each of them owes a close, as a session that a close promised does: `why` says
 `n-s1 working, no close yet`, `n-s1 sits idle, no close` (stalled), `n-s1: no session, no close`
-(stalled), or `n-s1 starting` in the ten minutes after its newest launch; new in the next release,
+(stalled), or `n-s1 starting` in the ten minutes after its newest launch; new in 0.17.0,
 `closed in <stories>` (done) once each launch closed in another story since. A file with neither a
 close nor a launch (a draft) is still no story. The Pane, `/where` and `/forme` show the stories
 that have a close, as before.

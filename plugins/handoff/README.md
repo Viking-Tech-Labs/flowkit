@@ -1974,7 +1974,7 @@ flowkit-watch add --story <slug> --check '<command>' --name <n> --at 'YYYY-MM-DD
   `flowkit-spawn` of this version ends it and starts one that does. The tick starts a poller
   only where none runs.
 
-New in the next release, and not yet stable: a watch added again takes over what its end left you.
+New in handoff 0.40.0, and not yet stable: a watch added again takes over what its end left you.
 A check whose `--on-green` start its red left to you (`Next: pending`, its FOR ME step, its line in
 `flowkit-start waiting`) stayed yours after the same watch was added again, though the new one makes
 that start on green; so did a request's report. Now `add` looks at the newest watch's section of the
