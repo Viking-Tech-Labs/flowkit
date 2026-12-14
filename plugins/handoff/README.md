@@ -753,7 +753,8 @@ flowkit-session continue <session>              types its continue now, after a 
 flowkit-session stop <session>                  ends its turn with one Escape, only while it works and
                                                 asks nothing (new in 0.32.0)
 flowkit-session tell <session> <text> [--stop]  one line while it runs; --stop ends its turn first
-                                                (new in 0.32.0)
+                                                (new in 0.32.0); a session's line opens with
+                                                `From session <name>, not the user.` (new in 0.44.0)
 flowkit-session hand <session> <text>           hands it a piece of work, with its id, and records it
                                                 (new in 0.32.0)
 flowkit-session hand --into <story> [--handover <id>]
@@ -814,6 +815,19 @@ next pause, minutes later. The note goes in before the keys, so the hook finds i
 line is read, and comes out again when the line is refused: a refused line is noted nowhere. A note
 that cannot be written stops no line. A note leaves the file 8 days after its `at`, as a
 hand-over's line does.
+
+New in 0.44.0, and not yet stable: a line a Claude Code session sends with `tell` opens with
+flowkit's own words, `From session <name>, not the user. `, before the text on the same line:
+`<name>` is the nearest session among the processes above `tell`, never `CLAUDE_PID`, which a tmux
+server's panes inherit. Where that name is no one word, where Claude Code's `CLAUDECODE` says a
+session runs it, and where the processes cannot be listed, the words are `From a session, not the
+user. `. No option sets or drops them. The app and your own terminal, with no session above them
+and no `CLAUDECODE`, type the line as given; a shell in a pane of a tmux server a session started
+inherits `CLAUDECODE` and gets the second form. A session that reads such a line takes it as
+another session's, never as your word, and a prompt hook of yours can tell it by its first words.
+The `> told` line and the note's `sha256` are of the line as typed, those words included. A
+close sends with `tell` what would have been a step asking you to tell a session something ("A
+step in four parts").
 
 New in 0.18.0: `claim` answers `flowkit continued it` only once `--wait` is over (5 seconds
 without it), and `release` is exit 3 when the claim was already gone. Help is only the word right
@@ -1146,14 +1160,21 @@ requests hear nothing, and without the status line the hook stays silent.
   files written before are read as they are. New in 0.39.0, and not yet stable: a FOR ME step of a
   Final report counts as ticked when the newest section before that report that lists the same
   words has it ticked (the board README, "Ticked under an earlier key"), so a close may list it again
-  as a new ask.
+  as a new ask. New in 0.44.0, and not yet stable, it refuses in every section it records, a
+  close, a Final report or a watch's: a FOR ME step without its four labels ("A step in four
+  parts", below), a step whose one line or What to do tells you to tell, ask, say to or type into
+  a session, a coordinator or a pane, and a step whose line asks for a `(message to <Name>)` and
+  whose What to do names no saved text (below). Each refusal names the step, its section and what
+  to do instead.
 - **A Final report goes through `record` too** (new in 0.39.0, not yet stable): the reporter writes
   it with `handoff.py record <story>`, which refuses it, writing nothing, under a heading the board
   does not read as a final report (it reads `## Final report · <YYYY-MM-DD HH:MM>`, which may end in
   ` (asked early)`, and `## Final report (asked early) · <YYYY-MM-DD HH:MM>`; no other words), and
   when a FOR ME step of it lacks one of the four labels below, has no line of its own before them,
   or has `What to expect:` anywhere but last: the refusal names the step by its number and what it
-  lacks. Its FOR ME holds the steps `flowkit-board digest` lists open for the story (one you
+  lacks. New in 0.44.0, the reporter, which sends nothing, leaves a step that tells you to tell a
+  session something out of FOR ME and names it under OPEN, for the coordinator that reads the
+  report. Its FOR ME holds the steps `flowkit-board digest` lists open for the story (one you
   ticked, under its own key or an earlier one, stays out), each copied whole from the section that
   wrote it, its line and its parts, the newest wording where several ask the same, and given a
   fourth part where that section wrote three; a step of the reporter's own (several folded into
@@ -1187,7 +1208,8 @@ requests hear nothing, and without the status line the hook stays silent.
   the session that wrote the step, its `origin`). A step that can wait says so in its one line, in
   the middle of the sentence (`Merge !12 once its pipeline is green`, `…, after the release`, `…
   (optional)`), where the board reads a wait. A step that asks you to send a person a text says so
-  in its one line, `(message to <Name>)`, and names the text's file under What to do. A step never
+  in its one line, `(message to <Name>)`, and names the text's file under What to do (`record`
+  refuses one that names none, new in 0.44.0). A step never
   sends you to another section, a DONE or "the line above" for what it needs. A list inside a step
   uses `-`: a line indented three spaces or fewer that starts with a number is read as a new step:
 
@@ -1207,6 +1229,20 @@ FOR ME
   a close that lists it again with its parts reworded asks the same step (and `record` refuses it
   while it is not ticked, as above). A step without its four labels is refused, in a close as in a
   Final report (above); a story file written before is read as it is.
+
+  New in 0.44.0, and not yet stable: a step never asks you to tell, ask, say to or type into a
+  session, a coordinator or a pane. What a session can be told, the closing session sends itself
+  with `flowkit-session tell`, to the session that needs it or the workspace's coordinator, the
+  text ending "no reply needed" and opened by flowkit's sender's words ("Sessions from outside"),
+  and lists it under DONE as "Told <name>: …", under OPEN when `tell` refused it. A step may still
+  ask for a slash command, a shell command into a pane of its own, an answer to a question a
+  session asks there, the app's Done, Tell, or a message to a person. An approval (a merge, a
+  release, a production command) is never sent between sessions: it stays a step that asks for
+  your word and names no session to type it into. A condition on someone's answer, a habit and a
+  standing option are no steps; an optional step is one, and says so (`… (optional)`). A step of
+  an earlier close whose whole action a session did (it sent the relay, ran the command) that
+  session ticks with `flowkit-board tick <key>` and names under DONE; one with any part left for
+  you it never ticks.
 
 Unattended (`overnight`, the away flag set, or a headless run without the question tool) the close
 never asks: it takes the recommended option at every fork, marks it "(auto)" and lists it under
