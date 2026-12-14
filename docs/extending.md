@@ -1582,8 +1582,9 @@ until a release's notes say they stay, and while they do `version` does not coun
   close whose `Next:` names no session's start), `open` (a request named and not merged, or a watch
   it waits for), `merged` (a watch it waits for and a request of its window merged; one closed
   without a merge is not), `done` (a close whose `Next:` is none, or a final report, with no
-  request open; new in board 0.20.0, a final report is `working` or `needs-you` while a session a
-  `> launched` line of the window started runs with no close of its own there),
+  request open; new in board 0.20.0, a session a `> launched` line of the window started holds the
+  target `working` or `needs-you` while it runs with no close of its own there, a final report
+  notwithstanding, and one that ended or is gone changes nothing),
   `ended` (its sessions gone with no close; a session nothing shows yet counts as
   `working` for ten minutes from its launch or from the close that started it, as on its card). A
   session a close of the window started, queued or left pending takes the target with it until its

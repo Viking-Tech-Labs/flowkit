@@ -421,9 +421,10 @@ from its `at`, the open ones first, then the oldest first: `id`, `at`, `session`
 `queuePlace`, `eta`, `requests`, `outputs` (the texts saved beside the story meanwhile) and
 `closedAt`, its state worked out from the file below its line, down to the next such line, and
 from the closes further down of the sessions it owes; the hand-over shows its least advanced
-target's, `sent` while it has none. New in 0.20.0 (decision 195): a target whose window ends on a
-final report is `working` (or `needs-you`) while a session a `> launched` line of its window
-started runs with no close of its own there, and `done` once that session closed or is gone. A `> handover` line is no
+target's, `sent` while it has none. New in 0.20.0 (decision 195): a session a `> launched` line of a target's window
+started holds the target `working` (or `needs-you`) while it runs with no close of its own there, a
+final report at the window's end notwithstanding. Such a session that ended or is gone changes
+nothing: the target reads as before. A `> handover` line is no
 part of a section either. New in 0.15.0, and not yet stable, with `handoff` 0.38.0 (entry 34, amending
 decision 122): `reply`, what the session it was handed to answered, `{text, at}` or `null`: the last
 text of its turn that read the hand-over (`~/.claude/flowkit/handover-replies.jsonl`, which handoff's
