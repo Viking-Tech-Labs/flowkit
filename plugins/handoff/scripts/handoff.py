@@ -2844,7 +2844,7 @@ def sender():
     own tools, the app and a terminal, which no session runs. Flowkit's own: no argument, nor CLAUDE_PID, sets or drops it."""
     row = caller()
     if row:
-        return f"From session {row['name']}, not the user. " if SAFE.match(row.get("name") or "") else "From a session, not the user. "
+        return f"From session {row['name']}, not the user. " if SAFE.fullmatch(row.get("name") or "") else "From a session, not the user. "
     return "From a session, not the user. " if in_session() else ""
 
 

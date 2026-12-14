@@ -4978,6 +4978,7 @@ esac
         self.assertEqual(json.loads(notes.read_text().splitlines()[-1])["sha256"], digest("go on"))
         nameless = "From a session, not the user. go on"
         self.assertEqual(told("go on", by="my work"), (0, "told", typed(nameless), nameless), "a name of two words")
+        self.assertEqual(told("go on", by="s9\n"), (0, "told", typed(nameless), nameless), "a name that ends in a line feed is no one word")
         self.assertEqual(told("go on", by=None, CLAUDECODE="1"), (0, "told", typed(nameless), nameless),
                          "Claude Code's variable: a session's, though none is found above")
         self.assertEqual(told("go on", CLAUDE_PID=str(self.pid)), (0, "told", typed(line), line), "never what CLAUDE_PID says")
