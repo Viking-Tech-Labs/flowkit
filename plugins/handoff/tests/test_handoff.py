@@ -227,8 +227,9 @@ class Handoff(unittest.TestCase):
         reporter = text("scripts", "reporter.md")
         for words in ("stays out too: you send nothing, so name it under OPEN, for the coordinator that reads this report",
                       "An approval (a merge, a release, a production command) stays a step",
-                      "one that tells the user to tell a session something, and a `(message to <Name>)` step"):
+                      "and one that tells the user to tell a session something, and names the step"):
             self.assertIn(words, reporter)
+        self.assertNotIn("names no saved text", reporter, "a final report's copied message step is not refused")
         walk = text("scripts", "todo-walk.md")
         self.assertIn("send it yourself with `flowkit-session tell <session> \"<text>\"`", walk)
         self.assertIn("An approval (a merge, a release, a production command) is theirs: you never send it", walk)
@@ -527,6 +528,10 @@ class Handoff(unittest.TestCase):
         self.assertEqual(record("paste my-story.sam.md to her.").returncode, 0, "the bare name of a text beside the story")
         self.assertEqual(record("paste the question to her.", "Send Sam the copy question.").returncode, 0,
                          "with no mark it is no message step: the check's to find (156)")
+        out = self.handoff("record", "my-story", stdin="## Final report · 2026-12-14 11:00\nFOR ME\n1. Send Sam the copy question "
+                           f"(message to Sam).{PARTS}\n")
+        self.assertEqual((out.returncode, out.stderr), (0, ""), "a final report copies a step as its section left it: the "
+                                                                "reporter has no text to save")
 
     def test_a_final_report_asked_early_ends_no_story(self):
         """story_over, as the board's card: a Final report asked early is the story's cut, and the story goes on; its

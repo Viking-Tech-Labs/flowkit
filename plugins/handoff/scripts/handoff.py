@@ -25,10 +25,11 @@ saved prompts and story files. The skills call this with plain arguments; nothin
                                                  a FOR ME line holds "(auto)", a call taken alone, which
                                                  goes into DONE's "Decided alone: …" (a Final report and a
                                                  watch's section are not checked); and, in every section,
-                                                 when a FOR ME step lacks one of its four parts, tells the
-                                                 user to tell a session something (the session sends it
-                                                 itself), or asks for a message to a person and names no
-                                                 saved text under What to do
+                                                 when a FOR ME step lacks one of its four parts or tells
+                                                 the user to tell a session something (the session sends
+                                                 it itself), and, but in a Final report, when one asks for
+                                                 a message to a person and names no saved text under What
+                                                 to do
   handoff.py chain-end <story> [<value|words>]   the story file's `Chain end:` line (what the chain's last
                                                  slice leaves behind): print it, or none; with a chain_end=
                                                  value or your own words, write it into the header
@@ -4007,10 +4008,11 @@ def message_unsaved(slug, text):
     """Why a FOR ME step that asks for a message to a person, `(message to <Name>)` in its one line, names no saved
     text under its What to do, or None: the text is a file beside the story (save-text), `<slug>.<name>.md` by its path
     or its bare name, so that the board offers it to copy; a doc or another story's text is none. That the named file is
-    there is texts_unreached's to say."""
+    there is texts_unreached's to say. A Final report's steps are not read: its reporter copies a step as the section that
+    wrote it left it, and has no text to save."""
     close = story_read(text.encode("utf-8", errors="replace"))
     for section in close["sections"] if close else []:
-        for n, said in enumerate(section["forMe"], 1):
+        for n, said in enumerate([] if section["final"] else section["forMe"], 1):
             to = MESSAGE.search(step_head(said))
             if to and not any(os.path.basename(word).startswith(f"{slug}.") and "." in os.path.basename(word)[:-3]
                               and not word.endswith(".tests.md")
