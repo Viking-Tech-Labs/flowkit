@@ -1205,8 +1205,8 @@ FOR ME
   reads"). The step's tick key is made of its one line alone, the words before its first label (its whole
   text where nothing stands before it), so
   a close that lists it again with its parts reworded asks the same step (and `record` refuses it
-  while it is not ticked, as above). A close's step without labels is read as before; a Final
-  report's is refused (above).
+  while it is not ticked, as above). A step without its four labels is refused, in a close as in a
+  Final report (above); a story file written before is read as it is.
 
 Unattended (`overnight`, the away flag set, or a headless run without the question tool) the close
 never asks: it takes the recommended option at every fork, marks it "(auto)" and lists it under
