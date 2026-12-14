@@ -520,6 +520,8 @@ class Handoff(unittest.TestCase):
         self.assertIn("names no saved text under What to do", record("paste it to her.", f"Send Sam the question in {text} "
                                                                                     "(message to Sam).").stderr,
                       "named in the one line alone")
+        self.assertIn("names no saved text under What to do", record("paste /Users/me/docs/v1.2.md to her.").stderr, "a doc is none")
+        self.assertIn("names no saved text under What to do", record("paste other.sam.md to her.").stderr, "nor is another story's text")
         self.assertFalse(story.exists(), "a refused record writes nothing")
         self.assertEqual(record(f"paste `{text}` to her.").returncode, 0)
         self.assertEqual(record("paste my-story.sam.md to her.").returncode, 0, "the bare name of a text beside the story")

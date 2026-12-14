@@ -4005,13 +4005,15 @@ MESSAGE = re.compile(r"\(message to ([^()]*[^()\s][^()]*)\)", re.I)  # the board
 
 def message_unsaved(slug, text):
     """Why a FOR ME step that asks for a message to a person, `(message to <Name>)` in its one line, names no saved
-    text under its What to do, or None: the text is a file beside the story (save-text), a dotted `.md` name there, so
-    that the board offers it to copy. That the named file is there is texts_unreached's to say."""
+    text under its What to do, or None: the text is a file beside the story (save-text), `<slug>.<name>.md` by its path
+    or its bare name, so that the board offers it to copy; a doc or another story's text is none. That the named file is
+    there is texts_unreached's to say."""
     close = story_read(text.encode("utf-8", errors="replace"))
     for section in close["sections"] if close else []:
         for n, said in enumerate(section["forMe"], 1):
             to = MESSAGE.search(step_head(said))
-            if to and not any("." in os.path.basename(word)[:-3] and not word.endswith(".tests.md")
+            if to and not any(os.path.basename(word).startswith(f"{slug}.") and "." in os.path.basename(word)[:-3]
+                              and not word.endswith(".tests.md")
                               for word in MD_FILE.findall(step_part(said, "What to do") or "")):
                 return (f"FOR ME step {n} of {section['name']}, {said[:80]!r}, asks for a message to {to.group(1).strip()} "
                         f"and names no saved text under What to do. Save the text, alone and ready to paste, with "
