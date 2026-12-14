@@ -747,8 +747,9 @@ A step's `files` (new in 0.21.0, decision 189 of the app's feedback, and not yet
 paths its What to do names (`~/…`, `$CLAUDE_CONFIG_DIR/…`, `/…`), at most four, as the check is told
 of them: `path` as written, `isThere`, `isChanged` (written after the minute of the step's section;
 `null` when it is not there), and `holds` and `lacks`: which of the step's lines in backticks that
-are no path its text has, white space aside (`null` when it is not there, or holds more than a
-megabyte, or could not be read). A path that is a folder (a `cd`'s) is left out, and so is a slash
+are no path are a line of it, white space aside, one that stands there only as a part of a longer
+line being lacked (`null` when it is not there, or holds more than a megabyte, or could not be
+read). A path that is a folder (a `cd`'s) is left out, and so is a slash
 command (`/exit`), which reads as a path; neither takes one of the four places. `text` gives them
 on the step's `Files:` line, each path there (changed or unchanged since the step, the lines it
 holds and lacks) or not there, and the check's prompt reads a file that changed since the step and

@@ -2630,8 +2630,9 @@ const fileWords = (f: NamedFile): string =>
 const SLASH_COMMAND = /^\/[a-z][\w:-]*$/
 // The files a step's What to do (its whole text where it has no parts) names by path, the first ASK_FILES that `look`
 // tells of (a folder and a slash command take no place): changed means written after the minute of the step's
-// section, and a line is held where the file's text has it, white space aside. The step's lines are its spans in
-// backticks that are no path of it.
+// section, and a line is held where it is a whole line of the file, white space aside: one that stands there as a
+// part of a longer line (`#night=on`) is not held, and no step gets a file's text out of the check a letter at a
+// time. The step's lines are its spans in backticks that are no path of it.
 export const filesOf = (step: Pick<ExportedStep, 'text' | 'at' | 'parts'>, look: Look): NamedFile[] => {
   const todo = step.parts?.todo ?? step.text
   const flat = (s: string): string => s.split(/\s+/).filter(Boolean).join(' ')
@@ -2645,13 +2646,13 @@ export const filesOf = (step: Pick<ExportedStep, 'text' | 'at' | 'parts'>, look:
       told.push({ path, isThere: false, isChanged: null, holds: null, lacks: null })
       continue
     }
-    const text = seen.text === null ? null : flat(seen.text)
+    const rows = seen.text === null ? null : new Set(seen.text.split('\n').map(flat))
     told.push({
       path,
       isThere: true,
       isChanged: seen.modified >= step.at + 60_000,
-      holds: text === null ? null : lines.filter(l => text.includes(l)),
-      lacks: text === null ? null : lines.filter(l => !text.includes(l)),
+      holds: rows === null ? null : lines.filter(l => rows.has(l)),
+      lacks: rows === null ? null : lines.filter(l => !rows.has(l)),
     })
   }
   return told
