@@ -1762,9 +1762,13 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
     const chips = [...(card?.chips ?? []), ...snap.loose].filter(c => !c.isReporter)
     const closed = new Set(w.sections.filter(s => !s.isFinal).map(s => s.name))
     // what the window still owes: its launches, the sessions its closes started, queued or left for the user, and the
-    // watches they named, each until a section of its name stands in the window
+    // watches they named, each until a section of its name stands in the window. Beside its own, a launch of a window
+    // that has sections counts while its session runs (195): one that is gone changes nothing
     const owed = new Map<string, Next['kind'] | 'launch'>()
-    const launches = [...(w.name === null ? [] : [w.name]), ...w.launched]
+    const launches = [
+      ...(w.name === null ? [] : [w.name]),
+      ...w.launched.filter(n => w.sections.length === 0 || chips.some(c => c.name === n && c.state !== 'ended')),
+    ]
     for (const n of launches) owed.set(n, 'launch')
     for (const s of w.sections) for (const next of s.nexts) for (const n of next.names) owed.set(n, next.kind)
     for (const n of [...owed.keys()]) if (closed.has(n) || (owed.get(n) === 'pending' && w.discarded.includes(n))) owed.delete(n)

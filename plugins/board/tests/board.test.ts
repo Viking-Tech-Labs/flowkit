@@ -1420,6 +1420,17 @@ test('a hand-over whose window ends on a final report is working while a session
   expect(state(`${text}${close('fin-talk', 3 * HOUR, 'none')}`, [talk('idle')])).toBe('done')
 })
 
+test('a session launched in a window that has closes counts while it runs, and one that is gone changes nothing (195)', () => {
+  const text = `# aid\n${handOver('00000014', 'aid-s1', 5)}> launched aid-s1 · ${stamp(5 * HOUR)} · by you\n> launched aid-help · ${stamp(5 * HOUR)} · by you\n${close('aid-s1', 4 * HOUR, 'none')}`
+  const help = (status: string): Agent => ({ kind: 'interactive', status, name: 'aid-help', sessionId: 'aid-help-id', startedAt: NOW - 5 * HOUR })
+  const ended: Agent = { kind: 'background', state: 'done', name: 'aid-help', sessionId: 'aid-help-id' }
+  const state = (agents: Agent[]) => handedExport({}, { aid: text }, agents).find(h => h.id === '00000014')?.state
+  expect([state([]), state([ended]), state([help('busy')]), state([help('waiting')])]).toEqual(['done', 'done', 'working', 'needs-you'])
+  // an `into` target's the same: the session that closed there was launched below its line
+  const into = `# aid\n${close('aid-s0', 6 * HOUR, 'none')}${handOver('00000015', 'into', 5)}> launched aid-s1 · ${stamp(5 * HOUR)} · by you\n> launched aid-help · ${stamp(5 * HOUR)} · by you\n${close('aid-s1', 4 * HOUR, 'none')}`
+  expect(handedExport({}, { aid: into }, []).find(h => h.id === '00000015')?.state).toBe('done')
+})
+
 test('a request closed without a merge is not merged: its target waits for the watch as open', () => {
   const texts = { shut: `# shut\n${handOver('00000012', 'shut-s1', 5)}${close('shut-s1', 4 * HOUR, 'watching app!9', `MR: ${MRS}/9\n`)}` }
   const forge = { version: 1, requests: { [`${MRS}/9`]: { state: 'closed', answered: (NOW - HOUR) / 1000, asked: (NOW - HOUR) / 1000, error: null } } }
