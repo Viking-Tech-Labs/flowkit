@@ -36,6 +36,12 @@
     "alarm": false
   },
   {
+    "case": "auto-merge cancelled by a push",
+    "site": 4,
+    "section": "## repo!12 · 2027-01-15 08:46\nWatch: auto-merge cancelled by a push 08:45 · sha fffffff · 45 min · https://gitlab.com/g/p/-/merge_requests/12\nNext: none\nDONE - nothing new\nFOR ME - 1. Look at repo!12: auto-merge cancelled by a push.\n   What happened: auto-merge cancelled by a push at 08:45.\n   Why you: the merge waits for a hand the watch does not have.\n   What to do: look at https://gitlab.com/g/p/-/merge_requests/12\n   What to expect: the watch goes on as repo!12#2, which writes its own section once the request merges or is blocked again.\nOPEN - auto-merge cancelled by a push; repo!12#2 waits for the merge\nLEFT - nothing left",
+    "alarm": false
+  },
+  {
     "case": "the request closed",
     "site": 4,
     "section": "## repo!12 · 2027-01-15 08:46\nWatch: MR closed 08:45 · sha fffffff · 45 min · https://gitlab.com/g/p/-/merge_requests/12\nNext: none\nDONE - nothing new\nFOR ME - 1. Look at repo!12: MR closed.\n   What happened: MR closed at 08:45.\n   Why you: the watch has ended, and nothing else looks at it.\n   What to do: look at https://gitlab.com/g/p/-/merge_requests/12; to watch it again: `flowkit-watch add --story st --mr https://gitlab.com/g/p/-/merge_requests/12 --name 'repo!12' --tree /Users/me/repo --until merged --on-green-run 'echo pin' --on-green /Users/me/st-next.md --repo /Users/me/repo --on-green-name st-next --left 'nothing left'`\n   What to expect: this watch has ended and writes nothing more; armed again, it writes its own section when that pipeline ends.\nOPEN - MR closed\nLEFT - nothing left",

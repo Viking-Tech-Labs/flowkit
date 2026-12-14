@@ -435,8 +435,8 @@ def add(args):
              "state": "waiting-at" if at is not None and at > t else "pending", "phase": "pipeline", "armed": t, "targeted": t,
              "polled": None, "answer": "",
              "errors": 0, "seen": None, "blocked": None, "noted": [], "retargets": 0, "did": []}
-    if old:
-        fresh.update(kept(old, args), worktree=old["fix"].get("worktree") or "")
+    if old:  # the auto-merge it saw on stays seen: the fix slice's push cancels it (merging())
+        fresh.update(kept(old, args), worktree=old["fix"].get("worktree") or "", automerge=old.get("automerge"))
     arm = None
     for _ in range(5):  # an arm of this target still pending, or asleep, is armed again in place, under its own name
         same = next((a for a in arms() if a["state"] in ("pending", "waiting-at") and a["story"] == story and a["base"] == base
@@ -681,14 +681,17 @@ def blocked(arm, why, more):
 
 def merging(arm, mr, more):
     """A green MR that waits for its merge (--until merged): an approval keeps the watch polling
-    with a line, a conflict or an auto-merge that is off is the user's to lift (blocked). GitLab
-    does not say whether an auto-merge was cancelled or never set: only a push since the arm
-    says cancelled."""
+    with a line, a conflict is the user's to lift (blocked). GitLab does not say whether an
+    auto-merge was cancelled or never set: one the watch never saw on waits for somebody's merge
+    with a line, as a pull request's does; one it saw on (`automerge`, the head it was on at) and
+    finds off is the user's, cancelled by a push when the head moved since."""
     status = mr.get("detailed_merge_status") or ""
     if mr.get("has_conflicts") or status in ("conflict", "need_rebase"):
         return blocked(arm, "merge blocked: conflict", more)
+    if mr.get("merge_when_pipeline_succeeds") is False and arm.get("automerge"):
+        return blocked(arm, "auto-merge cancelled by a push" if arm["automerge"] != arm["sha"] else "auto-merge is off", more)
     if mr.get("merge_when_pipeline_succeeds") is False:
-        return blocked(arm, "auto-merge cancelled by a push" if arm["retargets"] else "auto-merge is off", more)
+        return answer("pending", "waiting for the merge: auto-merge is off", note="waiting for the merge: auto-merge is off", **more)
     text = "" if status in SETTLED or not status else \
         "waiting for approval" if status == "not_approved" else f"waiting for the merge: {status.replace('_', ' ')}"
     return answer("pending", text or "waiting for the merge", note=text, **more)
@@ -699,6 +702,8 @@ def merge_request(arm, t):
     if not isinstance(mr, dict) or not mr.get("state"):
         raise Broken("glab api: not a merge request")
     more = {"target": mr.get("target_branch") or ""}
+    if mr["state"] == "opened" and mr.get("merge_when_pipeline_succeeds") is True:  # seen on, at this head (merging())
+        more["automerge"] = mr.get("sha") or arm["sha"]
     if mr["state"] == "merged":
         return answer("merged", "MR merged", head=mr.get("sha") or arm["sha"], **more,
                       merged_sha=mr.get("merge_commit_sha") or mr.get("squash_commit_sha") or mr.get("sha") or arm["sha"])
@@ -883,7 +888,7 @@ def poll(name, t=None):
 
 def settle(arm, found, t):
     keep = {"polled": t, "answer": found["text"], "errors": 0, "seen": found.get("seen"), "blocked": found.get("blocked"),
-            "target": found.get("target") or arm["target"]}
+            "target": found.get("target") or arm["target"], "automerge": found.get("automerge") or arm.get("automerge")}
     kind = found["is"]
     if kind == "retarget":
         new = commit(arm, **keep, sha=found["sha"], targeted=t, phase="pipeline", retargets=arm["retargets"] + 1)

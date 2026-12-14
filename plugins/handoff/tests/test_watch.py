@@ -663,7 +663,7 @@ class Green(Watch):
         self.assertEqual(self.story(), f"# st\n> watch repo!12 · merged; {self.repo} left on feature: session next-slice "
                                        f"works there · {self.stamp(T0 + 60)}\n")
 
-    def test_a_conflict_and_an_auto_merge_that_is_off_are_reported_at_the_second_poll_and_the_watch_goes_on(self):
+    def test_a_conflict_and_an_auto_merge_seen_on_then_off_are_reported_at_the_second_poll_and_the_watch_goes_on(self):
         self.add("--mr", MR, "--until", "merged", "--left", "nothing left")
         self.poll(T0 + 60, self.mr("success"))
         conflict = self.mr("success", has_conflicts=True)
@@ -684,14 +684,16 @@ class Green(Watch):
             self.poll(T0 + n * 60, conflict)
         self.assertEqual((self.story().count("\n## "), self.arm("repo!12#2")["answer"]), (1, "merge blocked: conflict"),
                          "one reason is told once per head")
-        for n in (6, 7):
+        self.poll(T0 + 360, self.mr("success", merge_when_pipeline_succeeds=True))
+        self.assertEqual(self.arm("repo!12#2")["automerge"], self.pushed, "seen on, at the head")
+        for n in (7, 8):
             self.poll(T0 + n * 60, self.mr("success", merge_when_pipeline_succeeds=False))
         self.assertIn(f"\nNext: watching repo!12#3\nDONE - nothing new\nFOR ME - 1. Look at repo!12: auto-merge is off.\n",
-                      self.story().split("\n## ")[-1], "GitLab does not say cancelled or never set: nothing was pushed since the arm")
+                      self.story().split("\n## ")[-1], "seen on, then off: nothing was pushed since")
         moved = "b" * 40
-        self.poll(T0 + 480, self.mr("running", sha=moved))
-        self.poll(T0 + 540, self.mr("success", sha=moved))
-        for n in (10, 11, 12):
+        self.poll(T0 + 540, self.mr("running", sha=moved))
+        self.poll(T0 + 600, self.mr("success", sha=moved))
+        for n in (11, 12, 13):
             self.poll(T0 + n * 60, self.mr("success", sha=moved, has_conflicts=True))
         heir = self.arm("repo!12#4")
         self.assertEqual((heir["sha"], heir["reported"][1:], self.story().count("\n## ")),
@@ -699,9 +701,40 @@ class Green(Watch):
         other = self.add("--mr", "https://gitlab.com/g/p/-/merge_requests/13", "--until", "merged")
         for n in (1, 2):
             self.poll(T0 + n * 60, self.mr("success", sha=moved), name=other)
-        for n in (3, 4):
+        self.assertEqual(self.arm(other)["retargets"], 1, "added from a tree at another commit")
+        for n in (3, 4, 5):
             self.poll(T0 + n * 60, self.mr("success", sha=moved, merge_when_pipeline_succeeds=False), name=other)
-        self.assertIn("\nOPEN - auto-merge cancelled by a push; repo!13#2 waits for the merge\n", self.story().split("\n## ")[-1])
+        self.assertEqual((self.story().count("\n## "), self.arm(other)["answer"], self.story().splitlines()[-1]),
+                         (3, "waiting for the merge: auto-merge is off",
+                          f"> watch {other} · waiting for the merge: auto-merge is off · {self.stamp(T0 + 180)}"),
+                         "a watch added from another commit saw no push, and never saw auto-merge on: no step")
+
+    def test_a_green_merge_request_whose_auto_merge_was_never_on_waits_with_a_line_until_its_merge(self):
+        """Decision 186: as a pull request's, a merge request's auto-merge that the watch never saw on is somebody's merge
+        by hand: a line, once, and no step."""
+        self.add("--mr", MR, "--until", "merged", "--left", "nothing left")
+        for n in (1, 2, 3, 4):
+            self.poll(T0 + n * 60, self.mr("success", merge_when_pipeline_succeeds=False))
+        self.assertEqual(self.story(), f"# st\n> watch repo!12 · waiting for the merge: auto-merge is off · {self.stamp(T0 + 120)}\n")
+        self.assertEqual((self.arm()["phase"], self.arm()["automerge"], self.ops()), ("merge", None, ["add", "green"]))
+        self.poll(T0 + 300, self.merged())
+        self.poll(T0 + 360, [{"status": "success"}])
+        self.assertIn("\nWatch: merged; main pipeline green ", self.story())
+        self.assertEqual(self.ops(), ["add", "green", "merged", "done"])
+
+    def test_an_auto_merge_seen_on_and_off_after_a_push_is_reported_as_cancelled_by_the_push(self):
+        """Decision 186: the watch notes the head it saw auto-merge on at; off after the head moved is a push's cancel."""
+        self.add("--mr", MR, "--until", "merged")
+        self.poll(T0 + 60, self.mr("running", merge_when_pipeline_succeeds=True))
+        moved = "b" * 40
+        self.poll(T0 + 120, self.mr("running", sha=moved, merge_when_pipeline_succeeds=False))
+        self.poll(T0 + 180, self.mr("success", sha=moved, merge_when_pipeline_succeeds=False))
+        self.assertEqual((self.arm()["automerge"], self.arm()["sha"], self.arm()["phase"]), (self.pushed, moved, "merge"))
+        self.poll(T0 + 240, self.mr("success", sha=moved, merge_when_pipeline_succeeds=False))
+        self.assertNotIn("\n## ", self.story(), "the moment between green and the merge looks the same")
+        self.poll(T0 + 300, self.mr("success", sha=moved, merge_when_pipeline_succeeds=False))
+        self.assertIn("\nFOR ME - 1. Look at repo!12: auto-merge cancelled by a push.\nOPEN - auto-merge cancelled by a push; "
+                      "repo!12#2 waits for the merge\n", bare(self.story()))
 
     def test_a_blocked_merge_request_that_merges_later_runs_its_on_green(self):
         self.add("--mr", MR, "--until", "merged", "--on-green-run", "echo moved")
@@ -1215,6 +1248,24 @@ class Red(Launches):
         self.assertEqual((self.arm("st-mr"), self.arm("st-mr#2")["on_green"]["run"]), (None, "echo moved"),
                          "the red arm is over and the next one keeps its on-green")
         self.assertEqual([(e["op"], e.get("end")) for e in self.events("st-mr")][-1], ("done", "armed"))
+
+    def test_an_auto_merge_the_red_arm_saw_on_is_reported_cancelled_after_the_fix_slice_s_push(self):
+        """Decision 186: the fix slice's push cancels the auto-merge the red arm saw on; the arm it registers keeps that
+        mark, and reports the cancel once its pipeline is green."""
+        self.session()
+        self.add("--mr", MR, "--name", "st-mr", "--until", "merged")
+        self.red(name="st-mr", merge_when_pipeline_succeeds=True)
+        self.section("st-mr")
+        line = re.search(r"\(`flowkit-watch (add [^`]+)`\)", (self.claude / "spawned" / "st-fix-1.md").read_text()).group(1)
+        git(self.repo, "commit", "-q", "--allow-empty", "-m", "fix")
+        git(self.repo, "push", "-q", "origin", "HEAD:refs/heads/feature")
+        fixed = git(self.repo, "rev-parse", "HEAD")
+        out = self.watch(*line.split(), at=T0 + 600)
+        self.assertEqual((out.returncode, out.stderr, self.arm("st-mr#2")["automerge"]), (0, "", self.pushed))
+        self.poll(T0 + 660, self.mr("success", sha=fixed), name="st-mr#2")
+        for n in (12, 13):
+            self.poll(T0 + n * 60, self.mr("success", sha=fixed, merge_when_pipeline_succeeds=False), name="st-mr#2")
+        self.assertIn("\nOPEN - auto-merge cancelled by a push; st-mr#3 waits for the merge\n", self.story().split("\n## ")[-1])
 
     def test_a_fix_slice_that_closes_without_arming_or_is_gone_ends_the_arm(self):
         self.session()
@@ -2010,6 +2061,7 @@ class Lines(Watch):
                 (4, "a second red", end("red", "red again after one fix: rspec", link=PIPELINE), False),
                 (4, "a conflict", end("blocked", "merge blocked: conflict", heir="repo!12#2"), False),
                 (4, "auto-merge off", end("blocked", "auto-merge is off", heir="repo!12#2"), False),
+                (4, "auto-merge cancelled by a push", end("blocked", "auto-merge cancelled by a push", heir="repo!12#2"), False),
                 (4, "the request closed", end("report", "MR closed"), False),
                 (4, "no pipeline", end("report", "no pipeline for abc1234 after 15 min"), False),
                 (4, "a pipeline cancelled", end("report", "pipeline canceled", link=PIPELINE), False),
