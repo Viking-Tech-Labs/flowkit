@@ -8,6 +8,7 @@ import forMeCases from './fixtures/for-me'
 import lastClose from './fixtures/last-close'
 import closedCases from './fixtures/closed'
 import launchedBy from './fixtures/launched-by'
+import launchedRuns from './fixtures/launched-runs'
 import limitRecords from './fixtures/limit-records'
 import requestUrls from './fixtures/request-urls'
 import restoreFile from './fixtures/restore'
@@ -790,10 +791,16 @@ test('a story with no close yet has a card in the export once a launch started i
   // only its reporter was launched: nobody owes a close
   const reporter = of([], `> launched new-report · ${stamp(3 * HOUR)}\n`)
   expect([reporter?.state, reporter?.why]).toEqual(['running', 'launched, no close yet'])
-  // a story that has closes is read as before, whatever was launched
+  // a story that has closes keeps its launched lines too (195), and one whose session is gone reads as before
   const closed = `> launched c-s9 · ${stamp(HOUR)}\n${CHAIN}`
-  expect(parseStory('chain', closed, NOW, true)).toEqual(parseStory('chain', CHAIN, NOW))
-  expect(parseStory('chain', closed, NOW, true)?.launched).toBeUndefined()
+  expect(parseStory('chain', closed, NOW, true)?.launched).toEqual([{ name: 'c-s9', at: NOW - HOUR }])
+  const card = (body: string) => {
+    const story = parseStory('chain', body, NOW, true)
+    const all = story === undefined ? [] : [story]
+    const out = exportOf(all, buildSnapshot(all, [], new Map(), NOW)).stories[0]
+    return [out?.state, out?.why, out?.sessions]
+  }
+  expect(card(closed)).toEqual(card(CHAIN))
 })
 
 test('a session of no story is in the workspace its own entry names, default without one', () => {
@@ -996,6 +1003,43 @@ test('who made a story is who its first `> launched` line says launched it, as h
   expect(out.filter(s => s.story !== 'made').every(s => s.creator === null)).toBe(true)
 })
 
+test('a session a `> launched` line names is its task\'s while it runs, as handoff reads it (fixtures/launched-runs.ts)', () => {
+  const at = (stamp: string): number => new Date(`${stamp.replace(' ', 'T')}:00`).getTime()
+  for (const { case: what, story, other, sessions, at: now, state, listed } of launchedRuns) {
+    const all = [parseStory('t', story, at(now), true), other === null ? undefined : parseStory('o', other, at(now), true)].filter(
+      (s): s is Story => s !== undefined,
+    )
+    const agents: Agent[] = Object.entries(sessions).map(([name, status]) =>
+      status === 'ended' ? { kind: 'background', state: 'done', name, sessionId: `${name}-id` } : { kind: 'interactive', status, name, sessionId: `${name}-id` },
+    )
+    const card = buildSnapshot(all, agents, new Map(), at(now)).cards.find(c => c.story === 't')
+    expect([what, card?.state, card?.chips.map(c => c.name)]).toEqual([what, state, listed])
+  }
+})
+
+test('every `Next:` line of a close counts for its own kind, and the card\'s next gives them all', () => {
+  const of = (text: string, agents: Agent[] = []) => {
+    const story = parseStory('st', text, NOW)
+    const all = story === undefined ? [] : [story]
+    const out = exportOf(all, buildSnapshot(all, agents, new Map(), NOW)).stories[0]
+    return [out?.state, out?.why, out?.next, out?.members]
+  }
+  const two = (next: string, more: string) => close('st-s1', 2 * HOUR, `${next}\nNext: ${more}`)
+  expect(parseStory('st', two('started st-s2', 'watching app!7'), NOW)?.sections[0]?.nexts.map(n => [n.kind, n.names])).toEqual([
+    ['started', ['st-s2']],
+    ['watching', ['app!7']],
+  ])
+  expect(parseStory('st', two('started st-s2', 'watching app!7'), NOW)?.sections[0]?.next.kind).toBe('watching')
+  expect(of(two('started st-s2', 'watching app!7'))).toEqual(['stalled', 'st-s2: no session, no close', 'started st-s2; watching app!7', ['st-report', 'st-s1', 'st-s2', 'app!7']])
+  expect(of(two('queued st-s2', 'queued st-s3'))).toEqual(['running', 'queued: st-s2, st-s3, launches when a slot frees', 'queued st-s2; queued st-s3', ['st-report', 'st-s1', 'st-s2', 'st-s3']])
+  expect(of(two('pending st-s2', 'pending st-s3')).slice(0, 2)).toEqual(['needs-you', 'launch pending: st-s2, st-s3'])
+  expect(of(two('his word on the copy', 'none')).slice(0, 2)).toEqual(['needs-you', 'next: his word on the copy'])
+  // a session the first of two lines started is the story's, not a session of no task
+  const run: Agent = { kind: 'interactive', status: 'busy', name: 'st-s2', sessionId: 'st-s2-id' }
+  const snap = buildSnapshot([parseStory('st', two('started st-s2', 'watching app!7'), NOW) as Story], [run], new Map(), NOW)
+  expect([snap.cards[0]?.state, snap.cards[0]?.chips.map(c => c.name), snap.loose]).toEqual(['running', ['st-s2'], []])
+})
+
 test('a line told to a session and a stop are no part of a section, their links none of its own', () => {
   const text = [
     '## a-s1 · 2026-12-01 10:00',
@@ -1038,7 +1082,7 @@ test('a hand-over line is no part of a section and takes no link; its window run
   ])
   const at = (h: number): number => new Date(2026, 11, 1, h, 0).getTime()
   expect(windowsOf('h', text, 0).map(w => ({ ...w, sections: w.sections.map(s => s.name) }))).toEqual([
-    { id: '0123abcd', story: 'h', how: 'launch', name: 'h-s2', at: at(10), until: at(12), startedAt: at(10), sections: ['h-s2'], launched: [], discarded: [] },
+    { id: '0123abcd', story: 'h', how: 'launch', name: 'h-s2', at: at(10), until: at(12), startedAt: at(10), sections: ['h-s2'], launched: ['h-s2'], discarded: [] },
     { id: '4567cdef', story: 'h', how: 'into', name: null, at: at(12), until: null, startedAt: at(12), sections: [], launched: [], discarded: [] },
   ])
   expect(windowsOf('h', '# h\n## h-s1 · 2026-12-01 09:00\nNext: none\n', 0)).toEqual([])
@@ -1361,6 +1405,19 @@ test('a session a close left pending is the user\'s only until it runs', () => {
     ['00000011', 'working'],
     ['bbbbbbb1', 'sent'],
   ])
+})
+
+test('a hand-over whose window ends on a final report is working while a session it launched runs, and done after its close (195)', () => {
+  const text = `# fin\n${close('fin-s1', 6 * HOUR, 'none')}${handOver('00000013', 'fin-talk', 5)}> launched fin-talk · ${stamp(5 * HOUR)} · by you\n## Final report · ${stamp(4 * HOUR)}\n`
+  const talk = (status: string): Agent => ({ kind: 'interactive', status, name: 'fin-talk', sessionId: 'fin-talk-id', startedAt: NOW - 5 * HOUR })
+  const state = (body: string, agents: Agent[]) => handedExport({}, { fin: body }, agents).find(h => h.id === '00000013')?.state
+  expect([state(text, [talk('busy')]), state(text, [talk('waiting')]), state(text, [talk('idle')]), state(text, [])]).toEqual([
+    'working',
+    'needs-you',
+    'working',
+    'done',
+  ])
+  expect(state(`${text}${close('fin-talk', 3 * HOUR, 'none')}`, [talk('idle')])).toBe('done')
 })
 
 test('a request closed without a merge is not merged: its target waits for the watch as open', () => {
