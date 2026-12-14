@@ -30,6 +30,7 @@ import {
   exportOf,
   factsOf,
   filedOf,
+  filesOf,
   formeLines,
   handedOf,
   isCarryDue,
@@ -73,7 +74,7 @@ import {
   windowsOf,
   workspacesOf,
 } from '../hooks/model'
-import type { Agent, Checks, Digest, DigestStep, Story } from '../hooks/model'
+import type { Agent, Checks, Digest, DigestStep, Look, Story } from '../hooks/model'
 import type { CapacityStatus, RestoreRun } from '../types'
 
 const HOUR = 3_600_000
@@ -1632,6 +1633,37 @@ test("a look's facts are each step, the requests it names with a state, the sess
   expect(again.facts).toEqual(['step|a|a-s1|step 1.|10', 'step|a|a-s1|step 2.|20', 'skip|a|a-s1|step 2.|20', 'step|a|a-s1|step 3.|30', 'skip|a|a-s1|step 3.|30', 'sec|a|a!12|9'])
   const look = factsOf(three, stories)
   expect([...[...look.steps.values()].flat(), ...look.stories].filter(f => !again.facts.includes(f))).toEqual([])
+})
+
+test("the check is told of each file a step's What to do names: there, changed since the step, the step's lines it holds", () => {
+  const at = Date.UTC(2026, 11, 14, 10, 0)
+  const conf = '~/.config/flowkit/handoff.conf'
+  const todo = `paste \`quiet_hours=22-07\` and \`night=on\` into \`${conf}\`, then run \`flowkit-capacity reload\`; see /tmp/gone.conf.`
+  const step = { text: 'Add the quiet hours.', at, parts: { head: 'Add the quiet hours.', happened: 'x', why: 'y', todo, expect: 'z', by: 'a-s1' } }
+  const files: Record<string, { modified: number; text: string | null }> = { [conf]: { modified: at + 120_000, text: 'a=1\nquiet_hours=22-07\n' } }
+  const look: Look = path => files[path] ?? null
+  const told = filesOf(step as unknown as Parameters<typeof filesOf>[0], look)
+  expect(told).toEqual([
+    { path: conf, isThere: true, isChanged: true, holds: ['quiet_hours=22-07'], lacks: ['night=on', 'flowkit-capacity reload'] },
+    { path: '/tmp/gone.conf', isThere: false, isChanged: null, holds: null, lacks: null },
+  ])
+  // what a look compares: a file whose facts change is news to the automatic run
+  const digest = { at: 100, isAgentsKnown: true, steps: [{ key: 'k', at, requests: [], sessions: [], files: told }], stories: [] } as unknown as Digest
+  expect(factsOf(digest, []).steps.get('k')).toEqual([`step|k|${at}`, `file|k|${conf}|true|true|quiet_hours=22-07`, 'file|k|/tmp/gone.conf|false|null|'])
+  // written within the step's own minute is no change; a text that could not be read holds nothing known
+  files[conf] = { modified: at + 59_000, text: null }
+  expect(filesOf(step as unknown as Parameters<typeof filesOf>[0], look)[0]).toEqual({ path: conf, isThere: true, isChanged: false, holds: null, lacks: null })
+  // a step with no parts: its whole text; white space aside; a span that is a path is no line
+  const bare = { text: 'Put `x = 1` in `/etc/a.conf`.', at, parts: null } as unknown as Parameters<typeof filesOf>[0]
+  expect(filesOf(bare, path => (path === '/etc/a.conf' ? { modified: at + 60_000, text: 'x   =\t1\n' } : null))).toEqual([
+    { path: '/etc/a.conf', isThere: true, isChanged: true, holds: ['x = 1'], lacks: [] },
+  ])
+  // a folder, as a `cd` names one, is no file a step asks to change: the check is not told of it
+  const cd = { text: 'Run `cd /Users/me/shop && make`.', at, parts: null } as unknown as Parameters<typeof filesOf>[0]
+  expect(filesOf(cd, () => undefined)).toEqual([])
+  for (const prompt of [CHECK_PROMPT, CHECK_AUTO_PROMPT]) {
+    expect(prompt.includes("A file that changed since the step and holds the line the step asks to put in it is ground for done.")).toBe(true)
+  }
 })
 
 test('the needs-you items are what waits for the user, each with its story and its workspace', () => {

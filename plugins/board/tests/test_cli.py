@@ -1037,6 +1037,37 @@ class ToDoCheck(unittest.TestCase):
                          {"version": 1, "ticks": {BY_HAND: True}}, "the digest writes nothing")
         self.assertFalse((self.tmp / "args").exists(), "and starts no session")
 
+    def test_the_digest_tells_of_each_file_a_step_names_and_a_change_of_one_is_news_to_the_automatic_run(self):
+        """Decision 189: for each path a step's What to do names, the digest says whether the file is there, whether it
+        changed since the step and which of the step's lines in backticks it holds; a change of that is news to `check
+        --auto` (FB9-b), so the check runs after a line is pasted by hand. Nothing ticks itself."""
+        conf = self.tmp / ".config" / "quiet.conf"
+        conf.parent.mkdir()
+        conf.write_text("a=1\n")
+        os.utime(conf, (1796634000 - 3600, 1796634000 - 3600))  # an hour before the step's section, 2026-12-07 09:00 UTC
+        (self.claude / "stories").mkdir(parents=True)
+        (self.claude / "stories" / "f.md").write_text(
+            "# f\n\n## f-s1 · 2026-12-07 09:00\nNext: none\n\nFOR ME\n1. Add the quiet hours to your config.\n"
+            "   What happened: the night gate reads them.\n   Why you: the config is yours.\n"
+            "   What to do: paste `quiet=22-07` into `~/.config/quiet.conf`; see /nowhere/x.conf.\n"
+            "   What to expect: a minute; the gate keeps the night quiet.\n\n", encoding="utf-8")
+        (self.claude / "flowkit").mkdir()
+        ticks = self.claude / "flowkit" / "board-ticks.json"
+        ticks.write_text(json.dumps({"version": 1, "ticks": {}}))
+        self.fake(self.said("1 keep"))
+        digest = self.run_json("digest")
+        self.assertEqual(digest["steps"][0]["files"], [
+            {"path": "~/.config/quiet.conf", "isThere": True, "isChanged": False, "holds": [], "lacks": ["quiet=22-07"]},
+            {"path": "/nowhere/x.conf", "isThere": False, "isChanged": None, "holds": None, "lacks": None}])
+        self.assertIn("\n   Files: ~/.config/quiet.conf there, unchanged since the step, lacks `quiet=22-07`; /nowhere/x.conf "
+                      "not there\n", digest["text"])
+        self.assertTrue(self.run_json("check", "--auto")["news"])
+        self.assertFalse(self.run_json("check", "--auto")["news"], "nothing changed")
+        conf.write_text("a=1\nquiet=22-07\n")  # pasted by hand, now
+        self.assertTrue(self.run_json("check", "--auto")["news"], "a named file that changed is news")
+        self.assertIn("\n   Files: ~/.config/quiet.conf there, changed since the step, holds `quiet=22-07`; ", (self.tmp / "read").read_text())
+        self.assertEqual(json.loads(ticks.read_text()), {"version": 1, "ticks": {}}, "nothing ticks itself")
+
     def test_the_check_hands_the_digest_to_one_session_and_reads_its_answer_by_number(self):
         self.world()
         self.fake(self.said("Here is my answer.\n"

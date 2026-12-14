@@ -2515,11 +2515,18 @@ type Exported = ReturnType<typeof exportOf>
 type ExportedStep = Exported['stories'][number]['steps'][number]
 type SessionState = 'working' | 'needs-you' | 'closed' | 'idle' | 'ended' | 'watching' | 'watch-ended' | 'pending' | 'discarded' | 'named'
 export type Named = { name: string; state: SessionState; at: number | null }
+// A file a step's What to do names, as the check is told of it (decision 189): whether it is there, whether it changed
+// since the step was written (null when it is not there), and which of the step's lines in backticks it holds and
+// lacks (null when it is not there or could not be read). `look` reads a path as written: its time and its text, null
+// where nothing is there, undefined where what is there is no file (a folder), which the check is not told of.
+export type NamedFile = { path: string; isThere: boolean; isChanged: boolean | null; holds: string[] | null; lacks: string[] | null }
+export type Look = (path: string) => { modified: number; text: string | null } | null | undefined
 export type DigestStep = Pick<ExportedStep, 'key' | 'text' | 'from' | 'at' | 'requests' | 'watch' | 'later' | 'parts'> & {
   n: number
   story: string
   title: string | null
   sessions: Named[]
+  files: NamedFile[]
 }
 type Told = {
   story: string
@@ -2609,6 +2616,40 @@ const requestWords = (r: DigestStep['requests'][number]): string =>
         ? `${r.ref} ${r.state} (as the forge answered flowkit ${stampOf(r.seenAt ?? 0)}; no watch looks at it)`
         : `${r.ref} ${r.state} (as ${r.seenBy} saw it ${stampOf(r.seenAt ?? 0)}; ${r.watched ? 'it still watches' : 'that watch has ended'})`
 const sessionWords = (x: Named): string => `${x.name} ${x.state}${x.at === null ? '' : ` ${stampOf(x.at)}`}`
+const FILE_LINE_MAX = 80
+const spans = (lines: readonly string[]): string => lines.map(l => `\`${cut(l, FILE_LINE_MAX)}\``).join(', ')
+const fileWords = (f: NamedFile): string =>
+  !f.isThere
+    ? `${f.path} not there`
+    : `${f.path} there, ${f.isChanged ? 'changed' : 'unchanged'} since the step` +
+      (f.holds === null ? ', its text not read' : '') +
+      (f.holds !== null && f.holds.length > 0 ? `, holds ${spans(f.holds)}` : '') +
+      (f.lacks !== null && f.lacks.length > 0 ? `, lacks ${spans(f.lacks)}` : '')
+
+// The files a step's What to do (its whole text where it has no parts) names by path, at most ASK_FILES, as `look`
+// finds them: changed means written after the minute of the step's section, and a line is held where the file's text
+// has it, white space aside. The step's lines are its spans in backticks that are no path of it.
+export const filesOf = (step: Pick<ExportedStep, 'text' | 'at' | 'parts'>, look: Look): NamedFile[] => {
+  const todo = step.parts?.todo ?? step.text
+  const paths = pathsOf(todo).slice(0, ASK_FILES)
+  const flat = (s: string): string => s.split(/\s+/).filter(Boolean).join(' ')
+  const lines = [...new Set([...todo.matchAll(/`([^`\n]+)`/g)].map(m => flat(m[1] ?? '')))].filter(l => l !== '' && !pathsOf(l).includes(l))
+  return paths.flatMap(path => {
+    const seen = look(path)
+    if (seen === undefined) return []
+    if (seen === null) return [{ path, isThere: false, isChanged: null, holds: null, lacks: null }]
+    const text = seen.text === null ? null : flat(seen.text)
+    return [
+      {
+        path,
+        isThere: true,
+        isChanged: seen.modified >= step.at + 60_000,
+        holds: text === null ? null : lines.filter(l => text.includes(l)),
+        lacks: text === null ? null : lines.filter(l => !text.includes(l)),
+      },
+    ]
+  })
+}
 
 // What the check's session reads: the digest in words, a task at a time.
 const textOf = (digest: Omit<Digest, 'text'>): string => {
@@ -2637,6 +2678,7 @@ const textOf = (digest: Omit<Digest, 'text'>): string => {
       if (s.requests.length > 0) lines.push(`   Requests: ${s.requests.map(requestWords).join('; ')}`)
       if (s.sessions.length > 0) lines.push(`   Sessions: ${s.sessions.map(sessionWords).join('; ')}`)
       if (s.later.length > 0) lines.push(`   Can wait: ${s.later.join(', ')}`)
+      if (s.files.length > 0) lines.push(`   Files: ${s.files.map(fileWords).join('; ')}`)
     }
   }
   return `${lines.join('\n')}\n`
@@ -2656,7 +2698,7 @@ export const namerOf = (stories: readonly Story[], exported: Exported): ((text: 
     NAMES === null ? [] : [...new Set([...text.matchAll(NAMES)].map(m => m[0]))].map(n => known.get(n)).filter((s): s is Named => s !== undefined)
 }
 
-export const digestOf = (exported: Exported, stories: readonly Story[], keys?: readonly string[]): Digest => {
+export const digestOf = (exported: Exported, stories: readonly Story[], keys?: readonly string[], look?: Look): Digest => {
   const named = namerOf(stories, exported)
   const asked = keys === undefined ? undefined : new Set(keys)
   const isOpen = (step: ExportedStep): boolean => (step as { ticked?: boolean }).ticked !== true && (asked === undefined || asked.has(step.key))
@@ -2682,6 +2724,7 @@ export const digestOf = (exported: Exported, stories: readonly Story[], keys?: r
         later: step.later,
         parts: step.parts,
         sessions: named(step.text),
+        files: look === undefined ? [] : filesOf(step, look),
       })
     }
     if (mine.length === 0) continue
@@ -2759,6 +2802,7 @@ How to read the facts:
 - Where the digest says that which sessions run now is not known, a task's state and a session's are no ground for done or outdated: answer unsure where nothing else decides.
 - A step that can wait (waits, optional, nothing-now) is not outdated for waiting.
 - A line of a watch is never outdated: answer done when a later section shows that what it reports was dealt with, else keep or unsure. An alarm stands whatever becomes of its request.
+- A step's Files are those its What to do names: whether each is there, whether it changed since the step was written, and which of the step's lines in backticks it holds or lacks. A file that changed since the step and holds the line the step asks to put in it is ground for done.
 - A task's About is what it is for, written when it started or by an earlier check. Where it says none yet, write one from the task's name, its steps and its sections, as a reminder for someone who comes back to the task after a while: what it is meant to achieve, never where it stands.
 - A step's parts are for someone who meets it cold, each in at most 150 characters: what happened that led to it, why it needs the user's hands and not a session's, and what to do. Take them from its text and the facts here alone; leave a part the facts cannot tell empty between its bars. Write none for a step you answer done or outdated.
 - A step's person is the one person outside the sessions that it is about: whom it asks the user to message, or a colleague who waits on the user. Write their name as the step gives it, in at most 60 characters; write no person line for a step that names no such person, or several.
@@ -2928,7 +2972,9 @@ export const answersOf = (
 // What a look knows, each a line before its hash: per step of the digest `step|<key>|<at>`, per request it names
 // with a state `req|<key>|<url, else its words>|<state>` (unknown is none), per session it names
 // `ses|<key>|<name>|<state>` (working, needs-you and idle one state, `live`; none while `claude agents` gave no list,
-// so a flaky list starts no run), and per task `sec|<task>|<its newest section's name>|<its time>`.
+// so a flaky list starts no run), per file it names `file|<key>|<path>|<there>|<changed>|<the lines it holds>` (a file
+// that changed so as to tell the check more is news, decision 189), and per task `sec|<task>|<its newest section's
+// name>|<its time>`.
 export const factsOf = (digest: Omit<Digest, 'text'>, stories: readonly Story[]): { steps: Map<string, string[]>; stories: string[] } => {
   const live = (state: SessionState): string => (state === 'working' || state === 'needs-you' || state === 'idle' ? 'live' : state)
   const steps = new Map<string, string[]>()
@@ -2937,6 +2983,7 @@ export const factsOf = (digest: Omit<Digest, 'text'>, stories: readonly Story[])
       `step|${s.key}|${s.at}`,
       ...s.requests.filter(r => r.state !== 'unknown').map(r => `req|${s.key}|${r.url ?? r.ref}|${r.state}`),
       ...(digest.isAgentsKnown ? s.sessions.map(x => `ses|${s.key}|${x.name}|${live(x.state)}`) : []),
+      ...(s.files ?? []).map(f => `file|${s.key}|${f.path}|${f.isThere}|${f.isChanged}|${(f.holds ?? []).join('\u0000')}`),
     ])
   const newest = digest.stories.flatMap(t => {
     const sections = stories.find(s => s.name === t.story)?.sections ?? []
