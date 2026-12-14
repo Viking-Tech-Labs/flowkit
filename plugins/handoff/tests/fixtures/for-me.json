@@ -363,5 +363,94 @@
         "text": "1. pipeline red: https://gitlab.com/g/p/-/merge_requests/9"
       }
     ]
+  },
+  {
+    "case": "record reads a close's steps as a final report's (182): a word on a merge, a look on a device and a message to a person whose saved text What to do names, each in its four parts, are recorded",
+    "story": "## s1 · 2026-12-14 10:00\nSession: x · Repo: /r\nNext: none\n\nFOR ME\n1. Merge !12 once its pipeline is green.\n   What happened: s1 pushed the importer as !12.\n   Why you: a merge into main is your word.\n   What to do: say `merge !12`, or press Merge on https://gitlab.com/g/p/-/merge_requests/12\n   What to expect: a few minutes; the watch reports the merge and main's pipeline after it.\n2. Tap through the new screen on the phone.\n   What happened: s1 built the screen; nobody has seen it on a phone.\n   Why you: the phone is in your hands.\n   What to do: install build 33 and open Settings, then Language.\n   What to expect: five minutes; once you tick it, the copy slice starts.\n3. Send Sam the copy question (message to Sam).\n   What happened: the copy stopped at the plural keys.\n   Why you: she answers you, not a session.\n   What to do: paste `/Users/me/.claude/stories/st.sam.md` to her, then press Sent on her row.\n   What to expect: a minute; once she answers, the copy slice takes her keys.\n",
+    "steps": [
+      {
+        "key": "st|s1|merge !12 once its pipeline is green.",
+        "text": "Merge !12 once its pipeline is green. What happened: s1 pushed the importer as !12. Why you: a merge into main is your word. What to do: say `merge !12`, or press Merge on https://gitlab.com/g/p/-/merge_requests/12 What to expect: a few minutes; the watch reports the merge and main's pipeline after it."
+      },
+      {
+        "key": "st|s1|tap through the new screen on the phone.",
+        "text": "Tap through the new screen on the phone. What happened: s1 built the screen; nobody has seen it on a phone. Why you: the phone is in your hands. What to do: install build 33 and open Settings, then Language. What to expect: five minutes; once you tick it, the copy slice starts."
+      },
+      {
+        "key": "st|s1|send sam the copy question (message to sam).",
+        "text": "Send Sam the copy question (message to Sam). What happened: the copy stopped at the plural keys. Why you: she answers you, not a session. What to do: paste `/Users/me/.claude/stories/st.sam.md` to her, then press Sent on her row. What to expect: a minute; once she answers, the copy slice takes her keys."
+      }
+    ],
+    "record": null
+  },
+  {
+    "case": "record refuses a close whose step has no label, naming the step by its number and what it lacks",
+    "story": "## s1 · 2026-12-14 10:00\nSession: x · Repo: /r\nNext: none\n\nFOR ME\n1. Merge !12 once its pipeline is green.\n   What happened: s1 pushed the importer as !12.\n   Why you: a merge into main is your word.\n   What to do: say `merge !12`, or press Merge on https://gitlab.com/g/p/-/merge_requests/12\n   What to expect: a few minutes; the watch reports the merge and main's pipeline after it.\n2. Tap through the new screen on the phone.\n",
+    "steps": [
+      {
+        "key": "st|s1|merge !12 once its pipeline is green.",
+        "text": "Merge !12 once its pipeline is green. What happened: s1 pushed the importer as !12. Why you: a merge into main is your word. What to do: say `merge !12`, or press Merge on https://gitlab.com/g/p/-/merge_requests/12 What to expect: a few minutes; the watch reports the merge and main's pipeline after it."
+      },
+      {
+        "key": "st|s1|tap through the new screen on the phone.",
+        "text": "Tap through the new screen on the phone."
+      }
+    ],
+    "record": "FOR ME step 2 of s1, 'Tap through the new screen on the phone.', lacks What happened:, Why you:, What to do:, What to expect:."
+  },
+  {
+    "case": "record refuses a step that tells the user to tell a session a word (182)",
+    "story": "## s1 · 2026-12-14 10:00\nSession: x · Repo: /r\nNext: none\n\nFOR ME\n1. Say whether to merge and release PR 41.\n   What happened: PR 41 is green and ready.\n   Why you: a merge and a release are your word.\n   What to do: tell a session `merge and release https://github.com/o/r/pull/41`.\n   What to expect: ten minutes; the release session merges, releases and installs it.\n",
+    "steps": [
+      {
+        "key": "st|s1|say whether to merge and release pr 41.",
+        "text": "Say whether to merge and release PR 41. What happened: PR 41 is green and ready. Why you: a merge and a release are your word. What to do: tell a session `merge and release https://github.com/o/r/pull/41`. What to expect: ten minutes; the release session merges, releases and installs it."
+      }
+    ],
+    "record": "FOR ME step 1 of s1, 'Say whether to merge and release PR 41. What happened: PR 41 is green and ready.', tells the user to tell a session something ('tell a session')."
+  },
+  {
+    "case": "record refuses a step that resumes a session for the user to say a phrase there",
+    "story": "## s1 · 2026-12-14 10:00\nSession: x · Repo: /r\nNext: none\n\nFOR ME\n1. Approve the read-only query on the staging copy.\n   What happened: the permission check refused the read.\n   Why you: a read of a copy of production needs your word.\n   What to do: run `cd /Users/me/shop && claude -r 0a1b2c3d-0000-4000-8000-00000000000d` and say \"run the query\".\n   What to expect: a minute; the session reads the table and goes on.\n",
+    "steps": [
+      {
+        "key": "st|s1|approve the read-only query on the staging copy.",
+        "text": "Approve the read-only query on the staging copy. What happened: the permission check refused the read. Why you: a read of a copy of production needs your word. What to do: run `cd /Users/me/shop && claude -r 0a1b2c3d-0000-4000-8000-00000000000d` and say \"run the query\". What to expect: a minute; the session reads the table and goes on."
+      }
+    ],
+    "record": "FOR ME step 1 of s1, 'Approve the read-only query on the staging copy. What happened: the permission c', tells the user to tell a session something ('say \"run the query\"')."
+  },
+  {
+    "case": "record refuses a launch line to paste into a coordinator's pane: the session launches it, or names the coordinator's word, and a shell command into a pane of its own is the user's hands",
+    "story": "## s1 · 2026-12-14 10:00\nSession: x · Repo: /r\nNext: none\n\nFOR ME\n1. Start the copy slice.\n   What happened: s1 saved the copy slice's prompt.\n   Why you: nothing launched it.\n   What to do: paste `flowkit-spawn --story st --name st-s3 /Users/me/.claude/spawned/st-s3.md` into the coordinator's pane.\n   What to expect: a minute; st-s3 starts in the story's tab.\n",
+    "steps": [
+      {
+        "key": "st|s1|start the copy slice.",
+        "text": "Start the copy slice. What happened: s1 saved the copy slice's prompt. Why you: nothing launched it. What to do: paste `flowkit-spawn --story st --name st-s3 /Users/me/.claude/spawned/st-s3.md` into the coordinator's pane. What to expect: a minute; st-s3 starts in the story's tab."
+      }
+    ],
+    "record": "FOR ME step 1 of s1, \"Start the copy slice. What happened: s1 saved the copy slice's prompt. Why you: \", tells the user to tell a session something (\"paste `flowkit-spawn --story st --name st-s3 /Users/me/.claude/spawned/st-s3.md` into the coordinator's pane\")."
+  },
+  {
+    "case": "record refuses a phrase for the user to pass to any session of a kind",
+    "story": "## s1 · 2026-12-14 10:00\nSession: x · Repo: /r\nNext: none\n\nFOR ME\n1. Get !206 rebased again.\n   What happened: main moved under !206.\n   Why you: the coordinator waits on it.\n   What to do: pass `rebase !206 onto main` to any shop session.\n   What to expect: a few minutes.\n",
+    "steps": [
+      {
+        "key": "st|s1|get !206 rebased again.",
+        "text": "Get !206 rebased again. What happened: main moved under !206. Why you: the coordinator waits on it. What to do: pass `rebase !206 onto main` to any shop session. What to expect: a few minutes."
+      }
+    ],
+    "record": "FOR ME step 1 of s1, 'Get !206 rebased again. What happened: main moved under !206. Why you: the coord', tells the user to tell a session something ('pass `rebase !206 onto main` to any shop session')."
+  },
+  {
+    "case": "record refuses a message to a person whose What to do names no saved text (185)",
+    "story": "## s1 · 2026-12-14 10:00\nSession: x · Repo: /r\nNext: none\n\nFOR ME\n1. Send Sam the copy question (message to Sam).\n   What happened: the copy stopped at the plural keys.\n   Why you: she answers you, not a session.\n   What to do: paste the question to her, then press Sent on her row.\n   What to expect: a minute; once she answers, the copy slice takes her keys.\n",
+    "steps": [
+      {
+        "key": "st|s1|send sam the copy question (message to sam).",
+        "text": "Send Sam the copy question (message to Sam). What happened: the copy stopped at the plural keys. Why you: she answers you, not a session. What to do: paste the question to her, then press Sent on her row. What to expect: a minute; once she answers, the copy slice takes her keys."
+      }
+    ],
+    "record": "FOR ME step 1 of s1, 'Send Sam the copy question (message to Sam). What happened: the copy stopped at ', asks for a message to Sam and names no saved text under What to do."
   }
 ]

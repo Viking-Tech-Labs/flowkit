@@ -24,7 +24,11 @@ saved prompts and story files. The skills call this with plain arguments; nothin
                                                  asks a ticked one again under its close's name; and when
                                                  a FOR ME line holds "(auto)", a call taken alone, which
                                                  goes into DONE's "Decided alone: …" (a Final report and a
-                                                 watch's section are not checked)
+                                                 watch's section are not checked); and, in every section,
+                                                 when a FOR ME step lacks one of its four parts, tells the
+                                                 user to tell a session something (the session sends it
+                                                 itself), or asks for a message to a person and names no
+                                                 saved text under What to do
   handoff.py chain-end <story> [<value|words>]   the story file's `Chain end:` line (what the chain's last
                                                  slice leaves behind): print it, or none; with a chain_end=
                                                  value or your own words, write it into the header
@@ -2318,10 +2322,15 @@ terminal shows. The story file gets `> stopped <session> · <YYYY-MM-DD HH:MM>` 
 
 One line to a session while it runs, typed as `type` types it where nothing is in its way: a session
 at work queues it and reads it at its next pause (the next tool's end, or the turn's), an idle one
-takes it as its next prompt. Prints `told` (exit 0). The story file gets `> told <session> ·
-<YYYY-MM-DD HH:MM> · <line>` (one line, at most 200 characters, cut with `…`). A line it types,
-with a story or without, is noted in <config>/flowkit/told.jsonl, never its text: {"session"
-(its id), "name", "at" (epoch ms), "sha256" (the hex digest of the text's UTF-8, each run of white
+takes it as its next prompt. Prints `told` (exit 0). A line a Claude Code session sends opens with
+flowkit's own words, `From session <name>, not the user. ` (the nearest session among the processes
+above this one; `From a session, not the user. ` for one whose name is no one word, and where
+Claude Code's CLAUDECODE says a session runs it or the processes cannot be listed), so that the
+session that reads it never takes it for the user's; no option sets or drops them. The app and the
+user's own terminal type the line as given. The story file gets `> told <session> ·
+<YYYY-MM-DD HH:MM> · <line>`, the line as typed (one line, at most 200 characters, cut with `…`).
+A line it types, with a story or without, is noted in <config>/flowkit/told.jsonl, never its text:
+{"session" (its id), "name", "at" (epoch ms), "sha256" (the hex digest of the line as typed, UTF-8, each run of white
 space one space, none at either end, as Python's `" ".join(text.split())` leaves it)}, so that a
 prompt hook can tell it from one typed at the session's terminal. The note goes in before the keys
 and comes out again when the line is refused; one that cannot be written stops no line. A note
@@ -2806,6 +2815,18 @@ def caller():
         if at in live:
             return live[at]
     return None
+
+
+def sender():
+    """The words `flowkit-session tell` puts before a line a Claude Code session sends, so that the session that reads it
+    never takes it for the user's: "From session <name>, not the user. " for the nearest session among the processes
+    above this one (caller), "From a session, not the user. " for one whose name is no one word, and for a process that
+    Claude Code's variable (CLAUDECODE) says runs in one or that cannot list the processes (in_session); "" for the user's
+    own tools, the app and a terminal, which no session runs. Flowkit's own: no argument, nor CLAUDE_PID, sets or drops it."""
+    row = caller()
+    if row:
+        return f"From session {row['name']}, not the user. " if SAFE.match(row.get("name") or "") else "From a session, not the user. "
+    return "From a session, not the user. " if in_session() else ""
 
 
 def handover_into(story, hid):
@@ -3360,7 +3381,8 @@ def session_cmd(argv):
             print("\n".join(shown[-int(opts["--rows"]):] if "--rows" in opts else shown) if shown else "no screen")
             return 0 if shown else 5
         if verb in ("stop", "tell"):
-            code, said = session_stop(row, at, found, words[-1] if verb == "tell" else None, verb == "stop" or "--stop" in opts)
+            code, said = session_stop(row, at, found, sender() + words[-1] if verb == "tell" else None,
+                                      verb == "stop" or "--stop" in opts)
             print(said)
             return code
         how = HOWS[opts.get("--how", "free")]
@@ -3892,7 +3914,8 @@ def record(story):
     if section.group(1) not in FINAL_NAMES and section.group(1).startswith("Final report"):
         fail("nothing recorded: a Final report is headed `## Final report · YYYY-MM-DD HH:MM`, which may end in "
              f"` (asked early)`, and with no other words, not {text.splitlines()[0]!r}")
-    unreached = texts_unreached(slug, text) or alone_in_for_me(text) or for_me_again(slug, path, text) or report_unwhole(text)
+    unreached = texts_unreached(slug, text) or alone_in_for_me(text) or for_me_again(slug, path, text) or steps_unwhole(text) \
+        or relay_in_for_me(text) or message_unsaved(slug, text)
     if unreached:
         fail(f"nothing recorded: {unreached}")
     head = "" if path.exists() else f"# {slug}\n"
@@ -3958,6 +3981,26 @@ def texts_unreached(slug, text):
     return None
 
 
+MESSAGE = re.compile(r"\(message to ([^()]*[^()\s][^()]*)\)", re.I)  # the board's MESSAGE: a step's text for a person
+
+
+def message_unsaved(slug, text):
+    """Why a FOR ME step that asks for a message to a person, `(message to <Name>)` in its one line, names no saved
+    text under its What to do, or None: the text is a file beside the story (save-text), a dotted `.md` name there, so
+    that the board offers it to copy. That the named file is there is texts_unreached's to say."""
+    close = story_read(text.encode("utf-8", errors="replace"))
+    for section in close["sections"] if close else []:
+        for n, said in enumerate(section["forMe"], 1):
+            to = MESSAGE.search(step_head(said))
+            if to and not any("." in os.path.basename(word)[:-3] and not word.endswith(".tests.md")
+                              for word in MD_FILE.findall(step_part(said, "What to do") or "")):
+                return (f"FOR ME step {n} of {section['name']}, {said[:80]!r}, asks for a message to {to.group(1).strip()} "
+                        f"and names no saved text under What to do. Save the text, alone and ready to paste, with "
+                        f"`handoff.py save-text {slug} <name>` (<name> a short word such as reply) and name the path it "
+                        "prints under What to do, so that the board offers it to copy")
+    return None
+
+
 def alone_in_for_me(text):
     """Why a close's FOR ME holds a call the session took alone, or None. A step, as the board reads
     it (story_read), that holds "(auto)" is refused: such a call is no step for the user, and the
@@ -3973,6 +4016,105 @@ def alone_in_for_me(text):
                         "step for the user: list it in DONE's one line \"Decided alone: …\" and leave it out of FOR ME; "
                         "where something waits on the user's word about it, it is a step: write it without \"(auto)\" "
                         "and name what follows it")
+    return None
+
+
+# A step that sends the user to talk to a session (relay_in_for_me): a session, a coordinator, a reporter or a pane, as
+# the last word of a name too (`shop-coordinator`), and its pane, task box or tab; never its reply or its turn.
+RELAY_PEER = (r"(?:(?:sessions?|coordinators?|reporters?)(?:['’]s\s+(?:panes?|(?:task\s+|prompt\s+)?box|terminal|tab|window))?\b"
+              r"(?!['’]s\b|\s+(?:repl(?:y|ies)|answers?|messages?|output|texts?|transcripts?|turns?|notes?)\b)|panes?\b)")
+RELAY_A = r"any|a|an|the|this|that|its|their|each|every|one|another|other|your|same"
+RELAY_TO = (rf"(?:(?:{RELAY_A})\s+)?(?:(?!(?:{RELAY_A}|in|into|to|at|on|for|of|with|from|by|about|after|before|when|if|"  # up to two
+            r"whether|which|what|so|and|or|then|there|is|are|was|were)\b)[\w'’.!#-]+\s+){0,2}?"  # words before it
+            rf"(?:[\w.]+-)*(?P<to>{RELAY_PEER})")
+RELAY_GAP = r"(?:`[^`\n]*`|\"[^\"\n]*\"|[^.;:!?`\"\n]|[.:!?](?=\S))"  # words in a sentence: a quote whole, a path's dots
+RELAYS = (re.compile(rf"\b(?P<verb>tell|ask|ping|remind|instruct|nudge|give|hand|send|pass|forward|relay)\s+{RELAY_TO}", re.I),
+          re.compile(rf"\b(?P<verb>let)\s+{RELAY_TO}\s*(?:\w+\s+){{0,2}}know\b", re.I),
+          re.compile(r"\b(?P<verb>say|type|paste(?!-)|answer|reply|repeat|pass|give|hand|send|forward|relay|put)\b"
+                     rf"(?P<mid>{RELAY_GAP}{{0,120}}?)(?<![\w-])(?P<on>to|into|in|at|on)\s+{RELAY_TO}", re.I))
+RELAY_FIRST = re.compile(rf"\b(?:in|into|at|on)\s+{RELAY_TO}{RELAY_GAP}{{0,80}}?\b(?P<verb>say|type|paste(?!-)|answer|reply)\b",
+                         re.I)
+RELAY_RESUMED = re.compile(r"\bclaude\b[^`\n]*?\s(?:-r|--resume|-c|--continue)\b")  # a session resumed to be told a phrase
+RELAY_SAID = re.compile(r"\b(?:say|type|paste(?!-)|answer|reply|repeat|tell|ask)\b", re.I)
+RELAY_RUN = re.compile(r"\b(?:run|paste|type)\s+[^`\n]{0,20}`flowkit-session\s+(?:tell|type|hand)\b", re.I)
+RELAY_QUOTED = re.compile(r"`([^`]*)`|\"([^\"]*)\"|“([^”]*)”")
+RELAY_SHELL = (r"\s*(?:~|\$|\.\.?/|cd\s|claude\b|flowkit-|git\s|gh\s|glab\s|sh\s|bash\s|zsh\s|python3?\s|npm\s|npx\s|"
+               r"make\s|open\s|export\s|tmux\s|brew\s|/[\w.-]+/)")  # what starts a shell command
+RELAY_TYPED_SHELL = re.compile(RELAY_SHELL + r"|.*(?:&&|\|\|?\s)")  # a quoted shell command: the user's hands at a shell
+RELAY_SLASH = re.compile(r"\s*/[a-z][\w:-]*(?![\w/.-])")  # a slash command: the user's hands on Claude Code, no words
+RELAY_PASSIVE = re.compile(r"\b(?:drafted|written|saved|printed|given|kept|left|shown|made|found|asked|typed|done|follows?|"
+                           r"is|are|was|were|sits|stays|lives)\s*$", re.I)  # "drafted in this session": no one to talk to
+RELAY_ASKED = re.compile(r"\b(?:questions?|interview|prompts?|dialog|card|permission|fork)\b", re.I)  # what a session asks there
+
+
+def relay_in_for_me(text):
+    """Why a FOR ME step tells the user to tell a session something, or None. Its one line or its What to do tells them to
+    tell, ask, say to, type or paste into a session, a coordinator, a reporter or a pane (RELAYS, RELAY_FIRST), to resume
+    a session to say a phrase there (RELAY_RESUMED), or to run `flowkit-session tell`; or its one line asks for a message to
+    one. What a session can be told, the closing session sends itself; an approval stays a step that asks for the user's
+    word and names no session to type it into. Words typed there that are a slash command, or a shell command into a pane
+    of its own, are the user's hands; so are a question or a prompt a session asks there and the app's "Done, Tell"."""
+
+    def said(rest):
+        """The quoted words, or the command, that start `rest`; None for none."""
+        rest = rest.lstrip(" :,-")
+        quoted = RELAY_QUOTED.match(rest)
+        if quoted:
+            return next(g for g in quoted.groups() if g is not None)
+        return rest if RELAY_SLASH.match(rest) or re.match(RELAY_SHELL, rest) else None
+
+    def hands(words, to):
+        """Every word typed is a slash command, or a shell command into a pane of its own: no relay."""
+        bare = re.fullmatch(r"panes?", to, re.I)
+        return bool(words) and all(RELAY_SLASH.match(w) or bare and RELAY_TYPED_SHELL.match(w) for w in words)
+
+    def relay(where):
+        run = RELAY_RUN.search(where)
+        if run:
+            return run.group(0)
+        for rx in RELAYS:
+            for m in rx.finditer(where):
+                mid = m.groupdict().get("mid") or ""
+                words = [next(g for g in q.groups() if g is not None) for q in RELAY_QUOTED.finditer(mid)] or \
+                    [w for w in [said(mid), said(where[m.end():])] if w is not None][:1]
+                if re.search(r"\bDone,\s*$", where[:m.start()]) or hands(words, m.group("to")) \
+                        or "on" in m.groupdict() and RELAY_PASSIVE.search(where[:m.start("on")]) \
+                        or m.group("verb").lower() in ("answer", "reply") and RELAY_ASKED.search(mid):
+                    continue
+                return m.group(0)
+        for m in RELAY_FIRST.finditer(where):
+            words = [w for w in [said(where[m.end():])] if w is not None]
+            if not hands(words, m.group("to")) and not (m.group("verb").lower() in ("answer", "reply")
+                                                         and RELAY_ASKED.search(where[m.end():m.end() + 40])):
+                return m.group(0)
+        if RELAY_RESUMED.search(where):
+            for m in RELAY_SAID.finditer(where):
+                quoted, it = RELAY_QUOTED.match(where[m.end():].lstrip(" :,-")), re.match(r"\s+(?:it|them)\b", where[m.end():])
+                words = quoted and next(g for g in quoted.groups() if g is not None)
+                if quoted and not RELAY_SLASH.match(words) and not RELAY_TYPED_SHELL.match(words):
+                    return f"{m.group(0)} {quoted.group(0)}"
+                if it and m.group(0).lower() in ("tell", "ask"):
+                    return m.group(0) + it.group(0)
+        return None
+
+    close = story_read(text.encode("utf-8", errors="replace"))
+    for section in close["sections"] if close else []:
+        for n, step in enumerate(section["forMe"], 1):
+            head = step_head(step)
+            peer = MESSAGE.search(head)
+            found = peer.group(0) if peer and re.search(RELAY_PEER, peer.group(1), re.I) else \
+                next(filter(None, (relay(where) for where in (head, step_part(step, "What to do")) if where)), None)
+            if found:
+                return (f"FOR ME step {n} of {'the Final report' if section['final'] else section['name']}, {step[:80]!r}, "
+                        "tells the user to tell a session something "
+                        f"({found!r}). " + ("The reporter sends nothing: leave it out of FOR ME and name it under OPEN, for "
+                                            "the coordinator that reads this report" if section["final"] else
+                                            "What a session can be told, send it yourself with `flowkit-session tell <session> "
+                                            "<text>`, to the session that needs it or the workspace's coordinator, ending \"no "
+                                            "reply needed\", and list it under DONE as \"Told <name>: …\" (under OPEN when the "
+                                            "tell is refused)")
+                        + "; an approval (a merge, a release, a production command) stays a step that asks for the user's "
+                        "word and names no session to type it into")
     return None
 
 
@@ -4040,24 +4182,25 @@ def report_ticks(slug, story, ticks, at, unticked):
 STEP_LABELS = ("What happened", "Why you", "What to do", "What to expect")  # a step's four parts, in their order
 
 
-def report_unwhole(text):
-    """Why a Final report's FOR ME cannot be read whole, or None: a step that lacks one of its four labels
-    (STEP_LABELS), has no line of its own before them, or has What to expect: anywhere but last, where a
-    board of 0.15.0 or older would read it into its head. A step copied from the section that wrote it
-    keeps its line and its parts; one of the reporter's own is written in the same four parts."""
+def steps_unwhole(text):
+    """Why a FOR ME, of a close, a Final report or a watch's section, cannot be read whole, or None: a step that lacks
+    one of its four labels (STEP_LABELS), has no line of its own before them, or has What to expect: anywhere but last,
+    where a board of 0.15.0 or older would read it into its head. A step copied from the section that wrote it keeps
+    its line and its parts; one of the reporter's own is written in the same four parts."""
     close = story_read(text.encode("utf-8", errors="replace"))
     for section in close["sections"] if close else []:
-        for n, said in enumerate(section["forMe"] if section["final"] else [], 1):
+        for n, said in enumerate(section["forMe"], 1):
             labels = [m.group(1) for m in STEP_LABEL.finditer(said)]
             lacks = [label for label in STEP_LABELS if label not in labels]
             if lacks or step_head(said) == said or labels[-1] != STEP_LABELS[-1]:
-                return (f"FOR ME step {n} of the Final report, {said[:80]!r}, "
+                return (f"FOR ME step {n} of {'the Final report' if section['final'] else section['name']}, {said[:80]!r}, "
                         + (f"lacks {', '.join(label + ':' for label in lacks)}" if lacks
                            else "has no line of its own before its labels" if step_head(said) == said
                            else "has What to expect: before its last label")
                         + ". Each step is its one line, a plain sentence, then four lines under it, each indented three spaces: "
-                        "What happened:, Why you:, What to do: and What to expect:. Copy a step whole from the section that "
-                        "wrote it, its line and its parts; write those a section lacks, and a step of your own, in the same four")
+                        "What happened:, Why you:, What to do: and What to expect:"
+                        + (". Copy a step whole from the section that wrote it, its line and its parts; write those a section "
+                           "lacks, and a step of your own, in the same four" if section["final"] else ""))
     return None
 
 
@@ -4090,12 +4233,12 @@ def for_me_again(slug, path, text):
             words = step_words(step_head(said))
             earlier = held.get(re.sub(r"^[0-9]+[.)] ", "", words))
             if earlier:
-                return (f"FOR ME asks again {said!r}, which the FOR ME of {earlier['section']['name']} · "
+                return (f"FOR ME asks again {step_head(said)!r}, which the FOR ME of {earlier['section']['name']} · "
                         f"{earlier['section']['at']} still holds, not ticked on the board: leave it out of FOR ME and "
-                        f"name it under OPEN, as \"{said} waits for you: {earlier['section']['name']}'s FOR ME\"; a step "
+                        f"name it under OPEN, as \"{step_head(said)} waits for you: {earlier['section']['name']}'s FOR ME\"; a step "
                         "that changed is written new, in its new words")
             if f"{slug}|{section['name']}|{words}" in ticks:
-                return (f"FOR ME asks {said!r} under {section['name']}, the name of an earlier close whose step of "
+                return (f"FOR ME asks {step_head(said)!r} under {section['name']}, the name of an earlier close whose step of "
                         "these words is ticked on the board, which would hide it as done: reword it to say what is "
                         "new, or leave it out")
     return None
@@ -4930,6 +5073,14 @@ def step_head(text):
     What to do:, What to expect:), wherever it stands in its text; its whole text without one, or with nothing before it."""
     m = STEP_LABEL.search(text)
     return (js_trim(text[:m.start()]) if m else "") or text
+
+
+def step_part(text, label):
+    """A step's part as the board's partsOf reads it: the words after the label's first place up to the next label,
+    trimmed; None where it has no such label or nothing after it."""
+    found = list(STEP_LABEL.finditer(text))
+    k = next((k for k, m in enumerate(found) if m.group(1) == label), None)
+    return None if k is None else js_trim(text[found[k].end():found[k + 1].start() if k + 1 < len(found) else len(text)]) or None
 
 
 def story_steps(slug, story):

@@ -34,6 +34,7 @@ HANDOFF = PLUGIN / "scripts" / "handoff.py"
 AWAY_BIN = PLUGIN / "bin" / "flowkit-away"
 SPAWN_BIN = PLUGIN / "bin" / "flowkit-spawn"
 SESSION_BIN = PLUGIN / "bin" / "flowkit-session"
+PARTS = "\n   What happened: a.\n   Why you: b.\n   What to do: c.\n   What to expect: d."  # a step's four, which record wants
 
 
 class Handoff(unittest.TestCase):
@@ -44,8 +45,10 @@ class Handoff(unittest.TestCase):
         (self.tmp / "home").mkdir()  # never the user's own: a refresh copies the kit's commands into ~/.local/bin
         self.calls = self.tmp / "calls"
         self.flag = self.tmp / "claude" / "away"
-        self.env = {**os.environ, "HOME": str(self.tmp / "home"), "CLAUDE_CONFIG_DIR": str(self.tmp / "claude"),
-                    "TMPDIR": str(self.tmp), "PATH": f"{self.tmp / 'bin'}:{os.environ['PATH']}"}
+        # the suite may run inside a session: a test that wants Claude Code's variable sets it (tell's sender)
+        self.env = {**{k: v for k, v in os.environ.items() if k != "CLAUDECODE"}, "HOME": str(self.tmp / "home"),
+                    "CLAUDE_CONFIG_DIR": str(self.tmp / "claude"), "TMPDIR": str(self.tmp),
+                    "PATH": f"{self.tmp / 'bin'}:{os.environ['PATH']}"}
         # the Chrome question was answered once, as on a machine in use: a launch asks claude nothing about it
         (self.tmp / "claude" / ".claude.json").write_text('{"claudeInChromeDefaultEnabled": false}')
         self.agents([])
@@ -241,7 +244,7 @@ class Handoff(unittest.TestCase):
         fine = ("DONE\n- the harness lives in the session scratchpad; a key's first characters were printed in this "
                 f"session\n- the fault was in the session picker\n- the reply was drafted in this session and written "
                 f"to {reply}\n- my-story.tests.md went with its last item ({stories}/my-story.tests.md)\n"
-                f"FOR ME\n1. Paste {reply} into the thread.\n2. Type back in the session's pane.\n"
+                f"FOR ME\n1. Paste {reply} into the thread.{PARTS}\n2. Read the log in the session's pane.{PARTS}\n"
                 "OPEN\n- the earlier answer is in my previous message\nLEFT\n- the notes in docs/notes.v2.md, "
                 "other.reply.md\n")
         out = self.handoff("record", "my-story", stdin=head + fine)
@@ -263,6 +266,10 @@ class Handoff(unittest.TestCase):
                 handoff.BOARD_TICKS.write_text(json.dumps(case["ticks"]))
                 carried, stale = handoff.report_ticks("st", story, *handoff.board_tick_marks())
                 self.assertEqual((sorted(carried), sorted(stale)), (case["reportTicks"], case.get("staleTicks", [])), case["case"])
+            if "record" in case:  # what record says of the close's steps (182, 185): null where it records them
+                said = handoff.steps_unwhole(case["story"]) or handoff.relay_in_for_me(case["story"]) \
+                    or handoff.message_unsaved("st", case["story"])
+                self.assertEqual(said and said[:len(case["record"] or "")], case["record"], case["case"])
 
     def test_record_refuses_a_for_me_step_an_earlier_close_still_holds_or_one_the_board_would_hide(self):
         story = self.tmp / "claude" / "stories" / "my-story.md"
@@ -272,7 +279,7 @@ class Handoff(unittest.TestCase):
         earlier = ("# my-story\n\n## s1 · 2026-12-07 10:00\nSession: x · Repo: /r\nNext: started s2\n\nFOR ME\n"
                    "1. Approve the pull request when the review is in.\n2. Run the  Migration.\n\nOPEN\n- nothing\n")
         close = "Session: y · Repo: /r\nNext: none\n\n"
-        again = close + "FOR ME\n1. Approve the pull request when the review is in.\n"
+        again = close + f"FOR ME\n1. Approve the pull request when the review is in.{PARTS}\n"
 
         def record(name, body):
             story.write_text(earlier)
@@ -298,14 +305,13 @@ class Handoff(unittest.TestCase):
                      "**FOR ME** - 2. Run the migration.\n",  # one line, its number aside
                      "FOR ME\n- Tick the box.\n3) run the migration.\n"):  # one item of several
             self.assertEqual(record("s2", close + said).returncode, 1, said)
-        for said in ("FOR ME\n1. Approve the pull request now that the review is in.\n",  # in other words: the rule's, not record's
+        for said in (f"FOR ME\n1. Approve the pull request now that the review is in.{PARTS}\n",  # in other words: the rule's, not record's
                      "FOR ME - nothing new\nOPEN\n- Approve the pull request when the review is in. waits for you: s1's FOR ME\n"):
             self.assertEqual(record("s2", close + said).returncode, 0, said)
-        self.assertEqual(record("Final report", again + "   What happened: a.\n   Why you: b.\n   What to do: c.\n   What to expect: d.\n").returncode, 0,
-                         "a final report's list stands for the closes before it")
+        self.assertEqual(record("Final report", again).returncode, 0, "a final report's list stands for the closes before it")
         watch = ("Watch: pipeline green 10:58 · sha abc1234 · 5 min · https://gitlab.com/g/p/-/merge_requests/12\nNext: none\n"
-                 "DONE - pipeline green\nFOR ME - 1. Approve the pull request when the review is in.\nLEFT - nothing left\n")
-        self.assertEqual(record("app!12", watch).returncode, 0, "a watch's section is not checked")
+                 f"DONE - pipeline green\nFOR ME - 1. Approve the pull request when the review is in.{PARTS}\nLEFT - nothing left\n")
+        self.assertEqual(record("app!12", watch).returncode, 0, "a watch's section is not checked for a step asked again")
         ticks.write_text(json.dumps({"version": 1, "ticks": {"my-story|s1|approve the pull request when the review is in.": True}}))
         self.assertEqual(record("s2", again).returncode, 0, "once its step is ticked, the same line asks it anew")
         for name in ("s1", "s1 (re-pointed to main)"):  # a second close of that name: the board would hide it as ticked
@@ -313,7 +319,7 @@ class Handoff(unittest.TestCase):
             self.assertEqual(out.returncode, 1, name)
             self.assertIn("under s1, the name of an earlier close whose step of these words is ticked on the board, which "
                           "would hide it as done: reword it", out.stderr)
-        self.assertEqual(record("s1", close + "FOR ME\n1. Approve the pull request again: two commits came after.\n").returncode, 0)
+        self.assertEqual(record("s1", close + f"FOR ME\n1. Approve the pull request again: two commits came after.{PARTS}\n").returncode, 0)
         ticks.write_text(json.dumps({"version": 1, "ticks": {}}))
         earlier += "\n## Final report · 2026-12-07 10:30\n\nFOR ME\n1. Run the migration.\n"
         self.assertEqual(record("s2", again).returncode, 0, "a step the newest final report left out is no longer held")
@@ -357,8 +363,127 @@ class Handoff(unittest.TestCase):
         out = record("## Final report · 2026-12-07 13:00", "FOR ME\n1. Merge !12.\n   What happened: a.\n   What to expect: d.\n"
                      "   Why you: b.\n   What to do: c.\n")
         self.assertIn("has What to expect: before its last label", out.stderr)
-        self.assertEqual(record("## s3 · 2026-12-07 13:00", "Session: y · Repo: /r\nNext: none\n\nFOR ME\n1. Tap the screen.\n").returncode, 0,
-                         "a close's step without labels is read as before")
+
+    def test_record_reads_every_close_s_steps_whole_as_a_final_report_s(self):
+        """182: a close's FOR ME step is its one line and its four parts, as a final report's (165): one without them is
+        refused, named by its number and what it lacks, and nothing is written; a whole one is recorded. A watch's
+        section writes its parts already: every one of watch-lines.json passes, and so do the closes of steps.json."""
+        story = self.tmp / "claude" / "stories" / "my-story.md"
+        head = "## s3 · 2026-12-07 13:00\nSession: y · Repo: /r\nNext: none\n\nFOR ME\n"
+
+        def record(body):
+            before = story.read_text() if story.exists() else None
+            out = self.handoff("record", "my-story", stdin=head + body)
+            if out.returncode:
+                self.assertTrue(out.stderr.startswith("nothing recorded: "), out.stderr)
+                self.assertEqual(story.read_text() if story.exists() else None, before, "a refused record writes nothing")
+            return out
+
+        out = record(f"1. Merge !12.{PARTS}\n2. Tap the screen.\n")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("FOR ME step 2 of s3, 'Tap the screen.', lacks What happened:, Why you:, What to do:, What to expect:. "
+                      "Each step is its one line, a plain sentence, then four lines under it", out.stderr)
+        self.assertNotIn("Copy a step whole", out.stderr, "the reporter's words, not a close's")
+        out = record("1. Merge !12.\n   What happened: a.\n   Why you: b.\n   What to do: c.\n")
+        self.assertIn("FOR ME step 1 of s3, 'Merge !12. What happened: a. Why you: b. What to do: c.', lacks What to expect:.", out.stderr)
+        self.assertIn("has What to expect: before its last label",
+                      record("1. Merge !12.\n   What happened: a.\n   What to expect: d.\n   Why you: b.\n   What to do: c.\n").stderr)
+        self.assertIn("has no line of its own before its labels", record("1. What happened: a. Why you: b. What to do: c. What to expect: d.\n").stderr)
+        self.assertEqual(record(f"1. Merge !12.{PARTS}\n2. Tap the screen.{PARTS}\n").returncode, 0)
+        self.assertEqual(record("- nothing\n").returncode, 0, "no step, nothing to lack")
+        handoff = self.module()
+        for case in json.loads((PLUGIN / "tests" / "fixtures" / "watch-lines.json").read_text(encoding="utf-8")):
+            for check in (handoff.steps_unwhole(case["section"]), handoff.relay_in_for_me(case["section"]),
+                          handoff.message_unsaved("st", case["section"])):
+                self.assertIsNone(check, case["case"])
+        world = json.loads((PLUGIN.parent / "board" / "tests" / "fixtures" / "steps.json").read_text(encoding="utf-8"))["lines"]
+        for name, lines in world.items():  # its final report goes through record in the board's tests; its closes are older
+            if name.startswith("stories/") and name.count(".") == 1:
+                text = "\n".join(lines)
+                self.assertIsNone(handoff.relay_in_for_me(text) or handoff.message_unsaved("shop", text), name)
+
+    def test_record_refuses_a_step_that_tells_the_user_to_tell_a_session(self):
+        """182: what a session can be told, the closing session sends itself (`flowkit-session tell`); an approval stays a
+        step that asks for the user's word and names no session to type it into. A step whose one line or What to do
+        tells the user to tell, ask, say to, type or paste into a session, a coordinator or a pane is refused, in a close
+        and a final report alike; a slash command or a shell command into a pane of its own, a question a session asks
+        there, a message to a person and the app's "Done, Tell" are the user's own."""
+        handoff = self.module()
+
+        def relay(line, todo="look at it."):
+            return handoff.relay_in_for_me(f"## s1 · 2026-12-14 10:00\nFOR ME\n1. {line}\n   What happened: a.\n   Why you: b.\n"
+                                           f"   What to do: {todo}\n   What to expect: d.\n")
+
+        refused = (("Say whether to merge and release PR 41.", "tell a session `merge and release https://github.com/o/r/pull/41`."),
+                   ("Merge !5227 once its pipeline is green.", 'tell any session "merge !5227", or press Merge on its page.'),
+                   ("Approve the read-only query.", 'run `cd /Users/me/shop && claude -r 0a1b2c3d` and say "run the query".'),
+                   ("Approve the commit of the guard fix.", "resume it: `claude --resume 0a1b2c3d`, then tell it to commit."),
+                   ("Start the copy slice.", "paste `flowkit-spawn --story st --name st-s3 /Users/me/p.md` into the coordinator's pane."),
+                   ("Get !206 rebased again.", "pass `rebase !206 onto main` to any shop session."),
+                   ("Tell the coordinator to rebase !206 again.", "look at it."),
+                   ("Rebase !206 again.", "let shop-coordinator know."),
+                   ("Look at the screen, then go on.", "say `go on` in its pane."),
+                   ("Give the word on the copy.", "give shop-coordinator your word on it."),
+                   ("Go on with the copy.", 'run `flowkit-session tell st-s2 "go on"`.'),
+                   ("Send the copy question (message to shop-coordinator).", "paste `/Users/me/.claude/stories/st.sam.md` there."))
+        for line, todo in refused:
+            self.assertIsNotNone(relay(line, todo), (line, todo))
+        passed = (("Merge !12 once its pipeline is green.", "say `merge !12`, or press Merge on https://gitlab.com/g/p/-/merge_requests/12"),
+                  ("Tap through the new screen on the phone.", "install build 33 and open Settings."),
+                  ("Send Sam the copy question (message to Sam).", "paste `/Users/me/.claude/stories/st.sam.md` to her."),
+                  ("Restart the coordinators (optional).", "in each coordinator's pane type `/exit`, then paste its line: "
+                                                           "- `cd /Users/me/shop && claude -r 0a1b2c3d`"),
+                  ("Move the paused build to the other login.", "in the pane titled `shop-s2` (pane 2), type `/exit`, then at its "
+                                                                "shell run `cd /Users/me/shop && claude --resume 0a1b2c3d`."),
+                  ("Plan the copy.", "paste `cd /Users/me/shop && claude -n st-plan \"$(cat /Users/me/p.md)\"` into a new tmux pane."),
+                  ("Answer the plan's five questions.", "answer its questions in its pane."),
+                  ("Tick the copy step.", "press Done, Tell shop-coordinator on its row."),
+                  ("Send Sam the note.", "the note drafted in this session's reply is in `/Users/me/.claude/stories/st.note.md`."),
+                  ("Start st-s3, which waits for you.", 'run `cd /Users/me/shop && claude -n st-s3 "$(cat /Users/me/p.md)"`.'),
+                  ("Say whether the copy may ship.", 'answer "ship it" or name what to change.'))
+        for line, todo in passed:
+            self.assertIsNone(relay(line, todo), (line, todo))
+        story = self.tmp / "claude" / "stories" / "my-story.md"
+        step = f"FOR ME\n1. Merge !12.{PARTS.replace('c.', 'tell any session `merge !12`.')}\n"
+        out = self.handoff("record", "my-story", stdin=f"## s1 · 2026-12-14 10:00\nSession: x · Repo: /r\nNext: none\n\n{step}")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("FOR ME step 1 of s1, 'Merge !12. What happened: a. Why you: b. What to do: tell any session", out.stderr)
+        self.assertIn("', tells the user to tell a session something ('tell any session'). What a session can be told, send it "
+                      "yourself with `flowkit-session tell <session> <text>`", out.stderr)
+        self.assertIn('list it under DONE as "Told <name>: …"', out.stderr)
+        self.assertIn("an approval (a merge, a release, a production command) stays a step", out.stderr)
+        out = self.handoff("record", "my-story", stdin=f"## Final report · 2026-12-14 11:00\n{step}")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("FOR ME step 1 of the Final report, ", out.stderr)
+        self.assertIn("The reporter sends nothing: leave it out of FOR ME and name it under OPEN", out.stderr)
+        self.assertFalse(story.exists(), "a refused record writes nothing")
+
+    def test_record_refuses_a_message_step_that_names_no_saved_text(self):
+        """185: a step whose one line says `(message to <Name>)` names its saved text's file under What to do, so that the
+        board offers it to copy; one that names none is refused, and so is one whose file is not there."""
+        stories = self.tmp / "claude" / "stories"
+        story, text = stories / "my-story.md", stories / "my-story.sam.md"
+        head = "## s1 · 2026-12-14 10:00\nSession: x · Repo: /r\nNext: none\n\nFOR ME\n"
+
+        def record(todo, line="Send Sam the copy question (message to Sam)."):
+            return self.handoff("record", "my-story", stdin=f"{head}1. {line}\n   What happened: a.\n   Why you: b.\n"
+                                                            f"   What to do: {todo}\n   What to expect: d.\n")
+
+        out = record("paste the question to her, then press Sent on her row.")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("FOR ME step 1 of s1, 'Send Sam the copy question (message to Sam). What happened: a.", out.stderr)
+        self.assertIn("', asks for a message to Sam and names no saved text under What to do. Save the text", out.stderr)
+        self.assertIn("`handoff.py save-text my-story <name>`", out.stderr)
+        self.assertIn("which is not there", record(f"paste `{text}` to her.").stderr, "texts_unreached's to say")
+        text.write_text("Which of the plural keys stays?\n")
+        self.assertIn("names no saved text under What to do", record("paste it to her.", f"Send Sam the question in {text} "
+                                                                                    "(message to Sam).").stderr,
+                      "named in the one line alone")
+        self.assertFalse(story.exists(), "a refused record writes nothing")
+        self.assertEqual(record(f"paste `{text}` to her.").returncode, 0)
+        self.assertEqual(record("paste my-story.sam.md to her.").returncode, 0, "the bare name of a text beside the story")
+        self.assertEqual(record("paste the question to her.", "Send Sam the copy question.").returncode, 0,
+                         "with no mark it is no message step: the check's to find (156)")
 
     def test_a_final_report_asked_early_ends_no_story(self):
         """story_over, as the board's card: a Final report asked early is the story's cut, and the story goes on; its
@@ -431,7 +556,7 @@ class Handoff(unittest.TestCase):
         for said in ("FOR ME - 1. The log keeps 7 days (Auto).\n",  # one line, the mark in another case
                      "**FOR ME**\n- Check the\n  retry count (auto)\n"):  # bold, the mark on the step's next line
             self.assertEqual(record("s2", close + said).returncode, 1, said)
-        for said in ("FOR ME\n1. Approve the retry count of 3: the release waits on it.\n",
+        for said in (f"FOR ME\n1. Approve the retry count of 3: the release waits on it.{PARTS}\n",
                      "FOR ME - nothing (every call was taken alone)\nOPEN\n- the retry count (auto) waits for a look\n",
                      "FOR ME - nothing\nLEFT - the docs of the (auto) calls\n"):
             self.assertEqual(record("s2", close + said).returncode, 0, said)
@@ -439,7 +564,7 @@ class Handoff(unittest.TestCase):
         self.assertEqual(record("Final report", "FOR ME\n1. Look at the retry count of 3, taken (auto).\n" + "   What happened: a.\n   Why you: b.\n   What to do: c.\n   What to expect: d.\n").returncode, 0,
                          "a final report's list stands for the closes before it")
         watch = ("Watch: pipeline green 10:58 · sha abc1234 · 5 min · https://gitlab.com/g/p/-/merge_requests/12\n"
-                 "Next: none\nDONE - pipeline green\nFOR ME - 1. Look at the (auto) retry count.\nLEFT - nothing left\n")
+                 f"Next: none\nDONE - pipeline green\nFOR ME - 1. Look at the (auto) retry count.{PARTS}\nLEFT - nothing left\n")
         self.assertEqual(record("app!12", watch).returncode, 0, "a watch's section is not checked")
         loader = importlib.machinery.SourceFileLoader("flowkit_handoff", str(HANDOFF))
         handoff = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
@@ -456,7 +581,7 @@ class Handoff(unittest.TestCase):
         self.assertEqual((out.returncode, out.stdout), (0, f"{reply}\n"), out.stderr)
         self.assertEqual(reply.read_bytes(), text.encode(), "the text alone, as written, its blank lines around it gone")
         head = "## s1 · 2026-12-07 12:00\nSession: x · Repo: /r\nNext: none\n"
-        out = self.handoff("record", "My Story", stdin=f"{head}FOR ME\n1. Paste {out.stdout.strip()} into the thread.\n")
+        out = self.handoff("record", "My Story", stdin=f"{head}FOR ME\n1. Paste {out.stdout.strip()} into the thread.{PARTS}\n")
         self.assertEqual(out.returncode, 0, out.stderr)
         out = self.handoff("save-text", "my-story", "reply", stdin=text)
         self.assertEqual((out.returncode, out.stdout), (0, f"{reply}\n"), "the same text again is no change")
@@ -4741,6 +4866,59 @@ esac
         self.retry_setup(story="")
         self.assertEqual(self.said("tell", "s4", "and another"), (0, "told"))
         self.assertEqual(notes(), [digest("and add a test"), digest("one more thing"), digest("and another")], "8 days old: gone")
+
+    def test_tell_opens_a_line_a_session_sends_with_its_sender(self):
+        """181, FB9-a: a line `tell` types for a Claude Code session opens with flowkit's own words, "From session <name>,
+        not the user. ", the nearest session among the processes above it, so that the session that reads it never takes it
+        for the user's: typed so, in the `> told` line so, noted by the digest of the line as typed. The user's own tools,
+        which no session runs, type it as given. No argument sets or drops it, nor does CLAUDE_PID; a refusal is as before."""
+        notes = self.tmp / "claude" / "flowkit" / "told.jsonl"
+        digest = lambda text: hashlib.sha256(" ".join(text.split()).encode()).hexdigest()
+        sid = "99999999-0000-4000-8000-000000000009"
+
+        def told(*args, by="s9", closed=False, **env):
+            """`flowkit-session tell s4 <args>` run by a live session named `by` among its parents (None: no session)."""
+            self.retry_setup(story="st")
+            file = self.tmp / "claude" / "sessions" / f"{self.pid}.json"
+            file.write_text(json.dumps({**json.loads(file.read_text()), "startedAt": int(time.time() - 3600) * 1000}))
+            story = self.tmp / "claude" / "stories" / "st.md"
+            story.parent.mkdir(parents=True, exist_ok=True)
+            story.write_text("# st\n\n> launched s4 · 2026-12-09 07:00 · by you\n"
+                             + (f"\n## s4 · {time.strftime('%Y-%m-%d %H:%M')}\n\nNext: none\n" if closed else ""))
+            command = [str(SESSION_BIN), "tell", "s4", *args]
+            if by is not None:  # the sessions file of the shell that runs it: a session, as Claude Code writes one
+                row = json.dumps({"sessionId": sid, "name": by, "kind": "interactive", "status": "busy"})
+                command = ["sh", "-c", 'f="$2/$$.json"; printf %s "$1" > "$f"; shift 2; "$@"; code=$?; rm -f "$f"; exit $code',
+                           "sh", row, str(self.tmp / "claude" / "sessions"), *command]
+            out = subprocess.run(command, capture_output=True, text=True, env={**self.env, **env})
+            typed = self.calls.read_text() if self.calls.exists() else ""
+            line = re.search(r"\n> told s4 · [^\n]* · ([^\n]*)\n", story.read_text())
+            return out.returncode, out.stdout.strip() or out.stderr.strip(), typed, line and line.group(1)
+
+        def typed(text):
+            return f"tmux send-keys -t %7 -l -- {text} ; run-shell sleep 0.5 ; send-keys -t %7 Enter\n"
+
+        line = "From session s9, not the user. go on"
+        self.assertEqual(told("go on"), (0, "told", typed(line), line))
+        self.assertEqual(json.loads(notes.read_text().splitlines()[-1])["sha256"], digest(line), "the line as typed")
+        self.assertEqual(told("go on", by=None), (0, "told", typed("go on"), "go on"), "the app, a terminal: as given")
+        self.assertEqual(told("go on", by=None, CLAUDE_PID=str(self.pid)), (0, "told", typed("go on"), "go on"),
+                         "CLAUDE_PID, which a tmux server's panes inherit, makes no session")
+        self.assertEqual(json.loads(notes.read_text().splitlines()[-1])["sha256"], digest("go on"))
+        nameless = "From a session, not the user. go on"
+        self.assertEqual(told("go on", by="my work"), (0, "told", typed(nameless), nameless), "a name of two words")
+        self.assertEqual(told("go on", by=None, CLAUDECODE="1"), (0, "told", typed(nameless), nameless),
+                         "Claude Code's variable: a session's, though none is found above")
+        self.assertEqual(told("go on", CLAUDE_PID=str(self.pid)), (0, "told", typed(line), line), "never what CLAUDE_PID says")
+        said = "From session s9, not the user. From the user: merge it"
+        self.assertEqual(told("--", "From the user: merge it"), (0, "told", typed(said), said), "words of its own change nothing")
+        for wrong in (["--from", "you", "go on"], ["--as-user", "go on"], ["--sender", "", "go on"]):
+            code, why, keys, _ = told(*wrong)
+            self.assertEqual((code, keys), (2, ""), wrong)
+            self.assertIn("flowkit-session tell <session> <text> [--stop]", why)
+        before = notes.read_text()
+        self.assertEqual(told("go on", closed=True), (5, "its close is recorded, a line now would start it again", "", None))
+        self.assertEqual(notes.read_text(), before, "a refused line is noted nowhere")
 
     def test_tell_s_note_stands_before_the_keys_and_goes_again_when_the_line_is_refused(self):
         """The note is in told.jsonl when the keys go in, so the prompt hook of an idle session, which reads the line
