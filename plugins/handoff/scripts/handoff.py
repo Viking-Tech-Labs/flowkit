@@ -1235,6 +1235,24 @@ def reachable():
     return bool(away_flag()) or awake
 
 
+def coordinating(sid, name):
+    """Whether a session is a coordinator, as `flowkit-start found` knows one: the role flowkit noted for it (the
+    sessions file, `flowkit-launch coord` or `flowkit-session tag --role`), else its name (COORD_NAME) or a coordination
+    board's `Coordinator:` line. The API-error waiter continues one while the user is at the computer too (192)."""
+    entry = backend.kept()["sessions"].get(sid) or {}
+    if "role" in entry:
+        return entry["role"] == "coordinator"
+    if COORD_NAME.search(name or ""):
+        return True
+    for path in (CLAUDE / "coordination").glob("*.md"):
+        try:
+            if name in {m.strip("`") for m in COORDINATOR.findall(path.read_text(errors="replace"))}:
+                return True
+        except OSError:
+            pass
+    return False
+
+
 def account_file(config):
     """The file Claude Code keeps a login in, under an environment whose CLAUDE_CONFIG_DIR is `config`
     (None or "": unset): <config>/.claude.json, else ~/.claude.json. Two logins share one config
@@ -1362,7 +1380,8 @@ def api_error_hook():
     """StopFailure: an API error ended the turn, so Stop (and its idle hold) did not fire. Writes
     the retry record that labels the tab `error` (`limit` for a usage limit), logs one line, and
     starts the waiter that continues the session: after a usage limit unless limit resume is off,
-    after an API error with autoretry=on while the user is away or awake."""
+    after an API error with autoretry=on while the user is away or awake, and for a coordinator
+    (coordinating) while they are at the computer too."""
     data = json.load(sys.stdin)
     sid = str(data.get("session_id") or "")
     if data.get("agent_id") or not SAFE.match(sid):
@@ -1403,7 +1422,7 @@ def api_error_hook():
     if fresh[0]:
         retry_log(rec, f"> retry {rec['name']} · {time.strftime('%Y-%m-%d %H:%M')} · {kind}{' · ' + details if details else ''}")
     if not rec["pid"] or not (rec["resume"] if kind == "rate_limit" else
-                              setting("autoretry", "off") == "on" and reachable()):
+                              setting("autoretry", "off") == "on" and (reachable() or coordinating(sid, rec["name"]))):
         return
     if kind in RETRY_KINDS + ("rate_limit",) or (kind == "max_output_tokens" and rec["attempts"] == 0):
         subprocess.Popen([sys.executable, __file__, "retry-wait", sid], start_new_session=True,
@@ -1562,7 +1581,7 @@ def retry_wait(sid):
             if time.time() < due:
                 time.sleep(min(5, due - time.time()))
                 continue
-            if setting("autoretry", "off") != "on" or not reachable():
+            if setting("autoretry", "off") != "on" or not (reachable() or coordinating(sid, rec.get("name"))):
                 return
             now_seen = snapshot(rec["transcript"])
             if now_seen == seen and not limit_take(sid, at):  # being typed by hand, or continued since: look again

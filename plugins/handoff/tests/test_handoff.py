@@ -3167,6 +3167,36 @@ esac
         self.api_error("server_error")
         self.assertIn("send-keys", self.typed())
 
+    def test_retry_continues_a_coordinator_while_the_user_is_at_the_computer_too(self):
+        """Decision 192: at the computer (no away or awake flag) the waiter continues a coordinator, known by the role
+        flowkit noted for it, else by its name or a coordination board, and still no other session, which it continues
+        while the user is away, as a coordinator; a pane with a draft or in copy mode it leaves alone, and a role taken
+        off (`--role -`) is no coordinator's."""
+        def setup(name="s4", role=None, away=False, **kw):
+            self.flag.unlink(missing_ok=True)
+            self.retry_setup(away=away, **kw)
+            (self.tmp / "claude" / "sessions" / f"{self.pid}.json").write_text(json.dumps(
+                {"sessionId": self.SID, "name": name, "kind": "interactive", "status": "idle"}))
+            state = self.tmp / "claude" / "flowkit" / "sessions.json"
+            state.parent.mkdir(parents=True, exist_ok=True)
+            state.write_text(json.dumps({"sessions": {} if role is None else {self.SID: {"role": role, "pid": self.pid}}}))
+
+        boards = self.tmp / "claude" / "coordination"
+        boards.mkdir(parents=True)
+        (boards / "shop.md").write_text("# shop\nCoordinator: lead-7 · 2026-12-15 00:10\n")
+        for name, role, away in (("shop-coordinator", None, False), ("s4", "coordinator", False), ("lead-7", None, False),
+                                 ("shop-coordinator", None, True), ("s4", None, True)):
+            setup(name, role, away)
+            self.api_error("server_error")
+            self.assertIn("send-keys -t %7 -l -- Your last turn ended on an API error (server_error) at ", self.typed(), (name, away))
+            self.handoff("api-ok", stdin=json.dumps({"session_id": self.SID}))
+        for name, role, kw in (("s4", None, {}), ("shop-coordinator", "", {}), ("shop-coordinator", None, dict(screen="│ > half a thought\n")),
+                               ("shop-coordinator", None, dict(in_mode="1")), ("shop-coordinator", None, dict(autoretry="off"))):
+            setup(name, role, **kw)
+            self.api_error("server_error")
+            self.assertEqual(self.typed(0.6), "", f"{name} {role} {kw}")
+            self.handoff("api-ok", stdin=json.dumps({"session_id": self.SID}))
+
     def test_retry_counts_the_away_flag_from_its_write(self):
         self.retry_setup(away=False)
         self.set_flag(time.time() + 240, by="coord-a")

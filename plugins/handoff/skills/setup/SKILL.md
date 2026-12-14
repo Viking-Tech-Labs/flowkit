@@ -156,11 +156,13 @@ kit" says when). It kills sessions, so it is off until the user turns it on.
 ## Continuing after an API error
 
 The `autoretry` key of `handoff.conf` lets a session that an API error stopped carry on by
-itself while the user is away (the plugin README's "API errors" says how). It types into the
+itself while the user is away, and a coordinator at any time (the plugin README's "API errors"
+says how). It types into the
 user's sessions, so it is off until the user turns it on.
 
-1. Say in plain words what it does: only while `/handoff:away` or `/handoff:awake` is set,
-   and only on `server_error` and `overloaded`, one waiter per session waits 2, 5, 10, 20 and
+1. Say in plain words what it does: only while `/handoff:away` or `/handoff:awake` is set, but
+   for a coordinator, which it continues while the user is at the computer too, and only on
+   `server_error` and `overloaded`, one waiter per session waits 2, 5, 10, 20 and
    30 minutes, then every 30, for up to 12 hours, and types one line asking the session to carry
    on, never while the session is busy, its pane is in copy mode or holds a draft; a background
    session is resumed with that line instead; an output-token-limit stop gets one continue asking
