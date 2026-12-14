@@ -611,7 +611,8 @@ class Green(Watch):
             self.add("--mr", MR, "--until", "merged", "--name", name)
             self.poll(T0 + 180, self.merged(), name=name)
             self.poll(T0 + 240, manual, jobs, bridges, name=name)
-            self.assertIn(f"FOR ME - 1. merged; main pipeline {said}: https://gitlab.com/g/p/-/pipelines/9", self.story(), said)
+            self.assertIn(f"FOR ME - 1. Look at {name}: merged; main pipeline {said}.", self.story(), said)
+            self.assertIn("What to do: look at https://gitlab.com/g/p/-/pipelines/9", self.story(), said)
             self.assertEqual(self.ops(name), ["add", "merged", "report", "done"], said)
 
     def test_a_target_cancelled_by_a_later_push_is_judged_by_the_pipeline_that_holds_the_merge(self):
