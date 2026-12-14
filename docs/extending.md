@@ -357,13 +357,15 @@ once the session's close is recorded (a line would start it again; the close's l
 cut), and `tell` while a usage limit or an API error has stopped it (flowkit's waiter or `continue`
 types into that box). A line goes into the story file as `> told`, a stop as `> stopped`
 ([The story file's lines](#the-story-files-lines)), so its coordinator sees them. New in handoff
-0.42.0, and not yet stable: once a line went in, into a session with a story or without one, `tell`
-notes it in `~/.claude/flowkit/told.jsonl` (under `$CLAUDE_CONFIG_DIR` when that is set), one JSON
+0.42.0, and not yet stable: a line `tell` types, into a session with a story or without one, is
+noted in `~/.claude/flowkit/told.jsonl` (under `$CLAUDE_CONFIG_DIR` when that is set), one JSON
 object a line, never its text: `{"session": "<session id>", "name": "<name>", "at": <epoch ms>,
 "sha256": "<hex>"}`, the digest of the line's UTF-8 with each run of white space one space and none
-at either end. A prompt hook of yours can tell such a line from one typed at the session's terminal
-by it: the session reads it at once when idle, at its next pause when at work. A refused line is
-noted nowhere; a note leaves the file 8 days after its `at`. Their lines and exit
+at either end, as Python's `" ".join(text.split())` leaves it. A prompt hook of yours can tell such
+a line from one typed at the session's terminal by it: the session reads it at once when idle, at
+its next pause when at work. The note goes in before the keys and comes out again when the line is
+refused, so a refused line is noted nowhere; one that cannot be written stops no line; a note
+leaves the file 8 days after its `at`. Their lines and exit
 codes: `flowkit-session stop --help`, `flowkit-session tell --help`. Seen on Claude Code 2.1.340: a
 line typed while a turn runs is queued (`⎿ Queued`) and taken at the next tool's end within that
 turn; an Escape with a line queued ends the turn and sends the line at once as the next prompt.

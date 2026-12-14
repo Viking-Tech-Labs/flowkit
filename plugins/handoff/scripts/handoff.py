@@ -2319,11 +2319,13 @@ terminal shows. The story file gets `> stopped <session> · <YYYY-MM-DD HH:MM>` 
 One line to a session while it runs, typed as `type` types it where nothing is in its way: a session
 at work queues it and reads it at its next pause (the next tool's end, or the turn's), an idle one
 takes it as its next prompt. Prints `told` (exit 0). The story file gets `> told <session> ·
-<YYYY-MM-DD HH:MM> · <line>` (one line, at most 200 characters, cut with `…`). Once a line went in,
-with a story or without, one line goes into <config>/flowkit/told.jsonl, never its text: {"session"
+<YYYY-MM-DD HH:MM> · <line>` (one line, at most 200 characters, cut with `…`). A line it types,
+with a story or without, is noted in <config>/flowkit/told.jsonl, never its text: {"session"
 (its id), "name", "at" (epoch ms), "sha256" (the hex digest of the text's UTF-8, each run of white
-space one space, none at either end)}, so that a prompt hook can tell it from one typed at the
-session's terminal; a line leaves the file 8 days after its "at", as a hand-over's does.
+space one space, none at either end, as Python's `" ".join(text.split())` leaves it)}, so that a
+prompt hook can tell it from one typed at the session's terminal. The note goes in before the keys
+and comes out again when the line is refused; one that cannot be written stops no line. A note
+leaves the file 8 days after its "at", as a hand-over's does.
 
 --stop ("stop and tell"): a session at work is stopped first, as `stop` stops it, and the line is
 typed once the turn has ended, as its next prompt: `told and stopped`. A session not at work takes
@@ -2594,10 +2596,11 @@ def session_stop(row, at, found, text=None, stop=True):
             return 5, "copy mode" if found.copy else "it is not at work, nothing was pressed"
         if text is None:
             return (5, stopped) if stopped else (0, "stopped")
+        note = told_note(row, text)  # before the keys: an idle session reads the line, its prompt hook too, at once
         why = at.type(found, text, backend.FREE)
         if why:
+            told_drop(note)
             return 5, f"stopped, not told: {why}" if stopped == "" else ASKS + "typed" if why == "dialog" else str(why)
-        told_note(row, text)
         reach_note(story, "told", name, text)
         return (5, f"told, not stopped: {stopped}") if stopped else (0, "told and stopped" if stopped == "" else "told")
 
@@ -2657,12 +2660,41 @@ def handover_add(row, file=HANDOVERS):
 
 
 def told_note(row, text):
-    """A line `flowkit-session tell` typed into the session `row`, noted in told.jsonl once it went in, so that a
-    prompt hook tells it from one typed at the session's terminal: {"session" (its id), "name", "at" (epoch ms),
-    "sha256" (the hex digest of the text's UTF-8 with each run of white space one space, none at either end)}.
-    Never its text. A line leaves the file as a hand-over's does (handover_add)."""
-    handover_add({"session": row["sessionId"], "name": row.get("name") or None, "at": int(time.time() * 1000),
-                  "sha256": hashlib.sha256(" ".join(text.split()).encode()).hexdigest()}, TOLD)
+    """A line `flowkit-session tell` is about to type into the session `row`, noted in told.jsonl before its keys go
+    in, so that a prompt hook finds the note however soon the session reads the line and tells it from one typed at
+    the session's terminal: {"session" (its id), "name", "at" (epoch ms), "sha256" (the hex digest of the text's
+    UTF-8 with each run of white space one space, none at either end: `" ".join(text.split())`)}. Never its text.
+    A line leaves the file as a hand-over's does (handover_add). The note, for told_drop; None where it could not be
+    written, and the line is typed all the same: the note serves a log, the line is the user's word."""
+    try:
+        note = {"session": row["sessionId"], "name": row.get("name") or None, "at": int(time.time() * 1000),
+                "sha256": hashlib.sha256(" ".join(text.split()).encode()).hexdigest()}
+        handover_add(note, TOLD)
+    except (OSError, ValueError):
+        return None
+    return note
+
+
+def told_drop(note):
+    """The note of a line that was refused after all, taken out of told.jsonl under the lock it was written under,
+    the file written whole as handover_add writes it: a refused line is noted nowhere."""
+    if note is None:
+        return
+    with contextlib.suppress(OSError), open(HANDOVERS.with_name("handovers.lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        lines = [line for line in TOLD.read_bytes().split(b"\n") if line.strip()]
+        mine = json.dumps(note, ensure_ascii=False).encode()
+        if mine not in lines:
+            return
+        lines.remove(mine)
+        fd, tmp = tempfile.mkstemp(dir=TOLD.parent, prefix=".handovers.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(b"".join(line + b"\n" for line in lines))
+            os.replace(tmp, TOLD)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
 
 
 def handover_read(sid):

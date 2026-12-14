@@ -4742,6 +4742,35 @@ esac
         self.assertEqual(self.said("tell", "s4", "and another"), (0, "told"))
         self.assertEqual(notes(), [digest("and add a test"), digest("one more thing"), digest("and another")], "8 days old: gone")
 
+    def test_tell_s_note_stands_before_the_keys_and_goes_again_when_the_line_is_refused(self):
+        """The note is in told.jsonl when the keys go in, so the prompt hook of an idle session, which reads the line
+        at once, finds it; a line tmux refuses leaves none; a note that cannot be written stops no line."""
+        file, seen = self.tmp / "claude" / "flowkit" / "told.jsonl", self.tmp / "seen"
+        story = self.tmp / "claude" / "stories" / "st.md"
+        story.parent.mkdir(parents=True, exist_ok=True)
+        story.write_text("# st\n")
+
+        def stub(code):
+            """A tmux whose send-keys says how many notes stand at that moment, and fails with `code`."""
+            self.retry_setup(story="st")
+            tmux = self.tmp / "bin" / "tmux"
+            tmux.write_text(tmux.read_text().replace(
+                "*)", f"send-keys) wc -l < {file} >> {seen}; echo tmux \"$@\" >> {self.calls}; exit {code};;\n*)"))
+
+        stub(0)
+        self.assertEqual(self.said("tell", "s4", "first"), (0, "told"))
+        self.assertEqual(seen.read_text().split(), ["1"], "noted when the keys went in")
+        stub(1)
+        self.assertEqual(self.said("tell", "s4", "second"), (5, "not typed"))
+        self.assertEqual(seen.read_text().split(), ["1", "2"])
+        self.assertEqual(len(file.read_text().splitlines()), 1, "refused: its note is gone again")
+        self.assertEqual(story.read_text().count("\n> told s4 "), 1, "and nothing was told")
+        file.unlink()
+        file.mkdir()
+        stub(0)
+        self.assertEqual(self.said("tell", "s4", "third"), (0, "told"))
+        self.assertEqual(story.read_text().count("\n> told s4 "), 2, "typed and written down all the same")
+
     def test_hand_types_the_work_with_its_id_and_writes_it_down(self):
         """`hand`: typed as `type` types it, `[hand-over <id>]` at its end, then one line in handovers.jsonl; refused
         as `type` is refused, with nothing written; a line 8 days old leaves the file, written again whole."""
