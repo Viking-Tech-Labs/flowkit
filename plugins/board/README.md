@@ -14,13 +14,25 @@ useful with that plugin; a file in the same format from anywhere else works too.
 | Card | Meant when |
 |---|---|
 | **NEEDS YOU** | a session of the story waits on you (a question, a permission), or a pane of its tab sits at a start-up prompt (`parked at a start-up prompt: <its first line>`: no session exists yet, so none is listed), or the last close left a launch pending (`Next: pending <name>`, until `flowkit-start discard` ends it with a `> discarded <name>` line below that close) or a free-text `Next:` |
-| **STALLED** | no session of the story is working or waiting, and a session any close promised (`Next: started …`) never wrote its own close: it never came up, ended, or sits idle at its prompt. A new session gets 10 minutes to come up first; a stalled story nobody touches for seven days folds into the "more" line. New in 0.17.0: a close of that session in another story, written at or after the minute of the story's newest close that promised it (of its launch, in a story with no close yet), counts too: a launch whose brief filed its close elsewhere |
-| **running** | a session of the story is working, or the promised one is still starting, or the last close queued its successor (`Next: queued <name>`: it waits for a slot, not for you, until a session of that name comes up; one that then ends without a close stalls the story), or a watch of the story is open (`watching <name>`: a script polls a pipeline and no session waits, see "Watches") |
-| **done** | a `## Final report` newer than the last close (not one asked early), or the last close says `Next: none` with nothing working, or every launch it left pending was discarded (`launch discarded: <names>`; new in 0.4.0), or the sessions it started closed in another story (`closed in <stories>`; new in 0.17.0) |
+| **STALLED** | no session of the story is working or waiting, and a session any close promised (`Next: started …`) never wrote its own close: it never came up, ended, or sits idle at its prompt. A new session gets 10 minutes to come up first; a stalled story nobody touches for seven days folds into the "more" line. New in 0.17.0: a close of that session in another story, written at or after the minute of the story's newest close that promised it (of its launch, in a story with no close yet), counts too: a launch whose brief filed its close elsewhere. New in 0.20.0: a session launched into the story that still runs and sits idle with no close since its launch (below) stalls it too, a final report above that launch notwithstanding |
+| **running** | a session of the story is working, or the promised or launched one is still starting, or the last close queued its successor (`Next: queued <name>`: it waits for a slot, not for you, until a session of that name comes up; one that then ends without a close stalls the story), or a watch of the story is open (`watching <name>`: a script polls a pipeline and no session waits, see "Watches") |
+| **done** | a `## Final report` newer than the last close (not one asked early) while no session launched since runs, or the last close says `Next: none` with nothing working, or every launch it left pending was discarded (`launch discarded: <names>`; new in 0.4.0), or the sessions it started closed in another story (`closed in <stories>`; new in 0.17.0) |
 
 A story's sessions are the names in its file: every close's section name and every name a `Next:`
-line gives, plus `<story>-report`. Sessions idle at their prompt do not hold a story open. A
-session that belongs to no story shows only when it needs you.
+line gives (new in 0.20.0, each of a close's `Next:` lines, for its own kind: before, a close
+with two kept its last), plus `<story>-report`, and (new in 0.20.0, in a file with closes too)
+every name a `> launched` line gives. A session named in several stories belongs to the one whose
+newest section or `> launched` line names it, but for a `Next:` line newer than its newest
+`> launched` line: a launcher's close, in its own story, names what `flowkit-spawn` started for
+another. A session a close promised that runs as another story's owes the close nothing
+meanwhile (`<name> runs in <story>`, running). Sessions idle at their prompt do not hold a story
+open, but for one launched into it (new in 0.20.0, decision 195 of the app's feedback): while a
+session the newest `> launched` line of its name started runs, with no close of its name at or
+after that line's minute, no `> discarded` line of its name below it and no close in another
+story since, the story reads by it (running, needs you, or stalled once it sits idle past the
+10 minutes), whatever its last section says, a final report too; once it has ended, the story
+reads as its sections say, and one that is gone changes nothing. A session that belongs to no
+story shows only when it needs you.
 
 The FOR ME list is every close's steps, newest first, a step repeated in a later close folded into
 that one. A final report cuts it (new in 0.6.0): the newest `## Final report`'s own list stands for
@@ -36,9 +48,9 @@ a step of theirs is still open), fold into one line that unfolds.
 
 ## What it reads
 
-- `~/.claude/stories/<story>.md`: sections `## <session> · <YYYY-MM-DD HH:MM>` with a `Next:` line
+- `~/.claude/stories/<story>.md`: sections `## <session> · <YYYY-MM-DD HH:MM>` with their `Next:` lines
   (`started`, `spawned`, `queued`, `pending`, `watching` or `none`), the FOR ME block and any
-  merge-request URL, the `> discarded <name>` lines of `flowkit-start discard`, and (new in 0.10.0)
+  merge-request URL, the `> launched <name>` lines of `flowkit-spawn`, the `> discarded <name>` lines of `flowkit-start discard`, and (new in 0.10.0)
   the `> about` line of what the task is for, whose link is none of the story's. A story's name
   has no dot: a dotted name beside it (`<story>.tests.md`, a text a close wrote for you such as
   `<story>.reply.md`) is never read as a story, even when it quotes a close (new in 0.7.0).
@@ -221,13 +233,13 @@ A story:
 | `why` | the card's one line of why (`c-s3 working`, `launch pending: p-s2`) |
 | `closes` | how many closes the file holds; `0` for a story no session has closed yet (below) |
 | `touchedMs` | the file's change time, epoch milliseconds |
-| `next` | the last close's `Next:` text, at most 60 characters |
+| `next` | the last close's `Next:` text, at most 60 characters; new in 0.20.0, of a close with several `Next:` lines, their texts joined with `; ` |
 | `sessions` | the story's sessions that `claude agents` lists |
 | `steps` | the FOR ME steps, newest first, ticked or not: `text`, `from` (the section that lists it), `key` (what a tick is stored under) and, new and not yet stable, `at`: the time in that section's heading (a step listed again stands once, under its newest section, with that one's time); `ticked`: whether the ticks' file holds its key, and `tickedAt`: when its tick was set, `null` when it is not ticked and for a tick of `board` 0.4.0 or older, which keep no time; both left out when that file is not one this version reads. `board` 0.4.0 and older give neither `at` nor `tickedAt` |
 | `forMeFrom` | the newest section that lists FOR ME steps, or `null`; new in 0.6.0: one of the sections `steps` come from (the newest final report and those after it, else all), `null` where none of them lists any |
 | `links` | up to six merge-request URLs, newest first |
 | `tests` | the test queue's lines: `item`, `mr`, `device`, `state`, `eta`, `notes`, `gate`, and (new in 0.6.0, not yet stable) `yours` and `story`, as in `testQueues`, and the fields of "What a To Do page reads" below |
-| `members` | every session name the file gives: its reporter (`<story>-report`), each close and each name a `Next:` line carries |
+| `members` | every session name the file gives: its reporter (`<story>-report`), each close and each name a `Next:` line carries, and (new in 0.20.0, in a file with closes too) each name a `> launched` line carries |
 | `workspace` | new, not yet stable: the workspace the story is in, the one its file's last `> workspace` line names; `default` without such a line, and when that name is listed no more |
 | `creator` | new in 0.5.0, not yet stable: who launched the story's first session, as its file's first `> launched` line says: `kind` (`session`, `you` from outside any session, or `watch`), `name` (the session's, null where it is not one word; the watch's; null for `you`) and `session` (the session's id, else null). `null` where that line names nobody (a line from before), where a heading `## <title> · <YYYY-MM-DD HH:MM>` stands above it (a close, a watch's section, a final report, a review's findings: the story began before that launch), and with no such line. `board` 0.4.0 and older give none |
 | `about` | new in 0.10.0 (with handoff 0.31.0), not yet stable: what the task is for, from a `> about <session> · <YYYY-MM-DD HH:MM> · <line>` line of its file: `text` (everything after the second ` · `), `at` (epoch milliseconds) and `by` (the session a launch started, or `to-do-check`). A launch writes it with `flowkit-spawn --about` while the story has none of a launch yet; `flowkit-board apply` writes `to-do-check`'s (below). No link or request of the story is taken from it. New in 0.15.0, it is the task's goal: a launch's line counts only when that launch started the story, its session the one the file's first `> launched` line names, with no section above that line, and the `> about` line above the file's first section; a later launch's line is what that launch was for, not the task's, and is not given. A line `apply` wrote replaces it, the last of them in the file counting: `to-do-check`'s (a proposal you kept, or your words in its place), and `> unabout to-do-check · <YYYY-MM-DD HH:MM>`, which takes the goal off until a later line. `null` with none. Up to 0.14.0 a launch's first line counted whichever launch wrote it, else the check's first |
@@ -409,7 +421,9 @@ from its `at`, the open ones first, then the oldest first: `id`, `at`, `session`
 `queuePlace`, `eta`, `requests`, `outputs` (the texts saved beside the story meanwhile) and
 `closedAt`, its state worked out from the file below its line, down to the next such line, and
 from the closes further down of the sessions it owes; the hand-over shows its least advanced
-target's, `sent` while it has none. A `> handover` line is no
+target's, `sent` while it has none. New in 0.20.0 (decision 195): a target whose window ends on a
+final report is `working` (or `needs-you`) while a session a `> launched` line of its window
+started runs with no close of its own there, and `done` once that session closed or is gone. A `> handover` line is no
 part of a section either. New in 0.15.0, and not yet stable, with `handoff` 0.38.0 (entry 34, amending
 decision 122): `reply`, what the session it was handed to answered, `{text, at}` or `null`: the last
 text of its turn that read the hand-over (`~/.claude/flowkit/handover-replies.jsonl`, which handoff's
@@ -425,7 +439,9 @@ lines carry. Each of them owes a close, as a session that a close promised does:
 (stalled), or `n-s1 starting` in the ten minutes after its newest launch; new in 0.17.0,
 `closed in <stories>` (done) once each launch closed in another story since. A file with neither a
 close nor a launch (a draft) is still no story. The Pane, `/where` and `/forme` show the stories
-that have a close, as before.
+that have a close, as before. New in 0.20.0, a story with closes reads its `> launched` lines too
+("What a card says"): a session one of them started is among its `sessions` while it runs, not in
+`loose`, and its `why` says so (`n-s4 working`, `n-s4 sits idle, no close`).
 
 A test queue (new in 0.6.0, not yet stable): `name` (its file's, without `.tests.md`), `story` (the story of that
 name, `null` where no story file of that name is exported), `workspace` (its story's; with none, the
@@ -710,7 +726,7 @@ be read; `digest` then prints nothing on stdout and a line on stderr.
 
 A step's `sessions` are the sessions its text names: a name a story file, `claude agents` or an
 open watch knows (a section's, a `Next:` line's, a `> discarded` line's, a story's reporter's, a
-`> launched` line's of a story with no close yet, a live session's or an open watch's), with a `-`
+`> launched` line's, a live session's or an open watch's), with a `-`
 or a digit in it, that stands in the text with no letter, digit,
 `_`, `-` or `/` on either side (so no part of a path or of a link); never a story's own name, nor one with a `!` (a request: `app!12` is in
 `requests`). Each is `name`, `state` and `at`, the first of these that holds:

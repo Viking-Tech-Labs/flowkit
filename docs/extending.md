@@ -218,7 +218,7 @@ per event, each starting with `> `:
 
 | Line | Written when |
 |---|---|
-| `> launched <name> · <time> · by <who>` | `flowkit-spawn` started a session for the story. `<who>` (new in 0.25.0, not yet stable) launched it: `<name> (<session id>)` of the nearest session `claude agents` lists among the launch's parent processes, `a session (<session id>)` where its name is not one word, `you` from outside any session (an app, a terminal, a script of yours); a queued launch keeps who queued it. A watch's launch ends `· launched-by: watch <arm>` instead, and a line from before has neither. The story's first such line, with no section above it, is who made it: the board's export gives it as the story's `creator` ([The board's JSON](#the-boards-json)) |
+| `> launched <name> · <time> · by <who>` | `flowkit-spawn` started a session for the story. `<who>` (new in 0.25.0, not yet stable) launched it: `<name> (<session id>)` of the nearest session `claude agents` lists among the launch's parent processes, `a session (<session id>)` where its name is not one word, `you` from outside any session (an app, a terminal, a script of yours); a queued launch keeps who queued it. A watch's launch ends `· launched-by: watch <arm>` instead, and a line from before has neither. The story's first such line, with no section above it, is who made it: the board's export gives it as the story's `creator` ([The board's JSON](#the-boards-json)). New in board 0.20.0 and handoff 0.42.0, and not yet stable: the session the file's newest such line of its name started is the story's while it runs, until a close of its name at or after that line's minute, a `> discarded` line of its name below it, a close of it in another story since, or a newer such line of its name in another story; meanwhile the story reads by that session, whatever its last section says, a final report too. One that ended or is gone changes nothing |
 | `> queued <name> · …`, `> launch failed <name> · …` | the capacity gate held a launch, a launch could not start (its story's turn did not come, its typed line never ran, the tmux session it goes to may not be made yet), or a queued one failed |
 | `> launch lost <name> · <time> · <why>` | a queued launch failed and its entry was gone from the queue: nothing starts it again |
 | `> held <name> · <time> · <reason>` | a launch waited in the launch hold |
@@ -238,7 +238,8 @@ per event, each starting with `> `:
 | `> handover <id> · <name> · <time>` | where a hand-over of `flowkit-session hand` went: a launch for it, `<name>` the launched session's, written before its `> launched` line (before `> queued` for a launch the gate queues); `into` in place of the name for one sent into a task already running (`flowkit-session hand --into`). The file from it down to the next `> handover` line is that target's window, which the board works its state out from; no request link is read from it. New in handoff 0.32.0 and board 0.11.0, and not yet stable |
 | `> asked <name> · <time> · <who>, <where>` | a launch marked as a person's request, on your word (`flowkit-spawn --asked-by "Dana, Slack"`): written before its `> launched` line, once it starts (a queued launch keeps the mark until then). The mark rides that session and, by name alone, those its chain owes (the board README's "What a To Do page reads"); `<where>` is what follows the first comma, none without one. No request link is read from it. New in handoff 0.35.0 and board 0.13.0, and not yet stable |
 
-Stable: the file's place, the section heading, the `Next:` line of a close, and for each line above
+Stable: the file's place, the section heading, the `Next:` line of a close (a close may carry
+several, and since board 0.20.0 and handoff 0.42.0 each counts for its own kind), and for each line above
 but `> discarded`, `> dropped`, `> autoclosed`, `> about`, `> unabout`, `> told`, `> stopped`, `> handover` and `> asked` its first word and that a name follows
 it. The text after that is for people and may be reworded, but for the `· by <who>` that ends a
 `> launched` line and the whole of a `> about` line, which are data, new and not yet stable.
@@ -925,10 +926,12 @@ workspace and what each of them launched, for a program that offers to make thei
   another one's own workspace has it.
 - **A task** is a story the board reads as one and would show as live: a session of it runs (its
   reporter aside) or a watch of it is open; else it is not over by its file and the file changed
-  within the board's 7 days. Not over: its last section is no Final report, and it has no close
+  within the board's 7 days. Not over: a session its `> launched` lines started is the story's
+  while it runs (new in handoff 0.42.0, [the story file's lines](#the-story-files-lines)); else its
+  last section is no Final report, and it has no close
   yet, a session a close started has not closed (new in handoff 0.40.0 and board 0.17.0: a close of
   it in another story counts from the minute of its newest promise here, of its launch in a story with no close
-  yet, where one whose every launch closed so is over), or its last close's `Next:` is `queued`,
+  yet, where one whose every launch closed so is over), or a `Next:` line of its last close is `queued`,
   `watching` a watch whose section is not in, `pending` with a start that was not discarded, or
   words of none of the forms. A story filed under
   a listed workspace (its last `> workspace` line) is none, nor is a slug with a `.`
@@ -1572,7 +1575,9 @@ until a release's notes say they stay, and while they do `version` does not coun
   close whose `Next:` names no session's start), `open` (a request named and not merged, or a watch
   it waits for), `merged` (a watch it waits for and a request of its window merged; one closed
   without a merge is not), `done` (a close whose `Next:` is none, or a final report, with no
-  request open), `ended` (its sessions gone with no close; a session nothing shows yet counts as
+  request open; new in board 0.20.0, a final report is `working` or `needs-you` while a session a
+  `> launched` line of the window started runs with no close of its own there),
+  `ended` (its sessions gone with no close; a session nothing shows yet counts as
   `working` for ten minutes from its launch or from the close that started it, as on its card). A
   session a close of the window started, queued or left pending takes the target with it until its
   own close stands there; one left pending is `needs-you` only until it runs or waits in the queue.

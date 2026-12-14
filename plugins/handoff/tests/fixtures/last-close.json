@@ -29,15 +29,24 @@
     ]
   },
   {
-    "case": "the last Next line of a close counts",
+    "case": "every Next line of a close counts for its own kind",
     "story": "## a-s1 · 2026-12-01 09:30\nNext: pending a-s2\nNext: none\n",
-    "left": []
+    "left": [
+      "a-s2"
+    ]
   },
   {
     "case": "a pending one after another",
     "story": "## a-s1 · 2026-12-01 09:30\nNext: started a-s2\nNext: pending a-s3\n",
     "left": [
       "a-s3"
+    ]
+  },
+  {
+    "case": "a pending one above a watch",
+    "story": "## a-s1 · 2026-12-01 09:30\nNext: pending a-s2\nNext: watching app!7\n",
+    "left": [
+      "a-s2"
     ]
   },
   {

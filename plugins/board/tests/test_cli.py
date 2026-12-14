@@ -144,6 +144,8 @@ LAST_CLOSE = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtur
 CLOSED = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "closed.json"
 # Story files and who launched each: the board's copy, and handoff's own.
 LAUNCHED_BY = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "launched-by.json"
+# Story files, the sessions that run and what a task reads while one it launched runs: the board's copy, and handoff's own.
+LAUNCHED_RUNS = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "launched-runs.json"
 # Test-queue texts, their lines and whether each waits on the user: the board's copy, and handoff's own.
 TEST_LINES = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "test-lines.json"
 # Every line a watch writes and whether it is an alarm: the board's copy, and handoff's own.
@@ -445,6 +447,9 @@ class BoardCommand(unittest.TestCase):
 
     def test_the_launched_by_cases_are_handoff_s_own_fixture(self):
         self.assertEqual(module("launched-by.ts"), json.loads(LAUNCHED_BY.read_text(encoding="utf-8")))
+
+    def test_the_launched_runs_cases_are_handoff_s_own_fixture(self):
+        self.assertEqual(module("launched-runs.ts"), json.loads(LAUNCHED_RUNS.read_text(encoding="utf-8")))
 
     def test_the_test_line_cases_are_handoff_s_own_fixture(self):
         self.assertEqual(module("test-lines.ts"), json.loads(TEST_LINES.read_text(encoding="utf-8")))

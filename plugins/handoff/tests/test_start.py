@@ -1230,11 +1230,40 @@ class Found(Case):
         self.story("b", "## x-s2 · 2026-12-01 09:30\nNext: none\n", 1)
         self.assertEqual(self.found()["coordinators"][0]["tasks"], [], "it closed in b")
 
+    def test_a_task_is_live_while_a_session_launched_below_its_final_report_runs(self):
+        """As the board's card reads it (195): a session the task's newest `> launched` line of its name started runs
+        with no close since, so its Final report ends it no more; once that session is gone, it does."""
+        sid = "0a1b2c3d-0000-4000-8000-000000000001"
+        self.runs(sid, "mobile-coordinator", 1796110000)
+        by = f"by mobile-coordinator ({sid})"
+        self.story("a", f"> launched a-s1 · 2026-12-01 09:00 · {by}\n## a-s1 · 2026-12-01 09:30\nNext: none\n\n"
+                        f"## Final report · 2026-12-01 10:00\n> launched a-talk · 2026-12-01 12:33 · {by}\n", 1)
+        self.assertEqual(self.found()["coordinators"][0]["tasks"], [], "a-talk does not run")
+        self.runs("0a1b2c3d-0000-4000-8000-000000000002", "a-talk", 1796120000)
+        self.assertEqual([t["story"] for t in self.found()["coordinators"][0]["tasks"]], ["a"], "a-talk runs")
+
     def test_the_launch_line_is_read_as_the_board_reads_it(self):
         handoff = self.module()
         for case in json.loads((FIXTURES.parent / "launched-by.json").read_text(encoding="utf-8")):
             read = handoff.story_read(case["story"].encode("utf-8"))
             self.assertEqual(read and read["creator"], case["creator"], case["case"])
+
+    def test_a_session_launched_into_a_task_keeps_it_open_while_it_runs(self):
+        """The cases of fixtures/launched-runs.json, which the board's tests read too (195): story_over is the board's
+        card of `t` done, the closes and launch lines of `t` and `o` given as found_answer gives them."""
+        handoff = self.module()
+        for case in json.loads((FIXTURES.parent / "launched-runs.json").read_text(encoding="utf-8")):
+            stories = {slug: {**handoff.story_read(text.encode("utf-8")), "changed": self.now}
+                       for slug, text in (("t", case["story"]), ("o", case["other"])) if text}
+            closed, launches = {}, {}
+            for slug, story in stories.items():
+                for section in story["sections"]:
+                    if not section["final"]:
+                        closed.setdefault(section["name"], []).append((slug, section["at"]))
+                for name, at in story["launched"]:
+                    launches.setdefault(name, []).append((slug, at))
+            running = {name for name, status in case["sessions"].items() if status != "ended"}
+            self.assertEqual(handoff.story_over("t", stories["t"], running, [], closed, launches), case["state"] == "done", case["case"])
 
     def test_the_launches_a_command_makes(self):
         calls = self.module().launch_calls

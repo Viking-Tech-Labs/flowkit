@@ -32,7 +32,9 @@ export type Section = {
   isFinal: boolean
   // a final report asked early (its heading says so): its list is the cut, and it ends no story
   isEarly?: true
+  // its last `Next:` line (`none` without one), and every one of them in the file's order: each counts for its own kind
   next: Next
+  nexts: Next[]
   forMe: string[]
   links: string[]
   watch?: { what: string; url: string | null }
@@ -43,10 +45,11 @@ export type Creator = { kind: 'session' | 'you' | 'watch'; name: string | null; 
 // What a task is for, from a `> about` line (aboutOf): its text, when it was written, and by whom: the
 // session a launch started, or the To Do Check's `to-do-check`.
 export type About = { text: string; at: number; by: string }
-// workspace: the name its last `> workspace` line carries, listed or not. launched: of a story with
-// no section, the sessions its `> launched` lines name. discarded: the names its `> discarded`
-// lines name, each with the number of closes above its line. creator: who its first `> launched`
-// line says launched it, where no section stands above that line. about: what it is for (aboutOf).
+// workspace: the name its last `> workspace` line carries, listed or not. launched: the sessions its
+// `> launched` lines name, one per line, each marked where a `> discarded` line of its name stands
+// below it. discarded: the names its `> discarded` lines name, each with the number of closes above
+// its line. creator: who its first `> launched` line says launched it, where no section stands
+// above that line. about: what it is for (aboutOf).
 // asks: its `> asked` lines (a launch marked as a person's request), each with the number of sections
 // above its line.
 export type Mark = { launch: string; at: number; name: string; where: string | null; after: number }
@@ -56,7 +59,7 @@ export type Story = {
   sections: Section[]
   tests?: TestLine[]
   workspace?: string
-  launched?: { name: string; at: number }[]
+  launched?: { name: string; at: number; isDiscarded?: true }[]
   discarded?: { name: string; after: number }[]
   creator?: Creator
   about?: About
@@ -203,6 +206,8 @@ const parseNext = (rest: string): Next => {
   }
   return { kind: /^none\b/i.test(text) ? 'none' : 'other', names: [], text }
 }
+// Every name a section's `Next:` lines carry, whatever their kind.
+const namesOf = (s: Section): string[] => s.nexts.flatMap(n => n.names)
 
 // A merge or pull request's URL as a watch stores it (handoff's watch.py, MR_URL and PR_URL), so that
 // two ways of writing one compare equal: `https`, the host in lower case, the path up to the number,
@@ -231,7 +236,7 @@ export const isStoryFile = (name: string): boolean => name.endsWith('.md') && !n
 // A file with no section is no story; with isUnclosedRead, one that a `> launched` line started is.
 export const parseStory = (name: string, text: string, mtimeMs: number, isUnclosedRead = false): Story | undefined => {
   const sections: Section[] = []
-  const launched: { name: string; at: number }[] = []
+  const launched: NonNullable<Story['launched']> = []
   const discarded: { name: string; after: number }[] = []
   let closes = 0
   let workspace = ''
@@ -267,7 +272,10 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
       isPastLaunch = true
     }
     const thrown = DISCARDED.exec(line)
-    if (thrown !== null) discarded.push({ name: thrown[1] ?? '', after: closes })
+    if (thrown !== null) {
+      discarded.push({ name: thrown[1] ?? '', after: closes })
+      for (const l of launched) if (l.name === thrown[1]) l.isDiscarded = true
+    }
     const head = headingOf(line)
     if (head !== null) {
       isPastSection = true
@@ -285,6 +293,7 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
           isFinal: title === 'Final report' || title === 'Final report (asked early)',
           ...(title === 'Final report (asked early)' || EARLY.test(line) ? { isEarly: true as const } : {}),
           next: { kind: 'none', names: [], text: '' },
+          nexts: [],
           forMe: [],
           links: [],
         }
@@ -310,6 +319,7 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
     const next = NEXT.exec(line)
     if (next !== null) {
       cur.next = parseNext(next[1] ?? '')
+      cur.nexts.push(cur.next)
       isInBlock = false
       continue
     }
@@ -334,7 +344,7 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
     mtimeMs,
     sections,
     ...(workspace === '' ? {} : { workspace }),
-    ...(sections.length === 0 ? { launched } : {}),
+    ...(launched.length === 0 ? {} : { launched }),
     ...(discarded.length === 0 ? {} : { discarded }),
     ...(creator === undefined ? {} : { creator }),
     ...(about === undefined ? {} : { about }),
@@ -346,8 +356,8 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
 
 // A hand-over's target in a story file: its `> handover` line's id, how (`launch`, with the launched session's
 // name, or `into`, with none) and time, and what the file says from that line down to the next `> handover` line
-// (`until`, that line's time; null for the last): its sections, the sessions its `> launched` lines name while no
-// section stands there, and those a `> discarded` line ended. `startedAt`: its newest start, the line's own time or
+// (`until`, that line's time; null for the last): its sections, the sessions its `> launched` lines name, and those
+// a `> discarded` line ended. `startedAt`: its newest start, the line's own time or
 // that of a `> launched` line below it. Its sections are also the closes below the next `> handover` line of the
 // sessions it owes (its launch, those its closes named): a session that closes after a later hand-over's line still
 // closes its own target. An `into` target with no close of its own takes the task's next one, whoever's but a
@@ -383,7 +393,7 @@ export const windowsOf = (story: string, text: string, mtimeMs: number): Window[
       return begun?.[2] === undefined ? [] : [timeOf(begun, 2)]
     })
     const sections = [...(part?.sections ?? [])]
-    const owes = new Set([...(isInto ? [] : [m[2] ?? '']), ...(part?.launched ?? []).map(l => l.name), ...sections.flatMap(s => s.next.names)])
+    const owes = new Set([...(isInto ? [] : [m[2] ?? '']), ...(part?.launched ?? []).map(l => l.name), ...sections.flatMap(namesOf)])
     const have = new Set(sections.filter(s => !s.isFinal).map(s => s.name))
     const since = new Set(marks.slice(k + 1).map(mark => mark.m[2]))
     let isAny = isInto && have.size === 0
@@ -392,7 +402,7 @@ export const windowsOf = (story: string, text: string, mtimeMs: number): Window[
       sections.push(s)
       have.add(s.name)
       isAny = false
-      for (const n of s.next.names) owes.add(n)
+      for (const n of namesOf(s)) owes.add(n)
     }
     return {
       id: m[1] ?? '',
@@ -452,15 +462,14 @@ export const HAND_STATES = ['needs-you', 'ended', 'queued', 'working', 'open', '
 export type HandState = (typeof HAND_STATES)[number]
 export const HANDOVER_DAYS = 7
 
-// The sessions a story's last close left for the user to start (`Next: pending`): those still left,
-// and those a `> discarded` line below that close ended. handoff's handoff.py (left_pending) reads
+// The sessions a story's last close left for the user to start (its `Next: pending` lines): those still
+// left, and those a `> discarded` line below that close ended. handoff's handoff.py (left_pending) reads
 // the same.
 export const pendingOf = (story: Story): { left: string[]; thrown: string[] } => {
   const closes = story.sections.filter(s => !s.isFinal)
-  const last = closes[closes.length - 1]
-  if (last?.next.kind !== 'pending') return { left: [], thrown: [] }
+  const names = (closes[closes.length - 1]?.nexts ?? []).filter(n => n.kind === 'pending').flatMap(n => n.names)
   const gone = new Set((story.discarded ?? []).filter(d => d.after === closes.length).map(d => d.name))
-  return { left: last.next.names.filter(n => !gone.has(n)), thrown: last.next.names.filter(n => gone.has(n)) }
+  return { left: names.filter(n => !gone.has(n)), thrown: names.filter(n => gone.has(n)) }
 }
 
 // The test queue a coordinator keeps beside the story file, <story>.tests.md: one line per item,
@@ -605,7 +614,7 @@ export const chainsOf = (story: Story | undefined): Chain[] =>
     const sections = (story?.sections ?? []).slice(m.after).filter(s => {
       if (s.isFinal) return true
       if (!names.has(s.name)) return false
-      for (const n of s.next.names) names.add(n)
+      for (const n of namesOf(s)) names.add(n)
       return true
     })
     return { ...m, names, sections }
@@ -709,11 +718,23 @@ const list = (names: readonly string[], max = 2): string =>
 
 // The other story in which a session closed at or after a time, if any (buildSnapshot's).
 type ClosedAway = (name: string, since: number) => string | undefined
+// The other story whose live session of that name runs, if any (buildSnapshot's).
+type RunsAway = (name: string) => string | undefined
 
-const cardOf = (story: Story, chips: readonly Chip[], now: number, arms: readonly string[], parked?: string, closedAway: ClosedAway = () => undefined): Card => {
+const cardOf = (
+  story: Story,
+  chips: readonly Chip[],
+  now: number,
+  arms: readonly string[],
+  parked?: string,
+  closedAway: ClosedAway = () => undefined,
+  runsAway: RunsAway = () => undefined,
+): Card => {
   const closes = story.sections.filter(s => !s.isFinal)
   const last = story.sections[story.sections.length - 1]
   const lastClose = closes[closes.length - 1]
+  // the last close's `Next:` lines of a kind
+  const said = (kind: Next['kind']): Next[] => (lastClose?.nexts ?? []).filter(n => n.kind === kind)
   const { left, thrown } = pendingOf(story)
   const work = chips.filter(c => !c.isReporter)
   const waiting = work.filter(c => c.state === 'needs-you')
@@ -724,10 +745,10 @@ const cardOf = (story: Story, chips: readonly Chip[], now: number, arms: readonl
   const newest = new Map<string, number>()
   // A queued launch waits for a slot, not for the user: it is missing only once a session of its
   // name has come up (the queue launched it) and wrote no close.
-  const isLaunched = (s: Section, n: string): boolean =>
-    s.next.kind === 'started' || (s.next.kind === 'queued' && chips.some(c => c.name === n))
+  const isLaunched = (next: Next, n: string): boolean =>
+    next.kind === 'started' || (next.kind === 'queued' && chips.some(c => c.name === n))
   for (const s of closes) {
-    for (const n of s.next.names.filter(n => isLaunched(s, n))) {
+    for (const n of s.nexts.flatMap(next => next.names.filter(n => isLaunched(next, n)))) {
       newest.set(n, s.at)
       if (!have.has(n) && !missing.some(m => m.name === n)) missing.push({ name: n, since: s.at })
     }
@@ -735,32 +756,51 @@ const cardOf = (story: Story, chips: readonly Chip[], now: number, arms: readonl
   // A story with no close yet: each session a `> launched` line names owes one, from its newest
   // launch on. Its reporter writes none.
   const isUnclosed = story.sections.length === 0
-  for (const l of (story.launched ?? []).filter(l => l.name !== `${story.name}-report`)) {
+  for (const l of (isUnclosed ? (story.launched ?? []) : []).filter(l => l.name !== `${story.name}-report`)) {
     const held = missing.find(m => m.name === l.name)
     if (held === undefined) missing.push({ name: l.name, since: l.at })
+    else held.since = Math.max(held.since, l.at)
+  }
+  // A story with closes (195): a session its newest `> launched` line names owes one while it runs,
+  // until a close of its name at or after that line's minute, a `> discarded` line of its name below
+  // it, or a close in another story since; a final report ends the story no more while it runs. One
+  // that is gone changes nothing.
+  const runs = new Set<string>()
+  for (const [name, l] of new Map(isUnclosed ? [] : (story.launched ?? []).map(l => [l.name, l]))) {
+    const since = Math.floor(l.at / 60_000) * 60_000
+    if (l.isDiscarded === true || !work.some(c => c.name === name && c.state !== 'ended')) continue
+    if (closes.some(s => s.name === name && s.at >= since)) continue
+    runs.add(name)
+    const held = missing.find(m => m.name === name)
+    if (held === undefined) missing.push({ name, since: l.at })
     else held.since = Math.max(held.since, l.at)
   }
   // A watch is no session: a script polls a pipeline, and its name is open until its own section is
   // in. The open ones come from status.json, since the last close may be another repo's, or the
   // green of the story's first watch while its second still runs.
-  const watched = [
-    ...new Set([...arms, ...(lastClose?.next.kind === 'watching' ? lastClose.next.names : [])].filter(n => !have.has(n))),
-  ]
+  const watched = [...new Set([...arms, ...said('watching').flatMap(n => n.names)].filter(n => !have.has(n)))]
   // A session that closed in another story since this one last promised it (or, with no close here
-  // yet, launched it) owes this story no close: its brief filed it there. handoff's story_over reads
-  // the same.
+  // yet, launched it; or since the launch it runs from) owes this story no close: its brief filed it
+  // there. handoff's story_over reads the same.
   const away = new Set<string>()
   const owed = missing.filter(m => {
-    const other = closedAway(m.name, newest.get(m.name) ?? m.since)
+    const other = closedAway(m.name, runs.has(m.name) ? m.since : (newest.get(m.name) ?? m.since))
     if (other !== undefined) away.add(other)
     return other === undefined
   })
+  // A final report ends the story, but for a session launched since that runs.
+  const isEnded = last?.isFinal === true && last.isEarly !== true
   const stalls: string[] = []
   const starting: string[] = []
+  // one that runs as another story's (a launch there, or its close there since) owes this one nothing meanwhile
+  const elsewhere: string[] = []
   for (const m of owed) {
+    if (isEnded && !runs.has(m.name)) continue
     const chip = work.find(c => c.name === m.name)
     if (chip?.state === 'working' || chip?.state === 'needs-you') continue
-    if (now - m.since < GRACE_MS) starting.push(m.name)
+    const other = chip === undefined ? runsAway(m.name) : undefined
+    if (other !== undefined) elsewhere.push(`${m.name} runs in ${other}`)
+    else if (now - m.since < GRACE_MS) starting.push(m.name)
     else if (chip?.state === 'idle') stalls.push(`${m.name} sits idle, no close`)
     else if (chip !== undefined) stalls.push(`${m.name} ${chip.detail ?? 'ended'}, no close`)
     else stalls.push(`${m.name}: no session, no close`)
@@ -777,7 +817,7 @@ const cardOf = (story: Story, chips: readonly Chip[], now: number, arms: readonl
   } else if (working.length > 0) {
     state = 'running'
     why = `${list(working.map(c => c.name))} working${isUnclosed ? ', no close yet' : ''}`
-  } else if (last?.isFinal === true && last.isEarly !== true) {
+  } else if (isEnded && stalls.length === 0 && starting.length === 0) {
     state = 'done'
     why = 'final report'
   } else if (stalls.length > 0) {
@@ -786,18 +826,21 @@ const cardOf = (story: Story, chips: readonly Chip[], now: number, arms: readonl
   } else if (starting.length > 0) {
     state = 'running'
     why = `${list(starting)} starting`
+  } else if (elsewhere.length > 0) {
+    state = 'running'
+    why = `${elsewhere[0] ?? ''}${elsewhere.length > 1 ? ` (+${elsewhere.length - 1})` : ''}`
   } else if (watched.length > 0) {
     state = 'running'
     why = `watching ${list(watched)}`
-  } else if (lastClose?.next.kind === 'queued') {
+  } else if (said('queued').length > 0) {
     state = 'running'
-    why = `queued: ${list(lastClose.next.names)}, launches when a slot frees`
-  } else if (lastClose?.next.kind === 'pending' && (left.length > 0 || thrown.length === 0)) {
+    why = `queued: ${list(said('queued').flatMap(n => n.names))}, launches when a slot frees`
+  } else if (said('pending').length > 0 && (left.length > 0 || thrown.length === 0)) {
     state = 'needs-you'
     why = `launch pending: ${list(left)}`
-  } else if (lastClose?.next.kind === 'other') {
+  } else if (said('other').length > 0) {
     state = 'needs-you'
-    why = `next: ${lastClose.next.text.slice(0, 60)}`
+    why = `next: ${said('other')[0]?.text.slice(0, 60)}`
   } else if (isUnclosed) {
     state = away.size > 0 ? 'done' : 'running'
     why = away.size > 0 ? `closed in ${list([...away])}` : 'launched, no close yet'
@@ -816,7 +859,7 @@ const cardOf = (story: Story, chips: readonly Chip[], now: number, arms: readonl
     why,
     closes: closes.length,
     touchedMs: story.mtimeMs,
-    next: lastClose?.next.text.slice(0, 60) ?? '',
+    next: (lastClose?.nexts ?? []).map(n => n.text).join('; ').slice(0, 60),
     chips: [...chips],
     steps: stepsOf(story),
     links: linksOf(story),
@@ -837,16 +880,28 @@ export const buildSnapshot = (
   parked: readonly Parked[] = [],
   roles: ReadonlySet<string> = new Set(),
 ): Snapshot => {
-  // A session named in several stories belongs to the one whose newest section names it.
-  const owner = new Map<string, { story: string; at: number }>()
-  const claim = (name: string, story: string, at: number): void => {
-    const held = owner.get(name)
-    if (held === undefined || at > held.at) owner.set(name, { story, at })
+  // Each session name's newest close of its own, `> launched` line and `Next:` line, by story and time.
+  type Seen = { story: string; at: number }
+  const seen = new Map<string, Partial<Record<'close' | 'launch' | 'next', Seen>>>()
+  const see = (name: string, kind: 'close' | 'launch' | 'next', story: string, at: number): void => {
+    const held = seen.get(name) ?? {}
+    if ((held[kind]?.at ?? -Infinity) < at) seen.set(name, { ...held, [kind]: { story, at } })
   }
   for (const s of stories ?? []) {
-    claim(`${s.name}-report`, s.name, s.mtimeMs)
-    for (const sec of s.sections) for (const n of [...(sec.isFinal ? [] : [sec.name]), ...sec.next.names]) claim(n, s.name, sec.at)
-    for (const l of s.launched ?? []) claim(l.name, s.name, l.at)
+    see(`${s.name}-report`, 'close', s.name, s.mtimeMs)
+    for (const sec of s.sections) {
+      if (!sec.isFinal) see(sec.name, 'close', s.name, sec.at)
+      for (const n of namesOf(sec)) see(n, 'next', s.name, sec.at)
+    }
+    for (const l of s.launched ?? []) see(l.name, 'launch', s.name, l.at)
+  }
+  // A session named in several stories belongs to the one whose newest section or `> launched` line names it, but for a
+  // `Next:` line newer than its newest `> launched` line: a launcher's close, in its own story, names what flowkit-spawn
+  // started for another (195).
+  const ownerOf = (name: string): string | undefined => {
+    const { close, launch, next } = seen.get(name) ?? {}
+    const own = close === undefined || (launch !== undefined && launch.at >= close.at) ? launch : close
+    return own === undefined || (next !== undefined && next.at > own.at && own === close) ? next?.story : own.story
   }
   // Each session's closes, by story and time: one story may promise a session that closes in another.
   const closedIn = new Map<string, { story: string; at: number }[]>()
@@ -861,12 +916,14 @@ export const buildSnapshot = (
   const byStory = new Map<string, Chip[]>()
   const loose: Chip[] = []
   for (const a of agents ?? []) {
-    const story = roles.has(a.sessionId ?? '') ? undefined : owner.get(a.name ?? '')?.story
+    const story = roles.has(a.sessionId ?? '') ? undefined : ownerOf(a.name ?? '')
     const chip = chipOf(a, stats, `${story ?? ''}-report`)
     if (story === undefined) {
       if (chip.state !== 'ended') loose.push(chip)
     } else byStory.set(story, [...(byStory.get(story) ?? []), chip])
   }
+  // The story each live session of one runs in.
+  const runsIn = new Map([...byStory].flatMap(([story, chips]) => chips.filter(c => c.state !== 'ended').map(c => [c.name, story] as const)))
   const cards = (stories ?? [])
     .map(s =>
       cardOf(
@@ -876,6 +933,7 @@ export const buildSnapshot = (
         watches.filter(w => w.story === s.name).map(w => w.name),
         parked.find(p => p.story === s.name)?.line,
         (name, since) => closedIn.get(name)?.find(c => c.story !== s.name && c.at >= Math.floor(since / 60_000) * 60_000)?.story,
+        name => (runsIn.get(name) === s.name ? undefined : runsIn.get(name)),
       ),
     )
     .sort((a, b) => RANK[a.state] - RANK[b.state] || b.touchedMs - a.touchedMs)
@@ -1510,7 +1568,7 @@ export const originOf = (story: Story | undefined, step: Step, ticks?: Ticks): {
       const tiers = [(x: Section) => x.name === n, (x: Section) => x.name === `${story.name}-${n}`, (x: Section) => x.name.endsWith(`-${n}`)]
       return tiers.map(t => before.filter(t)).find(m => m.length > 0)?.pop()
     })
-    const left = before.filter(x => x.next.kind === 'pending' && x.next.names.some(n => new RegExp(`(?<![\\w-])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`).test(text)))
+    const left = before.filter(x => x.nexts.filter(next => next.kind === 'pending').flatMap(next => next.names).some(n => new RegExp(`(?<![\\w-])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`).test(text)))
     first = named.find(x => x !== undefined) ?? left.pop() ?? first
   }
   return first === undefined ? { name: step.from, at: step.at, kind: 'session' } : { name: first.name, at: first.at, kind: kindOf(first) }
@@ -1700,14 +1758,15 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
     states.reduce((a, b) => (HAND_STATES.indexOf(b) < HAND_STATES.indexOf(a) ? b : a))
   const targetOf = (w: Window) => {
     const card = snap.cards.find(c => c.story === w.story)
-    // its story's sessions, and those of no story: one launched into a story that has a close is on no card
+    // its story's sessions, and those of no story: a session with a role is on no card
     const chips = [...(card?.chips ?? []), ...snap.loose].filter(c => !c.isReporter)
     const closed = new Set(w.sections.filter(s => !s.isFinal).map(s => s.name))
-    // what the window still owes: its launch, the sessions its closes started, queued or left for the user, and the
+    // what the window still owes: its launches, the sessions its closes started, queued or left for the user, and the
     // watches they named, each until a section of its name stands in the window
     const owed = new Map<string, Next['kind'] | 'launch'>()
-    for (const n of [...(w.name === null ? [] : [w.name]), ...w.launched]) owed.set(n, 'launch')
-    for (const s of w.sections) for (const n of s.next.names) owed.set(n, s.next.kind)
+    const launches = [...(w.name === null ? [] : [w.name]), ...w.launched]
+    for (const n of launches) owed.set(n, 'launch')
+    for (const s of w.sections) for (const next of s.nexts) for (const n of next.names) owed.set(n, next.kind)
     for (const n of [...owed.keys()]) if (closed.has(n) || (owed.get(n) === 'pending' && w.discarded.includes(n))) owed.delete(n)
     const waits = (n: string) => queue.find(q => q.story === w.story && q.name === n)
     const asking = (c: Chip): boolean => c.state === 'needs-you' || asked.some(q => q.session === c.id)
@@ -1726,9 +1785,12 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
       if (kind === 'watching') return 'open' as const
       return kind === 'pending' && named.length === 0 && waits(n) === undefined ? ('needs-you' as const) : stateOf(named, n)
     })
-    if (last?.isFinal === true && last.isEarly !== true) states.splice(0, states.length, 'done')
+    // a final report ends it, but for a session its window launched that runs with no close of its own (195)
+    const runs = launches.filter(n => owed.has(n) && chips.some(c => c.name === n && c.state !== 'ended'))
+    if (last?.isFinal === true && last.isEarly !== true)
+      states.splice(0, states.length, ...(runs.length === 0 ? ['done' as const] : runs.map(n => stateOf(chips.filter(c => c.name === n), n))))
     else if (states.length === 0)
-      states.push(last === undefined ? stateOf((card?.chips ?? []).filter(c => !c.isReporter && c.state !== 'ended'), null) : last.next.kind === 'other' ? 'needs-you' : 'done')
+      states.push(last === undefined ? stateOf((card?.chips ?? []).filter(c => !c.isReporter && c.state !== 'ended'), null) : last.nexts.some(n => n.kind === 'other') ? 'needs-you' : 'done')
     const urls = [...new Set(w.sections.flatMap(s => s.links.map(canonical)).filter((u): u is string => u !== null))]
     const requests = urls.map(url => request({ ref: url, number: Number(/(\d+)$/.exec(url)?.[1]), url }))
     let state = least(states)
@@ -1836,7 +1898,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
         members: [
           ...new Set([
             `${card.story}-report`,
-            ...sections.flatMap(s => [...(s.isFinal ? [] : [s.name]), ...s.next.names]),
+            ...sections.flatMap(s => [...(s.isFinal ? [] : [s.name]), ...namesOf(s)]),
             ...(story?.launched ?? []).map(l => l.name),
           ]),
         ],

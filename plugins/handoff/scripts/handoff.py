@@ -4150,8 +4150,8 @@ def waiting():
 
 def left_pending(path):
     """The sessions a story file's last close leaves for the user to start, as the board reads them
-    (its hooks/model.ts): the last `Next:` line of the last section that is no Final report, when it
-    says `pending`, less each name a `> discarded` line after that section's heading names. Any
+    (its hooks/model.ts): the names every `Next: pending` line of the last section that is no Final
+    report carries, less each name a `> discarded` line after that section's heading names. Any
     other `## ` heading, a review's " — findings" among them, ends a section's lines. A line ends at a
     line feed and nowhere else, as the board splits the file."""
     try:
@@ -4171,8 +4171,8 @@ def left_pending(path):
             inside = False
         elif inside and line.startswith("Next:"):
             said = re.match(r"(started|spawned|pending|queued|watching)\s+(.+)$", line[5:].strip(), re.I)
-            names = [name.strip() for name in re.sub(r"\s*\(.*$", "", re.sub(r"\([^)]*\)", "", said.group(2))).split(",")
-                     if name.strip() not in ("", "none")] if said and said.group(1).lower() == "pending" else []
+            names += [name.strip() for name in re.sub(r"\s*\(.*$", "", re.sub(r"\([^)]*\)", "", said.group(2))).split(",")
+                      if name.strip() not in ("", "none")] if said and said.group(1).lower() == "pending" else []
     return [name for name in names if name not in gone]
 
 
@@ -4794,10 +4794,11 @@ def story_read(data):
     `> launched` line: {"creator" (its first `> launched` line's, with no section's heading above
     it, as the board's `creatorOf` gives it), "launched" ([(name, "YYYY-MM-DD HH:MM" or None)]),
     "sections" ([{"name", "at" ("YYYY-MM-DD HH:MM"), "final", "watch" (a `Watch:` line right under
-    its heading), "next": (kind, names), "forMe" ([its FOR ME steps' texts]), "early" (a Final report
-    asked early)}]), "discarded"
-    ([(name, closes before it)])}. A line ends at a line feed alone."""
-    found = {"creator": None, "launched": [], "sections": [], "discarded": []}
+    its heading), "next": (kind, names) of its last `Next:` line, "nexts" ([(kind, names)] of every
+    one, in the file's order), "forMe" ([its FOR ME steps' texts]), "early" (a Final report asked
+    early)}]), "discarded" ([(name, closes before it)]), "dropped" ({the names whose newest
+    `> launched` line has a `> discarded` line of its name below it})}. A line ends at a line feed alone."""
+    found = {"creator": None, "launched": [], "sections": [], "discarded": [], "dropped": set()}
     past = launch = block = under = False
     cur, closes = None, 0
     for line in data.decode("utf-8", errors="replace").split("\n"):
@@ -4805,6 +4806,7 @@ def story_read(data):
         begun = STORY_LAUNCH.match(line)
         if begun:
             found["launched"].append((begun.group(1), begun.group(2)))
+            found["dropped"].discard(begun.group(1))
             if not launch and not past:
                 by = STORY_BY.fullmatch(line.strip())
                 you, some, name, sid, arm = by.groups() if by else (None,) * 5
@@ -4815,12 +4817,14 @@ def story_read(data):
         thrown = DISCARDED.match(line)
         if thrown:
             found["discarded"].append((thrown.group(1), closes))
+            if any(name == thrown.group(1) for name, _ in found["launched"]):
+                found["dropped"].add(thrown.group(1))
         head = STORY_HEAD.match(STORY_EARLY.sub(r"\1", line))
         if head:
             past, cur, block = True, None, False
             if not head.group(1).endswith(" — findings"):
                 cur = {"name": re.sub(rf"{JS_S}*\({JS_DOT}*\){JS_S}*\Z", "", head.group(1)), "at": head.group(2),
-                       "final": head.group(1) in FINAL_NAMES, "watch": False, "next": ("none", []), "forMe": [],
+                       "final": head.group(1) in FINAL_NAMES, "watch": False, "next": ("none", []), "nexts": [], "forMe": [],
                        "early": head.group(1) == FINAL_NAMES[1] or bool(STORY_EARLY.match(line))}
                 found["sections"].append(cur)
                 closes += not cur["final"]
@@ -4844,6 +4848,7 @@ def story_read(data):
                                    rf"{JS_S}*\({JS_DOT}*\Z", "", re.sub(r"\([^)]*\)", "", named.group(2))))) if n not in ("", "none")])
             else:
                 cur["next"] = ("none" if re.match(r"none\b", text, re.I | re.A) else "other", [])
+            cur["nexts"].append(cur["next"])
             continue
         mine = STORY_FOR_ME.match(line)
         if mine:
@@ -4900,38 +4905,51 @@ def story_steps(slug, story):
     return list(steps.values())
 
 
-def story_over(slug, story, running, arms, closed=None):
+def story_over(slug, story, running, arms, closed=None, launches=None):
     """Whether the board's card of the story is done by what its file says, the names of the
-    sessions that run (`running`) and of its open watches (`arms`) given: its last section is a
-    Final report not asked early, else no session it started is missing a close, no watch is open,
-    and its last close's Next: is none, or names only starts that were discarded. A session that closed in
+    sessions that run (`running`) and of its open watches (`arms`) given: no session that the newest
+    `> launched` line of its name started runs with no close of its name at or after that line's
+    minute, no `> discarded` line of its name below it, no close in another story since and no newer
+    `> launched` line of its name in another story (`launches`: each name's launch lines as (story,
+    "YYYY-MM-DD HH:MM") pairs, the board's claim), and its last section is a Final report not asked
+    early, else no session it started is missing a close, no watch is open, and every Next: line of
+    its last close is none, or names only starts that were discarded. A session that closed in
     another story since its newest promise here is missing none (`closed`: each name's closes as
     (story, "YYYY-MM-DD HH:MM") pairs, the board's closedAway); with no close here yet, one whose
     every launch closed so is done."""
     sections = story["sections"]
     away = lambda name, since: any(other != slug and at >= since for other, at in (closed or {}).get(name, ()))
+    changed = time.strftime("%Y-%m-%d %H:%M", time.localtime(story.get("changed") or 0))  # a line with no time: the file's
     if not sections:  # launched, no close yet
-        changed = time.strftime("%Y-%m-%d %H:%M", time.localtime(story.get("changed") or 0))  # a line with no time: the file's
         launched = {}
         for name, at in story["launched"]:
             if name != f"{slug}-report":
                 launched[name] = max(launched.get(name, ""), at or changed)
         return bool(launched) and all(away(name, at) for name, at in launched.items())
+    closes = [s for s in sections if not s["final"]]
+    for name, at in dict(story["launched"]).items():  # each name's newest line: it is the task's while it runs (195)
+        at = at or changed
+        if name in running and name != f"{slug}-report" and name not in story["dropped"] and not away(name, at) \
+                and not any(s["name"] == name and s["at"] >= at for s in closes) \
+                and not any(other != slug and when > at for other, when in (launches or {}).get(name, ())):
+            return False
     if sections[-1]["final"] and not sections[-1]["early"]:
         return True
-    closes = [s for s in sections if not s["final"]]
     have = {s["name"] for s in closes}
     promised = {}  # each session a close started, by its newest such close
     for s in closes:
-        for n in s["next"][1]:
-            if s["next"][0] == "started" or s["next"][0] == "queued" and n in running:
-                promised[n] = s["at"]
+        for kind, names in s["nexts"]:
+            for n in names:
+                if kind == "started" or kind == "queued" and n in running:
+                    promised[n] = s["at"]
     missing = {n for n, at in promised.items() if not away(n, at)}
-    last = closes[-1]["next"]
-    if missing - have or (set(arms) | (set(last[1]) if last[0] == "watching" else set())) - have:
+    last = closes[-1]["nexts"]
+    if missing - have or (set(arms) | {n for kind, names in last if kind == "watching" for n in names}) - have:
         return False
     gone = {name for name, after in story["discarded"] if after == len(closes)}
-    return last[0] in ("none", "started", "watching") or last[0] == "pending" and bool(last[1]) and not set(last[1]) - gone
+    pending = {n for kind, names in last if kind == "pending" for n in names}
+    return all(kind in ("none", "started", "watching", "pending") for kind, _ in last) \
+        and not (any(kind == "pending" for kind, _ in last) and (pending - gone or not pending & gone))
 
 
 def launch_calls(command):
@@ -5061,16 +5079,18 @@ def found_answer(say=None):
             continue
         story.update(slug=slug, changed=changed, text=None, path=path)
         stories[slug] = story
-    closed = {}  # each session's closes, by story and time: one story may promise a session that closes in another
+    closed, launches = {}, {}  # each session's closes and launch lines, by story and time: one story may promise a session that closes in another
     for slug, story in stories.items():
         for section in story["sections"]:
             if not section["final"]:
                 closed.setdefault(section["name"], []).append((slug, section["at"]))
+        for name, at in story["launched"]:
+            launches.setdefault(name, []).append((slug, at or time.strftime("%Y-%m-%d %H:%M", time.localtime(story["changed"]))))
     for slug, story in stories.items():
         changed = story["changed"]
         mine = [a for a in arms.values() if a.get("story") == slug]
         runs = any((entries.get(row["sessionId"]) or {}).get("story") == slug and row.get("name") != f"{slug}-report" for row in rows)
-        if (runs or mine or not story_over(slug, story, running, [a["name"] for a in mine], closed) and now - changed < FOUND_QUIET) \
+        if (runs or mine or not story_over(slug, story, running, [a["name"] for a in mine], closed, launches) and now - changed < FOUND_QUIET) \
                 and outside(backend.story_workspace(slug, listed)):
             live.append(story)
 
