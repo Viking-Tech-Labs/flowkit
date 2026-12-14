@@ -804,7 +804,7 @@ queued one), and without the option the launching session's newest hand-over rea
 is in; `hand --into <story>` writes `into` for one sent into a task already running.
 The board's `handovers` works each target's state out from there; `docs/extending.md` has it all.
 
-New in 0.42.0, and not yet stable: a line `tell` types, into a session with a story or
+New in 0.43.0, and not yet stable: a line `tell` types, into a session with a story or
 without one, is noted in `~/.claude/flowkit/told.jsonl`, one JSON object a line and never the
 text: `session` (its id), `name`, `at` (epoch milliseconds) and `sha256`, the hex digest of the
 line's UTF-8 with each run of white space one space and none at either end, as Python's
