@@ -133,6 +133,7 @@ saved prompts and story files. The skills call this with plain arguments; nothin
 import contextlib
 import difflib
 import fcntl
+import hashlib
 import importlib.util
 import json
 import math
@@ -2318,7 +2319,11 @@ terminal shows. The story file gets `> stopped <session> · <YYYY-MM-DD HH:MM>` 
 One line to a session while it runs, typed as `type` types it where nothing is in its way: a session
 at work queues it and reads it at its next pause (the next tool's end, or the turn's), an idle one
 takes it as its next prompt. Prints `told` (exit 0). The story file gets `> told <session> ·
-<YYYY-MM-DD HH:MM> · <line>` (one line, at most 200 characters, cut with `…`).
+<YYYY-MM-DD HH:MM> · <line>` (one line, at most 200 characters, cut with `…`). Once a line went in,
+with a story or without, one line goes into <config>/flowkit/told.jsonl, never its text: {"session"
+(its id), "name", "at" (epoch ms), "sha256" (the hex digest of the text's UTF-8, each run of white
+space one space, none at either end)}, so that a prompt hook can tell it from one typed at the
+session's terminal; a line leaves the file 8 days after its "at", as a hand-over's does.
 
 --stop ("stop and tell"): a session at work is stopped first, as `stop` stops it, and the line is
 typed once the turn has ended, as its next prompt: `told and stopped`. A session not at work takes
@@ -2371,6 +2376,7 @@ LOOKS = 0.25  # seconds between two looks of `watch` at a place: about four fram
 GONE = 7  # `watch`'s exit code once the place it showed is gone
 HANDOVERS = CLAUDE / "flowkit" / "handovers.jsonl"  # what the user handed a session, a line each (`flowkit-session hand`)
 HANDOVER_REPLIES = CLAUDE / "flowkit" / "handover-replies.jsonl"  # each hand-over's reply: the last text of the turn that read it
+TOLD = CLAUDE / "flowkit" / "told.jsonl"  # each line `tell` typed, a line each: its session, time and a hash, never its text
 REPLY_MAX = 4000  # characters of a reply kept, cut with …
 HANDOVER_KEEP = 8  # days a hand-over's line stays in handovers.jsonl after its "at"; the board shows one for 7
 HANDOVER_ID = re.compile(r"[0-9a-f]{8}\Z")
@@ -2591,6 +2597,7 @@ def session_stop(row, at, found, text=None, stop=True):
         why = at.type(found, text, backend.FREE)
         if why:
             return 5, f"stopped, not told: {why}" if stopped == "" else ASKS + "typed" if why == "dialog" else str(why)
+        told_note(row, text)
         reach_note(story, "told", name, text)
         return (5, f"told, not stopped: {stopped}") if stopped else (0, "told and stopped" if stopped == "" else "told")
 
@@ -2614,7 +2621,7 @@ def handovers():
 
 
 def handover_add(row, file=HANDOVERS):
-    """A hand-over's line appended to handovers.jsonl (or `file`, its replies') under its lock. A file that
+    """A hand-over's line appended to handovers.jsonl (or `file`, its replies' or `tell`'s notes) under its lock. A file that
     holds a line older than HANDOVER_KEEP days is written again without it, through a temporary file and
     os.replace, so that a reader finds the file whole, before or after."""
     file.parent.mkdir(parents=True, exist_ok=True)
@@ -2647,6 +2654,15 @@ def handover_add(row, file=HANDOVERS):
         except BaseException:
             Path(tmp).unlink(missing_ok=True)
             raise
+
+
+def told_note(row, text):
+    """A line `flowkit-session tell` typed into the session `row`, noted in told.jsonl once it went in, so that a
+    prompt hook tells it from one typed at the session's terminal: {"session" (its id), "name", "at" (epoch ms),
+    "sha256" (the hex digest of the text's UTF-8 with each run of white space one space, none at either end)}.
+    Never its text. A line leaves the file as a hand-over's does (handover_add)."""
+    handover_add({"session": row["sessionId"], "name": row.get("name") or None, "at": int(time.time() * 1000),
+                  "sha256": hashlib.sha256(" ".join(text.split()).encode()).hexdigest()}, TOLD)
 
 
 def handover_read(sid):

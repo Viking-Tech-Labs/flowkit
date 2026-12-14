@@ -804,6 +804,14 @@ queued one), and without the option the launching session's newest hand-over rea
 is in; `hand --into <story>` writes `into` for one sent into a task already running.
 The board's `handovers` works each target's state out from there; `docs/extending.md` has it all.
 
+New in 0.42.0, and not yet stable: once `tell` typed a line, into a session with a story or
+without one, it notes it in `~/.claude/flowkit/told.jsonl`, one JSON object a line and never the
+text: `session` (its id), `name`, `at` (epoch milliseconds) and `sha256`, the hex digest of the
+line's UTF-8 with each run of white space one space and none at either end. A prompt hook of yours
+that keeps what you type at a terminal can tell such a line from yours by it: an idle session reads
+the line at once, one at work at its next pause, minutes later. A refused line is noted nowhere,
+and a note leaves the file 8 days after its `at`, as a hand-over's line does.
+
 New in 0.18.0: `claim` answers `flowkit continued it` only once `--wait` is over (5 seconds
 without it), and `release` is exit 3 when the claim was already gone. Help is only the word right
 after the command, so `type <session> --help` is exit 2; so are `--for` 0 or above 1440, `--wait`

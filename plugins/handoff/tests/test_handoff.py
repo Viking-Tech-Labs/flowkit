@@ -4,6 +4,7 @@ else it was called with, and a stub `tmux` that serves a pane list, so nothing r
 session or the user's files."""
 import contextlib
 import fcntl
+import hashlib
 import importlib.machinery
 import importlib.util
 import io
@@ -4712,6 +4713,34 @@ esac
         self.assertIn("send-keys -t %7 -l -- and add a test", self.calls.read_text(), "typed all the same: it reads it at its next pause")
         stage(work, escape="│ > half a thought\n")
         self.assertEqual(self.said("tell", "s4", "and add a test", "--stop"), (5, "stopped, not told: draft"))
+
+    def test_tell_notes_each_line_it_typed_by_a_hash_never_its_text(self):
+        """198: once a line went in, told.jsonl gets {"session", "name", "at", "sha256"}, for a session with a task (its
+        `> told` line as before) or without one; a refused line gets none; a line 8 days old leaves the file."""
+        file = self.tmp / "claude" / "flowkit" / "told.jsonl"
+        digest = lambda text: hashlib.sha256(" ".join(text.split()).encode()).hexdigest()
+        notes = lambda: [json.loads(line)["sha256"] for line in file.read_text().splitlines()]
+        self.retry_setup(story="st")
+        story = self.tmp / "claude" / "stories" / "st.md"
+        story.parent.mkdir(parents=True, exist_ok=True)
+        story.write_text("# st\n\n> launched s4 · 2026-12-09 07:00 · by you\n")
+        self.assertEqual(self.said("tell", "s4", " and  add\ta test "), (0, "told"))
+        self.assertRegex(story.read_text(), r"\n> told s4 · \d{4}-\d\d-\d\d \d\d:\d\d · and add a test\n$")
+        row = json.loads(file.read_text())
+        self.assertEqual({k: v for k, v in row.items() if k != "at"}, {"session": self.SID, "name": "s4", "sha256": digest("and add a test")})
+        self.assertLess(abs(row["at"] / 1000 - time.time()), 30)
+        self.assertNotIn("test", file.read_text(), "never its text")
+        self.retry_setup(story="")  # a session of no task: no `> told` line anywhere, the note all the same
+        self.assertEqual(self.said("tell", "s4", "one more thing"), (0, "told"))
+        self.assertEqual(notes(), [digest("and add a test"), digest("one more thing")])
+        self.retry_setup(story="", screen="│ > half a thought\n")
+        self.assertEqual(self.said("tell", "s4", "x"), (5, "draft"))
+        self.assertEqual(len(notes()), 2, "nothing typed, nothing noted")
+        old = {"session": "x", "name": "x", "at": int((time.time() - 9 * 86400) * 1000), "sha256": digest("old")}
+        file.write_text(json.dumps(old) + "\n" + file.read_text())
+        self.retry_setup(story="")
+        self.assertEqual(self.said("tell", "s4", "and another"), (0, "told"))
+        self.assertEqual(notes(), [digest("and add a test"), digest("one more thing"), digest("and another")], "8 days old: gone")
 
     def test_hand_types_the_work_with_its_id_and_writes_it_down(self):
         """`hand`: typed as `type` types it, `[hand-over <id>]` at its end, then one line in handovers.jsonl; refused
