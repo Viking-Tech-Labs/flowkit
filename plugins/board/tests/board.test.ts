@@ -1658,6 +1658,9 @@ test("the check is told of each file a step's What to do names: there, changed s
   expect(filesOf(bare, path => (path === '/etc/a.conf' ? { modified: at + 60_000, text: 'x   =\t1\n' } : null))).toEqual([
     { path: '/etc/a.conf', isThere: true, isChanged: true, holds: ['x = 1'], lacks: [] },
   ])
+  // held is a whole line of the file: a commented-out line, or a longer line that has the step's as a part, lacks it
+  files[conf] = { modified: at + 120_000, text: '#quiet_hours=22-07\nmidnight=only\r\n  night=on  \n' }
+  expect(filesOf(step as unknown as Parameters<typeof filesOf>[0], look)[0]).toMatchObject({ holds: ['night=on'], lacks: ['quiet_hours=22-07', 'flowkit-capacity reload'] })
   // a folder, as a `cd` names one, is no file a step asks to change: the check is not told of it
   const cd = { text: 'Run `cd /Users/me/shop && make`.', at, parts: null } as unknown as Parameters<typeof filesOf>[0]
   expect(filesOf(cd, () => undefined)).toEqual([])
