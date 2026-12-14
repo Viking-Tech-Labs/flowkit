@@ -394,6 +394,17 @@ const outcome = run => {
   return { session: told, result: said.result }
 }
 
+// A file a step's What to do names, for the check (filesOf, decision 189): its time and its text, the text of a file of
+// at most LOOK_MAX bytes only; null where nothing is there, undefined for a folder or anything else that is no file.
+const LOOK_MAX = 1_000_000
+const look = path => {
+  const real = soft(() => realpathSync(path.replace(/^~(?=\/)/, homedir()).replace(/^\$\{?CLAUDE_CONFIG_DIR\}?(?=\/)/, root)))
+  const stat = real === undefined ? undefined : soft(() => statSync(real))
+  if (stat === undefined) return null
+  if (!stat.isFile()) return undefined
+  return { modified: stat.mtimeMs, text: stat.size <= LOOK_MAX ? (text(real) ?? null) : null }
+}
+
 // A fact of a look, as the automatic run's file keeps it: a short sha1.
 const hash = fact => createHash('sha1').update(fact).digest('hex').slice(0, 12)
 
@@ -408,7 +419,7 @@ const check = async () => {
       : stories === undefined
         ? ['stories', `${root}/stories cannot be read`]
         : undefined
-  const digest = unknown === undefined ? digestOf(exported, stories, keys) : undefined
+  const digest = unknown === undefined ? digestOf(exported, stories, keys, look) : undefined
   if (verb === 'digest') return digest === undefined ? { code: 1, said: unknown[1] } : { out: digest, code: 0 }
   // Every key of the check's answer is there whatever happened.
   const answer = {
