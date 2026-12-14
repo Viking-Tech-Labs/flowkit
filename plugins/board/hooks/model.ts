@@ -2626,29 +2626,35 @@ const fileWords = (f: NamedFile): string =>
       (f.holds !== null && f.holds.length > 0 ? `, holds ${spans(f.holds)}` : '') +
       (f.lacks !== null && f.lacks.length > 0 ? `, lacks ${spans(f.lacks)}` : '')
 
-// The files a step's What to do (its whole text where it has no parts) names by path, at most ASK_FILES, as `look`
-// finds them: changed means written after the minute of the step's section, and a line is held where the file's text
-// has it, white space aside. The step's lines are its spans in backticks that are no path of it.
+// A slash command (`/exit`, `/handoff:close`) reads as a path of one part: no file a step names.
+const SLASH_COMMAND = /^\/[a-z][\w:-]*$/
+// The files a step's What to do (its whole text where it has no parts) names by path, the first ASK_FILES that `look`
+// tells of (a folder and a slash command take no place): changed means written after the minute of the step's
+// section, and a line is held where the file's text has it, white space aside. The step's lines are its spans in
+// backticks that are no path of it.
 export const filesOf = (step: Pick<ExportedStep, 'text' | 'at' | 'parts'>, look: Look): NamedFile[] => {
   const todo = step.parts?.todo ?? step.text
-  const paths = pathsOf(todo).slice(0, ASK_FILES)
   const flat = (s: string): string => s.split(/\s+/).filter(Boolean).join(' ')
   const lines = [...new Set([...todo.matchAll(/`([^`\n]+)`/g)].map(m => flat(m[1] ?? '')))].filter(l => l !== '' && !pathsOf(l).includes(l))
-  return paths.flatMap(path => {
-    const seen = look(path)
-    if (seen === undefined) return []
-    if (seen === null) return [{ path, isThere: false, isChanged: null, holds: null, lacks: null }]
+  const told: NamedFile[] = []
+  for (const path of pathsOf(todo)) {
+    if (told.length === ASK_FILES) break
+    const seen = SLASH_COMMAND.test(path) ? undefined : look(path)
+    if (seen === undefined) continue
+    if (seen === null) {
+      told.push({ path, isThere: false, isChanged: null, holds: null, lacks: null })
+      continue
+    }
     const text = seen.text === null ? null : flat(seen.text)
-    return [
-      {
-        path,
-        isThere: true,
-        isChanged: seen.modified >= step.at + 60_000,
-        holds: text === null ? null : lines.filter(l => text.includes(l)),
-        lacks: text === null ? null : lines.filter(l => !text.includes(l)),
-      },
-    ]
-  })
+    told.push({
+      path,
+      isThere: true,
+      isChanged: seen.modified >= step.at + 60_000,
+      holds: text === null ? null : lines.filter(l => text.includes(l)),
+      lacks: text === null ? null : lines.filter(l => !text.includes(l)),
+    })
+  }
+  return told
 }
 
 // What the check's session reads: the digest in words, a task at a time.
