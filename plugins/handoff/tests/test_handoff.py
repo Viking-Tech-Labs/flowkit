@@ -454,7 +454,9 @@ class Handoff(unittest.TestCase):
                    ("Look at the screen, then go on.", "say `go on` in its pane."),
                    ("Give the word on the copy.", "give shop-coordinator your word on it."),
                    ("Go on with the copy.", 'run `flowkit-session tell st-s2 "go on"`.'),
-                   ("Send the copy question (message to shop-coordinator).", "paste `/Users/me/.claude/stories/st.sam.md` there."))
+                   ("Send the copy question (message to shop-coordinator).", "paste `/Users/me/.claude/stories/st.sam.md` there."),
+                   ("Hand the charge's logs over.", "pass the session logs to shop-coordinator."),
+                   ("Give the charge's id.", "tell the release session the session id."))
         for line, todo in refused:
             self.assertIsNotNone(relay(line, todo), (line, todo))
         passed = (("Merge !12 once its pipeline is green.", "say `merge !12`, or press Merge on https://gitlab.com/g/p/-/merge_requests/12"),
@@ -469,7 +471,17 @@ class Handoff(unittest.TestCase):
                   ("Tick the copy step.", "press Done, Tell shop-coordinator on its row."),
                   ("Send Sam the note.", "the note drafted in this session's reply is in `/Users/me/.claude/stories/st.note.md`."),
                   ("Start st-s3, which waits for you.", 'run `cd /Users/me/shop && claude -n st-s3 "$(cat /Users/me/p.md)"`.'),
-                  ("Say whether the copy may ship.", 'answer "ship it" or name what to change.'))
+                  ("Say whether the copy may ship.", 'answer "ship it" or name what to change.'),
+                  # a session or a pane in another sense: a charge's, a browser's, its id, its logs, its screen
+                  ("Enter the PIN.", "type the PIN into the session screen on the phone."),
+                  ("Check the receipt.", "paste the invoice id into the session detail page of the portal."),
+                  ("Keep the log lines.", "put the log lines in the session logs panel."),
+                  ("Pass the session token to QA.", "look at it."),
+                  ("Send the pane layout to Sam.", "look at it."),
+                  ("Send Sam the charging session logs (message to Sam).", "paste `/Users/me/.claude/stories/st.sam.md` to her."),
+                  ("Forward the mail to the session owner at the vendor.", "look at it."),
+                  ("Stop the test charge.", "type the stop code in the charging session on the charger's screen."),
+                  ("Sign in again.", "paste the code into the browser session that opens."))
         for line, todo in passed:
             self.assertIsNone(relay(line, todo), (line, todo))
         story = self.tmp / "claude" / "stories" / "my-story.md"
