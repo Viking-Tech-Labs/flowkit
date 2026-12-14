@@ -204,6 +204,35 @@ class Handoff(unittest.TestCase):
             self.assertIn(words, skill)
         self.assertLess(skill.index("`What to do:`"), skill.index("`What to expect:`"))
 
+    def test_the_close_sends_a_relay_itself_and_ticks_a_step_it_did(self):
+        """Decisions 181, 188 and 191: a step never tells the user to tell a session; the closing session sends it with
+        `tell` and lists it under DONE, an approval stays a step, the reporter sends nothing, the walkthrough sends it
+        itself; conditions, habits and standing options are no steps while an optional step is one; a session ticks a
+        step whose whole action it did, and none with a part left for the user."""
+        def text(*path):
+            return " ".join(PLUGIN.joinpath(*path).read_text().split())
+        skill = text("skills", "close", "SKILL.md")
+        for words in ("A step never tells the user to tell, ask, say to or type into a session, a coordinator or a pane",
+                      "A step may still ask for a slash command, a shell command, an answer to a question a session asks "
+                      "there, the app's Done, Tell, or a message to a person",
+                      "A condition on someone's answer, a habit and a standing option are no steps either; an optional step "
+                      "is one, and says so", "`flowkit-board tick <key>`", "a step with any part left for the user is never "
+                      "ticked by a session", "one whose line or What to do tells the user to tell a session something",
+                      "a `(message to <Name>)` step whose What to do names no saved text",
+                      "`flowkit-session tell <session> \"<text>\"`, the text ending \"no reply needed\"",
+                      "Send it by `tell` alone, never by `flowkit-session type` or `hand`", "It stands under DONE as \"Told "
+                      "<name>: …\"; when `tell` refuses it (not exit 0), under OPEN", "An approval (a merge, a release, a "
+                      "production command) is never sent so: it stays a FOR ME step", "Any other note for a peer"):
+            self.assertIn(words, skill)
+        reporter = text("scripts", "reporter.md")
+        for words in ("stays out too: you send nothing, so name it under OPEN, for the coordinator that reads this report",
+                      "An approval (a merge, a release, a production command) stays a step",
+                      "one that tells the user to tell a session something, and a `(message to <Name>)` step"):
+            self.assertIn(words, reporter)
+        walk = text("scripts", "todo-walk.md")
+        self.assertIn("send it yourself with `flowkit-session tell <session> \"<text>\"`", walk)
+        self.assertIn("An approval (a merge, a release, a production command) is theirs: you never send it", walk)
+
     def test_record_wants_a_close_heading_then_rings_in_one_call(self):
         story = self.tmp / "claude" / "stories" / "my-story.md"
         out = self.handoff("record", "my-story", stdin="closed without a heading\nDONE\n- x\n")

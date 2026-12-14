@@ -134,9 +134,18 @@ other session still uses them, and ends with what is ready for the user to try i
      after the release`, `… (optional)`). A step that asks the user to send a person a text says
      so in its one line, `(message to <Name>)`. A step never sends the user to another section, a
      DONE or "the line above" for what it needs; a list inside a step uses `-`, since a line that
-     starts with a number is read as a new step. A call taken alone ("(auto)"), and a look or try the user meets
-     anyway by using what was built, are no steps, unless something waits on it; then it is a
-     step and names what follows. "Nothing" when nothing needs them. A step an earlier close of the
+     starts with a number is read as a new step. A step never tells the user to tell, ask, say to or
+     type into a session, a coordinator or a pane: what a session can be told, this session sends
+     itself (step 8). A step may still ask for a slash command, a shell command, an answer to a
+     question a session asks there, the app's Done, Tell, or a message to a person. A call taken
+     alone ("(auto)"), and a look or try the user meets anyway by using what was built, are no
+     steps, unless something waits on it; then it is a step and names what follows. A condition on
+     someone's answer, a habit and a standing option are no steps either; an optional step is one,
+     and says so (`… (optional)`). "Nothing" when nothing needs them. A step of an earlier close
+     whose whole action this session did (it sent the relay, ran the command, merged) this session
+     ticks, `flowkit-board tick <key>` (its key from `flowkit-board digest`), and names under DONE,
+     as "Ticked: <its one line>", which step 10 records in the story file; a step with any part left
+     for the user is never ticked by a session. A step an earlier close of the
      story still holds (in the FOR ME of the story file's newest Final report or a section after
      it, else of any section, and not ticked on the board) is not written again, in the same
      words or in others (the same request asked again, a launch line given before): name it
@@ -144,8 +153,10 @@ other session still uses them, and ends with what is ready for the user to try i
      says it. A step that changed is written new.
      `handoff.py record` (step 10) refuses a FOR ME line that repeats such a step word for word,
      and one that asks again, under the name of the close that listed it, a step the board shows
-     ticked (it would stay hidden: reword it), and one that holds "(auto)"; fix the close and
-     record it again.
+     ticked (it would stay hidden: reword it), one that holds "(auto)", a step without its four
+     labels in their order, one whose line or What to do tells the user to tell a session
+     something, and a `(message to <Name>)` step whose What to do names no saved text; fix the
+     close and record it again.
    - **A text for the user is a file.** Every text this session drafted for the user to send or
      paste (a chat reply, an e-mail, a review comment) is saved, before the close blocks, with
      `handoff.py save-text <story> <name>`, the text alone on stdin, ready to paste: no heading,
@@ -162,11 +173,19 @@ other session still uses them, and ends with what is ready for the user to try i
    - `LEFT`: what is left on the story, or "nothing left".
    Then the prompt in a fenced block when step 5 drafted one, otherwise its one line. With
    `prompt-only`, print only that block or that line.
-8. **Peers.** If another session needs to know (one waiting on a contract, a coordinator), put
-   the message to send under OPEN. Do not send it unless asked, or unless the prompt this
-   session started from (started from a command: its brief) carries a `Report-to:` line naming
-   a session: then send the verdict as
-   that line says (SendMessage, loaded with ToolSearch: one line, findings by number with a
+8. **Peers.** What would have been a FOR ME step asking the user to tell a session or a
+   coordinator something, this session sends itself before the close blocks, to the session that
+   needs it or the workspace's coordinator: `flowkit-session tell <session> "<text>"`, the text
+   ending "no reply needed". flowkit opens the line with `From session <name>, not the user.`, so
+   the receiver never takes it for the user's word. Send it by `tell` alone, never by
+   `flowkit-session type` or `hand`, which write no sender. It stands under DONE as "Told <name>:
+   …"; when `tell` refuses it (not exit 0), under OPEN with the text and the reason. An approval
+   (a merge, a release, a production command) is never sent so: it stays a FOR ME step that asks
+   for the user's word and names no session to type it into. A relay an earlier close listed as a
+   step, once sent, is ticked (step 7). Any other note for a peer (one waiting on a contract, a
+   coordinator): put the message to send under OPEN. Do not send it unless asked, or unless the
+   prompt this session started from (started from a command: its brief) carries a `Report-to:`
+   line naming a session: then send the verdict as that line says (SendMessage, loaded with ToolSearch: one line, findings by number with a
    worth-fixing word, the links, at most ten lines), and on any error or delivery notice (held
    for the receiver's approval, not reachable) say so under OPEN; DONE carries the verdict
    either way.

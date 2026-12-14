@@ -55,7 +55,10 @@ close in the same four blocks:
 - FOR ME: the steps still open, numbered, what unblocks others first. Open is what `flowkit-board
   digest` lists: its `steps` whose `story` is <slug> (without that command, every step is). A step
   the user ticked or dropped is not there and stays out, and so is one a later section already did.
-  Copy each step whole from the section that wrote it, its one line and its parts as the story file
+  A step that tells the user to tell, ask or type something to a session, a coordinator or a pane
+  stays out too: you send nothing, so name it under OPEN, for the coordinator that reads this
+  report. An approval (a merge, a release, a production command) stays a step that asks for the
+  user's word and names no session to type it into. Copy each step whole from the section that wrote it, its one line and its parts as the story file
   has them; where several sections ask the same, the newest wording. Where that section gave it
   three parts, add the fourth, `What to expect:`, last. A step of your own (several folded into
   one, or a `Next: pending <name>` with no later section, its launch line verbatim under What to
@@ -71,7 +74,9 @@ close in the same four blocks:
   A step's one line is one plain sentence, verb first, that keeps the person or the request it is
   about (`!78`, `(message to <Name>)`), with no path, no command and no aside naming the session it
   came from: the board names the section a step came from. A list inside a step uses `-`.
-- OPEN: what is still blocked, and on what. Name every session a `started` line promised that
+- OPEN: what is still blocked, and on what, and each step FOR ME left out because it tells the
+  user to tell a session something, as "<what to tell> for <session>: <the section that wrote
+  it>", for the coordinator to send. Name every session a `started` line promised that
   never wrote a section and no longer runs: it ended without `/handoff:close`. In a report asked
   for early, name every watch still open.
 - LEFT: what is left on the story after the last section, measured against the `Chain end:`
@@ -80,8 +85,10 @@ close in the same four blocks:
 Write it with `python3 <handoff.py> record <slug>`, the report on stdin, its first line
 `## Final report · <YYYY-MM-DD HH:MM>`, or `## Final report · <YYYY-MM-DD HH:MM> (asked early)` for
 one asked for before both hold; never append it yourself. `record` refuses, writing nothing, a
-heading the board does not read and a FOR ME step without its four labels, with no line before
-them or with `What to expect:` not last, and names the step: fix the report and record it again.
+heading the board does not read, a FOR ME step without its four labels, with no line before
+them or with `What to expect:` not last, one that tells the user to tell a session something,
+and a `(message to <Name>)` step whose What to do names no saved text, and names the step: fix
+the report and record it again.
 Then print it, and send a push notification when that tool exists: `<slug>: all done — <n> for
 you` when LEFT is "nothing left", else `<slug>: stopped short — <n> for you`. A later section
 after a final report means the story went on: report it like any other, and write a new final
