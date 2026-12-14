@@ -2173,10 +2173,14 @@ which stands for no promise.
 - **`--until merged`** (the chain end `merge`): after green the watch waits for the merge, seven
   days at most, counted on the wall clock from the green (`not merged in 7 days` is reported). A
   missing approval is a line and the wait goes on. Since 0.19.0 a merge that will not come as
-  things are no longer ends the watch: a conflict, or on GitLab an auto-merge that is off
-  (`auto-merge cancelled by a push` when the head moved since the watch was registered, else
-  `auto-merge is off`: GitLab does not say whether it was cancelled or never set), is reported
-  once two asks in a row have seen it, and the watch goes on under its next name:
+  things are no longer ends the watch: a conflict, or on GitLab an auto-merge the watch saw on and
+  now finds off (`auto-merge cancelled by a push` when the head moved since it was seen on, else
+  `auto-merge is off`), is reported once two asks in a row have seen it, and the watch goes on
+  under its next name (new in 0.44.0, and not yet stable: GitLab does not say whether an
+  auto-merge was cancelled or never set, so the watch notes the head it last saw one on at, the
+  arm's `automerge`, which the arm a fix slice registers keeps; one it never saw on is somebody's
+  merge by hand, a line `waiting for the merge: auto-merge is off` as a pull request's and no
+  step; and a watch added from a tree at another commit no longer counts as a push):
   ```
   ## app!12 · 2026-11-17 16:09
   Watch: merge blocked: conflict 16:09 · sha abc1234 · 45 min · https://gitlab.com/g/p/-/merge_requests/12
