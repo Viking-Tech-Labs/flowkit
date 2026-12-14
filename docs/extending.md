@@ -218,7 +218,7 @@ per event, each starting with `> `:
 
 | Line | Written when |
 |---|---|
-| `> launched <name> · <time> · by <who>` | `flowkit-spawn` started a session for the story. `<who>` (new in 0.25.0, not yet stable) launched it: `<name> (<session id>)` of the nearest session `claude agents` lists among the launch's parent processes, `a session (<session id>)` where its name is not one word, `you` from outside any session (an app, a terminal, a script of yours); a queued launch keeps who queued it. A watch's launch ends `· launched-by: watch <arm>` instead, and a line from before has neither. The story's first such line, with no section above it, is who made it: the board's export gives it as the story's `creator` ([The board's JSON](#the-boards-json)). New in board 0.20.0 and handoff 0.42.0, and not yet stable: the session the file's newest such line of its name started is the story's while it runs, until a close of its name at or after that line's minute, a `> discarded` line of its name below it, a close of it in another story since, or a newer such line of its name in another story; meanwhile the story reads by that session, whatever its last section says, a final report too. One that ended or is gone changes nothing |
+| `> launched <name> · <time> · by <who>` | `flowkit-spawn` started a session for the story. `<who>` (new in 0.25.0, not yet stable) launched it: `<name> (<session id>)` of the nearest session `claude agents` lists among the launch's parent processes, `a session (<session id>)` where its name is not one word, `you` from outside any session (an app, a terminal, a script of yours); a queued launch keeps who queued it. A watch's launch ends `· launched-by: watch <arm>` instead, and a line from before has neither. The story's first such line, with no section above it, is who made it: the board's export gives it as the story's `creator` ([The board's JSON](#the-boards-json)). New in board 0.20.0 and handoff 0.43.0, and not yet stable: the session the file's newest such line of its name started is the story's while it runs, until a close of its name at or after that line's minute, a `> discarded` line of its name below it, a close of it in another story since, or a newer such line of its name in another story; meanwhile the story reads by that session, whatever its last section says, a final report too. One that ended or is gone changes nothing |
 | `> queued <name> · …`, `> launch failed <name> · …` | the capacity gate held a launch, a launch could not start (its story's turn did not come, its typed line never ran, the tmux session it goes to may not be made yet), or a queued one failed |
 | `> launch lost <name> · <time> · <why>` | a queued launch failed and its entry was gone from the queue: nothing starts it again |
 | `> held <name> · <time> · <reason>` | a launch waited in the launch hold |
@@ -239,7 +239,7 @@ per event, each starting with `> `:
 | `> asked <name> · <time> · <who>, <where>` | a launch marked as a person's request, on your word (`flowkit-spawn --asked-by "Dana, Slack"`): written before its `> launched` line, once it starts (a queued launch keeps the mark until then). The mark rides that session and, by name alone, those its chain owes (the board README's "What a To Do page reads"); `<where>` is what follows the first comma, none without one. No request link is read from it. New in handoff 0.35.0 and board 0.13.0, and not yet stable |
 
 Stable: the file's place, the section heading, the `Next:` line of a close (a close may carry
-several, and since board 0.20.0 and handoff 0.42.0 each counts for its own kind), and for each line above
+several, and since board 0.20.0 and handoff 0.43.0 each counts for its own kind), and for each line above
 but `> discarded`, `> dropped`, `> autoclosed`, `> about`, `> unabout`, `> told`, `> stopped`, `> handover` and `> asked` its first word and that a name follows
 it. The text after that is for people and may be reworded, but for the `· by <who>` that ends a
 `> launched` line and the whole of a `> about` line, which are data, new and not yet stable.
@@ -357,7 +357,7 @@ once the session's close is recorded (a line would start it again; the close's l
 cut), and `tell` while a usage limit or an API error has stopped it (flowkit's waiter or `continue`
 types into that box). A line goes into the story file as `> told`, a stop as `> stopped`
 ([The story file's lines](#the-story-files-lines)), so its coordinator sees them. New in handoff
-0.42.0, and not yet stable: a line `tell` types, into a session with a story or without one, is
+0.43.0, and not yet stable: a line `tell` types, into a session with a story or without one, is
 noted in `~/.claude/flowkit/told.jsonl` (under `$CLAUDE_CONFIG_DIR` when that is set), one JSON
 object a line, never its text: `{"session": "<session id>", "name": "<name>", "at": <epoch ms>,
 "sha256": "<hex>"}`, the digest of the line's UTF-8 with each run of white space one space and none
@@ -936,7 +936,7 @@ workspace and what each of them launched, for a program that offers to make thei
 - **A task** is a story the board reads as one and would show as live: a session of it runs (its
   reporter aside) or a watch of it is open; else it is not over by its file and the file changed
   within the board's 7 days. Not over: a session its `> launched` lines started is the story's
-  while it runs (new in handoff 0.42.0, [the story file's lines](#the-story-files-lines)); else its
+  while it runs (new in handoff 0.43.0, [the story file's lines](#the-story-files-lines)); else its
   last section is no Final report, and it has no close
   yet, a session a close started has not closed (new in handoff 0.40.0 and board 0.17.0: a close of
   it in another story counts from the minute of its newest promise here, of its launch in a story with no close
