@@ -1661,6 +1661,19 @@ test("the check is told of each file a step's What to do names: there, changed s
   // a folder, as a `cd` names one, is no file a step asks to change: the check is not told of it
   const cd = { text: 'Run `cd /Users/me/shop && make`.', at, parts: null } as unknown as Parameters<typeof filesOf>[0]
   expect(filesOf(cd, () => undefined)).toEqual([])
+  // a slash command reads as a path and is none: it is not looked at, and with the folders it takes none of the four places
+  const asked: string[] = []
+  const slashes = { text: 'Run `/handoff:close`, then /queue, `cd /Users/me/shop`, `/model`, and see /etc/a.conf.', at, parts: null }
+  const seen: Look = path => {
+    asked.push(path)
+    return path === '/Users/me/shop' ? undefined : null
+  }
+  expect(filesOf(slashes as unknown as Parameters<typeof filesOf>[0], seen)).toEqual([
+    { path: '/etc/a.conf', isThere: false, isChanged: null, holds: null, lacks: null },
+  ])
+  expect(asked).toEqual(['/Users/me/shop', '/etc/a.conf'])
+  const many = { text: 'See /a/1.md /a/2.md /a/3.md /a/4.md /a/5.md.', at, parts: null } as unknown as Parameters<typeof filesOf>[0]
+  expect(filesOf(many, () => null).map(f => f.path)).toEqual(['/a/1.md', '/a/2.md', '/a/3.md', '/a/4.md'])
   for (const prompt of [CHECK_PROMPT, CHECK_AUTO_PROMPT]) {
     expect(prompt.includes("A file that changed since the step and holds the line the step asks to put in it is ground for done.")).toBe(true)
   }
