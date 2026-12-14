@@ -1166,9 +1166,10 @@ requests hear nothing, and without the status line the hook stays silent.
   as a new ask. New in 0.44.0, and not yet stable, it refuses in every section it records, a
   close, a Final report or a watch's: a FOR ME step without its four labels ("A step in four
   parts", below), a step whose one line or What to do tells you to tell, ask, say to or type into
-  a session, a coordinator or a pane, and a step whose line asks for a `(message to <Name>)` and
-  whose What to do names no saved text (below). Each refusal names the step, its section and what
-  to do instead.
+  a session, a coordinator or a pane, and, but in a Final report, whose reporter copies a step as
+  its section left it, a step whose line asks for a `(message to <Name>)` and whose What to do
+  names no saved text, the story's own `<slug>.<name>.md` (below). Each refusal names the step,
+  its section and what to do instead.
 - **A Final report goes through `record` too** (new in 0.39.0, not yet stable): the reporter writes
   it with `handoff.py record <story>`, which refuses it, writing nothing, under a heading the board
   does not read as a final report (it reads `## Final report · <YYYY-MM-DD HH:MM>`, which may end in

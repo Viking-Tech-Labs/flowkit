@@ -86,9 +86,8 @@ Write it with `python3 <handoff.py> record <slug>`, the report on stdin, its fir
 `## Final report · <YYYY-MM-DD HH:MM>`, or `## Final report · <YYYY-MM-DD HH:MM> (asked early)` for
 one asked for before both hold; never append it yourself. `record` refuses, writing nothing, a
 heading the board does not read, a FOR ME step without its four labels, with no line before
-them or with `What to expect:` not last, one that tells the user to tell a session something,
-and a `(message to <Name>)` step whose What to do names no saved text, and names the step: fix
-the report and record it again.
+them or with `What to expect:` not last, and one that tells the user to tell a session
+something, and names the step: fix the report and record it again.
 Then print it, and send a push notification when that tool exists: `<slug>: all done — <n> for
 you` when LEFT is "nothing left", else `<slug>: stopped short — <n> for you`. A later section
 after a final report means the story went on: report it like any other, and write a new final
