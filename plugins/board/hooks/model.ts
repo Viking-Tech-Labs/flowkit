@@ -895,9 +895,9 @@ export const buildSnapshot = (
     }
     for (const l of s.launched ?? []) see(l.name, 'launch', s.name, l.at)
   }
-  // A session named in several stories belongs to the one whose newest section or `> launched` line names it, but for a
-  // `Next:` line newer than its newest `> launched` line: a launcher's close, in its own story, names what flowkit-spawn
-  // started for another (195).
+  // A session named in several stories belongs to the one whose newest section or `> launched` line names it; a `Next:` line
+  // newer than its newest `> launched` line does not take it away: that is a launcher's close, in its own story, naming
+  // what flowkit-spawn started for another (195).
   const ownerOf = (name: string): string | undefined => {
     const { close, launch, next } = seen.get(name) ?? {}
     const own = close === undefined || (launch !== undefined && launch.at >= close.at) ? launch : close
