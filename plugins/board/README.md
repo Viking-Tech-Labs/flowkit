@@ -720,7 +720,7 @@ be read; `digest` then prints nothing on stdout and a line on stderr.
 | `version` | `1`; raised when a field here is renamed or dropped |
 | `at` | when it was taken, epoch milliseconds |
 | `isAgentsKnown` | as the snapshot's: `false` when `claude agents` gave no list. A story's `state` and `why` and a session's `state` are then read from the story files and the watches alone, so a session at work reads `closed` or `named`; `text` says so, and the session is told to rest no `done` or `outdated` on them |
-| `steps` | the open steps, numbered from 1 in the snapshot's order (story by story, newest first within one): `n`, `key`, `story`, `text`, `from`, `at`, `title` (the one `apply` kept, else `null`), `requests`, `watch` and `later` as in the snapshot, `parts` as in the snapshot (new in 0.13.0, not yet stable: `null` for a step whose text has no labels and that the check gave none), and `sessions`, below |
+| `steps` | the open steps, numbered from 1 in the snapshot's order (story by story, newest first within one): `n`, `key`, `story`, `text`, `from`, `at`, `title` (the one `apply` kept, else `null`), `requests`, `watch` and `later` as in the snapshot, `parts` as in the snapshot (new in 0.13.0, not yet stable: `null` for a step whose text has no labels and that the check gave none), `sessions`, below, and (new in 0.20.0, not yet stable) `files`: each file its What to do (its whole text where it has no parts) names by path, below |
 | `stories` | one per story that has a step there: `story`, `workspace`, `state`, `why`, `closes` and (new in 0.10.0) `about` as in the snapshot, `since`: the sections of its file after the oldest of its steps' sections, oldest first, the newest eight of them, each `name`, `at`, `final` (a final report), `next` (its `Next:` text, at most 80 characters, else `null`) and `watch` (the words of a watch's `Watch:` line, else `null`), and `earlier`: how many older ones `since` leaves out |
 | `skipped` | the keys asked for that are no open step now, and the open steps past the 150, each `key` and `why` |
 | `text` | what the check's session reads: the same, in words, with the time it was taken |
@@ -742,6 +742,17 @@ or a digit in it, that stands in the text with no letter, digit,
 | `pending` | its story's last close leaves its start to you (`Next: pending`) | that close |
 | `discarded` | a `> discarded` line ended that start | `null` |
 | `named` | none of these: a story file only names it | `null` |
+
+A step's `files` (new in 0.20.0, decision 189 of the app's feedback, and not yet stable) are the
+paths its What to do names (`~/…`, `$CLAUDE_CONFIG_DIR/…`, `/…`), at most four, as the check is told
+of them: `path` as written, `isThere`, `isChanged` (written after the minute of the step's section;
+`null` when it is not there), and `holds` and `lacks`: which of the step's lines in backticks that
+are no path its text has, white space aside (`null` when it is not there, or holds more than a
+megabyte, or could not be read). A path that is a folder (a `cd`'s) is left out. `text` gives them
+on the step's `Files:` line, each path there (changed or unchanged since the step, the lines it
+holds and lacks) or not there, and the check's prompt reads a file that changed since the step and
+holds the line the step asks to put in it as ground for `done`: proposed under Probably done, never
+ticked by itself. Nothing of a file's text but those lines goes to the session.
 
 **The check** builds the same digest and, when it has a step, starts one Claude Code session on it:
 `claude -p --safe-mode --model sonnet --effort high --tools ""`, with no MCP server, no skill and
@@ -867,7 +878,9 @@ last run that answered when the digest holds anything that run was not given: a 
 one reworded, or one a newer section lists again: a new `key` or `at`); a state of a request a step
 names (`open`, `merged` or `closed`; `unknown` is none); a state of a session a step names (`working`,
 `needs-you` and `idle` count as one state, each other state as its own; none while `claude agents`
-gives no list, so a list that fails starts no run); a newer section of a task with a step there. A step ticked since is no news. With nothing changed, the look moves `at` and
+gives no list, so a list that fails starts no run); new in 0.20.0, what a step's `files` say of a file
+(there or not, changed since the step, the lines it holds), so the check runs after you paste a
+step's line into the file it names; a newer section of a task with a step there. A step ticked since is no news. With nothing changed, the look moves `at` and
 `next` and starts no session; else it runs the check over every open step, as `check` does, with two
 changes: its session is asked for no `shorter` (one it writes anyway reads `keep`), and a `done` or
 `outdated` of a step noted under `unticked` after its `at` reads `keep`. A request a step names
