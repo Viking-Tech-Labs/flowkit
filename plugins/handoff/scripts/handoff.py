@@ -4039,9 +4039,16 @@ def alone_in_for_me(text):
 
 
 # A step that sends the user to talk to a session (relay_in_for_me): a session, a coordinator, a reporter or a pane, as
-# the last word of a name too (`shop-coordinator`), and its pane, task box or tab; never its reply or its turn.
-RELAY_PEER = (r"(?:(?:sessions?|coordinators?|reporters?)(?:['’]s\s+(?:panes?|(?:task\s+|prompt\s+)?box|terminal|tab|window))?\b"
-              r"(?!['’]s\b|\s+(?:repl(?:y|ies)|answers?|messages?|output|texts?|transcripts?|turns?|notes?)\b)|panes?\b)")
+# the last word of a name too (`shop-coordinator`), and its pane, task box or tab; never its reply or its turn, nor a
+# session or a pane in another sense: a charging or a browser session (RELAY_OTHER), a session's id, its logs or its
+# screen (RELAY_THING), a pane's layout.
+RELAY_OTHER = "".join(rf"(?<!\b{kind}[\s-])" for kind in ("charging", "browser", "login", "user", "shell", "terminal", "ssh"))
+RELAY_THING = (r"ids?|tokens?|keys?|cookies?|logs?|screens?|pages?|panels?|views?|details?|lists?|tables?|histor(?:y|ies)|"
+               r"data|records?|receipts?|invoices?|reports?|owners?|states?|status|files?|names?|numbers?|counts?|limits?|"
+               r"timeouts?|costs?|prices?|tariffs?")
+RELAY_PEER = (rf"(?:(?:{RELAY_OTHER}sessions?|coordinators?|reporters?)(?:['’]s\s+(?:panes?|(?:task\s+|prompt\s+)?box|terminal|tab|window))?\b"
+              rf"(?!['’]s\b|\s+(?:repl(?:y|ies)|answers?|messages?|output|texts?|transcripts?|turns?|notes?|{RELAY_THING})\b)"
+              r"|panes?\b(?!\s+(?:layouts?|sizes?|titles?|borders?)\b))")
 RELAY_A = r"any|a|an|the|this|that|its|their|each|every|one|another|other|your|same"
 RELAY_TO = (rf"(?:(?:{RELAY_A})\s+)?(?:(?!(?:{RELAY_A}|in|into|to|at|on|for|of|with|from|by|about|after|before|when|if|"  # up to two
             r"whether|which|what|so|and|or|then|there|is|are|was|were)\b)[\w'’.!#-]+\s+){0,2}?"  # words before it
