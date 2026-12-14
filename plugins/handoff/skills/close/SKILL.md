@@ -154,9 +154,9 @@ other session still uses them, and ends with what is ready for the user to try i
      `handoff.py record` (step 10) refuses a FOR ME line that repeats such a step word for word,
      and one that asks again, under the name of the close that listed it, a step the board shows
      ticked (it would stay hidden: reword it), one that holds "(auto)", a step without its four
-     labels in their order, one whose line or What to do tells the user to tell a session
-     something, and a `(message to <Name>)` step whose What to do names no saved text; fix the
-     close and record it again.
+     labels or with `What to expect:` not last, one whose line or What to do tells the user to
+     tell a session something, and a `(message to <Name>)` step whose What to do names no saved
+     text; fix the close and record it again.
    - **A text for the user is a file.** Every text this session drafted for the user to send or
      paste (a chat reply, an e-mail, a review comment) is saved, before the close blocks, with
      `handoff.py save-text <story> <name>`, the text alone on stdin, ready to paste: no heading,
