@@ -513,7 +513,8 @@
       "forMeFrom": null,
       "members": [
         "plan-report",
-        "billing-coord"
+        "billing-coord",
+        "plan-s2"
       ],
       "creator": null,
       "about": null,
