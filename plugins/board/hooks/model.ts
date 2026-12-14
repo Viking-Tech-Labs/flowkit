@@ -104,7 +104,7 @@ const strip = (text: string): string => text.replace(EDGES, '')
 // everything after the second ` · `; no request link is taken from it.
 const ABOUT = /^> about (\S+) · (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) · ([\s\S]*)$/
 // "> told <session> · <YYYY-MM-DD HH:MM> · <line>" and "> stopped <session> · <YYYY-MM-DD HH:MM>": a line
-// `flowkit-session tell` typed to a session, and a turn `stop` ended. The told line is his free text: no
+// `flowkit-session tell` typed to a session, and a turn `stop` ended. The told line is free text, his or a session's: no
 // request link is taken from it, nor from the stop.
 const REACHED = /^> (?:told \S+ · \d{4}-\d{2}-\d{2} \d{2}:\d{2} · [\s\S]*|stopped \S+ · \d{4}-\d{2}-\d{2} \d{2}:\d{2})$/
 // "> handover <id> · <session>|into · <YYYY-MM-DD HH:MM>": where a hand-over of the user's went, as handoff writes it:
