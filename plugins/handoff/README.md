@@ -157,7 +157,7 @@ file is UTF-8: `handoff.py conf` writes it so and reads it so, whatever the loca
 | `autoclose` | `off` | `on` lets the tick close a finished story's tab on its own (see "The tmux kit"). `/handoff:setup` offers it. |
 | `autoclose_reply` | empty | A Python regular expression for the last line of a session's last reply: with `autoclose=on`, a story's or the adhoc tab's session whose reply ends on a line it matches whole closes once idle (see "The tmux kit"). Empty closes nothing that way. New and not yet stable. |
 | `autoclose_idle` | `30` | The minutes such a session must sit idle, and its terminal unused, before `autoclose_reply` closes it. New and not yet stable. |
-| `autoretry` | `off` | `on` lets a session an API error stopped carry on by itself while you are away (see "API errors"). `/handoff:setup` offers it. |
+| `autoretry` | `off` | `on` lets a session an API error stopped carry on by itself while you are away, and a coordinator at any time (see "API errors"). `/handoff:setup` offers it. |
 | `limitresume` | `on` | `off` leaves a session that a usage limit stopped where it is; by default it is continued after the limit resets (see "Usage limits"). |
 | `chrome` | empty | `on` never passes `--no-chrome` to a spawned session. Empty passes it only while Claude Code's Chrome question has never been answered on this machine (see "Start-up prompts"). |
 | `remind` | `off` | `on` lets the tick push what waits on you while you are neither away nor at the computer (see "Reminders"). `/handoff:setup` offers it. |
@@ -604,7 +604,10 @@ the session sits there until something prompts it. A hook on it (`handoff.py api
   `~/.claude/flowkit/retries.log` outside a story
 
 Off until you turn it on (`autoretry=on`, which `/handoff:setup` offers), and only while you are
-away or awake (`/handoff:awake`: out but reachable): a `server_error` or `overloaded` stop gets one detached waiter per session, which keeps
+away or awake (`/handoff:awake`: out but reachable), but for a coordinator, which it continues while
+you are at the computer too (new in 0.44.0, and not yet stable: the role flowkit noted for the
+session, else a name with `coord` at its start or after a `-`, or a coordination board's
+`Coordinator:` line): a `server_error` or `overloaded` stop gets one detached waiter per session, which keeps
 the computer awake while it waits 2, 5, 10, 20 and 30 minutes, then every 30, for up to 12 hours
 from the first error. Then it types `Your last turn ended on an API error (<error>) at <time>. Carry
 on from where you were.` into the session's pane, in one tmux call, but only when the session is
