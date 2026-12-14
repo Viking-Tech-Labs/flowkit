@@ -22,10 +22,10 @@ A story's sessions are the names in its file: every close's section name and eve
 line gives (new in 0.20.0, each of a close's `Next:` lines, for its own kind: before, a close
 with two kept its last), plus `<story>-report`, and (new in 0.20.0, in a file with closes too)
 every name a `> launched` line gives. A session named in several stories belongs to the one whose
-newest section or `> launched` line names it, but for a `Next:` line newer than its newest
-`> launched` line: a launcher's close, in its own story, names what `flowkit-spawn` started for
-another. A session a close promised that runs as another story's owes the close nothing
-meanwhile (`<name> runs in <story>`, running). Sessions idle at their prompt do not hold a story
+newest section or `> launched` line names it; a `Next:` line newer than its newest `> launched`
+line does not take it away (that is a launcher's close, in its own story, naming what
+`flowkit-spawn` started for another). A session a close promised that runs as another story's
+owes the close nothing meanwhile (`<name> runs in <story>`, running). Sessions idle at their prompt do not hold a story
 open, but for one launched into it (new in 0.20.0, decision 195 of the app's feedback): while a
 session the newest `> launched` line of its name started runs, with no close of its name at or
 after that line's minute, no `> discarded` line of its name below it and no close in another
