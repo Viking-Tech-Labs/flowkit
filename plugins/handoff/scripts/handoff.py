@@ -218,6 +218,10 @@ CTX_WARM = 30  # requests before a session hears anything: a successor that star
 AWAKE = CLAUDE / "awake"  # out but reachable: `awake` writes it (a setup of the user's own may), counted from its write
 RETRY = CLAUDE / "flowkit" / "retry"  # <session id>.json while a session sits on an API error
 RETRIES_LOG = CLAUDE / "flowkit" / "retries.log"  # retry lines of sessions outside a story
+REFUSED = CLAUDE / "flowkit" / "refused"  # <session id>.json while a session waits on a command auto mode refused
+REFUSED_CHARS = 8000  # characters of a refused command its record keeps; a longer one is cut there, and says so
+REFUSAL = "Permission for this action was denied by the Claude Code auto mode classifier."  # a refused call's result
+FROM_SESSION = ("From session ", "From a session, not the user. ")  # how `tell` opens a line a session sends
 RETRY_KINDS = ("server_error", "overloaded")  # what the API-error waiter continues; rate_limit has limit_wait
 RETRY_STEPS = (2, 5, 10, 20, 30)  # minutes the waiter waits before each continue, then every 30
 RETRY_HOURS = 12
@@ -1088,6 +1092,8 @@ def context_hook():
     if data.get("agent_id") or not SAFE.match(sid):
         return
     prompt = data.get("hook_event_name") == "UserPromptSubmit"
+    if data.get("hook_event_name") == "PostToolBatch":
+        refused_batch(sid, data.get("tool_calls"))
     seen = mark_read(sid)
     told = dict(seen)
     if data.get("hook_event_name") == "PostToolUse":  # an answered question: the user is there
@@ -1098,6 +1104,8 @@ def context_hook():
         if typed_by_user(str(data.get("prompt") or ""), not seen.get("prompted")):
             seen["typed"] = time.time()
             idle_release()
+            if not str(data.get("prompt") or "").lstrip().startswith(FROM_SESSION):  # another session's line is no answer
+                refused_clear(sid)
         seen["prompted"] = True
     news = away_news(seen)
     if closing(data):
@@ -2091,6 +2099,7 @@ SESSION = """flowkit-session: a Claude Code session from outside it, for a hook 
   flowkit-session claim <session> --by <name> [--for <minutes>] [--wait <seconds>]
   flowkit-session release <session> --by <name>
   flowkit-session continue <session>
+  flowkit-session leave <session>
   flowkit-session stop <session>
   flowkit-session tell <session> <text> [--stop]
   flowkit-session hand <session> <text>
@@ -2323,6 +2332,18 @@ in the line's way: `not idle`, `not in a tmux pane`, `copy mode`, `no prompt box
 Exit 3 when no stop is recorded for the session's process: the line printed is then the word
 `no-stop`; exit 3 for no session of that name, or two, prints nothing on stdout.
 """,
+    "leave": """flowkit-session leave <session>
+
+Leave It: the command auto mode refused, on which the session ended its turn, waits on you no more
+here: the board's `refused` for the session is `null` from now on. Nothing is typed and nothing is
+allowed; the session, and Claude Code's own ask in its pane, stay as they are. Prints `left` (exit 0).
+Allow Once is `tell` instead, with the line `Yes, run this exact command once, as one whole string:
+"<command>"`, the command as `refused` gives it, uncut: auto mode checks the command again, and lets
+it through for a line that names it so, not for a bare yes.
+
+Exit 3 when no refused command waits on the session: the line printed is then the word
+`no-refusal`; exit 3 for no session of that name, or two, prints nothing on stdout.
+""",
     "stop": """flowkit-session stop <session>
 
 Ends the session's turn with one Escape, only where a look in the same call finds it at work and
@@ -2396,6 +2417,7 @@ CLAIM_MOST = 24 * 60  # the most minutes one claim holds; in seconds, the longes
 ROWS_MOST = 10000  # more rows than a place shows
 CLAIM_WAIT = 5  # seconds `claim` waits for the stop's record: the claimer's hook and flowkit's run side by side
 NO_STOP = "no-stop"  # the first line `claim` prints, with exit 3, where no usage-limit stop is recorded
+NO_REFUSAL = "no-refusal"  # what `leave` prints, with exit 3, where no refused command waits
 TYPING = 180  # seconds a waiter's word that it is typing counts: more than its slowest continue takes
 REACHING = 5  # seconds `stop` looks for the transcript's line of the turn its Escape ended
 TOLD_MAX = 200  # characters of a told line in its `> told` line, as a `> about` line's
@@ -3250,7 +3272,7 @@ def session_cmd(argv):
              "key": {"--place": 1, "--hex": 1}, "pick": {"--place": 1}, "last": {"--json": 0},
              "turns": {"--json": 0, "--after": 1, "--earlier": 0},
              "tag": {"--workspace": 1, "--role": 1}, "claim": {"--by": 1, "--for": 1, "--wait": 1},
-             "release": {"--by": 1}, "continue": {}, "stop": {}, "tell": {"--stop": 0},
+             "release": {"--by": 1}, "continue": {}, "leave": {}, "stop": {}, "tell": {"--stop": 0},
              "hand": {"--into": 1, "--handover": 1}}[verb]
     opts, words, wrong = {}, [], False
     while args:
@@ -3335,6 +3357,12 @@ def session_cmd(argv):
                 code, said = session_continue(row)
                 if code == 3:
                     print(f"flowkit-session: no stop is recorded for {row.get('name') or row['sessionId']}", file=sys.stderr)
+                print(said)
+                return code
+            if verb == "leave":
+                code, said = session_leave(row)
+                if code == 3:
+                    print(f"flowkit-session: no refused command waits on {row.get('name') or row['sessionId']}", file=sys.stderr)
                 print(said)
                 return code
             if verb == "last":
@@ -3525,10 +3553,129 @@ def reconnect_pass(every):
             list(pool.map(reconnect, due))
 
 
+def refused_paths(sid):
+    """A session's refusal records: the one it waits on, which the board reads, and the one of its
+    turn under way, which waits for that turn's end."""
+    return REFUSED / f"{sid}.json", REFUSED / f"{sid}.pending.json"
+
+
+@contextlib.contextmanager
+def refused_lock():
+    """One writer of the refusal records at a time: four hooks and `leave` change them."""
+    REFUSED.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (REFUSED / ".mutex").open("w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def refused_read(path):
+    try:
+        rec = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    return rec if isinstance(rec, dict) else None
+
+
+def refused_put(path, rec):
+    """A record whole, readable by its owner alone: it holds a command, which can carry anything."""
+    fresh = path.with_name(f".{path.name}.tmp")
+    fresh.unlink(missing_ok=True)
+    with os.fdopen(os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+        f.write(json.dumps(rec))
+    os.replace(fresh, path)
+
+
+def refused_key(tool, given):
+    """What makes two calls one command: the tool and its command (its whole input, for a tool that
+    takes none), whatever each says it is for."""
+    given = given if isinstance(given, dict) else {}
+    what = given["command"] if isinstance(given.get("command"), str) else json.dumps(given, sort_keys=True)
+    return hashlib.sha256(f"{tool}\0{what}".encode()).hexdigest()
+
+
+def refused_hook():
+    """PermissionDenied: auto mode refused a call. It is noted as its turn's, and waits on the user
+    only once the turn ends on it (refused_turn): most often a session goes on another way. It
+    returns no decision: the refusal stands. SessionEnd: the session's records go."""
+    data = json.load(sys.stdin)
+    sid = str(data.get("session_id") or "")
+    if data.get("agent_id") or not SAFE.match(sid):
+        return
+    if data.get("hook_event_name") == "SessionEnd":
+        refused_clear(sid)
+        return
+    tool, given = str(data.get("tool_name") or ""), data.get("tool_input")
+    given = given if isinstance(given, dict) else {}
+    command = given["command"] if isinstance(given.get("command"), str) else json.dumps(given, ensure_ascii=False)
+    pid = os.environ.get("CLAUDE_PID", "")
+    rec = {"session": sid, "pid": int(pid) if pid.isdigit() else None, "at": time.time(),
+           "call": str(data.get("tool_use_id") or ""), "prompt": str(data.get("prompt_id") or ""), "tool": tool,
+           "purpose": given["description"] if isinstance(given.get("description"), str) else None,
+           "command": command[:REFUSED_CHARS], "cut": len(command) > REFUSED_CHARS,
+           "reason": str(data.get("reason") or ""), "key": refused_key(tool, given)}
+    with refused_lock():
+        refused_put(refused_paths(sid)[1], rec)
+
+
+def refused_batch(sid, calls):
+    """PostToolBatch: a refusal of the turn under way that is no longer its last call goes (the
+    session went on without it), and the one the session waits on goes once that command has run:
+    it was allowed, here or elsewhere."""
+    waits, pending = refused_paths(sid)
+    calls = [c for c in calls if isinstance(c, dict)] if isinstance(calls, list) else []
+    if not calls or not (waits.exists() or pending.exists()):
+        return
+    with refused_lock():
+        rec = refused_read(pending)
+        if rec and calls[-1].get("tool_use_id") != rec.get("call"):
+            pending.unlink(missing_ok=True)
+        rec = refused_read(waits)
+        if rec and any(refused_key(str(c.get("tool_name") or ""), c.get("tool_input")) == rec.get("key")
+                       and REFUSAL not in str(c.get("tool_response") or "") for c in calls):
+            waits.unlink(missing_ok=True)
+
+
+def refused_turn(sid, prompt):
+    """Stop: a turn that ended on a refused call waits on the user from now on, in place of one an
+    earlier turn ended on; a turn that ended otherwise leaves that one as it is."""
+    waits, pending = refused_paths(sid)
+    if not pending.exists():
+        return
+    with refused_lock():
+        rec = refused_read(pending)
+        pending.unlink(missing_ok=True)
+        if rec and rec.get("prompt") == prompt:
+            refused_put(waits, {**rec, "since": time.time()})
+
+
+def session_leave(row):
+    """Leave It: the session's refused command waits on the user no more. Nothing is typed; the
+    session and Claude Code's own ask in its pane stay as they are."""
+    waits = refused_paths(row["sessionId"])[0]
+    with refused_lock():
+        if refused_read(waits) is None:
+            return 3, NO_REFUSAL
+        waits.unlink(missing_ok=True)
+    return 0, "left"
+
+
+def refused_clear(sid):
+    """The user wrote to the session, or it ended: nothing it was refused waits on the user now."""
+    paths = refused_paths(sid)
+    if any(path.exists() for path in paths):
+        with refused_lock():
+            for path in paths:
+                path.unlink(missing_ok=True)
+
+
 def api_ok_hook():
-    """Stop: the turn ended cleanly, so the session's retry record goes; a session owed its Remote
-    Control since an account change gets it now, from a process of its own."""
-    sid = str(json.load(sys.stdin).get("session_id") or "")
+    """Stop: the turn ended cleanly, so the session's retry record goes, and a refusal it ended on
+    waits on the user; a session owed its Remote Control since an account change gets it now, from
+    a process of its own."""
+    data = json.load(sys.stdin)
+    sid = str(data.get("session_id") or "")
+    if SAFE.match(sid):
+        refused_turn(sid, str(data.get("prompt_id") or ""))
     if SAFE.match(sid) and (RETRY / f"{sid}.json").exists():
         with retry_lock():
             (RETRY / f"{sid}.json").unlink(missing_ok=True)
@@ -6273,6 +6420,19 @@ def prune_marks():
         pass
 
 
+def prune_refused():
+    """A refusal record of a session that is gone: it ended without its SessionEnd hook."""
+    try:
+        for path in sorted(REFUSED.glob("*.json")):
+            rec = refused_read(path)
+            pid = rec.get("pid") if rec else None
+            if rec is None or not isinstance(pid, int) or session_left(pid, path.name.split(".")[0]) is True:
+                with refused_lock():
+                    path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def prune_spawned():
     """Drop the copies flowkit-spawn keeps of each prompt from outside the store (and of each
     reporter prompt) once they are PRUNE_DAYS old. A saved prompt stays: a story file's launch
@@ -6335,6 +6495,7 @@ def refresh(root):
     unless something went."""
     prune_spawned()
     prune_marks()
+    prune_refused()
     source = Path(root) / "scripts" / "statusline.py"
     try:
         if STATUSLINE.is_file() and STATUSLINE.read_bytes() != source.read_bytes():
@@ -6419,6 +6580,11 @@ def main(argv):
     elif cmd == "reconnect" and (args in ([], ["--all"]) or (len(args) == 1 and SAFE.match(args[0]))):
         try:
             reconnect(args[0], patience=SETTLE) if args and args != ["--all"] else reconnect_pass(bool(args))
+        except Exception:
+            pass
+    elif cmd == "refused" and not args:
+        try:
+            refused_hook()
         except Exception:
             pass
     elif cmd in ("api-error", "api-ok", "retry-wait") and len(args) == (cmd == "retry-wait"):
