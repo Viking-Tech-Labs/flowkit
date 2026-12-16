@@ -276,6 +276,13 @@ for (const a of agents ?? []) {
   const account = record.kind === 'rate_limit' && 'config' in record ? accountOf(record.config) : undefined
   retries.set(a.sessionId, { record, pid: a.pid, isWaiterAlive: Number.isInteger(waiter) && waiter > 0 && isAlive(waiter), account })
 }
+// The command auto mode refused, on which each live session's process ended its turn (handoff's handoff.py).
+const refusals = new Map()
+for (const a of agents ?? []) {
+  if (typeof a?.sessionId !== 'string' || !/^[\w.-]+$/.test(a.sessionId) || !Number.isInteger(a.pid)) continue
+  const record = json(text(`${root}/flowkit/refused/${a.sessionId}.json`))
+  if (record?.pid === a.pid) refusals.set(a.sessionId, { record, pid: a.pid })
+}
 // The sessions that only keep watches (handoff's capacity.py writes running.json, Claude Code its own record of
 // each process), and the sessions from before the boot with the last restore's run and the hold after the boot
 // (restart-hold-off lifts it): no transcript is read.
@@ -308,6 +315,7 @@ const beside = {
   // what the watch poller last heard from the forge of the requests no watch looks at (handoff's watch.py)
   forge: json(text(`${root}/flowkit/requests.json`)),
   retries,
+  refusals,
   // the restart hold, as handoff's capacity.py reads it: void once the machine has booted since
   restartHold: restartHoldOf(
     text(`${root}/capacity/restart-hold`),

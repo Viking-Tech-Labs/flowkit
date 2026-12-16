@@ -10,6 +10,7 @@ import closedCases from './fixtures/closed'
 import launchedBy from './fixtures/launched-by'
 import launchedRuns from './fixtures/launched-runs'
 import limitRecords from './fixtures/limit-records'
+import refusedRecords from './fixtures/refused-records'
 import requestUrls from './fixtures/request-urls'
 import restoreFile from './fixtures/restore'
 import runningFile from './fixtures/running'
@@ -39,6 +40,7 @@ import {
   isYours,
   keptOf,
   limitOf,
+  refusedOf,
   mergeTicks,
   openSteps,
   parkedOf,
@@ -701,6 +703,7 @@ test('the export for scripts names each card\'s sessions, the section of its new
       isReporter: false,
       workspace: 'default',
       limit: null,
+      refused: null,
       closedAt: null,
       watches: null,
     },
@@ -2066,6 +2069,13 @@ test('the RESTORE line counts the missing by role once every role is known, and 
 
 test("a session's limit is the retry record of its live process, as handoff wrote it (limit-records)", () => {
   for (const c of limitRecords) expect([c.case, limitOf(c.record, c.pid, c.now * 1000, c.waiter, c.account)]).toEqual([c.case, c.limit])
+})
+
+test("a session's refused is the refusal record of its live process its turn ended on, as handoff wrote it (refused-records)", () => {
+  for (const c of refusedRecords) expect([c.case, refusedOf(c.record, c.pid)]).toEqual([c.case, c.refused])
+  expect(refusedOf({ since: 1, pid: 7, tool: 'Bash' }, 7)).toBeNull()
+  expect(refusedOf('{"since": 1}', 7)).toBeNull()
+  expect(refusedOf({ since: 1, pid: 7, tool: 'Bash', command: 'ls' }, undefined)).toBeNull()
 })
 
 test('the request URLs a step writes out are the ones the watch poller asks the forge about (request-urls)', () => {

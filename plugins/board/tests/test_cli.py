@@ -97,6 +97,7 @@ S2, REVIEW = "aaaaaaaa-5555-5555-5555-555555555555", "bbbbbbbb-5555-5555-5555-55
 SCRATCH, ADHOC = "cccccccc-5555-5555-5555-555555555555", "dddddddd-5555-5555-5555-555555555555"
 ASKER = "77777777-5555-5555-5555-555555555555"
 COORD = "66666666-5555-5555-5555-555555555555"
+FRESH = "88888888-5555-5555-5555-555555555555"
 
 
 def session(name, ident, status, cwd, started, **more):
@@ -110,7 +111,7 @@ WORLD_AGENTS = [
     {"kind": "background", "state": "done", "name": "side-s1", "sessionId": "ffffffff-5555-5555-5555-555555555555"},
     session("side-fix-1", "99999999-5555-5555-5555-555555555555", "waiting", "/Users/me/lib", 1786698300000,
             waitingFor="permission prompt"),
-    session("fresh-s1", "88888888-5555-5555-5555-555555555555", "idle", "/Users/me/notes", 1786693000000),
+    session("fresh-s1", FRESH, "idle", "/Users/me/notes", 1786693000000, pid=4305),
     session("scratch", SCRATCH, "idle", "/Users/me/notes", 1786695000000),
     session("adhoc-1", ADHOC, "busy", "/Users/me/elsewhere", 1786699500000),
     session("asker", ASKER, "waiting", "/Users/me/app", 1786699600000, waitingFor="input needed"),
@@ -166,6 +167,12 @@ STEPS = FIXTURES / "steps.json"
 CAPACITY = Path(__file__).resolve().parents[2] / "handoff" / "scripts" / "capacity.py"
 # Retry records and the limit the export gives each: the board's copy, and handoff's own.
 LIMIT_RECORDS = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "limit-records.json"
+# Refusal records and the refused the export gives each: the board's copy, and handoff's own.
+REFUSED_RECORDS = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "refused-records.json"
+# fresh-s1 ended its turn on a command auto mode refused: its story stays stalled, as it was.
+FRESH_REFUSAL = {"session": FRESH, "pid": 4305, "at": 1786693500.25, "call": "toolu_01", "prompt": "p-1", "tool": "Bash",
+                 "purpose": "Make the marker the tests read", "command": "touch probe-flag && sh run-tests.sh", "cut": False,
+                 "reason": "Destructive or Unwanted Actions", "key": "0f3c", "since": 1786693512.5}
 # demo-review stopped on a usage limit, on the default login; its waiter is the test's own process, so alive.
 REVIEW_STOP = {"session": "", "kind": "rate_limit", "at": 1786700100.5, "pid": 4301, "name": "demo-review", "config": None,
                "account": {"account": "acct-1", "organization": None}, "state": "waiting", "reset": 1786703400,
@@ -237,7 +244,7 @@ class BoardCommand(unittest.TestCase):
                          ("a", "running", "a-s2 working", "a-s1", ["a-report", "a-s1", "a-s2"]))
         self.assertEqual(story["sessions"], [{"id": "x1", "name": "a-s2", "state": "working", "ctx": 34,
                                               "cost": 2.5, "repo": "app", "cwd": "/w/app", "isReporter": False,
-                                              "workspace": "default", "limit": None, "closedAt": None,
+                                              "workspace": "default", "limit": None, "refused": None, "closedAt": None,
                                               "watches": None}])
         self.assertEqual(story["steps"], [{"key": KEY, "text": "Push main.", "from": "a-s1", "at": STEP_AT, **MARKS, "ticked": False,
                                            "tickedAt": None, "dropped": False, "title": None, "titledAt": None, "sentAt": None}])
@@ -312,6 +319,8 @@ class BoardCommand(unittest.TestCase):
         (self.claude / "flowkit" / "retry").mkdir()
         (self.claude / "flowkit" / "retry" / f"{REVIEW}.json").write_text(json.dumps(
             {**REVIEW_STOP, "session": REVIEW, "continues_at": {"at": 1786703580, "pid": os.getpid(), "stop": 1786700100.5}}))
+        (self.claude / "flowkit" / "refused").mkdir()
+        (self.claude / "flowkit" / "refused" / f"{FRESH}.json").write_text(json.dumps(FRESH_REFUSAL))
         (self.tmp / ".claude.json").write_text(json.dumps({"oauthAccount": {"accountUuid": "acct-1", "emailAddress": "me@example.com"}}))
         out = self.snapshot("--agents", "-", agents=WORLD_AGENTS)
         self.assertEqual(json.loads((self.claude / "flowkit" / "board-ticks.json").read_text()), TICKS, "the export writes nothing")
@@ -545,6 +554,41 @@ class BoardCommand(unittest.TestCase):
 
     def test_the_limit_record_cases_are_handoff_s_own_fixture(self):
         self.assertEqual(module("limit-records.ts"), json.loads(LIMIT_RECORDS.read_text(encoding="utf-8")))
+
+    def test_the_refusal_record_cases_are_handoff_s_own_fixture(self):
+        self.assertEqual(module("refused-records.ts"), json.loads(REFUSED_RECORDS.read_text(encoding="utf-8")))
+
+    def test_a_session_s_refused_is_the_refusal_record_of_its_live_process_and_changes_no_state(self):
+        refused = self.claude / "flowkit" / "refused"
+        agents = [{**AGENTS[0], "pid": 501, "status": "idle"}, session("scratch", "x2", "idle", "/w/notes", 1786699000000, pid=502),
+                  session("other", "x3", "idle", "/w/notes", 1786699000000, pid=503)]
+        (self.claude / "stories").mkdir(parents=True)
+        (self.claude / "stories" / "a.md").write_text(STORY)
+
+        def export():
+            return self.snapshot("--agents", "-", agents=agents)
+
+        before = export()
+        refused.mkdir(parents=True)
+        (refused / "x1.json").write_text(json.dumps({**FRESH_REFUSAL, "session": "x1", "pid": 501}))
+        (refused / "x2.json").write_text(json.dumps({**FRESH_REFUSAL, "session": "x2", "pid": 502, "tool": "Write",
+                                                     "purpose": None, "command": '{"file_path": "/w/notes/CLAUDE.md"}'}))
+        (refused / "x3.json").write_text(json.dumps({**FRESH_REFUSAL, "session": "x3", "pid": 1}))  # the process it ran in before
+        (refused / "x2.pending.json").write_text(json.dumps({**FRESH_REFUSAL, "pid": 502, "since": None}))  # a turn under way: handoff's
+        after = export()
+        mine, scratch, other = [s.pop("refused") for s in after["stories"][0]["sessions"] + after["loose"]]
+        self.assertEqual(mine, {"since": 1786693512500, "tool": "Bash", "purpose": "Make the marker the tests read",
+                                "command": "touch probe-flag && sh run-tests.sh", "cut": False,
+                                "reason": "Destructive or Unwanted Actions"})
+        self.assertEqual(scratch, {"since": 1786693512500, "tool": "Write", "purpose": None,
+                                   "command": '{"file_path": "/w/notes/CLAUDE.md"}', "cut": False,
+                                   "reason": "Destructive or Unwanted Actions"})
+        self.assertIsNone(other, "a record of another process than the session's live one")
+        for s in before["stories"][0]["sessions"] + before["loose"]:
+            self.assertIsNone(s.pop("refused"))
+        for out in (before, after):
+            out.pop("at")
+        self.assertEqual(after, before, "nothing else changes: the card's state, needsYou, the rest")
 
     def test_a_session_s_limit_is_the_retry_record_of_its_live_process(self):
         (self.claude / "flowkit" / "retry").mkdir(parents=True)
