@@ -2472,8 +2472,8 @@ esac
         """Two fake coordinators busy at the last call: one goes idle before the flag takes effect and is
         told then, once; the other goes idle after it, in the very pass the moment passes in, and is
         not, and the away's own line names it."""
-        state = lambda b, c: self.agents([{"name": "coord-b", "kind": "interactive", "pid": 101, "status": b},
-                                          {"name": "coord-c", "kind": "interactive", "pid": 102, "status": c}])
+        state = lambda b, c: self.agents([{"name": "coord-b", "kind": "interactive", "pid": 101, "status": b, "sessionId": "sb"},
+                                          {"name": "coord-c", "kind": "interactive", "pid": 102, "status": c, "sessionId": "sc"}])
         state("busy", "busy")
         stub = self.tmp / "bin" / "tmux"
         stub.write_text("#!/bin/sh\ncase \"$1\" in\nlist-panes) printf '%s\\n' '101 %1 0' '102 %2 0';;\n"
@@ -2495,6 +2495,8 @@ esac
         self.assertEqual([t.split(" -l -- ")[0] for t in typed], ["tmux send-keys -t %1"])
         self.assertTrue(typed[0].split(" -l -- ")[1].startswith(f"last call: the user goes away at {stamp[-5:]}. Ask now"))
         self.assertEqual(none(), {"coord-c": "busy"})
+        told = self.tmp / "claude" / "flowkit" / "told.jsonl"
+        self.assertEqual([json.loads(line)["session"] for line in told.read_text().splitlines()], ["sb"], "noted as `tell` notes")
         self.handoff("away-nudge")
         self.assertEqual(len(self.calls.read_text().splitlines()), 1, "told once")
         self.assertEqual(self.handoff("away-status").stdout.splitlines(), [f"away: from {stamp} (set by coord-a at "
@@ -5309,7 +5311,8 @@ esac
 
     def test_the_last_call_notes_its_line_as_tell_does(self):
         """198: the last call `away` types into an idle coordinator is noted in told.jsonl as `tell` notes its own; one
-        that finds a draft in the box types nothing and notes nothing."""
+        that finds a draft in the box types nothing and keeps no note (the waiter `away` started may hold one for it a
+        moment, between its note and its drop)."""
         file = self.tmp / "claude" / "flowkit" / "told.jsonl"
         digest = lambda text: hashlib.sha256(" ".join(text.split()).encode()).hexdigest()
         self.agents([{"name": n, "kind": "interactive", "pid": 101 + i, "status": "idle", "sessionId": f"s{i}"}
@@ -5325,8 +5328,10 @@ esac
         self.assertEqual(out[2:], ["last call coord-m (tmux %1)", "no last call coord-d: draft"])
         typed = self.calls.read_text().split(" -l -- ")[1].split(" ; run-shell")[0]
         self.assertTrue(typed.startswith("last call: the user goes away at "), typed)
-        row = json.loads(file.read_text())
-        self.assertEqual({k: v for k, v in row.items() if k != "at"}, {"session": "s0", "name": "coord-m", "sha256": digest(typed)})
+        rows = [json.loads(line) for line in file.read_text().splitlines()]
+        self.assertEqual([{k: v for k, v in row.items() if k != "at"} for row in rows if row["session"] == "s0"],
+                         [{"session": "s0", "name": "coord-m", "sha256": digest(typed)}])
+        self.assertLessEqual({row["session"] for row in rows}, {"s0", "s1"})
 
     def test_hand_types_the_work_with_its_id_and_writes_it_down(self):
         """`hand`: typed as `type` types it, `[hand-over <id>]` at its end, then one line in handovers.jsonl; refused

@@ -852,8 +852,7 @@ can tell such a line from yours by it: an idle session reads the line at once, o
 next pause, minutes later. The note goes in before the keys, so the hook finds it however soon the
 line is read, and comes out again when the line is refused: a refused line is noted nowhere. A note
 that cannot be written stops no line. A note leaves the file 8 days after its `at`, as a
-hand-over's line does. New in 0.45.0: the away line `flowkit-away nudge` types and the last call
-`away` types are noted the same way.
+hand-over's line does.
 
 New in 0.44.0, and not yet stable: a line a Claude Code session sends with `tell` opens with
 flowkit's own words, `From session <name>, not the user. `, before the text on the same line:
@@ -867,6 +866,10 @@ another session's, never as your word, and a prompt hook of yours can tell it by
 The `> told` line and the note's `sha256` are of the line as typed, those words included. A
 close sends with `tell` what would have been a step asking you to tell a session something ("A
 step in four parts").
+
+New in 0.45.0: the away line `flowkit-away nudge` types into a session parked on a question, and
+the last call `away` types into each idle coordinator, are noted in told.jsonl the same way. They
+are flowkit's own lines and carry no `From session` words: a hook tells them by their note.
 
 New in 0.18.0: `claim` answers `flowkit continued it` only once `--wait` is over (5 seconds
 without it), and `release` is exit 3 when the claim was already gone. Help is only the word right

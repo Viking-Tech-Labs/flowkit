@@ -1510,10 +1510,11 @@ def type_into(row, text):
 
 def type_noted(row, text):
     """type_into, the line noted in told.jsonl as `tell` notes its own (told_note), the note taken out
-    again when the line is refused: the last call's lines."""
+    again when the line is refused, kept when tmux or ps did not answer (it may have gone in): the
+    last call's lines."""
     note = told_note(row, text)
     pane, why = type_into(row, text)
-    if why:
+    if why and not why.startswith("tmux or ps did not answer"):
         told_drop(note)
     return pane, why
 
@@ -2734,9 +2735,9 @@ def handover_add(row, file=HANDOVERS):
 
 
 def told_note(row, text):
-    """A line `flowkit-session tell` is about to type into the session `row`, noted in told.jsonl before its keys go
-    in, so that a prompt hook finds the note however soon the session reads the line and tells it from one typed at
-    the session's terminal: {"session" (its id), "name", "at" (epoch ms), "sha256" (the hex digest of the text's
+    """A line `flowkit-session tell`, the last call or the away nudge is about to type into the session `row`, noted in
+    told.jsonl before its keys go in, so that a prompt hook finds the note however soon the session reads the line and
+    tells it from one typed at the session's terminal: {"session" (its id), "name", "at" (epoch ms), "sha256" (the hex digest of the text's
     UTF-8 with each run of white space one space, none at either end: `" ".join(text.split())`)}. Never its text.
     A line leaves the file as a hand-over's does (handover_add). The note, for told_drop; None where it could not be
     written, and the line is typed all the same: the note serves a log, the line is the user's word."""
