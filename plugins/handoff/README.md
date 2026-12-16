@@ -698,11 +698,13 @@ wait, which the board exports as the session's `refused`:
 The record holds the session's `pid`, when the call was refused (`at`) and when the turn ended
 (`since`), the tool, what the call said it was for (`purpose`), its command (a tool that takes none:
 its input as JSON) cut at 8000 characters with `cut` saying so, and auto mode's `reason`, in a file
-only you can read; nothing of it goes into a log or a story file. Allow Once is `flowkit-session
-tell <session> 'Yes, run this exact command once, as one whole string: "<command>"'`, the command
-whole: auto mode checks it again, and let it through for such a line where it refused a bare "yes,
-run it" again (Claude Code 2.1.349). Leave It is `flowkit-session leave <session>`: nothing is typed,
-and the ask in the session's pane stays.
+only you can read; nothing of it goes into a log or a story file (the `> told` line of Allow Once
+ends before the command). Allow Once is `flowkit-session tell <session> 'Yes, run this exact command
+once, as one whole string: "<command>"'`, the command whole: auto mode checks it again, and let it
+through for such a line where it refused a bare "yes, run it" again (Claude Code 2.1.349). The line
+is yours to send, from the app or your terminal: a session's `tell` opens with its sender, and `type`
+and `hand`, which write none, refuse it from a session (exit 5). Leave It is `flowkit-session leave
+<session>`: nothing is typed, and the ask in the session's pane stays.
 
 ## Two logins on one config folder
 
