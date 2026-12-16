@@ -4755,6 +4755,183 @@ esac
                 self.assertEqual(handoff.continue_refusal(rec, now), case["continue"], case["case"])
         time.tzset()
 
+    REFUSED_LINE = ("Permission for this action was denied by the Claude Code auto mode classifier. Reason: "
+                    "[Destructive or Unwanted Actions]. If you have other tasks that don't depend on this action, continue.")
+
+    def refusal_setup(self):
+        """retry_setup's live session s4, no waiter, and its first prompt in: a launch's, which nobody typed."""
+        self.retry_setup(autoretry="off", away=False)
+        self.refused = self.tmp / "claude" / "flowkit" / "refused"
+        self.prompt("Run the tests and get them to pass.", "p1")
+
+    def hook(self, *args, **data):
+        """One hook call with the payload Claude Code 2.1.349 sends; it prints nothing, whatever it holds."""
+        out = self.handoff(*args, stdin=json.dumps({"session_id": self.SID, "transcript_path": str(self.transcript),
+                                                     "permission_mode": "auto", **data}))
+        self.assertEqual((out.returncode, out.stdout, out.stderr), (0, "", ""), args)
+
+    def refuse(self, command, call="toolu_1", prompt="p1", **more):
+        self.hook("refused", hook_event_name="PermissionDenied", prompt_id=prompt, tool_name="Bash", tool_use_id=call,
+                  tool_input={"command": command, "description": "Make the marker the tests read"},
+                  reason="Destructive or Unwanted Actions", **more)
+
+    def batch(self, *calls, prompt="p1"):
+        """PostToolBatch of (tool_use_id, command, result) calls, in their order."""
+        self.hook("context", hook_event_name="PostToolBatch", prompt_id=prompt, tool_calls=[
+            {"tool_name": "Bash", "tool_input": {"command": command, "description": "x"}, "tool_use_id": call,
+             "tool_response": result} for call, command, result in calls])
+
+    def stop(self, prompt="p1"):
+        self.hook("api-ok", hook_event_name="Stop", prompt_id=prompt, stop_hook_active=False)
+
+    def prompt(self, text, prompt="p2"):
+        self.hook("context", hook_event_name="UserPromptSubmit", prompt_id=prompt, prompt=text)
+
+    def ends_on(self, command, call="toolu_1", prompt="p1"):
+        """A turn whose last call auto mode refused."""
+        self.refuse(command, call, prompt)
+        self.batch(("toolu_0", "ls", "a\nb"), (call, command, self.REFUSED_LINE), prompt=prompt)
+        self.stop(prompt)
+
+    def waits(self):
+        path = self.refused / f"{self.SID}.json"
+        return json.loads(path.read_text()) if path.exists() else None
+
+    def test_refusal_the_turn_ends_on_waits_from_the_turns_end_readable_by_its_owner_alone(self):
+        self.refusal_setup()
+        self.refuse("touch probe-flag && sh run-tests.sh")
+        self.assertIsNone(self.waits(), "mid-turn it waits on nobody yet")
+        self.batch(("toolu_0", "ls", "a\nb"), ("toolu_1", "touch probe-flag && sh run-tests.sh", self.REFUSED_LINE))
+        before = time.time()
+        self.stop()
+        rec = self.waits()
+        self.assertEqual({k: v for k, v in rec.items() if k not in ("at", "since", "key")}, {
+            "session": self.SID, "pid": self.pid, "call": "toolu_1", "prompt": "p1", "tool": "Bash",
+            "purpose": "Make the marker the tests read", "command": "touch probe-flag && sh run-tests.sh", "cut": False,
+            "reason": "Destructive or Unwanted Actions"})
+        self.assertLessEqual(rec["at"], before)
+        self.assertGreaterEqual(rec["since"], before)
+        fixture = json.loads((PLUGIN / "tests" / "fixtures" / "refused-records.json").read_text(encoding="utf-8"))
+        self.assertEqual(sorted(rec), sorted(fixture[0]["record"]), "the board's cases hold records as handoff writes them")
+        self.assertEqual([p.name for p in self.refused.glob("*.json")], [f"{self.SID}.json"])
+        self.assertEqual(((self.refused / f"{self.SID}.json").stat().st_mode & 0o777, self.refused.stat().st_mode & 0o777),
+                         (0o600, 0o700))
+        others = [p for p in (self.tmp / "claude").rglob("*") if p.is_file() and p.parent != self.refused]
+        self.assertFalse([p for p in others if "probe-flag" in p.read_text(errors="replace")], "the command is in no log")
+        hooks = json.loads((PLUGIN / "hooks" / "hooks.json").read_text())["hooks"]
+        ran = lambda event: [h["command"].split()[-1] for e in hooks[event] for h in e["hooks"] if "handoff.py" in h["command"]]
+        self.assertEqual((ran("PermissionDenied"), ran("SessionEnd")), (["refused"], ["refused"]))
+
+    def test_refusal_the_session_went_on_from_waits_on_nobody(self):
+        self.refusal_setup()
+        self.refuse("touch probe-flag")
+        self.batch(("toolu_1", "touch probe-flag", self.REFUSED_LINE))
+        self.batch(("toolu_2", "printf ok > marker", "ok"))  # another way, later in the turn
+        self.stop()
+        self.assertIsNone(self.waits())
+        self.refuse("touch probe-flag", "toolu_3", "p2")
+        self.batch(("toolu_3", "touch probe-flag", self.REFUSED_LINE), ("toolu_4", "ls", "x"), prompt="p2")  # not its batch's last
+        self.stop("p2")
+        self.refuse("touch probe-flag", "toolu_5", "p3", agent_id="a1")  # a subagent's: its turn is not the session's
+        self.batch(("toolu_6", "ls", "x"), prompt="p3")
+        self.stop("p3")
+        self.assertEqual(list(self.refused.glob("*.json")), [])
+
+    def test_refusal_wait_outlives_machine_turns_and_goes_when_the_user_writes(self):
+        self.refusal_setup()
+        self.ends_on("touch probe-flag")
+        since = self.waits()["since"]
+        for n, text in enumerate(("<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>",
+                                  "From session coord-1, not the user. Carry on with the review.",
+                                  "From a session, not the user. Any news?", "wake: s4",
+                                  "away since 2026-12-16 00:34: I am off.")):
+            self.prompt(text, f"m{n}")
+            self.batch(("toolu_m", "git status", "clean"), prompt=f"m{n}")
+            self.stop(f"m{n}")
+            self.assertEqual(self.waits()["since"], since, text)
+        self.prompt('Yes, run this exact command once, as one whole string: "touch probe-flag"', "p2")
+        self.assertIsNone(self.waits(), "his line, the app's Allow Once among them, answers it")
+        self.ends_on("touch probe-flag", "toolu_7", "p3")
+        self.prompt("leave that, look at the README instead", "p4")
+        self.assertIsNone(self.waits(), "any line of his")
+
+    def test_refusal_wait_goes_once_its_command_has_run_and_stays_while_refused_again(self):
+        self.refusal_setup()
+        self.ends_on("touch probe-flag")
+        self.batch(("toolu_2", "touch probe-flag", self.REFUSED_LINE), prompt="m1")
+        self.assertIsNotNone(self.waits(), "refused again: nothing ran")
+        self.batch(("toolu_3", "touch probe-flag && ls", ""), prompt="m1")
+        self.assertIsNotNone(self.waits(), "another command")
+        self.hook("context", hook_event_name="PostToolBatch", prompt_id="m1", tool_calls=[
+            {"tool_name": "Bash", "tool_input": {"command": "touch probe-flag", "description": "Retry, as granted"},
+             "tool_use_id": "toolu_4", "tool_response": ""}])
+        self.assertIsNone(self.waits(), "it ran, allowed elsewhere (the phone)")
+
+    def test_a_second_refusal_waits_from_its_own_turns_end(self):
+        self.refusal_setup()
+        self.ends_on("touch probe-flag")
+        first = self.waits()
+        self.ends_on("rm -f stale.lock", "toolu_8", "m1")  # a machine turn that ended on a refusal of its own
+        second = self.waits()
+        self.assertEqual((second["call"], second["command"]), ("toolu_8", "rm -f stale.lock"))
+        self.assertGreater(second["since"], first["since"])
+        self.refuse("rm -rf build", "toolu_9", "m2")  # one the session went on from leaves the wait as it was
+        self.batch(("toolu_9", "rm -rf build", self.REFUSED_LINE), prompt="m2")
+        self.batch(("toolu_10", "ls build", "x"), prompt="m2")
+        self.stop("m2")
+        self.assertEqual(self.waits(), second)
+
+    def test_refusal_records_go_with_the_session_and_a_gone_sessions_are_swept(self):
+        self.refusal_setup()
+        self.ends_on("touch probe-flag")
+        self.refuse("touch other", "toolu_2", "m1")  # and one of a turn under way
+        self.hook("refused", hook_event_name="SessionEnd", reason="other")
+        self.assertEqual(list(self.refused.glob("*.json")), [])
+        self.ends_on("touch probe-flag")
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        stale = {**self.waits(), "session": "0dd5e55-0000", "pid": gone.pid}
+        (self.refused / "0dd5e55-0000.json").write_text(json.dumps(stale))
+        (self.refused / "1ost-0000.pending.json").write_text(json.dumps({**stale, "pid": None}))
+        out = self.handoff("refresh", str(PLUGIN))
+        self.assertEqual((out.returncode, out.stderr), (0, ""))
+        self.assertEqual(sorted(p.name for p in self.refused.glob("*.json")), [f"{self.SID}.json"],
+                         "the live session's stays; a process that is gone, or none, is swept")
+
+    def test_refusal_record_cuts_a_long_command_and_names_a_tool_that_takes_none(self):
+        self.refusal_setup()
+        self.ends_on("echo " + "x" * 8100)
+        rec = self.waits()
+        self.assertEqual((len(rec["command"]), rec["cut"], rec["command"][:6]), (8000, True, "echo x"))
+        self.hook("refused", hook_event_name="PermissionDenied", prompt_id="p2", tool_name="Write", tool_use_id="toolu_w",
+                  tool_input={"file_path": "/Users/me/repo/CLAUDE.md", "content": "Tests: sh run-tests.sh\n"},
+                  reason="Instruction Poisoning")
+        self.hook("context", hook_event_name="PostToolBatch", prompt_id="p2", tool_calls=[
+            {"tool_name": "Write", "tool_input": {}, "tool_use_id": "toolu_w", "tool_response": self.REFUSED_LINE}])
+        self.stop("p2")
+        rec = self.waits()
+        self.assertEqual((rec["tool"], rec["purpose"], json.loads(rec["command"]), rec["cut"]),
+                         ("Write", None, {"file_path": "/Users/me/repo/CLAUDE.md", "content": "Tests: sh run-tests.sh\n"}, False))
+
+    def test_session_leave_clears_what_the_session_waits_on_and_types_nothing(self):
+        self.refusal_setup()
+        self.assertEqual(self.said("leave", "s4"), (3, "no-refusal"))
+        self.assertEqual(self.reach("leave", "s4").stderr, "flowkit-session: no refused command waits on s4\n")
+        self.ends_on("touch probe-flag")
+        self.refuse("touch other", "toolu_2", "m1")  # a turn under way is not what the row shows
+        self.assertEqual(self.said("leave", "s4"), (0, "left"))
+        self.assertIsNone(self.waits())
+        self.assertTrue((self.refused / f"{self.SID}.pending.json").exists())
+        self.assertFalse(self.calls.exists(), "nothing typed, nothing pressed")
+        self.assertEqual(self.said("leave", "nobody"), (3, "flowkit-session: no session answers to 'nobody'"))
+        for wrong in (("leave",), ("leave", "s4", "more"), ("leave", "s4", "--stop")):
+            self.assertEqual(self.reach(*wrong).returncode, 2, wrong)
+        out = self.reach("leave", "--help")
+        self.assertEqual(out.returncode, 0)
+        self.assertIn("Leave It: the command auto mode refused", out.stdout)
+        self.assertIn('`Yes, run this exact command once, as one whole string:\n"<command>"`', out.stdout)
+        self.assertIn("  flowkit-session leave <session>\n", self.reach("--help").stdout)
+
     def test_limit_continue_now_before_and_after_the_reset(self):
         self.limit_setup(conf="limitresume=off\n")  # no waiter: the press alone
         self.assertEqual(self.said("continue", "s4"), (3, "no-stop"))
