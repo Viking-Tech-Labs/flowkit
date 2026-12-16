@@ -867,7 +867,7 @@ The `> told` line and the note's `sha256` are of the line as typed, those words 
 close sends with `tell` what would have been a step asking you to tell a session something ("A
 step in four parts").
 
-New in 0.45.0: the away line `flowkit-away nudge` types into a session parked on a question, and
+New in 0.46.0: the away line `flowkit-away nudge` types into a session parked on a question, and
 the last call `away` types into each idle coordinator, are noted in told.jsonl the same way. They
 are flowkit's own lines and carry no `From session` words: a hook tells them by their note.
 
