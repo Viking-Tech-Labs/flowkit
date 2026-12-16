@@ -1199,6 +1199,17 @@ class Found(Case):
         code, answer, err = self.start("found", "x")
         self.assertEqual((code, answer["refused"]), (2, "usage"))
 
+    def test_a_task_whose_only_section_is_a_final_report_asked_early_is_read_as_the_board_reads_it(self):
+        """found ended in an IndexError on such a file (2026-12-15): no close yet, its reporter asked early. The card
+        is the board's: done once nothing runs or is watched, open while its watch is."""
+        self.story("early", "# early\n\n## Final report · 2026-12-15 15:45 (asked early)\nFOR ME\n1. Merge !12.\n")
+        self.assertEqual(self.found(), {"coordinators": [], "unfound": [], "loose": []})
+        handoff = self.module()
+        story = {**handoff.story_read((self.claude / "stories" / "early.md").read_bytes()), "changed": self.now}
+        self.assertEqual([(s["final"], s["early"]) for s in story["sections"]], [(True, True)])
+        self.assertEqual((handoff.story_over("early", story, set(), []), handoff.story_over("early", story, set(), ["p!12"])),
+                         (True, False))
+
     def module(self):
         with mock.patch.dict(os.environ, self.env, clear=True):
             spec = importlib.util.spec_from_file_location("flowkit_handoff_found", HANDOFF)
