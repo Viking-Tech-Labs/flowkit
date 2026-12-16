@@ -227,6 +227,7 @@ REFUSED = CLAUDE / "flowkit" / "refused"  # <session id>.json while a session wa
 REFUSED_CHARS = 8000  # characters of a refused command its record keeps; a longer one is cut there, and says so
 UNRUN = ("Permission for this action was denied by the Claude Code auto mode classifier.",
          "auto mode classifier gave no verdict")  # what the result of a call holds that auto mode did not let run
+ALLOW_ONCE = "Yes, run this exact command once, as one whole string:"  # Allow Once's line; the command follows, in quotes
 FROM_SESSION = re.compile(r"From (?:session \S+|a session), not the user\. ")  # how `tell` opens a line a session sends
 RETRY_KINDS = ("server_error", "overloaded")  # what the API-error waiter continues; rate_limit has limit_wait
 RETRY_STEPS = (2, 5, 10, 20, 30)  # minutes the waiter waits before each continue, then every 30
@@ -2345,9 +2346,8 @@ Exit 3 when no stop is recorded for the session's process: the line printed is t
 Leave It: the command auto mode refused, on which the session ended its turn, waits on you no more
 here: the board's `refused` for the session is `null` from now on. Nothing is typed and nothing is
 allowed; the session, and Claude Code's own ask in its pane, stay as they are. Prints `left` (exit 0).
-Allow Once is `tell` instead, with the line `Yes, run this exact command once, as one whole string:
-"<command>"`, the command as `refused` gives it, uncut: auto mode checks the command again, and lets
-it through for a line that names it so, not for a bare yes.
+Allow Once is a line of the user's own instead, which the app sends (handoff's README, "A command auto
+mode refused"); from a session `type` and `hand` refuse it (exit 5), and `tell` names its sender.
 
 Exit 3 when no refused command waits on the session: the line printed is then the word
 `no-refusal`; exit 3 for no session of that name, or two, prints nothing on stdout.
@@ -2377,7 +2377,8 @@ above this one; `From a session, not the user. ` for one whose name is no one wo
 Claude Code's CLAUDECODE says a session runs it or the processes cannot be listed), so that the
 session that reads it never takes it for the user's; no option sets or drops them. The app and the
 user's own terminal type the line as given. The story file gets `> told <session> ·
-<YYYY-MM-DD HH:MM> · <line>`, the line as typed (one line, at most 200 characters, cut with `…`).
+<YYYY-MM-DD HH:MM> · <line>`, the line as typed (one line, at most 200 characters, cut with `…`;
+Allow Once's, see `leave`, without its command).
 A line it types, with a story or without, is noted in <config>/flowkit/told.jsonl, never its text:
 {"session" (its id), "name", "at" (epoch ms), "sha256" (the hex digest of the line as typed, UTF-8, each run of white
 space one space, none at either end, as Python's `" ".join(text.split())` leaves it)}, so that a
@@ -2589,12 +2590,14 @@ def closed_at(row, story):
 
 def reach_note(story, word, name, text=None):
     """`> <word> <session> · <YYYY-MM-DD HH:MM>`, and ` · <line>` for a told line, appended to the
-    story file where it exists."""
+    story file where it exists. Of Allow Once's line no command: it can carry anything, and a story
+    file is read by many."""
     path = STORIES / f"{story}.md"
     if not story or not path.is_file():
         return
     line = " ".join("".join(" " if unicodedata.category(c) == "Cc" else c for c in text or "").split())
-    line = line if len(line) <= TOLD_MAX else line[:TOLD_MAX - 1].rstrip() + "…"
+    said, allow, _ = line.partition(ALLOW_ONCE)
+    line = f"{said}{allow} …" if allow else line if len(line) <= TOLD_MAX else line[:TOLD_MAX - 1].rstrip() + "…"
     data = path.read_bytes()
     with open(path, "a", encoding="utf-8") as f:
         f.write(("\n" if data and not data.endswith(b"\n") else "")
@@ -3323,6 +3326,9 @@ def session_cmd(argv):
             or not number("--wait") or not float(opts.get("--wait", CLAIM_WAIT)) <= CLAIM_MOST * 60:
         print(SESSION_HELP[verb], end="", file=sys.stderr)
         return 2
+    if verb in ("type", "hand") and ALLOW_ONCE in " ".join(words[-1].split()) and sender():
+        print("a session allows no refused command, nothing was typed")  # these two write no sender before a line
+        return 5
     unknown = [word for word in words[-more:] if word not in backend.KEYS] if verb == "key" and not hexed else []
     if unknown:
         print(f"flowkit-session: no key named {', '.join(map(repr, unknown))} (the keys: {' '.join(backend.KEYS)})", file=sys.stderr)
