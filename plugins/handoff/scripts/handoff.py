@@ -97,7 +97,12 @@ saved prompts and story files. The skills call this with plain arguments; nothin
                                                  AskUserQuestion) hook: the context line, the away flag's
                                                  set and clear once each, the stamp of a prompt the user
                                                  typed or a question they answered; with idle_release=on
-                                                 a prompt typed at the computer clears the away flag
+                                                 a prompt typed at the computer clears the away flag; what
+                                                 ends a refused command's wait (refused)
+  handoff.py refused                             PermissionDenied and SessionEnd hook: the record of a
+                                                 command auto mode refused, under flowkit/refused/, which
+                                                 waits on the user once the turn ended on it (the Stop
+                                                 hook, api-ok); it decides nothing
   handoff.py api-error | api-ok                  StopFailure and Stop hooks: the retry record and line, and
                                                  the waiter (retry-wait <session id>): after a usage limit
                                                  unless limitresume=off, after an API error with autoretry=on
@@ -220,8 +225,9 @@ RETRY = CLAUDE / "flowkit" / "retry"  # <session id>.json while a session sits o
 RETRIES_LOG = CLAUDE / "flowkit" / "retries.log"  # retry lines of sessions outside a story
 REFUSED = CLAUDE / "flowkit" / "refused"  # <session id>.json while a session waits on a command auto mode refused
 REFUSED_CHARS = 8000  # characters of a refused command its record keeps; a longer one is cut there, and says so
-REFUSAL = "Permission for this action was denied by the Claude Code auto mode classifier."  # a refused call's result
-FROM_SESSION = ("From session ", "From a session, not the user. ")  # how `tell` opens a line a session sends
+UNRUN = ("Permission for this action was denied by the Claude Code auto mode classifier.",
+         "auto mode classifier gave no verdict")  # what the result of a call holds that auto mode did not let run
+FROM_SESSION = re.compile(r"From (?:session \S+|a session), not the user\. ")  # how `tell` opens a line a session sends
 RETRY_KINDS = ("server_error", "overloaded")  # what the API-error waiter continues; rate_limit has limit_wait
 RETRY_STEPS = (2, 5, 10, 20, 30)  # minutes the waiter waits before each continue, then every 30
 RETRY_HOURS = 12
@@ -710,10 +716,11 @@ def mark_write(sid, seen):
 
 def typed_by_user(prompt, first):
     """A prompt the user typed, at the computer or from the phone: not the session's first (a
-    launch's brief), not a wrapper (a task's notice, a /command's lines, another session's message)
-    and not a line flowkit types (a coordinator's `wake: ` of a stopped worker is one)."""
+    launch's brief), not a wrapper (a task's notice, a /command's lines, another session's message),
+    not a line another session sent with `tell` and not a line flowkit types (a coordinator's
+    `wake: ` of a stopped worker is one)."""
     prompt = prompt.lstrip()
-    return not first and not prompt.startswith(WRAPPERS) and not FLOWKIT_LINE.match(prompt)
+    return not first and not prompt.startswith(WRAPPERS) and not FROM_SESSION.match(prompt) and not FLOWKIT_LINE.match(prompt)
 
 
 def present(sid):
@@ -1093,7 +1100,8 @@ def context_hook():
         return
     prompt = data.get("hook_event_name") == "UserPromptSubmit"
     if data.get("hook_event_name") == "PostToolBatch":
-        refused_batch(sid, data.get("tool_calls"))
+        with contextlib.suppress(Exception):  # what follows comes whatever the refusal records do
+            refused_batch(sid, data.get("tool_calls"), str(data.get("prompt_id") or ""))
     seen = mark_read(sid)
     told = dict(seen)
     if data.get("hook_event_name") == "PostToolUse":  # an answered question: the user is there
@@ -1104,7 +1112,7 @@ def context_hook():
         if typed_by_user(str(data.get("prompt") or ""), not seen.get("prompted")):
             seen["typed"] = time.time()
             idle_release()
-            if not str(data.get("prompt") or "").lstrip().startswith(FROM_SESSION):  # another session's line is no answer
+            with contextlib.suppress(Exception):
                 refused_clear(sid)
         seen["prompted"] = True
     news = away_news(seen)
@@ -3617,10 +3625,10 @@ def refused_hook():
         refused_put(refused_paths(sid)[1], rec)
 
 
-def refused_batch(sid, calls):
+def refused_batch(sid, calls, prompt):
     """PostToolBatch: a refusal of the turn under way that is no longer its last call goes (the
-    session went on without it), and the one the session waits on goes once that command has run:
-    it was allowed, here or elsewhere."""
+    session went on without it). The one the session waits on goes once that command has run (it was
+    allowed, here or elsewhere), and where its own turn goes on after all: a Stop hook sent it on."""
     waits, pending = refused_paths(sid)
     calls = [c for c in calls if isinstance(c, dict)] if isinstance(calls, list) else []
     if not calls or not (waits.exists() or pending.exists()):
@@ -3630,30 +3638,39 @@ def refused_batch(sid, calls):
         if rec and calls[-1].get("tool_use_id") != rec.get("call"):
             pending.unlink(missing_ok=True)
         rec = refused_read(waits)
-        if rec and any(refused_key(str(c.get("tool_name") or ""), c.get("tool_input")) == rec.get("key")
-                       and REFUSAL not in str(c.get("tool_response") or "") for c in calls):
+        if rec and (prompt and prompt == rec.get("prompt") or any(
+                refused_key(str(c.get("tool_name") or ""), c.get("tool_input")) == rec.get("key")
+                and not any(words in str(c.get("tool_response") or "") for words in UNRUN) for c in calls)):
             waits.unlink(missing_ok=True)
 
 
-def refused_turn(sid, prompt):
+def refused_turn(sid, prompt, transcript):
     """Stop: a turn that ended on a refused call waits on the user from now on, in place of one an
-    earlier turn ended on; a turn that ended otherwise leaves that one as it is."""
+    earlier turn ended on; a turn that ended otherwise leaves that one as it is, unless the user has
+    typed a `!` line since: so they run the command themselves, as Claude Code offers in the empty box."""
     waits, pending = refused_paths(sid)
-    if not pending.exists():
+    if not (waits.exists() or pending.exists()):
         return
     with refused_lock():
         rec = refused_read(pending)
         pending.unlink(missing_ok=True)
         if rec and rec.get("prompt") == prompt:
             refused_put(waits, {**rec, "since": time.time()})
+            return
+        rec = refused_read(waits)
+        if rec and any(row_text(row).startswith("<bash-input>") and (stamp(row) or 0) >= rec.get("since", 0)
+                       for row in transcript_tail(transcript)):
+            waits.unlink(missing_ok=True)
 
 
 def session_leave(row):
     """Leave It: the session's refused command waits on the user no more. Nothing is typed; the
-    session and Claude Code's own ask in its pane stay as they are."""
+    session and Claude Code's own ask in its pane stay as they are. A record of another process than
+    its live one is none, as to the board."""
     waits = refused_paths(row["sessionId"])[0]
     with refused_lock():
-        if refused_read(waits) is None:
+        rec = refused_read(waits)
+        if rec is None or rec.get("pid") != row.get("pid"):
             return 3, NO_REFUSAL
         waits.unlink(missing_ok=True)
     return 0, "left"
@@ -3675,7 +3692,8 @@ def api_ok_hook():
     data = json.load(sys.stdin)
     sid = str(data.get("session_id") or "")
     if SAFE.match(sid):
-        refused_turn(sid, str(data.get("prompt_id") or ""))
+        with contextlib.suppress(Exception):  # the retry record goes whatever the refusal records do
+            refused_turn(sid, str(data.get("prompt_id") or ""), data.get("transcript_path"))
     if SAFE.match(sid) and (RETRY / f"{sid}.json").exists():
         with retry_lock():
             (RETRY / f"{sid}.json").unlink(missing_ok=True)
@@ -6424,10 +6442,9 @@ def prune_refused():
     """A refusal record of a session that is gone: it ended without its SessionEnd hook."""
     try:
         for path in sorted(REFUSED.glob("*.json")):
-            rec = refused_read(path)
-            pid = rec.get("pid") if rec else None
-            if rec is None or not isinstance(pid, int) or session_left(pid, path.name.split(".")[0]) is True:
-                with refused_lock():
+            with refused_lock():  # read and dropped in one: a session resumed meanwhile writes its own
+                rec = refused_read(path) or {}
+                if not isinstance(rec.get("pid"), int) or session_left(rec["pid"], rec.get("session")) is True:
                     path.unlink(missing_ok=True)
     except OSError:
         pass

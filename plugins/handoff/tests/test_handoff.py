@@ -2825,6 +2825,8 @@ esac
         self.assertTrue(denied(), "a session's first prompt is its launch brief")
         for prompt in ("<task-notification>\n<task-id>b1</task-id>", "Another Claude session sent a message: "
                        '<cross-session-message from="uds:/tmp/x">hi</cross-session-message>',
+                       "From session coord-1, not the user. Carry on with the review.",
+                       "From a session, not the user. Any news?",
                        "[Cross-session idle notice] demo-s2 is idle", "<command-name>/model</command-name>",
                        "<local-command-stdout>Set model</local-command-stdout>", "<bash-input>ls</bash-input>",
                        "Your last turn stopped on the usage limit at 03:00. Carry on from where you were.",
@@ -4852,7 +4854,7 @@ esac
         self.prompt('Yes, run this exact command once, as one whole string: "touch probe-flag"', "p2")
         self.assertIsNone(self.waits(), "his line, the app's Allow Once among them, answers it")
         self.ends_on("touch probe-flag", "toolu_7", "p3")
-        self.prompt("leave that, look at the README instead", "p4")
+        self.prompt("From session notes I see the marker is made by hand: leave that, look at the README instead", "p4")
         self.assertIsNone(self.waits(), "any line of his")
 
     def test_refusal_wait_goes_once_its_command_has_run_and_stays_while_refused_again(self):
@@ -4860,12 +4862,45 @@ esac
         self.ends_on("touch probe-flag")
         self.batch(("toolu_2", "touch probe-flag", self.REFUSED_LINE), prompt="m1")
         self.assertIsNotNone(self.waits(), "refused again: nothing ran")
+        for words in ("for Bash: auto mode reviewed this call without its leading cd, and the shell has moved since",
+                      "(the response ended before its verdict arrived), so auto mode cannot determine the safety of Bash."):
+            self.batch(("toolu_2", "touch probe-flag", f"The server-side auto mode classifier gave no verdict {words}"), prompt="m1")
+            self.assertIsNotNone(self.waits(), "no verdict: nothing ran either")
         self.batch(("toolu_3", "touch probe-flag && ls", ""), prompt="m1")
         self.assertIsNotNone(self.waits(), "another command")
         self.hook("context", hook_event_name="PostToolBatch", prompt_id="m1", tool_calls=[
             {"tool_name": "Bash", "tool_input": {"command": "touch probe-flag", "description": "Retry, as granted"},
              "tool_use_id": "toolu_4", "tool_response": ""}])
         self.assertIsNone(self.waits(), "it ran, allowed elsewhere (the phone)")
+
+    def test_refusal_wait_goes_where_its_own_turn_goes_on_after_all(self):
+        self.refusal_setup()
+        self.ends_on("touch probe-flag")
+        self.batch(("toolu_2", "ls", "a"))  # another plugin's Stop hook sent the session on: the same prompt
+        self.assertIsNone(self.waits(), "the session went on another way")
+        self.stop()
+        self.assertIsNone(self.waits())
+        self.ends_on("touch probe-flag", "toolu_3", "p2")
+        self.refuse("touch probe-flag", "toolu_4", "p2")  # sent on, and refused once more
+        self.batch(("toolu_4", "touch probe-flag", self.REFUSED_LINE), prompt="p2")
+        self.stop("p2")
+        self.assertEqual(self.waits()["call"], "toolu_4")
+
+    def test_refusal_wait_goes_when_the_user_runs_a_shell_line_in_the_session(self):
+        """A `!` line is how the user runs the command themselves: the turn it begins ends without a prompt of theirs."""
+        self.refusal_setup()
+
+        def shell_line(at):
+            with self.transcript.open("a") as f:
+                f.write(json.dumps({"type": "user", "timestamp": self.iso(at), "message": {
+                    "role": "user", "content": "<bash-input>touch probe-flag</bash-input>"}}) + "\n")
+        shell_line(time.time() - 60)  # one from before the refusal
+        self.ends_on("touch probe-flag")
+        self.stop("m1")
+        self.assertIsNotNone(self.waits(), "no line of his since")
+        shell_line(time.time() + 1)
+        self.stop("m2")
+        self.assertIsNone(self.waits())
 
     def test_a_second_refusal_waits_from_its_own_turns_end(self):
         self.refusal_setup()
@@ -4913,6 +4948,22 @@ esac
         self.assertEqual((rec["tool"], rec["purpose"], json.loads(rec["command"]), rec["cut"]),
                          ("Write", None, {"file_path": "/Users/me/repo/CLAUDE.md", "content": "Tests: sh run-tests.sh\n"}, False))
 
+    def test_refusal_records_that_cannot_be_locked_stop_nothing_else_of_their_hooks(self):
+        self.refusal_setup()
+        self.ends_on("touch probe-flag")
+        (self.refused / ".mutex").unlink()
+        (self.refused / ".mutex").mkdir()
+        retry = self.tmp / "claude" / "flowkit" / "retry" / f"{self.SID}.json"
+        retry.parent.mkdir(parents=True, exist_ok=True)
+        retry.write_text(json.dumps({"session": self.SID, "kind": "server_error", "pid": self.pid}))
+        self.refuse("touch other", "toolu_2", "p2")
+        self.stop("p2")
+        self.assertFalse(retry.exists(), "the turn ended cleanly: its retry record goes")
+        mark = self.mark(self.SID)
+        mark.write_text(json.dumps({"prompted": True}))
+        self.prompt("look at the README instead", "p3")
+        self.assertIn("typed", json.loads(mark.read_text()), "his prompt is stamped")
+
     def test_session_leave_clears_what_the_session_waits_on_and_types_nothing(self):
         self.refusal_setup()
         self.assertEqual(self.said("leave", "s4"), (3, "no-refusal"))
@@ -4923,6 +4974,10 @@ esac
         self.assertIsNone(self.waits())
         self.assertTrue((self.refused / f"{self.SID}.pending.json").exists())
         self.assertFalse(self.calls.exists(), "nothing typed, nothing pressed")
+        self.ends_on("touch probe-flag", "toolu_3", "m2")
+        record = self.refused / f"{self.SID}.json"
+        record.write_text(json.dumps({**self.waits(), "pid": 1}))  # the process it ran in before: the board shows none
+        self.assertEqual((self.said("leave", "s4"), record.exists()), ((3, "no-refusal"), True))
         self.assertEqual(self.said("leave", "nobody"), (3, "flowkit-session: no session answers to 'nobody'"))
         for wrong in (("leave",), ("leave", "s4", "more"), ("leave", "s4", "--stop")):
             self.assertEqual(self.reach(*wrong).returncode, 2, wrong)
@@ -5172,6 +5227,7 @@ esac
             code, why, keys, _ = told(*wrong)
             self.assertEqual((code, keys), (2, ""), wrong)
             self.assertIn("flowkit-session tell <session> <text> [--stop]", why)
+        self.assertTrue(all(self.module().FROM_SESSION.match(opened) for opened in (line, nameless)), "as the prompt hook tells one")
         before = notes.read_text()
         self.assertEqual(told("go on", closed=True), (5, "its close is recorded, a line now would start it again", "", None))
         self.assertEqual(notes.read_text(), before, "a refused line is noted nowhere")
