@@ -1238,6 +1238,30 @@ export const limitOf = (record: unknown, pid: number | undefined, now: number, i
 }
 type Retry = { record: unknown; pid: number; isWaiterAlive: boolean; account: unknown }
 
+// A session's `refused` in the export, from handoff's record of a command auto mode refused, on which the
+// session ended its turn (~/.claude/flowkit/refused/<session id>.json, written by handoff.py's hooks, its times
+// in seconds; here in epoch milliseconds). Null without a record, for one of another process than the session's
+// live one (`pid`), and for one with no end of its turn. `since` is when that turn ended, `tool` the refused
+// tool, `purpose` what the call said it was for (a Bash call's description; null where it said nothing),
+// `command` the call's command (a tool that takes none: its input as JSON), `cut` whether handoff cut it,
+// `reason` why auto mode refused it, as Claude Code gave it.
+export type SessionRefused = { since: number; tool: string; purpose: string | null; command: string; cut: boolean; reason: string }
+export const refusedOf = (record: unknown, pid: number | undefined): SessionRefused | null => {
+  const rec = typeof record === 'object' && record !== null && !Array.isArray(record) ? (record as Record<string, unknown>) : {}
+  const { since, tool, purpose, command, cut, reason } = rec
+  if (typeof since !== 'number' || !Number.isFinite(since) || pid === undefined || rec.pid !== pid) return null
+  if (typeof tool !== 'string' || typeof command !== 'string') return null
+  return {
+    since: Math.round(since * 1000),
+    tool,
+    purpose: typeof purpose === 'string' ? purpose : null,
+    command,
+    cut: cut === true,
+    reason: typeof reason === 'string' ? reason : '',
+  }
+}
+type Refusal = { record: unknown; pid: number }
+
 // capacity/restart-hold, which `flowkit-capacity restart-hold on` writes (handoff's capacity.py, restart_hold):
 // {at, by}, `at` in epoch milliseconds, while the file is there and not older than the last boot (`booted`,
 // epoch milliseconds; unknown, it holds), else null. A file that does not parse counts from its own time.
@@ -1435,14 +1459,15 @@ export const watchesLabel = (n: number): string => `free, ${n} ${n === 1 ? 'watc
 // What the export reads beside the board's own: the listed workspaces, the sessions' entries,
 // status.json as it was parsed, whatever it holds, requests.json likewise, the pending records of the answer channel, the
 // parked panes, the ticks of a ticks file that could be read, with their times, drops and titles,
-// every test queue, <name>.tests.md, by its name, the retry record of each live session's process by its id,
-// the restart hold, the watches of each session that only keeps watches by its id (freeWatchesOf), and the restore.
+// every test queue, <name>.tests.md, by its name, the retry record and the refusal record of each live session's
+// process by its id, the restart hold, the watches of each session that only keeps watches by its id (freeWatchesOf), and the restore.
 export type Beside = {
   workspaces?: readonly string[]
   filed?: ReadonlyMap<string, string>
   status?: unknown
   forge?: unknown
   retries?: ReadonlyMap<string, Retry>
+  refusals?: ReadonlyMap<string, Refusal>
   restartHold?: RestartHold | null
   free?: ReadonlyMap<string, number>
   restore?: Restore | null
@@ -1588,6 +1613,10 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
   const limit = (id: string): SessionLimit | null => {
     const r = beside.retries?.get(id)
     return r === undefined ? null : limitOf(r.record, r.pid, snap.at, r.isWaiterAlive, r.account)
+  }
+  const refused = (id: string): SessionRefused | null => {
+    const r = beside.refusals?.get(id)
+    return r === undefined ? null : refusedOf(r.record, r.pid)
   }
   // A working session that only keeps watches is idle here, with how many; `watches` is null on every other.
   const freed = (c: Chip): { state: 'idle'; watches: number } | { watches: null } => {
@@ -1897,7 +1926,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
           }
         }),
         workspace,
-        sessions: chips.map(c => ({ ...c, workspace, limit: limit(c.id), closedAt: closedOf(story, c), ...freed(c) })),
+        sessions: chips.map(c => ({ ...c, workspace, limit: limit(c.id), refused: refused(c.id), closedAt: closedOf(story, c), ...freed(c) })),
         forMeFrom: (story === undefined ? [] : listing(cutOf(story))).reverse().find(s => s.forMe.length > 0)?.name ?? null,
         members: [
           ...new Set([
@@ -1922,7 +1951,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
         })),
       }
     }),
-    loose: snap.loose.map(c => ({ ...c, workspace: named(beside.filed?.get(c.id)), limit: limit(c.id), ...freed(c) })),
+    loose: snap.loose.map(c => ({ ...c, workspace: named(beside.filed?.get(c.id)), limit: limit(c.id), refused: refused(c.id), ...freed(c) })),
     testQueues: (beside.queues ?? []).map(q => {
       const tests = linesOf(q.tests, q.name)
       const story = stories?.some(s => s.name === q.name) === true ? q.name : null

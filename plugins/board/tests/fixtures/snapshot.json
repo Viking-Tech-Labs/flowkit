@@ -26,6 +26,7 @@
           "isReporter": false,
           "workspace": "default",
           "limit": null,
+          "refused": null,
           "closedAt": 1786546800000,
           "watches": null
         },
@@ -40,6 +41,7 @@
           "isReporter": false,
           "workspace": "default",
           "limit": null,
+          "refused": null,
           "closedAt": null,
           "watches": null
         }
@@ -158,6 +160,14 @@
           "isReporter": false,
           "workspace": "notes",
           "limit": null,
+          "refused": {
+            "since": 1786693512500,
+            "tool": "Bash",
+            "purpose": "Make the marker the tests read",
+            "command": "touch probe-flag && sh run-tests.sh",
+            "cut": false,
+            "reason": "Destructive or Unwanted Actions"
+          },
           "closedAt": null,
           "watches": null
         }
@@ -351,6 +361,7 @@
           "isReporter": true,
           "workspace": "billing",
           "limit": null,
+          "refused": null,
           "closedAt": null,
           "watches": null
         },
@@ -366,6 +377,7 @@
           "isReporter": false,
           "workspace": "billing",
           "limit": null,
+          "refused": null,
           "closedAt": null,
           "watches": null
         },
@@ -393,6 +405,7 @@
             },
             "claim": null
           },
+          "refused": null,
           "closedAt": null,
           "watches": null
         }
@@ -656,6 +669,7 @@
       "isReporter": false,
       "workspace": "notes",
       "limit": null,
+      "refused": null,
       "watches": null
     },
     {
@@ -668,6 +682,7 @@
       "isReporter": false,
       "workspace": "default",
       "limit": null,
+      "refused": null,
       "watches": null
     },
     {
@@ -681,6 +696,7 @@
       "isReporter": false,
       "workspace": "billing",
       "limit": null,
+      "refused": null,
       "watches": null
     },
     {
@@ -694,6 +710,7 @@
       "isReporter": false,
       "workspace": "billing",
       "limit": null,
+      "refused": null,
       "watches": null
     }
   ],
