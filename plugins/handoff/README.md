@@ -673,6 +673,34 @@ next section), and while one holds the `claim` of a hook outside flowkit (`by`, 
 0.31.0: `continues_at`, the continue the waiter plans (`at`, its own `pid`, the `stop` it is for),
 and `continued_at` after an API error's continue too.
 
+## A command auto mode refused
+
+New in 0.45.0, and not yet stable. In auto mode Claude Code's classifier can refuse a call. Most
+often the session goes on another way; where it still needs the call it makes it its last, and when
+the turn ends Claude Code asks you about it, over the prompt box (`Blocked by auto mode: <reason>`)
+and on your phone, while `claude agents` calls the session idle. The hooks keep a record of such a
+wait, which the board exports as the session's `refused`:
+
+- `PermissionDenied` (`handoff.py refused`) notes each refusal as its turn's
+  (`~/.claude/flowkit/refused/<session id>.pending.json`); a subagent's is left out. The hook
+  returns no decision: the refusal stands, and nothing in flowkit retries or allows a call.
+- `PostToolBatch` drops it once a later call of the turn has run. `Stop` makes a turn that ended on
+  it the session's wait (`<session id>.json`, `since` the turn's end), in place of one an earlier
+  turn ended on; a turn that ends otherwise leaves that wait as it is.
+- The wait goes when you write to the session (at its terminal, on your phone, or through an app's
+  `tell`; a task's notice, another session's line and flowkit's own lines do not count), once that
+  very command has run (allowed elsewhere), on `flowkit-session leave`, when the session ends
+  (`SessionEnd`), and at the next session's start for one that ended without that hook.
+
+The record holds the session's `pid`, when the call was refused (`at`) and when the turn ended
+(`since`), the tool, what the call said it was for (`purpose`), its command (a tool that takes none:
+its input as JSON) cut at 8000 characters with `cut` saying so, and auto mode's `reason`, in a file
+only you can read; nothing of it goes into a log or a story file. Allow Once is `flowkit-session
+tell <session> 'Yes, run this exact command once, as one whole string: "<command>"'`, the command
+whole: auto mode checks it again, and let it through for such a line where it refused a bare "yes,
+run it" again (Claude Code 2.1.349). Leave It is `flowkit-session leave <session>`: nothing is typed,
+and the ask in the session's pane stays.
+
 ## Two logins on one config folder
 
 New in 0.10.0. Claude Code keeps who is logged in in one file, `.claude.json`: inside
@@ -753,6 +781,8 @@ flowkit-session claim <session> --by <name> [--for <minutes>] [--wait <seconds>]
 flowkit-session release <session> --by <name>
 flowkit-session continue <session>              types its continue now, after a usage limit or an
                                                 API error (new in 0.31.0)
+flowkit-session leave <session>                 the command auto mode refused, on which it ended
+                                                its turn, waits on you no more (new in 0.45.0)
 flowkit-session stop <session>                  ends its turn with one Escape, only while it works and
                                                 asks nothing (new in 0.32.0)
 flowkit-session tell <session> <text> [--stop]  one line while it runs; --stop ends its turn first

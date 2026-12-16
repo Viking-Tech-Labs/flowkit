@@ -357,6 +357,21 @@ login's account file while it names the record's account, else `null`; `null` fo
 (`handoff`'s README); the cases are `plugins/handoff/tests/fixtures/limit-records.json`, which the
 board's tests read too, with what that command answers for each.
 
+New in 0.22.0, and not yet stable: `refused` on every session, in `stories` and in `loose`: the
+command auto mode refused on which the session ended its turn, so that Claude Code asks you about it
+in its pane (and on your phone) while `claude agents` calls the session idle. It is read from
+`handoff`'s record of it (`~/.claude/flowkit/refused/<session id>.json`, 0.45.0), `null` without
+one and for a record of another process than the session's live one. `since` is when that turn
+ended, epoch milliseconds; `tool` the refused tool (`Bash`, ...); `purpose` what the call said it was
+for (a Bash call's description), `null` where it said nothing; `command` the call's command, for a
+tool that takes none its input as JSON; `cut` whether `handoff` cut a longer command at 8000
+characters; `reason` why auto mode refused it, as Claude Code gave it. A card's state and `needsYou`
+stay as they are: a row for it is yours to make from the field. Allow Once is `flowkit-session tell
+<session> 'Yes, run this exact command once, as one whole string: "<command>"'` with the command
+whole (with `cut` true there is no whole one here), Leave It `flowkit-session leave <session>`
+(`handoff`'s README, "A command auto mode refused"); the cases are
+`plugins/handoff/tests/fixtures/refused-records.json`, which the board's tests read too.
+
 New in 0.14.0, and not yet stable: `watches` on every session, in `stories` and in `loose`. A
 session that `claude agents` calls busy while only its watches (Monitors, crons, wakeups) keep it
 busy, its turn over, is `state: idle` here with `watches`, how many (`handoff` 0.37.0, its README's "A

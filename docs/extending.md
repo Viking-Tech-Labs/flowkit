@@ -339,6 +339,9 @@ flowkit-session stop <session>                  ends its turn with one Escape, o
 flowkit-session tell <session> <text> [--stop]  one line while it runs: queued at work, its next prompt
                                                 when idle; --stop ends the turn first (new in 0.32.0,
                                                 not yet stable)
+flowkit-session leave <session>                 the command auto mode refused, on which it ended its
+                                                turn, waits on you no more: its `refused` is `null`
+                                                (new in 0.45.0, not yet stable)
 flowkit-session hand <session> <text>           hands it a piece of work: typed as `type` types it,
                                                 `[hand-over <id>]` at its end, and recorded (new in
                                                 0.32.0, not yet stable)
@@ -1563,6 +1566,19 @@ until a release's notes say they stay, and while they do `version` does not coun
   <session>`. Every case, with that command's answer, is one of
   `plugins/handoff/tests/fixtures/limit-records.json`, which the board's tests read too: hold a
   reader of your own to it.
+- `refused` on every session, in `stories[].sessions` and in `loose` (new in board 0.22.0, not yet
+  stable), with `handoff` 0.45.0: the command auto mode refused on which the session ended its turn,
+  from its record (`~/.claude/flowkit/refused/<session id>.json`, `handoff`'s README "A command auto
+  mode refused"), `null` without one and for a record of another process than the session's live
+  one: `{since, tool, purpose, command, cut, reason}`. `since` is when that turn ended (epoch
+  milliseconds), `tool` the refused tool, `purpose` what the call said it was for or `null`,
+  `command` its command (a tool that takes none: its input as JSON), `cut` whether it was cut at 8000
+  characters, `reason` auto mode's. No card state and no `needsYou` item comes of it. Allow Once
+  runs `flowkit-session tell <session> 'Yes, run this exact command once, as one whole string:
+  "<command>"'` with the command whole (never while `cut` is true): auto mode checks it again and
+  lets it through for such a line, not for a bare yes. Leave It runs `flowkit-session leave
+  <session>`: `left` (exit 0), or the word `no-refusal` (exit 3) when none waits. Every case is one
+  of `plugins/handoff/tests/fixtures/refused-records.json`, which the board's tests read too.
 - `closedAt` on every session in `stories[].sessions` (new in board 0.11.0, not yet stable), with
   `handoff` 0.32.0: when its close was recorded in its story file (the newest section of its name,
   not a final report, at or after the minute it started), epoch milliseconds, `null` while none. A
