@@ -367,7 +367,8 @@ hears who set and who cleared it.
 New in 0.10.1: the nudge at the minute the flag takes effect comes from a process `away` starts,
 so it runs without the tmux tick too, and it leaves a session you are answering until five minutes
 after your last prompt to it; the ladder plugin's `max` gate and `autoretry` count the flag from
-the moment it is set; a coordinator's wake of a stopped worker no longer counts as you typing;
+the moment it is set; a coordinator's wake of a stopped worker no longer counts as you typing (nor,
+since 0.45.0, does a line another session sends with `flowkit-session tell`);
 `away --by` takes a session's title, spaces and all.
 
 `/handoff:away` runs `handoff.py away --by <this session>`, the one command that sets the flag.
@@ -688,9 +689,11 @@ wait, which the board exports as the session's `refused`:
   it the session's wait (`<session id>.json`, `since` the turn's end), in place of one an earlier
   turn ended on; a turn that ends otherwise leaves that wait as it is.
 - The wait goes when you write to the session (at its terminal, on your phone, or through an app's
-  `tell`; a task's notice, another session's line and flowkit's own lines do not count), once that
-  very command has run (allowed elsewhere), on `flowkit-session leave`, when the session ends
-  (`SessionEnd`), and at the next session's start for one that ended without that hook.
+  `tell`; a task's notice, another session's `tell` and flowkit's own lines do not count), at the end
+  of the turn that a `!` line of yours began (so you run the command yourself), once that very
+  command has run (allowed elsewhere; a call auto mode gave no verdict on has not), where its own
+  turn goes on after all (a `Stop` hook sent it on), on `flowkit-session leave`, when the session
+  ends (`SessionEnd`), and at the next session's start for one that ended without that hook.
 
 The record holds the session's `pid`, when the call was refused (`at`) and when the turn ended
 (`since`), the tool, what the call said it was for (`purpose`), its command (a tool that takes none:
