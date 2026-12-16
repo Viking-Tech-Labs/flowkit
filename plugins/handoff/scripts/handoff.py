@@ -562,7 +562,7 @@ def last_call(by, stamp):
             none[name] = backend.mode(row)
             print(f"no last call {name}: {none[name]}")
             continue
-        pane, why = type_into(row, last_call_text(stamp))
+        pane, why = type_noted(row, last_call_text(stamp))
         if why:
             none[name] = why
         print(f"no last call {name}: {why}" if why else f"last call {name} (tmux {pane})")
@@ -621,7 +621,7 @@ def last_call_again(text):
                 flag = away_flag()
                 if not flag or flag["text"] != text or flag["at"] <= time.time():
                     break  # in effect, or another flag, since this pass began: the record keeps who is left
-                why = type_into(row, last_call_text(record["stamp"]))[1]
+                why = type_noted(row, last_call_text(record["stamp"]))[1]
                 if why:
                     none[name] = why
                 else:
@@ -1506,6 +1506,16 @@ def type_into(row, text):
     pane, why = send(row, text) if row.get("kind") == "interactive" else (None, "unreachable")
     why = {"unreachable": "not in a tmux pane", "not typed": "tmux did not take the line"}.get(why, why)
     return pane, f"tmux or ps did not answer{why[9:]}" if why.startswith("no answer") else why
+
+
+def type_noted(row, text):
+    """type_into, the line noted in told.jsonl as `tell` notes its own (told_note), the note taken out
+    again when the line is refused: the last call's lines."""
+    note = told_note(row, text)
+    pane, why = type_into(row, text)
+    if why:
+        told_drop(note)
+    return pane, why
 
 
 def continue_session(rec, text):
@@ -2440,7 +2450,7 @@ LOOKS = 0.25  # seconds between two looks of `watch` at a place: about four fram
 GONE = 7  # `watch`'s exit code once the place it showed is gone
 HANDOVERS = CLAUDE / "flowkit" / "handovers.jsonl"  # what the user handed a session, a line each (`flowkit-session hand`)
 HANDOVER_REPLIES = CLAUDE / "flowkit" / "handover-replies.jsonl"  # each hand-over's reply: the last text of the turn that read it
-TOLD = CLAUDE / "flowkit" / "told.jsonl"  # each line `tell` typed, a line each: its session, time and a hash, never its text
+TOLD = CLAUDE / "flowkit" / "told.jsonl"  # each line `tell` and away typed: its session, time and a hash, never its text
 REPLY_MAX = 4000  # characters of a reply kept, cut with …
 HANDOVER_KEEP = 8  # days a hand-over's line stays in handovers.jsonl after its "at"; the board shows one for 7
 HANDOVER_ID = re.compile(r"[0-9a-f]{8}\Z")
@@ -2734,7 +2744,7 @@ def told_note(row, text):
         note = {"session": row["sessionId"], "name": row.get("name") or None, "at": int(time.time() * 1000),
                 "sha256": hashlib.sha256(" ".join(text.split()).encode()).hexdigest()}
         handover_add(note, TOLD)
-    except (OSError, ValueError):
+    except (OSError, ValueError, KeyError):
         return None
     return note
 

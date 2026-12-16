@@ -5273,6 +5273,61 @@ esac
         self.assertEqual(self.said("tell", "s4", "third"), (0, "told"))
         self.assertEqual(story.read_text().count("\n> told s4 "), 2, "typed and written down all the same")
 
+    def test_the_away_nudge_notes_its_line_as_tell_does(self):
+        """198: the away line the nudge types, into a tmux pane or as a background session's resumed prompt, is noted in
+        told.jsonl as `tell` notes its own, so a consumer of the told file passes it over; a line tmux refuses is not."""
+        file = self.tmp / "claude" / "flowkit" / "told.jsonl"
+        digest = lambda text: hashlib.sha256(" ".join(text.split()).encode()).hexdigest()
+        self.set_flag(time.time() - 60, by="coord-b")
+        self.agents([self.asks("demo-s2", "sb")])
+        then = self.nudging_tmux()
+        then.write_text(json.dumps([self.asks("demo-s2", "sb", "idle")]))
+        self.assertEqual(self.away("nudge").stdout.splitlines(), ["nudged demo-s2 (tmux %7)"])
+        typed = self.calls.read_text().split(" -l -- ")[1].split(" ; run-shell")[0]
+        self.assertTrue(typed.startswith("away since "), typed)
+        row = json.loads(file.read_text())
+        self.assertEqual({k: v for k, v in row.items() if k != "at"}, {"session": "sb", "name": "demo-s2", "sha256": digest(typed)})
+        self.assertLess(abs(row["at"] / 1000 - time.time()), 30)
+        self.assertNotIn("away", file.read_text(), "never its text")
+
+        self.calls.unlink()
+        self.agents([self.asks("demo-s3", "sc")])
+        then = self.nudging_tmux()
+        then.write_text(json.dumps([self.asks("demo-s3", "sc", "idle")]))
+        stub = self.tmp / "bin" / "tmux"
+        stub.write_text(stub.read_text().replace("fi;;", "fi; [ \"$4\" = Escape ] || exit 1;;"))  # takes the Escape alone
+        self.assertEqual(self.away("nudge").stdout.splitlines(),
+                         ["not nudged demo-s3 (tmux %7): it did not leave the question in time"])
+        self.assertEqual(len(file.read_text().splitlines()), 1, "refused: noted nowhere")
+
+        self.agents([{"name": "demo-s4", "kind": "background", "id": "b4", "sessionId": "sd", "status": "waiting",
+                      "waitingFor": "input needed"}])
+        self.assertEqual(self.away("nudge").stdout.splitlines(), ["nudged demo-s4 (background)"])
+        self.assertIn("--bg --resume sd away since ", self.calls.read_text())
+        self.assertEqual([json.loads(line)["session"] for line in file.read_text().splitlines()], ["sb", "sd"])
+        self.assertEqual(json.loads(file.read_text().splitlines()[1])["sha256"], digest(typed), "the same line")
+
+    def test_the_last_call_notes_its_line_as_tell_does(self):
+        """198: the last call `away` types into an idle coordinator is noted in told.jsonl as `tell` notes its own; one
+        that finds a draft in the box types nothing and notes nothing."""
+        file = self.tmp / "claude" / "flowkit" / "told.jsonl"
+        digest = lambda text: hashlib.sha256(" ".join(text.split()).encode()).hexdigest()
+        self.agents([{"name": n, "kind": "interactive", "pid": 101 + i, "status": "idle", "sessionId": f"s{i}"}
+                     for i, n in enumerate(("coord-m", "coord-d"))])
+        stub = self.tmp / "bin" / "tmux"
+        stub.write_text("#!/bin/sh\ncase \"$1\" in\nlist-panes) printf '%s\\n' '101 %1 0' '102 %2 0';;\n"
+                        "capture-pane) if [ \"$5\" = %2 ]; then echo '│ > half typed'; "
+                        "else printf '│ > \\033[2mreport now\\033[0m\\n'; fi;;\n"
+                        f"*) echo tmux \"$@\" >> {self.calls};; esac\n")
+        stub.chmod(0o755)
+        self.usage_answer()
+        out = self.handoff("away", "--by", "coord-a").stdout.splitlines()
+        self.assertEqual(out[2:], ["last call coord-m (tmux %1)", "no last call coord-d: draft"])
+        typed = self.calls.read_text().split(" -l -- ")[1].split(" ; run-shell")[0]
+        self.assertTrue(typed.startswith("last call: the user goes away at "), typed)
+        row = json.loads(file.read_text())
+        self.assertEqual({k: v for k, v in row.items() if k != "at"}, {"session": "s0", "name": "coord-m", "sha256": digest(typed)})
+
     def test_hand_types_the_work_with_its_id_and_writes_it_down(self):
         """`hand`: typed as `type` types it, `[hand-over <id>]` at its end, then one line in handovers.jsonl; refused
         as `type` is refused, with nothing written; a line 8 days old leaves the file, written again whole."""

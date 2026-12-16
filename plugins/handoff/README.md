@@ -852,7 +852,8 @@ can tell such a line from yours by it: an idle session reads the line at once, o
 next pause, minutes later. The note goes in before the keys, so the hook finds it however soon the
 line is read, and comes out again when the line is refused: a refused line is noted nowhere. A note
 that cannot be written stops no line. A note leaves the file 8 days after its `at`, as a
-hand-over's line does.
+hand-over's line does. New in 0.45.0: the away line `flowkit-away nudge` types and the last call
+`away` types are noted the same way.
 
 New in 0.44.0, and not yet stable: a line a Claude Code session sends with `tell` opens with
 flowkit's own words, `From session <name>, not the user. `, before the text on the same line:

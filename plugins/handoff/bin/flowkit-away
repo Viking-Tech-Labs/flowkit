@@ -54,6 +54,20 @@ def backend():
     return module
 
 
+@functools.lru_cache(None)
+def handoff():
+    """The plugin's handoff.py, for the note `tell` writes of each line it types (told_note,
+    told_drop), so that a consumer of the told file finds the away line too. None where it cannot
+    be loaded or knows no such note: the line goes in all the same."""
+    try:
+        spec = importlib.util.spec_from_file_location("flowkit_handoff", handoff_py())
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    except Exception:
+        return None
+    return module if hasattr(module, "told_drop") else None
+
+
 def terminal():
     """The backend of a session in a terminal: tmux, or the outside driver handoff.conf names (a
     plugin older than 0.16.0 knows tmux alone)."""
@@ -96,13 +110,18 @@ def reach(row, place):
     tmux pane Escape ends the question's turn and the line is typed once the session has left
     waiting; a background session (no place) is stopped, then resumed under its own id with the
     line as its prompt."""
-    b = backend()
+    b, h, text = backend(), handoff(), line()
+    note = h.told_note(row, text) if h else None  # noted as `tell` notes its line, before the keys
     try:
         if place is None:
-            why = b.BACKGROUND.type(b.Place(row.get("sessionId"), False, row), line(), b.ESCAPE)
+            why = b.BACKGROUND.type(b.Place(row.get("sessionId"), False, row), text, b.ESCAPE)
         else:
-            why = terminal().type(place, line(), b.ESCAPE, settled=lambda: settled(row.get("name")))
+            why = terminal().type(place, text, b.ESCAPE, settled=lambda: settled(row.get("name")))
     except (OSError, subprocess.SubprocessError, KeyError, ValueError):
+        why = None  # no answer: not typed
+    if why != "" and h:
+        h.told_drop(note)  # a line that did not go in is noted nowhere
+    if why is None:
         return False, ""
     said = getattr(why, "said", "").strip().splitlines()
     return not why, next((l.strip() for l in said if "copy" in l), "")
