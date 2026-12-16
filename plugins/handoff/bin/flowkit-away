@@ -111,18 +111,19 @@ def reach(row, place):
     waiting; a background session (no place) is stopped, then resumed under its own id with the
     line as its prompt."""
     b, h, text = backend(), handoff(), line()
-    note = h.told_note(row, text) if h else None  # noted as `tell` notes its line, before the keys
+    try:
+        note = h.told_note(row, text) if h else None  # noted as `tell` notes its line, before the keys
+    except Exception:
+        note = None  # an older handoff.py's note can raise: the line goes in all the same
     try:
         if place is None:
             why = b.BACKGROUND.type(b.Place(row.get("sessionId"), False, row), text, b.ESCAPE)
         else:
             why = terminal().type(place, text, b.ESCAPE, settled=lambda: settled(row.get("name")))
     except (OSError, subprocess.SubprocessError, KeyError, ValueError):
-        why = None  # no answer: not typed
-    if why != "" and h:
-        h.told_drop(note)  # a line that did not go in is noted nowhere
-    if why is None:
-        return False, ""
+        return False, ""  # no answer: the line may have gone in, so its note stays
+    if why and h:
+        h.told_drop(note)  # a line that was refused is noted nowhere
     said = getattr(why, "said", "").strip().splitlines()
     return not why, next((l.strip() for l in said if "copy" in l), "")
 
