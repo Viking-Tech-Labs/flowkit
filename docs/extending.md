@@ -369,7 +369,8 @@ at either end, as Python's `" ".join(text.split())` leaves it. A prompt hook of 
 a line from one typed at the session's terminal by it: the session reads it at once when idle, at
 its next pause when at work. The note goes in before the keys and comes out again when the line is
 refused, so a refused line is noted nowhere; one that cannot be written stops no line; a note
-leaves the file 8 days after its `at`. New in handoff 0.44.0, and not yet stable: a line a Claude Code
+leaves the file 8 days after its `at`. New in handoff 0.45.0: the away line `flowkit-away nudge`
+types and the last call `away` types are noted the same way. New in handoff 0.44.0, and not yet stable: a line a Claude Code
 session sends opens with flowkit's own words, `From session <name>, not the user. `, before the text on
 the same line, `<name>` the nearest session among the processes above `tell` (never `CLAUDE_PID`);
 `From a session, not the user. ` where that name is no one word, where `CLAUDECODE` is set and where the
