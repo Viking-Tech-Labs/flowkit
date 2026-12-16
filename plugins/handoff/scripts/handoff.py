@@ -5172,7 +5172,7 @@ def story_over(slug, story, running, arms, closed=None, launches=None):
                 if kind == "started" or kind == "queued" and n in running:
                     promised[n] = s["at"]
     missing = {n for n, at in promised.items() if not away(n, at)}
-    last = closes[-1]["nexts"]
+    last = closes[-1]["nexts"] if closes else []  # only a Final report asked early: no close says anything yet
     if missing - have or (set(arms) | {n for kind, names in last if kind == "watching" for n in names}) - have:
         return False
     gone = {name for name, after in story["discarded"] if after == len(closes)}
