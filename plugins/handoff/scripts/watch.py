@@ -315,16 +315,22 @@ def filing(arm):
 
 
 def file_story(arm, name, t):
-    """The line a launch writes, `> workspace <arm> · <time> · <name>`, appended to the arm's story file."""
+    """The line a launch writes, `> workspace <arm> · <time> · <name>`, appended to the arm's story file: the name,
+    or "" for a file that cannot be written, which stops no watch (logged as `error`)."""
     path = story_file(arm["story"])
-    path.parent.mkdir(parents=True, exist_ok=True)
     try:
-        text = path.read_bytes()
-    except OSError:
-        text = b""
-    with path.open("a") as f:
-        f.write(("\n" if text and not text.endswith(b"\n") else "" if text else f"# {arm['story']}\n")
-                + f"> workspace {arm['name']} · {stamp(t)} · {name}\n")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            text = path.read_bytes()
+        except FileNotFoundError:
+            text = b""
+        with path.open("a") as f:
+            f.write(("\n" if text and not text.endswith(b"\n") else "" if text else f"# {arm['story']}\n")
+                    + f"> workspace {arm['name']} · {stamp(t)} · {name}\n")
+    except OSError as e:
+        log("error", arm, t, error=f"its story's file took no workspace line ({name}): {e}")
+        return ""
+    return name
 
 
 def filed(arm, t):
@@ -333,9 +339,7 @@ def filed(arm, t):
     if arm.get("filed") is not None:
         return arm
     name = filing(arm)
-    if name:
-        file_story(arm, name, t)
-    return commit(arm, filed=name) or arm
+    return commit(arm, filed=name and file_story(arm, name, t)) or arm
 
 
 def reach(arm):
@@ -543,8 +547,9 @@ def add(args):
             cap.write_watches(t)
     if old and old["name"] != arm["name"]:  # the fix slice's close: the red arm it answers is over
         retire(old, t, f"armed again as {arm['name']}", "armed")
-    if fresh["filed"]:
-        file_story(arm, fresh["filed"], t)
+    if fresh["filed"] and not file_story(arm, fresh["filed"], t):
+        fresh["filed"] = ""
+        arm = commit(arm, filed="") or arm
     over = rearmed(arm, t)
     took = pipeline_minutes(repo) if queued_tests(arm) else None
     testq(arm, t, "building", t + took * 60 if took else None)
