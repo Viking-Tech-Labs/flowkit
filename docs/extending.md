@@ -378,7 +378,7 @@ the line as given. The `> told` line and the note's digest are of the line as ty
 codes: `flowkit-session stop --help`, `flowkit-session tell --help`. Seen on Claude Code 2.1.340: a
 line typed while a turn runs is queued (`⎿ Queued`) and taken at the next tool's end within that
 turn; an Escape with a line queued ends the turn and sends the line at once as the next prompt.
-New in handoff 0.46.0: the away line `flowkit-away nudge` types and the last call `away` types
+New in handoff 0.47.0: the away line `flowkit-away nudge` types and the last call `away` types
 are noted in told.jsonl the same way; they carry no `From session` words, so a hook tells them by
 their note alone.
 
