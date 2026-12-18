@@ -1041,7 +1041,8 @@ tick runs `handoff.py remind` at most once a minute, which
   names a device test. Every 2 hours, and only when the set changed since the last time, a
   digest: those plus the sessions waiting on you and every item ready to test, with its `Gate:`.
   An item whose gate starts `merges on green` waits on nobody and is left out; FOR ME steps are
-  not reminded (a reporter's final report pushes `<n> for you`).
+  not reminded (a reporter's final report pushes `<n> for you`), but for a reply ready for a
+  person (below).
 - writes the text to `~/.claude/flowkit/remind/<stamp>.md` and `~/.claude/flowkit/remind-latest.md`,
   then sends one line under 200 characters (the first thing and `+<n> more in remind-latest.md`)
   through the first of these that carries it:
@@ -1065,6 +1066,18 @@ tick runs `handoff.py remind` at most once a minute, which
   not at every pass, since each try rings every idle reporter; when what waits changes in
   between, the new one is tried at once. One pass runs at a time; one prints a line per reporter
   it rang and what carried the push, or `remind: not delivered at <time>, next try <time>`.
+
+New in 0.46.0, and not yet stable: a reply ready for a person. A FOR ME step that asks you to send a
+text to a person (`(message to <Name>)`), in a task a person asked for (`flowkit-spawn --asked-by`,
+the board's `askedBy`), open and waiting for nothing (its `later` has no `waits` or `nothing-now`),
+is said at once and once: `<name> waits: your reply is ready (<story>)`, the name of the person who
+asked and never the reply's words, the name cut to letters, digits, spaces and `.'-`, at most 40
+characters. A close or a final report that lists the step again says nothing new. The digest puts
+what a person waits on first: those replies, then the sessions that wait in a chain a person asked
+for (`<name> waits: <session> waits on <what>`), then the rest as before. It reads the board's
+export for these (`flowkit-board snapshot`, only when a pass is not silent); with no board, or one
+that fails, none of them and the rest as before, and what was said of them stays said. A reply said
+through the macOS notification alone counts as said, as any reminder does.
 
 `handoff.py remind --dry-run` prints what a pass would say now and why it would stay silent; it
 sends nothing and keeps nothing. The ring line is a line flowkit types: it never counts as you
@@ -1552,7 +1565,7 @@ read high until the chains started that way reach their next slice.
 | `flowkit-capacity drain` | Launches what the queue holds that can start now (it also runs on its own, see below). |
 | `flowkit-capacity start <id\|name>` | Launches a queued launch now, over the cap and first in line (behind a watch's launches only): its id, from the `QUEUED` line, the story file or `status`, or its name when one queued launch alone has it. While a resource it needs is held or wanted by a launch ahead of it, a launch hold is set, or it waits for its tmux server (`waits`), it launches nothing, says what it waits for and when, and exits 11: it starts first once that is gone. One the drain is starting says since when. Logged as `start`, and as `over-cap` with the chains counted when it had no slot. |
 | `flowkit-capacity drop <id\|name>` | Takes a waiting launch out of the queue: its test-queue tie goes, `drop` is logged and the story file gets `> dropped <name> · <time> · by <who>`. One the drain is starting is refused. Both commands refuse when the lock stays busy (exit 1), and exit 2, listing the ids queued now, for an id or a name that names no queued launch, or a name more than one has. |
-| `flowkit-capacity priority <id\|name> on\|off` | New in 0.34.0: puts a waiting launch among the priority ones (`on`) or the rest (`off`), over what its folder says, and prints its place as `status` does, `id=7 demo-s1 (demo) · priority on · queue priority #3`; one of the rest also says when it joins priority, and one a watch launches or `start` put first that it goes first anyway. It stops nothing and starts nothing over the slots: a launch it moves up starts once the drain finds room. It drains right after, and a launch that starts then gets the drain's line under its place, `launched #7 demo-s1 (flowkit-spawn pid 4242)`. Refused, as `drop` is, for one the drain is starting and when the lock stays busy (exit 1), and exit 2 the same way. Logged as `priority` with `on` and who ran it. A coordinator runs it only on your explicit word ("make X priority", "X can wait"). |
+| `flowkit-capacity priority <id\|name> on\|off` | New in 0.34.0: puts a waiting launch among the priority ones (`on`) or the rest (`off`), over what its folder says, and prints its place as `status` does, `id=7 demo-s1 (demo) · priority on · queue priority #3`; one of the rest also says when it joins priority, and one a watch launches or `start` put first that it goes first anyway. It stops nothing and starts nothing over the slots: a launch it moves up starts once the drain finds room. It drains right after, and a launch that starts then gets the drain's line under its place, `launched #7 demo-s1 (flowkit-spawn pid 4242)`. Refused, as `drop` is, for one the drain is starting and when the lock stays busy (exit 1), and exit 2 the same way. Logged as `priority` with `on` and who ran it. A coordinator runs it only on your explicit word ("make X priority", "X can wait"). New in 0.46.0, and not yet stable: it writes the launch's task's `> priority` line too, and `priority --story <slug> on\|off` marks a task whether it runs or waits, with each of its waiting launches ("Priority, and what passes in the queue"); `story demo · priority on · 1 waiting launch marked`, exit 2 for a story with no file. |
 | `flowkit-capacity restart-check [--json]` | Whether this machine can restart now: `Restart: safe now` (exit 0), `Restart: after …, about HH:MM` (exit 20) or `Restart: unknown (claude agents did not answer)` (exit 21), then a line for each thing to wait for, to do first or that a restart costs. Writes nothing but a restore check's answer. See "Before a restart" below. |
 | `flowkit-capacity restart-hold on\|off` | on: every launch waits in the queue until the machine has booted again; off: launches go on, and the queue drains (new in 0.41.0: it also lifts the hold after a restart for the rest of that boot). Exit 0. See "Before a restart" and "After a restart" below. |
 | `flowkit-capacity restore [--json] [--detach]` | New in 0.37.0: brings back the sessions that ran before the last restart and are missing, by `capacity.conf`'s `restore_cmd`: exit 0 (all back, nothing to bring back, or started with `--detach`), 22 (not all came back), 23 (not run), 24 (`claude agents` did not answer at the end), and new in 0.41.0 25 (`restore_cmd` declined: it restored nothing here). See "After a restart" below. |
@@ -1693,6 +1706,17 @@ and the rest, and a launch that fits starts ahead of one that waits for slots:
   it needs was busy) waits in its group like any other launch.
 - A coordinator passes `--priority` or runs `flowkit-capacity priority` only on your explicit
   word ("make X priority", "X can wait"); otherwise the folder decides.
+- New in 0.46.0, and not yet stable: your mark on a task. "Make X priority" was a mark on a
+  launch that waits, and nothing of it stayed once the launch ran. Now it is the task's:
+  `flowkit-capacity priority --story <slug> on|off` marks the task whether it runs or waits, by
+  appending `> priority on · <time> · by <who>` (`off` for off; `<who>` as on a `> launched` line)
+  to the story's file and giving each of the task's waiting launches the mark `priority <id> on|off`
+  gives one. `flowkit-capacity priority <id|name> on|off` writes its launch's task's line too, and
+  so does `flowkit-spawn --priority on|off`. A launch into a task whose mark stands, with no
+  `--priority` of its own, is queued with that mark. The mark ends with the task: a final report
+  (not one asked early) after its line ends it, and a later launch carries none until a new line.
+  A `priority =` folder marks no task. The board's export gives it as each story's
+  `markedPriority`, so that an app can tell what you called priority in your own words.
 - `status` numbers the queued launches in the drain's order, the whole line, and names the group
   of one that is not of the rest: `queue watch #1`, `queue first #2`, `queue priority #3`,
   `queue #4`; a line of the rest ends with when it joins priority, `· priority from 16:05`.
@@ -2031,6 +2055,7 @@ still wait for green and for your word.
 flowkit-watch add --story <slug> --mr <url> [--ready] [--until merged] [--left <text>]
 flowkit-watch add --story <slug> --ref <branch> [--sha <sha>] [--project <path>] [--name <n>]
 flowkit-watch add --story <slug> --check '<command>' --name <n> [--at 'YYYY-MM-DD HH:MM'] [--says '<words>']
+    [--deadline 'YYYY-MM-DD[ HH:MM]']
     any of them: [--on-green-run '<command>'] [--on-green <prompt> [--repo <tree>] [--on-green-name <n>]]
 flowkit-watch list [--json]
 flowkit-watch drop <name>
@@ -2130,6 +2155,36 @@ merge (`merged; …`, reported and never fixed), nor one whose step says how to 
 on-green: a bare add would drop them. A check still ends red when it exits 1, its FOR ME step says
 so, with the 2 of a check whose event has not happened yet, and that adding the watch again takes
 the step off your list.
+
+New in 0.46.0, and not yet stable: a check that waits until a date. A watch on an event days away
+(a package another team publishes, a branch cut next week) ended after six hours with a step for
+you, and was added again by hand or by a schedule of its own. `--deadline` gives a `--check` watch
+its own end:
+
+```
+flowkit-watch add --story <slug> --check '<command>' --name <n> --deadline 'YYYY-MM-DD[ HH:MM]' \
+    [--at 'YYYY-MM-DD HH:MM'] [--says '<words>'] [--on-green <saved prompt>]
+```
+
+- It waits until that local time in place of six hours; a date alone is the end of that day
+  (23:59). `add` refuses one that is not after the add (and after `--at`) or that lies more than 30
+  days after it, and refuses the option on a merge request or a ref, whose wait for the merge runs
+  seven days already. Without it nothing changes.
+- It is asked every minute for its first six hours (from the add, or from its first ask with
+  `--at`), then every tenth minute, and keeps no computer awake from then.
+- The date passed with no green and no red, it is reported as six hours are: `no result by
+  2026-12-31 18:00 (last answer: …)`, with its FOR ME step, logged as `deadline`.
+- Before the date nothing becomes your step unless the check itself breaks: asks that fail are
+  reported (`watch broken: …`) once 15 in a row have also lasted six hours, as a wait for a merge's
+  are, and a check the shell cannot run (exit 126 or 127) after 15 failed asks, as today. What it
+  costs: a wait that will never end stays quiet until its date.
+- Its `--on-green` prompt is one the store keeps (`~/.claude/spawned/`), as with `--at`.
+- The same `--check` and `--name` added again while it waits or sleeps keeps its date where the
+  call gives none, as it keeps `--says`, and `add` refuses a new `--at` that is not before that
+  date. A date that passed meanwhile ends the watch at its next ask. Nothing takes a date off but
+  `drop` and `add` again.
+- `add` and `list` print `deadline <YYYY-MM-DD HH:MM>`; `list --json` and `status.json` give each
+  watch's `deadline` (epoch seconds, `null` without one), and the board's export carries it.
 
 **Registering.** `add` runs in the tree that was pushed and arms the sha of `@{u}`, not `HEAD`: a
 close commits its docs after the push. It asks the code host nothing, so a close never waits for the
@@ -2652,6 +2707,16 @@ starts it (a watch's fix slice and a queued launch have no spawning session to g
 written when only step 5 applied. `flowkit-spawn --dry-run` shows the pick as `workspace: <name>
 (<what named it>)` when something named one. To move a story, append such a line with the new
 name to `~/.claude/stories/<story>.md`: the last one counts.
+
+New in 0.46.0, and not yet stable: a watch files its story too. A task that only a watch wrote into
+(a watch named after a task of its own, its section the file's first) stood under `default`. Now
+`flowkit-watch add` writes `> workspace <watch name> · <time> · <name>` when its story's file names
+no listed workspace (and a watch an older version added writes it at its first poll by this
+version): the one workspace that lists the watch's repository, its main checkout, so a worktree
+beside it counts; else the workspace of the session that added it; with neither, no line. A story
+that has its line keeps it, and the watch's line binds the story's later launches as a launch's
+does. A `--check` watch's repository is the folder `add` runs in: add it from the repository it
+waits on, or give `--tree`.
 
 With a `target`, a workspace's sessions open in its own tmux session, whichever session launches
 them: `flowkit-spawn --target` comes first, then the workspace's `target`, then the session the

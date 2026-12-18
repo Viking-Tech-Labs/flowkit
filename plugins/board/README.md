@@ -244,6 +244,7 @@ A story:
 | `creator` | new in 0.5.0, not yet stable: who launched the story's first session, as its file's first `> launched` line says: `kind` (`session`, `you` from outside any session, or `watch`), `name` (the session's, null where it is not one word; the watch's; null for `you`) and `session` (the session's id, else null). `null` where that line names nobody (a line from before), where a heading `## <title> · <YYYY-MM-DD HH:MM>` stands above it (a close, a watch's section, a final report, a review's findings: the story began before that launch), and with no such line. `board` 0.4.0 and older give none |
 | `about` | new in 0.10.0 (with handoff 0.31.0), not yet stable: what the task is for, from a `> about <session> · <YYYY-MM-DD HH:MM> · <line>` line of its file: `text` (everything after the second ` · `), `at` (epoch milliseconds) and `by` (the session a launch started, or `to-do-check`). A launch writes it with `flowkit-spawn --about` while the story has none of a launch yet; `flowkit-board apply` writes `to-do-check`'s (below). No link or request of the story is taken from it. New in 0.15.0, it is the task's goal: a launch's line counts only when that launch started the story, its session the one the file's first `> launched` line names, with no section above that line, and the `> about` line above the file's first section; a later launch's line is what that launch was for, not the task's, and is not given. A line `apply` wrote replaces it, the last of them in the file counting: `to-do-check`'s (a proposal you kept, or your words in its place), and `> unabout to-do-check · <YYYY-MM-DD HH:MM>`, which takes the goal off until a later line. `null` with none. Up to 0.14.0 a launch's first line counted whichever launch wrote it, else the check's first |
 | `aboutProposed` | new in 0.15.0, not yet stable: the goal the To Do Check's automatic run proposes for a task whose `about` is `null`, `{text, at}` (`at`, when that run took its digest), else `null`; `null` too once a line `apply` wrote of the goal is newer than `at` (one of `at`'s own minute counts as newer: the line keeps its minute alone), so a goal kept and then taken off is not proposed again from the same run. To show greyed beside the task until you keep it (`apply`'s `about`) or change it; nothing writes it by itself |
+| `markedPriority` | new in 0.23.0 (with handoff 0.46.0), not yet stable: `true` while the task carries your priority mark, `false` otherwise. The mark is the last `> priority on · <YYYY-MM-DD HH:MM> · by <who>` line of its file (`> priority off · …` takes it off), written on your word by `flowkit-capacity priority --story <slug> on`, `flowkit-capacity priority <id|name> on` or `flowkit-spawn --priority on`, and it ends with the task: a final report (not one asked early) after that line ends it. A `priority =` folder of `capacity.conf` and a queue row's `group` say nothing of it. `board` 0.22.0 and older give none: read a missing field as `false`. Its cases are `handoff`'s `tests/fixtures/priority-marks.json`, which the board's tests read too |
 
 A step also says what the board reads in it beside its text (new in 0.8.0, and not yet stable), for
 a reader that groups and folds the steps: which merge or pull requests it names and what became
@@ -482,6 +483,9 @@ a red started, `name` and `state`, or `null`) and `waits` (the watch whose green
 it sleeps until (its `state` is `waiting-at` until then, `pending` from its first ask on), and
 `says`, the event it waits for in plain words; each is `null` where the watch has none, and a
 `status.json` written by `handoff` 0.25.0 or older carries none of them.
+New in 0.23.0 (with `handoff` 0.46.0), and not yet stable: `deadline`, the time a `--check` watch waits
+until in place of six hours (`flowkit-watch add … --deadline`), epoch milliseconds; `null` without one
+and from a `status.json` of `handoff` 0.45.0 or older.
 
 `capacity` (new, not yet stable):
 
@@ -505,6 +509,7 @@ launches, and the stories. Every item has:
 | `session`, `name` | the session's id and its name, `null` where there is none or `claude agents` does not list it; a `launch` has the name of the session it starts, and a `next` (new with `flowkit-start next`, not yet stable) the name of the session its story's last close left pending, the first where it left several, `null` for a free-text `Next:` |
 | `text` | what to show |
 | `at` | since when it waits, or `null` where nobody knows |
+| `askedBy` | new in 0.23.0, not yet stable: `{name, where}`, the person whose request the session's chain works for ("What a To Do page reads" below: the chain of an `> asked` line whose names hold the item's `name`), else `null`; `null` for a `parked` pane |
 
 | `kind` | Is | Its `text` | Its own key |
 |---|---|---|---|

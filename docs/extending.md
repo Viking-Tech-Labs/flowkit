@@ -228,7 +228,7 @@ per event, each starting with `> `:
 | `> remote <session> · <time> · <what>` | Remote Control did not come back after an account change |
 | `> watch <name> · … · <time>` | a watch opened, changed or ended |
 | `> discarded <name> · <time> · by <who>` | `flowkit-start discard` ended a start the last close left for you ([below](#flowkit-start-a-start-by-a-program)): the board lists it no more. New in 0.26.0, and not yet stable: `flowkit-watch drop` writes one under the section of a watch it drops that would have started that session (`by <who>: its watch <arm> dropped`) |
-| `> workspace <session> · <time> · <name>` | a launch found no workspace named in the file and wrote the one it belongs to ([Workspaces](#workspaces)); the last such line is the story's workspace |
+| `> workspace <session> · <time> · <name>` | a launch found no workspace named in the file and wrote the one it belongs to ([Workspaces](#workspaces)); the last such line is the story's workspace. New in handoff 0.46.0, and not yet stable: `flowkit-watch add` writes one too, the watch's name in place of a session's: the workspace that lists the watch's repository (its main checkout), else that of the session that added it |
 | `> dropped <name> · <time> · by <who>` | `flowkit-capacity drop` took a queued launch of the story out of the queue: nothing starts it. `<who>` as on a `> launched` line |
 | `> autoclosed <name> · <time> · <reason>` | the tick closed a session of the story by its last reply (`autoclose_reply=` in `handoff.conf`, the `handoff` README's "The tmux kit"); `~/.claude/flowkit/autoclosed.log` has the line that takes it up again |
 | `> about <name> · <time> · <line>` | what the task is for, a reminder for whoever comes back to it: `flowkit-spawn --about <line>` (and `flowkit-start session … --about`) writes it after its `> launched` line while the file has no such line of a launch yet, so a task's first launch that says it writes it, once; a queued launch keeps it until it starts. `flowkit-board apply` writes the To Do Check's, `> about to-do-check · <time> · <line>`, for a task with no goal, and new in board 0.15.0 with `replace` in place of its goal ([The board's JSON](#the-boards-json)). Its text is everything after the second ` · `: one line (white space and control characters one space) of at most 200 characters, cut with `…`; no request link is read from it. The task's goal, which the board's export gives as the story's `about`, is the line of the launch that started the story (its first `> launched` line, with no section above it), replaced by each line `apply` wrote after it, an `> unabout` taking it off; a later launch's line says what that launch was for. New in board 0.15.0; before, the first line of a launch, else the check's first. New in handoff 0.31.0 and board 0.10.0, and not yet stable |
@@ -237,10 +237,11 @@ per event, each starting with `> `:
 | `> stopped <name> · <time>` | `flowkit-session stop` (or `tell --stop`) pressed Escape to end the session's turn. New in handoff 0.32.0, and not yet stable |
 | `> handover <id> · <name> · <time>` | where a hand-over of `flowkit-session hand` went: a launch for it, `<name>` the launched session's, written before its `> launched` line (before `> queued` for a launch the gate queues); `into` in place of the name for one sent into a task already running (`flowkit-session hand --into`). The file from it down to the next `> handover` line is that target's window, which the board works its state out from; no request link is read from it. New in handoff 0.32.0 and board 0.11.0, and not yet stable |
 | `> asked <name> · <time> · <who>, <where>` | a launch marked as a person's request, on your word (`flowkit-spawn --asked-by "Dana, Slack"`): written before its `> launched` line, once it starts (a queued launch keeps the mark until then). The mark rides that session and, by name alone, those its chain owes (the board README's "What a To Do page reads"); `<where>` is what follows the first comma, none without one. No request link is read from it. New in handoff 0.35.0 and board 0.13.0, and not yet stable |
+| `> priority on · <time> · by <who>` | your priority mark on the task, on your word: `flowkit-capacity priority --story <slug> on\|off`, `flowkit-capacity priority <id\|name> on\|off` for a launch of it that waits, or `flowkit-spawn --priority on\|off` at a launch (`off` in place of `on` takes it off); `<who>` as on a `> launched` line. The last such line counts, until a final report (not one asked early) after it, which ends the mark with the task; the board's export gives it as the story's `markedPriority` ([The board's JSON](#the-boards-json)), and a launch into the task waits in the queue with it. No request link is read from it. New in handoff 0.46.0 and board 0.23.0, and not yet stable; its cases are `plugins/handoff/tests/fixtures/priority-marks.json`: hold a reader of your own to them |
 
 Stable: the file's place, the section heading, the `Next:` line of a close (a close may carry
 several, and since board 0.20.0 and handoff 0.43.0 each counts for its own kind), and for each line above
-but `> discarded`, `> dropped`, `> autoclosed`, `> about`, `> unabout`, `> told`, `> stopped`, `> handover` and `> asked` its first word and that a name follows
+but `> discarded`, `> dropped`, `> autoclosed`, `> about`, `> unabout`, `> told`, `> stopped`, `> handover`, `> asked` and `> priority` its first word and that a name follows
 it. The text after that is for people and may be reworded, but for the `· by <who>` that ends a
 `> launched` line and the whole of a `> about` line, which are data, new and not yet stable.
 `> discarded`, `> dropped`, `> autoclosed` and `> about` are new and not yet stable, as what writes
@@ -1488,6 +1489,18 @@ until a release's notes say they stay, and while they do `version` does not coun
   and older give none. Every form and every null case is a case of
   `plugins/handoff/tests/fixtures/launched-by.json`, which the board's tests read too: hold a
   reader of the line of your own to it.
+- `markedPriority` on every story (new in board 0.23.0 and handoff 0.46.0, not yet stable): `true`
+  while the task carries your priority mark (its file's last `> priority` line says `on` and no
+  final report, but one asked early, stands after it: [The story file's lines](#the-story-files-lines)),
+  `false` otherwise. A board of 0.22.0 or older gives none: read a missing field as `false`. It is
+  your own word on one task: a `priority =` folder of `capacity.conf` and a queue row's `group` say
+  nothing of it.
+- `deadline` on a watch (new in board 0.23.0 and handoff 0.46.0, not yet stable): the time a
+  `--check` watch waits until in place of six hours, epoch milliseconds; `null` without one and from
+  a `status.json` of `handoff` 0.45.0 or older.
+- `askedBy` on every item of `needsYou` (new in board 0.23.0, not yet stable): `{"name", "where"}`,
+  the person whose request the chain of the item's session works for, as a step's `askedBy` reads
+  the `> asked` lines; `null` otherwise. `handoff`'s reminder puts what a person waits on first by it.
 - `about` on every story (new in board 0.10.0 and handoff 0.31.0, not yet stable): what the task is
   for, from a `> about` line of its file ([The story file's lines](#the-story-files-lines)): `{"text":
   "<one line>", "at": <epoch ms>, "by": "<the session its launch started, or to-do-check>"}`, the
