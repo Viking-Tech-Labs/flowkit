@@ -936,6 +936,29 @@ class Filed(Watch):
         self.poll(T0 + 120, name="st-up")
         self.assertEqual(len(self.lines()), 1, "once")
 
+    def test_a_story_file_that_takes_no_line_stops_no_watch(self):
+        """Review of PR 49, finding 1: a file that cannot be written files nothing, and the watch is added and asked."""
+        self.workspaces(mobile=[str(self.repo)])
+        self.add("--check", "echo not yet; exit 2", "--name", "st-up")
+        path = self.dir / "st-up.json"
+        arm = json.loads(path.read_text())
+        del arm["filed"]
+        path.write_text(json.dumps(arm))
+        story = self.claude / "stories" / "st.md"
+        story.unlink()
+        story.mkdir()
+        self.poll(T0 + 60, name="st-up")
+        arm = self.arm("st-up")
+        self.assertEqual((arm["filed"], arm["polled"], arm["answer"]), ("", T0 + 60, "not yet"), "asked all the same")
+        self.poll(T0 + 120, name="st-up")
+        self.assertEqual(self.ops("st-up"), ["add", "error"], "said once, in the log")
+        self.assertIn("its story's file took no workspace line (mobile): ", self.events("st-up")[1]["error"])
+        (self.claude / "stories" / "dir.md").mkdir()
+        out = self.watch("add", "--story", "dir", "--check", "exit 2", "--name", "dir-up", at=T0)
+        self.assertEqual((out.returncode, out.stderr), (0, ""))
+        self.assertNotIn("workspace", out.stdout)
+        self.assertEqual((self.arm("dir-up")["filed"], self.ops("dir-up")), ("", ["add", "error"]))
+
 
 class Launches(Watch):
     """A copy of the plugin's scripts beside a fake flowkit-spawn, which writes down how it was
