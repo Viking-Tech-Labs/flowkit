@@ -4,6 +4,7 @@
   flowkit-watch add --story <slug> --mr <url> [--ready] [--until merged] [--left <text>]
   flowkit-watch add --story <slug> --ref <branch> [--sha <sha>] [--project <path>] [--name <n>]
   flowkit-watch add --story <slug> --check '<command>' --name <n> [--at 'YYYY-MM-DD HH:MM'] [--says '<words>']
+      [--deadline 'YYYY-MM-DD[ HH:MM]']
       any of them: [--on-green-run '<command>'] [--on-green <prompt> [--repo <tree>] [--on-green-name <n>]]
   flowkit-watch list [--json]
   flowkit-watch drop <name>
@@ -31,9 +32,12 @@ arms the next name; a second red is reported. An MR whose target is the branch o
 is red waits for it (`waiting-base`). On green `--on-green-run` runs a command in the tree and
 `--on-green` starts a prompt (in --repo, as --on-green-name, default the prompt file's name). A
 command with `--at` sleeps until that time (`waiting-at`: no ask, no keep-awake, no deadline), and
-its six hours count from its first ask. A watch added again takes over what the red or report of
-the same watch (its base, or its on-green prompt) left the user: a section under that end's name,
-`(re-armed as <name>)`, says `Next: watching <name>` (rearmed).
+its six hours count from its first ask. A command with `--deadline` waits until that time in place
+of six hours (at most 30 days after the add), asked every tenth minute once its first six hours are
+over. A watch added again takes over what the red or report of the same watch (its base, or its
+on-green prompt) left the user: a section under that end's name, `(re-armed as <name>)`, says
+`Next: watching <name>` (rearmed). An arm files its story under a workspace when the story's file
+names none (filed): the one that lists its repository, else that of the session that added it.
 
 The poller also asks GitLab or GitHub, about every ten minutes, about each request that an open FOR
 ME step of a story file writes out by URL and no open watch looks at (decision 127): through
@@ -75,6 +79,7 @@ NO_PIPELINE = 15 * 60  # a head with no pipeline for this long is reported
 ERRORS = 15  # asks failed in a row (about 15 minutes) before the watch is reported broken
 SILENT = 6 * 3600  # a wait for a merge is broken only once such a row has also lasted this long
 DEADLINE = 6 * 3600  # from an arm's last move into its pipeline or target phase
+FURTHEST = 30 * 24 * 3600  # how far after its add a check's --deadline may lie
 UNMERGED = 7 * 24 * 3600  # the wait for a merge ends after this long, in wall time
 BRISK = 30 * 60  # a wait for a merge is asked about every minute this long, then every 5th, every 10th after DEADLINE
 TAKEOVER = 10 * 60  # a close claimed this long ago is finished by whoever polls next
@@ -107,7 +112,7 @@ PULL = ("pullRequest(number:$number){state headRefOid baseRefName mergeable merg
         "autoMergeRequest{enabledAt} mergeCommit{oid}}")
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._!#@+-]*$")
 SCRUB = ("CLAUDE_PID", "TMUX_PANE", "FLOWKIT_TARGET")  # with CLAUDE_CODE_*: what would pass the poller off as a session, and where another arm's ring went
-SHOWN = ("state", "phase", "sha", "fix", "waits", "at", "says", "on_green")  # what capacity's status.json says of an open arm, besides its name
+SHOWN = ("state", "phase", "sha", "fix", "waits", "at", "says", "on_green", "deadline")  # what capacity's status.json says of an open arm, besides its name
 
 
 def _capacity():
@@ -274,6 +279,65 @@ def where():
     return ""
 
 
+_BACKEND = []
+
+
+def backend():
+    """backend.py, loaded once: the workspaces and the sessions file as a launch reads them."""
+    if not _BACKEND:
+        spec = importlib.util.spec_from_file_location("flowkit_backend", HERE / "backend.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _BACKEND.append(module)
+    return _BACKEND[0]
+
+
+def session_workspace(sid):
+    """The workspace flowkit's sessions file names for a session, "" for none."""
+    if not sid:
+        return ""
+    entry = backend().kept()["sessions"].get(sid)
+    return str(entry.get("workspace") or "") if isinstance(entry, dict) else ""
+
+
+def filing(arm):
+    """The workspace a watch files its story under (decision 203), "" for none: none while the story's file names a
+    listed one, which it keeps; else the one workspace that lists the watch's repository (its main checkout, so a
+    worktree beside it counts, and none when two list it); else that of the session that added the watch, as at the
+    add, or for an arm of before as the sessions file names it now."""
+    b = backend()
+    known = b.workspaces()
+    if b.story_workspace(arm["story"], known):
+        return ""
+    by = arm.get("by") or {}
+    name = b.folder_workspace(arm.get("repo") or arm["tree"], known) or by.get("workspace") or session_workspace(by.get("session"))
+    return name if name in known and name != b.DEFAULT else ""
+
+
+def file_story(arm, name, t):
+    """The line a launch writes, `> workspace <arm> · <time> · <name>`, appended to the arm's story file."""
+    path = story_file(arm["story"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        text = path.read_bytes()
+    except OSError:
+        text = b""
+    with path.open("a") as f:
+        f.write(("\n" if text and not text.endswith(b"\n") else "" if text else f"# {arm['story']}\n")
+                + f"> workspace {arm['name']} · {stamp(t)} · {name}\n")
+
+
+def filed(arm, t):
+    """An arm `add` filed (its `filed`: the workspace it filed its story under, "" for none) as it is; one of an
+    older version files its story now, at its first poll by this one."""
+    if arm.get("filed") is not None:
+        return arm
+    name = filing(arm)
+    if name:
+        file_story(arm, name, t)
+    return commit(arm, filed=name) or arm
+
+
 def reach(arm):
     """How the arm's doorbell and its launches reach where it was registered: (the environment of
     a ring, flowkit-spawn's options). An arm of before 0.15.1 names a tmux server and session."""
@@ -332,11 +396,12 @@ def named(name, base):
 
 def kept(before, args):
     """What an arm keeps of the one before it (the red arm a fix slice answers, or itself armed
-    again) when the call does not say: --ready or --until merged, what to do on green, and the
-    event in plain words. A fix slice's close registers the bare MR."""
+    again) when the call does not say: --ready or --until merged, what to do on green, the
+    event in plain words and its deadline. A fix slice's close registers the bare MR."""
     return {**({"ready": before["ready"], "until": before["until"]} if not args.ready and args.until == "green" else {}),
             **({"on_green": before["on_green"]} if not args.on_green and not args.on_green_run else {}),
-            **({"says": before.get("says") or ""} if not args.says else {})}
+            **({"says": before.get("says") or ""} if not args.says else {}),
+            **({"deadline": before.get("deadline")} if not args.deadline else {})}
 
 
 def add(args):
@@ -348,12 +413,25 @@ def add(args):
         fail("--ready ends a watch at green; with --until merged the MR is out of Draft at the push")
     if (args.at or args.says) and not args.check:
         fail("--at and --says are a --check watch's: it sleeps until --at, then asks its command")
-    at, says = None, " ".join((args.says or "").split())
+    if args.deadline and not args.check:
+        fail("--deadline is a --check watch's: a merge request's wait for its merge runs seven days already")
+    at, says, deadline = None, " ".join((args.says or "").split()), None
     if args.at:
         try:
             at = time.mktime(time.strptime(args.at, "%Y-%m-%d %H:%M"))
         except (ValueError, OverflowError):
             fail(f"--at takes a local time, YYYY-MM-DD HH:MM: {args.at!r}")
+    if args.deadline:
+        try:  # a date alone is the end of that day
+            deadline = time.mktime(time.strptime(args.deadline if " " in args.deadline.strip() else f"{args.deadline} 23:59",
+                                                 "%Y-%m-%d %H:%M"))
+        except (ValueError, OverflowError):
+            fail(f"--deadline takes a local date, YYYY-MM-DD, or a time, YYYY-MM-DD HH:MM: {args.deadline!r}")
+        if deadline <= max(t, at or t):
+            fail(f"--deadline is the time a check waits until: {stamp(deadline)} is not after "
+                 + (f"its --at, {stamp(at)}" if at and at > t else "now"))
+        if deadline > t + FURTHEST:
+            fail(f"--deadline is at most 30 days ahead, {stamp(t + FURTHEST)}: {stamp(deadline)}")
     if re.search(r"[\x00-\x1f\x7f]", says):
         fail("--says takes plain words on one line")
     tree = cap.toplevel(args.tree or os.getcwd())
@@ -418,23 +496,26 @@ def add(args):
         fail("--repo and --on-green-name say where and under which name the --on-green prompt starts")
     store = cap.claude_dir() / "spawned"
 
-    def stored(on):
-        """The prompt a timed watch starts, given now or kept of its earlier add."""
-        if at is not None and on["prompt"] and Path(on["prompt"]).resolve().parent != store.resolve():
-            fail(f"--at waits for its time, maybe for days: its --on-green prompt is one the store keeps until then, {store} "
-                 f"(`handoff.py save-prompt <name>` saves it there), not {on['prompt']}")
-    stored(on_green)
+    def stored(on, until):
+        """The prompt a timed watch, or one with a deadline, starts, given now or kept of its earlier add."""
+        if (at is not None or until is not None) and on["prompt"] and Path(on["prompt"]).resolve().parent != store.resolve():
+            fail(f"{'--at waits for its time' if at is not None else '--deadline waits'}, maybe for days: its --on-green prompt "
+                 f"is one the store keeps until then, {store} (`handoff.py save-prompt <name>` saves it there), not {on['prompt']}")
+    stored(on_green, deadline)
     me = {"sessionId": args.session, "name": ""} if args.session else cap.self_session(None)
     fresh = {**target, "base": base, "story": story, "sha": sha, "tree": tree, "repo": repo, "check": check,
              "branch": branch, "target": "",
              "glab": os.path.abspath(found) if tool == "glab" else "", **({"gh": os.path.abspath(found)} if tool == "gh" else {}),
              "until": args.until, "ready": args.ready,
-             "by": {"session": me["sessionId"], "name": me["name"], "left": args.left or ""}, "where": where(), "tmux": tmux_target(),
+             "by": {"session": me["sessionId"], "name": me["name"], "left": args.left or "",
+                    "workspace": session_workspace(me["sessionId"])}, "where": where(), "tmux": tmux_target(),
              **header_of(prompt_of(me["name"])), "on_green": on_green, "worktree": "", "at": at, "says": says,
+             "deadline": deadline,
              "woke": t if at is not None and at <= t else None,
              "state": "waiting-at" if at is not None and at > t else "pending", "phase": "pipeline", "armed": t, "targeted": t,
              "polled": None, "answer": "",
              "errors": 0, "seen": None, "blocked": None, "noted": [], "retargets": 0, "did": []}
+    fresh["filed"] = filing(fresh)
     if old:  # the auto-merge it saw on stays seen: the fix slice's push cancels it (merging())
         fresh.update(kept(old, args), worktree=old["fix"].get("worktree") or "", automerge=old.get("automerge"))
     arm = None
@@ -442,7 +523,11 @@ def add(args):
         same = next((a for a in arms() if a["state"] in ("pending", "waiting-at") and a["story"] == story and a["base"] == base
                      and all(a.get(k) == v for k, v in target.items())), None)
         if same:
-            stored(kept(same, args).get("on_green") or on_green)
+            keeps = kept(same, args)
+            stored(keeps.get("on_green") or on_green, keeps.get("deadline", deadline))
+            if at is not None and keeps.get("deadline") is not None and keeps["deadline"] <= at:
+                fail(f"{base} waits until {stamp(keeps['deadline'])}, its --deadline, which is not after this --at, {stamp(at)}: "
+                     "give --deadline anew, or drop the watch first")
         if not same or (arm := commit(same, **{**fresh, **kept(same, args), "worktree": same["worktree"] or fresh["worktree"]})):
             break
     if arm:
@@ -458,11 +543,15 @@ def add(args):
             cap.write_watches(t)
     if old and old["name"] != arm["name"]:  # the fix slice's close: the red arm it answers is over
         retire(old, t, f"armed again as {arm['name']}", "armed")
+    if fresh["filed"]:
+        file_story(arm, fresh["filed"], t)
     over = rearmed(arm, t)
     took = pipeline_minutes(repo) if queued_tests(arm) else None
     testq(arm, t, "building", t + took * 60 if took else None)
     print(" · ".join(filter(None, [f"watching {arm['name']}", sha and f"sha {sha[:7]}", f"until {arm['until']}",
-                                   arm["state"] == "waiting-at" and f"asks from {stamp(arm['at'])}"])))
+                                   arm["state"] == "waiting-at" and f"asks from {stamp(arm['at'])}",
+                                   arm.get("deadline") and f"deadline {stamp(arm['deadline'])}",
+                                   fresh["filed"] and f"workspace {fresh['filed']}"])))
     if over:
         print(over)
     ensure()
@@ -480,6 +569,7 @@ def listing(as_json):
         print(" · ".join(filter(None, [
             a["name"], a["story"], a["state"] + (f" ({more})" if more else ""),
             a["sha"] and f"sha {a['sha'][:7]}", f"armed {clock(a['armed'])}",
+            a.get("deadline") and f"deadline {stamp(a['deadline'])}",
             a["polled"] and f"{clock(a['polled'])} {a['answer']}"])))
     if not found:
         print("no watch is open")
@@ -856,6 +946,7 @@ def poll(name, t=None):
         elif mine := commit(arm, closer=os.getpid(), claimed=time.time()):
             finish(mine, t)
         return
+    arm = filed(arm, t)
     if arm["state"] == "fixing":
         follow(arm, t)
     elif arm["state"] == "waiting-base":
@@ -872,14 +963,17 @@ def poll(name, t=None):
         n = arm["errors"] + 1
         err = str(e) or type(e).__name__
         since = arm.get("failing") or t if arm["errors"] else t
-        new = commit(arm, errors=n, failing=since, polled=t, answer=f"error: {err}")
+        new = commit(arm, errors=n, failing=since, polled=t, answer=f"error: {err}", **dated(arm, t))
         if new and n == 1:
             log("error", new, t, error=err)
         # a merge is asked about less often, for days; a timed check's event may come after hours of a network that is
-        # down, within its six hours, which failed asks do not stretch; a check the shell cannot run never answers
-        lenient = new and (new["phase"] == "merge" or new.get("at") is not None and not isinstance(e, Unrunnable))
-        if new and new.get("at") is not None and t - new["targeted"] > DEADLINE:
-            close(new, "report", f"no result in 6 h (last answer: error: {err})", t, op="deadline")
+        # down, within its six hours or before its deadline, which failed asks do not stretch; a check the shell cannot
+        # run never answers
+        timed = new and (new.get("at") is not None or new.get("deadline") is not None)
+        lenient = new and (new["phase"] == "merge" or timed and not isinstance(e, Unrunnable))
+        over = timed and overdue(new, t)
+        if over:
+            close(new, "report", f"{over} (last answer: error: {err})", t, op="deadline")
         elif new and n >= ERRORS and (not lenient or t - since > SILENT):
             close(new, "report", f"watch broken: {err}", t)
         return
@@ -888,7 +982,8 @@ def poll(name, t=None):
 
 def settle(arm, found, t):
     keep = {"polled": t, "answer": found["text"], "errors": 0, "seen": found.get("seen"), "blocked": found.get("blocked"),
-            "target": found.get("target") or arm["target"], "automerge": found.get("automerge") or arm.get("automerge")}
+            "target": found.get("target") or arm["target"], "automerge": found.get("automerge") or arm.get("automerge"),
+            **dated(arm, t)}
     kind = found["is"]
     if kind == "retarget":
         new = commit(arm, **keep, sha=found["sha"], targeted=t, phase="pipeline", retargets=arm["retargets"] + 1)
@@ -923,8 +1018,23 @@ def settle(arm, found, t):
     if new and new["phase"] == "merge":
         if t - merging_since(new) > UNMERGED:
             close(new, "report", f"not merged in 7 days (last answer: {found['text']})", t, op="deadline")
-    elif new and t - new["targeted"] > DEADLINE:
-        close(new, "report", f"no result in 6 h (last answer: {found['text']})", t, op="deadline")
+    elif new and (over := overdue(new, t)):
+        close(new, "report", f"{over} (last answer: {found['text']})", t, op="deadline")
+
+
+def dated(arm, t):
+    """What an ask moves of an arm with a --deadline: its last move, so that a poller of 0.45.0 or older, which knows
+    no deadline and ends a wait six hours after that move, ends none of it while it runs (pace() counts the first
+    six hours from the add, or the first ask)."""
+    return {"targeted": t} if arm.get("deadline") is not None else {}
+
+
+def overdue(arm, t):
+    """Why an arm's wait for a result is over at t, else "": its --deadline passed, else six hours since its last move
+    (a timed check's first ask)."""
+    if arm.get("deadline") is not None:
+        return f"no result by {stamp(arm['deadline'])}" if t >= arm["deadline"] else ""
+    return "no result in 6 h" if t - arm["targeted"] > DEADLINE else ""
 
 
 def merging_since(arm):
@@ -935,7 +1045,10 @@ def merging_since(arm):
 
 def pace(arm, t):
     """How many polls apart an arm is asked: every one; a wait for a merge every 5th after its
-    first 30 minutes and every 10th after 6 hours, and from then it keeps no machine awake."""
+    first 30 minutes and every 10th after 6 hours, a check with a --deadline every 10th after its
+    first 6 hours, and from then it keeps no machine awake."""
+    if arm["state"] == "pending" and arm.get("deadline") is not None:
+        return 1 if t - (arm.get("woke") or arm["armed"]) <= DEADLINE else 10
     if arm["state"] != "pending" or arm["phase"] != "merge" or t - merging_since(arm) <= BRISK:
         return 1
     return 5 if t - merging_since(arm) <= DEADLINE else 10
@@ -2309,7 +2422,7 @@ def main(argv=None):
     what.add_argument("--ref")
     what.add_argument("--check")
     for flag in ("--name", "--sha", "--project", "--tree", "--left", "--session", "--on-green-run", "--on-green", "--repo",
-                 "--on-green-name", "--at", "--says"):
+                 "--on-green-name", "--at", "--says", "--deadline"):
         a.add_argument(flag)
     a.add_argument("--ready", action="store_true")
     a.add_argument("--until", choices=("green", "merged"), default="green")
