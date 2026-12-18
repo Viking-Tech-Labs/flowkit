@@ -260,6 +260,7 @@ REMIND_DIR = CLAUDE / "flowkit" / "remind"  # each reminder's text as <stamp>.md
 REMIND_QUIET = 70  # seconds a rung reporter waits before its push: Claude Code skips one sent within a minute of a typed line
 REMIND_WAIT = 150  # seconds a rung reporter has to show its push in its transcript before the next one is rung
 REMIND_RETRY = 10  # minutes before a reminder that nothing carried is tried again
+REMIND_BOARD = 60  # seconds a pass waits for the board's export, which says what a person waits on
 REMIND_RING = ("reminder: from flowkit's tick, not the user. Claude Code skips a push for a minute after a line is typed "
                "into a session, this one included, so first run `sleep {quiet}` with the Bash tool, run_in_background "
                "true, and end the turn; when its completion notice arrives, send the user one push notification with the "
@@ -3858,15 +3859,50 @@ def todo_check(dry):
     return child.returncode
 
 
+def remind_board():
+    """The board's export (`flowkit-board snapshot`, through the shim beside this plugin, as todo_check
+    reaches the board), REMIND_BOARD seconds at most; None when it cannot be read: no board, a
+    non-zero exit, no JSON."""
+    try:
+        child = subprocess.Popen([sys.executable, str(Path(__file__).resolve().parent.parent / "shims" / "flowkit-board"), "snapshot"],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                                 errors="replace", start_new_session=True)
+    except OSError:
+        return None
+    try:
+        out = child.communicate(timeout=REMIND_BOARD)[0]
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(OSError):
+            os.killpg(child.pid, signal.SIGTERM)
+        child.communicate()
+        return None
+    try:
+        data = json.loads(out) if child.returncode == 0 else None
+    except ValueError:
+        data = None
+    return data if isinstance(data, dict) else None
+
+
+def remind_name(who):
+    """The name of a person who waits, as a push says it: letters, digits, spaces and `.'-` alone, at
+    most 40 characters, else `someone`."""
+    name = "".join(c for c in str(who.get("name") or "") if c.isalpha() or c.isdigit() or c in " .'-")
+    return " ".join(name.split())[:40].strip() or "someone"
+
+
 def remind_found(now):
-    """What waits on the user, one (key, at once, text) each, and whether parked.json is too old to
-    say anything. At once: what Claude Code's own pushes cannot see (a pane parked at a start-up
-    prompt, a usage-limit stop flowkit cannot continue, an item turning ready for a device test).
-    The rest (a session waiting on a prompt, an item ready to test) is for the digest alone."""
-    found, stale = [], False
+    """What waits on the user, one (key, at once, text) each, what a person waits on first, and the key
+    prefixes whose said keys stay kept though nothing found holds them: `parked:` while parked.json is
+    too old to say anything, `reply:` while the board cannot be read. At once: what Claude Code's own
+    pushes cannot see (a pane parked at a start-up prompt, a usage-limit stop flowkit cannot continue,
+    an item turning ready for a device test) and a reply ready for a person (a step `(message to …)` of
+    a chain a person asked for, open and waiting for nothing), keyed by its story and words so that a
+    close that lists it again says nothing new. The rest (a session waiting on a prompt, named with the
+    person its chain works for, an item ready to test) is for the digest alone."""
+    found, stale = [], ()
     try:
         data = json.loads(PARKED.read_text())
-        stale = now - data["at"] > PARKED_FRESH
+        stale = ("parked:",) if now - data["at"] > PARKED_FRESH else ()
         for p in [] if stale else data["panes"]:
             where = f"tab {p['tab']}, pane {p['index']}" + (f", story {p['story']}" if p.get("story") else "")
             found.append((f"parked:{p['pane']}:{p['since']}", True, f"a pane is parked at a start-up prompt: {p['line']} ({where})"))
@@ -3878,15 +3914,27 @@ def remind_found(now):
             found.append((f"limit:{path.stem}:{rec.get('at')}", True,
                           f"{rec.get('name') or path.stem[:8]} stopped on the usage limit and flowkit cannot continue it"
                           + (f" (story {rec['story']})" if rec.get("story") else "")))
+    board = remind_board()
+    stale += () if board is not None else ("reply:",)
+    first, people = [], {}  # what a person waits on: their replies, then the sessions of their chains
+    for story in (board or {}).get("stories") or []:
+        for step in story.get("steps") or [] if isinstance(story, dict) else []:
+            if isinstance(step, dict) and step.get("message") and isinstance(step.get("askedBy"), dict) and step.get("ticked") is not True \
+                    and not {"waits", "nothing-now"} & set(step.get("later") or []):
+                first.append((f"reply:{story.get('story')}|{str(step.get('key')).split('|', 2)[-1]}", True,
+                              f"{remind_name(step['askedBy'])} waits: your reply is ready ({story.get('story')})"))
+    for need in (board or {}).get("needsYou") or []:
+        if isinstance(need, dict) and need.get("session") and isinstance(need.get("askedBy"), dict):
+            people[need["session"]] = remind_name(need["askedBy"])
     try:
         rows = backend.agents()
     except (OSError, subprocess.TimeoutExpired, ValueError):
         rows = []
     for row in rows if isinstance(rows, list) else []:
         if isinstance(row, dict) and row.get("status") == "waiting":
-            what = row.get("waitingFor") or "a prompt"
-            found.append((f"waiting:{row.get('sessionId') or row.get('name')}:{what}", False,
-                          f"{row.get('name') or '?'} waits on {what}"))
+            what, who = row.get("waitingFor") or "a prompt", people.get(row.get("sessionId"))
+            (first if who else found).append((f"waiting:{row.get('sessionId') or row.get('name')}:{what}", False,
+                                              (f"{who} waits: " if who else "") + f"{row.get('name') or '?'} waits on {what}"))
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import capacity  # the test queue's reader and its one rule about a gate
     for path in sorted(STORIES.glob("*.tests.md")):
@@ -3897,7 +3945,7 @@ def remind_found(now):
                 found.append((f"test:{story}:{line[0]}", bool(capacity.DEVICE.search(gate)),
                               f"{story}: {line[0]} is ready to test" + (f" on {line[2]}" if line[2] else "")
                               + (f" · Gate: {gate}" if gate else "")))
-    return found, stale
+    return first + found, stale
 
 
 def remind_state():
@@ -3921,10 +3969,10 @@ def remind_pass(found, stale, said, now):
     Every REMIND_EVERY minutes the digest, everything found, unless it is the set the last look
     of that kind saw. Else what is said at once and no reminder has said yet. The state is what
     to keep once the lines are said: a key that is gone is forgotten, so an item that turns ready
-    again is said again, except a parked pane's while parked.json is too old to tell."""
+    again is said again, except one of the prefixes `stale` holds (remind_found)."""
     keys = {key for key, _, _ in found}
     once = said.get("once") if isinstance(said.get("once"), dict) else {}
-    once = {k: v for k, v in once.items() if k in keys or (stale and k.startswith("parked:"))}
+    once = {k: v for k, v in once.items() if k in keys or k.startswith(stale)}
     digest = said.get("digest") if isinstance(said.get("digest"), dict) else {}
     heading, lines = "Needs you now", [text for key, at_once, text in found if at_once and key not in once]
     if now - (digest.get("at") or 0) >= REMIND_EVERY * 60:
