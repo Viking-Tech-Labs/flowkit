@@ -1619,6 +1619,38 @@ class Capacity(unittest.TestCase):
             self.assertEqual(capacity.main(["priority", "a-s1", "on"]), 0)
         self.assertEqual(out.getvalue(), f"id=1 a-s1 (a) · priority on · queue priority #1\nlaunched #1 a-s1 (flowkit-spawn pid {pid})\n")
 
+    def test_your_mark_on_a_task_is_its_story_s_line_and_its_waiting_launches_mark(self):
+        """`priority --story`: a task whether it runs or waits, each of its waiting launches marked as `priority <id>` marks
+        one, which writes its task's line too."""
+        _, rows, _ = self.full_machine()
+        a = self.repo("a")
+        for story, name, tree in (("a", "a-s1", a), ("a", "a-s2", a), ("b", "b-s1", self.repo("b"))):
+            self.story(story, f"# {story}\n")
+            capacity.gate(rows, str(self.sleeper()), tree, story, name, "", [story], {})
+        stamp = r"\d{4}-\d\d-\d\d \d\d:\d\d"
+        self.assertEqual(capacity.prioritize_story(rows, "a", True, {}), (0, "story a · priority on · 2 waiting launches marked"))
+        self.assertEqual([(e["name"], e.get("priority")) for e in capacity.entries()], [("a-s1", True), ("a-s2", True), ("b-s1", None)])
+        coord = {"sessionId": sid("c"), "name": "lead-coord"}
+        self.assertEqual(capacity.prioritize_story(rows, "a", False, coord), (0, "story a · priority off · 2 waiting launches marked"))
+        self.assertRegex((self.claude / "stories" / "a.md").read_text(),
+                         rf"^# a\n> priority on · {stamp} · by you\n> priority off · {stamp} · by lead-coord \({sid('c')}\)\n$")
+        self.assertEqual(capacity.prioritize_story(rows, "other", True, {}), (0, "story other · priority on · 0 waiting launches marked"),
+                         "a task that runs: its line alone")
+        self.assertRegex((self.claude / "stories" / "other.md").read_text(), rf"^> launched other-s1\n> priority on · {stamp} · by you\n$")
+        self.assertEqual(capacity.prioritize(rows, "b-s1", True, {})[0], 0)
+        self.assertRegex((self.claude / "stories" / "b.md").read_text(), rf"^# b\n> priority on · {stamp} · by you\n$", "a launch's mark is its task's")
+        self.assertEqual([(e.get("id"), e["story"], e["on"], e["by"]) for e in self.log_events() if e["event"] == "priority"],
+                         [(None, "a", True, "you"), (None, "a", False, f"lead-coord ({sid('c')})"), (None, "other", True, "you"),
+                          (3, "b", True, "you")])
+        for story in ("nobody", "../stories/a", ""):
+            code, msg = capacity.prioritize_story(rows, story, True, {})
+            self.assertEqual((code, msg.split(":")[0]), (2, f"no story file for {story!r} in {self.claude / 'stories'}"))
+        r = self.cli("priority", "--story", "b", "off")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "story b · priority off · 1 waiting launch marked\n", ""))
+        for args in (("--story", "b", "3", "on"), ("on",), ("--story", "nobody", "on")):
+            self.assertEqual(self.cli("priority", *args).returncode, 2, args)
+        self.assertEqual([(e["name"], e.get("priority")) for e in capacity.entries()], [("a-s1", False), ("a-s2", False), ("b-s1", False)])
+
     def test_a_launchs_priority_flag_wins_over_its_folder_and_a_second_launch_changes_nothing(self):
         _, rows, _ = self.full_machine()
         (self.tmp / "work").mkdir()

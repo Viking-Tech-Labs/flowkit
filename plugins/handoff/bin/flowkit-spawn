@@ -47,8 +47,10 @@
 #   --over-cap             start a new chain even when the machine's slots are all used (the gate)
 #   --priority on|off      the queue's group for this launch should the gate queue it: on among the
 #                          priority ones, off among the rest, over capacity.conf's `priority` folders
-#                          (README, "Priority, and what passes in the queue"). A coordinator passes it
-#                          only on the user's explicit word. A one-off never waits: nothing to order
+#                          (README, "Priority, and what passes in the queue"), and your mark on the task
+#                          (`> priority on|off` in its story file); without it a launch waits with
+#                          the task's mark. A coordinator passes it only on the user's explicit word.
+#                          A one-off never waits: nothing to order
 #   --from-queue <id>      set by `capacity.py drain` for a queued launch: the gate already passed,
 #                          and its entry stays in the queue until SPAWNED or exit 4, a session of
 #                          that name runs (any other end queues it again)
@@ -790,7 +792,10 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         again += [prompt_copy] if prompt_copy else []
         gate = ["gate", "--pid", str(os.getpid()), "--tree", repo, "--story", slug, "--name", name, "--prompt", prompt_copy]
         gate += ["--over-cap"] if over_cap else []
-        gate += ["--priority", priority] if priority else []
+        if priority and not dry:  # your word on the task, whatever becomes of this launch
+            story_note(f"> priority {priority} · {now()}" + (f" · by {by}" if by else ""))
+        mark = priority or b.story_priority(slug)
+        gate += ["--priority", mark] if mark else []
         gate += ["--from-watch", from_watch] if from_watch else []
         gate += ["--creator", by] if by else []
         gate += [f"--about={about}"] if about else []  # one word: a line that starts with a dash is no option of the gate's

@@ -9,6 +9,7 @@ import lastClose from './fixtures/last-close'
 import closedCases from './fixtures/closed'
 import launchedBy from './fixtures/launched-by'
 import launchedRuns from './fixtures/launched-runs'
+import priorityMarkCases from './fixtures/priority-marks'
 import limitRecords from './fixtures/limit-records'
 import refusedRecords from './fixtures/refused-records'
 import requestUrls from './fixtures/request-urls'
@@ -685,7 +686,7 @@ test('the export for scripts names each card\'s sessions, the section of its new
   expect(out.stories.map(s => s.story)).toEqual(snap().cards.map(c => c.story))
   const needy = out.stories.find(s => s.story === 'needy')
   expect(Object.keys(needy ?? {}).sort()).toEqual(
-    ['about', 'aboutProposed', 'asks', 'closes', 'creator', 'forMeFrom', 'links', 'members', 'next', 'sessions', 'state', 'steps', 'story', 'tests', 'touchedMs', 'why', 'workspace'].sort(),
+    ['about', 'aboutProposed', 'asks', 'closes', 'creator', 'forMeFrom', 'links', 'markedPriority', 'members', 'next', 'sessions', 'state', 'steps', 'story', 'tests', 'touchedMs', 'why', 'workspace'].sort(),
   )
   expect(needy).toMatchObject({ state: 'needs-you', why: 'n-s2 waits (permission prompt)', closes: 1, forMeFrom: null })
   expect(needy?.members).toEqual(['needy-report', 'n-s1', 'n-s2'])
@@ -963,7 +964,7 @@ test('a start the user or a coordinator discarded is pending no more, and with n
   const one = of(pend + thrown('p-s2'))
   expect(one.stories[0]).toMatchObject({ state: 'needs-you', why: 'launch pending: p-s3' })
   expect(one.needsYou).toEqual([
-    { kind: 'next', story: 'pend', workspace: 'default', session: null, name: 'p-s3', text: 'launch pending: p-s3', at: NOW - 5 * HOUR },
+    { kind: 'next', story: 'pend', workspace: 'default', session: null, name: 'p-s3', text: 'launch pending: p-s3', at: NOW - 5 * HOUR, askedBy: null },
   ])
   const both = of(pend + thrown('p-s2') + thrown('p-s3', 'pend-coord: started by hand'))
   expect(both.stories[0]).toMatchObject({ state: 'done', why: 'launch discarded: p-s2, p-s3' })
@@ -1234,6 +1235,16 @@ test('a launch marked as a person\'s request: its chain by names alone, the step
     ['side-s2', null],
   ])
   expect(out.handovers[0]?.targets.map(t => [t.name, t.askedBy])).toEqual([['ask-s1', { name: 'Dana', where: 'Slack' }]])
+  // what waits on you carries the person its session's chain works for: none without a mark, a name or a story
+  const waits: Agent[] = ['late-s1', 'side-s1'].map((name, n) => ({ kind: 'interactive', status: 'waiting', name, sessionId: `s${n}`, waitingFor: 'permission prompt' }))
+  const parked = [{ story: 'ask', line: 'Trust this folder?' }]
+  const servers = { ...status, queue: [{ ...first, id: 43, name: 'ask-s3', story: 'ask', asked: null, waits: 'server' }] }
+  expect(exportOf(all, buildSnapshot(all, waits, new Map(), NOW, [], parked), { status: servers, parked }).needsYou.map(n => [n.kind, n.name, n.askedBy])).toEqual([
+    ['prompt', 'late-s1', { name: 'Sam', where: null }],
+    ['prompt', 'side-s1', null],
+    ['parked', null, null],
+    ['launch', 'ask-s3', { name: 'Dana', where: 'Slack' }],
+  ])
   expect(story?.asks).toEqual([
     { launch: 'late-s1', at: NOW - HOUR, name: 'Sam', where: null, state: 'ended' },
     { launch: 'ask-s1', at: NOW - 6 * HOUR, name: 'Dana', where: 'Slack', state: 'needs-you' },
@@ -1243,6 +1254,14 @@ test('a launch marked as a person\'s request: its chain by names alone, the step
   const ticked = build(keys).stories[0]
   expect(ticked?.steps.map(s => s.askedBy)).toEqual([null, null, null])
   expect(ticked?.asks.map(a => a.state)).toEqual(['ended', 'queued'])
+})
+
+test('your priority mark on a task is its markedPriority, as handoff\'s fixture reads it', () => {
+  for (const { case: what, text, mark } of priorityMarkCases) {
+    const story = parseStory('st', text, NOW, true) as Story
+    const [card] = exportOf([story], buildSnapshot([story], [], new Map(), NOW)).stories
+    expect([what, card?.markedPriority]).toEqual([what, mark === 'on'])
+  }
 })
 
 test('a step in three parts: its labels wherever they stand, its key, asksOnly and later from its head, its message', () => {
@@ -1717,20 +1736,20 @@ test('the needs-you items are what waits for the user, each with its story and i
   const out = of({ asked, parked, status: { ...STATUS, queue } })
   const at = Math.round(pending.started * 1000)
   expect(out.needsYou).toEqual([
-    { kind: 'question', story: null, workspace: 'studio', session: 's8', name: 'brain-55', text: pending.said, at, nonce: pending.nonce },
-    { kind: 'question', story: 'chain', workspace: 'default', session: 's3', name: 'c-s3', text: pending.said, at: at + 1000, nonce: 'b2' },
-    { kind: 'question', story: null, workspace: 'studio', session: 'zz', name: null, text: '', at: at + 2000, nonce: 'c3' },
+    { kind: 'question', story: null, workspace: 'studio', session: 's8', name: 'brain-55', text: pending.said, at, nonce: pending.nonce, askedBy: null },
+    { kind: 'question', story: 'chain', workspace: 'default', session: 's3', name: 'c-s3', text: pending.said, at: at + 1000, nonce: 'b2', askedBy: null },
+    { kind: 'question', story: null, workspace: 'studio', session: 'zz', name: null, text: '', at: at + 2000, nonce: 'c3', askedBy: null },
     // in the board's order; a story's session is in its story's workspace, a reporter waits like
     // any other, and brain-55's prompt is its question above
-    { kind: 'prompt', story: 'needy', workspace: 'studio', session: 's5', name: 'n-s2', text: 'permission prompt', at: null },
-    { kind: 'prompt', story: 'chain', workspace: 'default', session: 's0', name: 'chain-report', text: 'permission prompt', at: null },
-    { kind: 'parked', story: 'fin', workspace: 'default', ...none, text: 'Accessing workspace:', at: NOW - 90_000, place: '%7' },
-    { kind: 'parked', story: null, workspace: 'default', ...none, text: 'Trust this folder?', at: null, place: null },
+    { kind: 'prompt', story: 'needy', workspace: 'studio', session: 's5', name: 'n-s2', text: 'permission prompt', at: null, askedBy: null },
+    { kind: 'prompt', story: 'chain', workspace: 'default', session: 's0', name: 'chain-report', text: 'permission prompt', at: null, askedBy: null },
+    { kind: 'parked', story: 'fin', workspace: 'default', ...none, text: 'Accessing workspace:', at: NOW - 90_000, place: '%7', askedBy: null },
+    { kind: 'parked', story: null, workspace: 'default', ...none, text: 'Trust this folder?', at: null, place: null, askedBy: null },
     // a launch that waits for a restore resolves by itself
-    { kind: 'launch', story: 'fresh', workspace: 'studio', session: null, name: 'f-s3', text: why, at: 1786700200000, queueId: 8 },
-    { kind: 'launch', story: null, workspace: 'default', session: null, name: 'adhoc-2', text: why, at: null, queueId: 10 },
+    { kind: 'launch', story: 'fresh', workspace: 'studio', session: null, name: 'f-s3', text: why, at: 1786700200000, queueId: 8, askedBy: null },
+    { kind: 'launch', story: null, workspace: 'default', session: null, name: 'adhoc-2', text: why, at: null, queueId: 10, askedBy: null },
     // the session a close left pending is named: `flowkit-start next` takes it
-    { kind: 'next', story: 'pend', workspace: 'default', session: null, name: 'p-s2', text: 'launch pending: p-s2', at: NOW - 5 * HOUR },
+    { kind: 'next', story: 'pend', workspace: 'default', session: null, name: 'p-s2', text: 'launch pending: p-s2', at: NOW - 5 * HOUR, askedBy: null },
   ])
   const needy = out.stories.filter(s => s.state === 'needs-you').map(s => s.story)
   expect(needy.sort()).toEqual(['fin', 'needy', 'pend'])

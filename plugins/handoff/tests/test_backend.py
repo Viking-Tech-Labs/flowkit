@@ -1327,6 +1327,15 @@ class Workspaces(Case):
         self.story("st", "> workspace a · 2026-01-01 10:00 · default")
         self.assertEqual((self.b.story_workspace("st"), self.b.story_workspace("../stories/st")), ("default", ""))
 
+    def test_your_priority_mark_on_a_task_is_read_as_the_board_reads_it(self):
+        """tests/fixtures/priority-marks.json, whose cases the board's parseStory reads the same (markedPriority)."""
+        for case in json.loads((Path(__file__).parent / "fixtures" / "priority-marks.json").read_text(encoding="utf-8")):
+            self.story("st")
+            (self.b.STATE.parent.parent / "stories" / "st.md").write_bytes(case["text"].encode())
+            self.assertEqual((self.b.priority_mark(case["text"]) or None, self.b.story_priority("st") or None),
+                             (case["mark"], case["mark"]), case["case"])
+        self.assertEqual((self.b.story_priority("gone"), self.b.story_priority("../stories/st")), ("", ""))
+
     def test_the_spawner_is_the_session_this_process_runs_in(self):
         self.b.register(SID, "tmux", "%7", pid=os.getpid(), workspace="studio")
         self.b.register("s-none", "tmux", "%8", pid=os.getppid())
