@@ -5986,6 +5986,123 @@ esac
             self.assertEqual(len(push), 195, "the heading's colon and space count too")
             self.assertTrue(push.endswith("x… (+1 more in remind-latest.md)"))
 
+    def reply_world(self):
+        """Reminders on, nobody at the computer, and a board that prints export.json (`exit 1` in board.sh fails it):
+        one step of dana-copy, a reply Dana waits on, and the session of Dana's chain waiting on a prompt beside
+        another that waits. The handoff module of a copy of the scripts beside that board, loaded."""
+        self.env["XDG_CONFIG_HOME"] = str(self.tmp)
+        self.handoff("conf", "remind", "on")
+        self.idle(3600)
+        self.export, board = self.tmp / "export.json", self.tmp / "board.sh"
+        board.write_text(f"cat {self.export}\n")
+        self.todo_board(f". {board}")
+        self.agents([{"name": "dana-s2", "sessionId": "s9", "status": "waiting", "waitingFor": "permission prompt"},
+                     {"name": "other-s1", "sessionId": "s8", "status": "waiting", "waitingFor": "permission prompt"}])
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            loader = importlib.machinery.SourceFileLoader("flowkit_handoff_reply", str(self.tmp / "plugin" / "scripts" / "handoff.py"))
+            handoff = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+            loader.exec_module(handoff)
+        return handoff, board
+
+    def board_says(self, *steps, needs=True):
+        dana = {"name": "Dana", "where": "Slack"}
+        self.export.write_text(json.dumps({
+            "stories": [{"story": "dana-copy", "steps": [
+                {"key": f"dana-copy|{section}|{words}", "text": words, "message": {"to": "Dana"}, "askedBy": dana, "ticked": False,
+                 "later": [], **more} for section, words, more in steps]}],
+            "needsYou": [{"kind": "prompt", "story": "dana-copy", "session": "s9", "name": "dana-s2", "askedBy": dana if needs else None}]}))
+
+    def test_remind_says_a_reply_ready_for_a_person_at_once_and_once_and_puts_what_a_person_waits_on_first(self):
+        T, H = time.time(), 3600
+        handoff, board = self.reply_world()
+        READY, DANA, OTHER = "Dana waits: your reply is ready (dana-copy)", "Dana waits: dana-s2 waits on permission prompt", \
+            "other-s1 waits on permission prompt"
+        words = "send dana the copy (message to dana): /users/me/dana-copy.reply.md"
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            def look(now, mark=True):
+                found, stale = handoff.remind_found(now)
+                heading, lines, state = handoff.remind_pass(found, stale, handoff.remind_state(), now)
+                if mark:
+                    handoff.remind_mark(state)
+                return (heading, lines) if lines else None
+
+            self.board_says()
+            self.assertEqual(look(T), ("Waiting on you", [DANA, OTHER]), "the first look is a digest: the person's first")
+            self.board_says(("dana-s2", words, {}))
+            self.assertEqual(look(T + 60), ("Needs you now", [READY]), "turning ready: at once")
+            self.assertIsNone(look(T + 120), "once")
+            self.board_says(("dana-s3", words, {}))
+            self.assertIsNone(look(T + 180), "a later close that lists it again: nothing new")
+            for fails in ("exit 1", "echo not a board", f"cat {self.export}; exit 1"):
+                board.write_text(fails)
+                self.assertIsNone(look(T + 240), fails)
+                self.assertIn(f"reply:dana-copy|{words}", handoff.remind_state()["once"], "a board that cannot be read forgets nothing")
+            self.assertEqual(handoff.remind_found(T + 240)[0], [("waiting:s9:permission prompt", False, "dana-s2 waits on permission prompt"),
+                                                                ("waiting:s8:permission prompt", False, OTHER)],
+                             "and says nothing of a person")
+            board.write_text(f"cat {self.export}\n")
+            self.assertIsNone(look(T + 300), "nothing said twice after it")
+            # sent or dropped before the push, waiting on something, or nothing now: not said; optional: said
+            self.board_says(("dana-s3", words, {}), ("dana-s3", "sent (message to dana)", {"ticked": True}),
+                            ("dana-s3", "dropped (message to dana)", {"ticked": True, "dropped": True}),
+                            ("dana-s3", "after the release, the note (message to dana)", {"later": ["waits"]}),
+                            ("dana-s3", "nothing now (message to dana)", {"later": ["nothing-now"]}),
+                            ("dana-s3", "no person (message to dana)", {"askedBy": None}),
+                            ("dana-s3", "no message", {"message": None}),
+                            ("dana-s3", "the thanks, if you like (message to dana)", {"later": ["optional"]}))
+            self.assertEqual(look(T + 360), ("Needs you now", [READY]), "the optional one")
+            self.assertIsNone(look(T + 420))
+            # two hours on, a set the last digest did not see: the person's first, replies then sessions
+            self.assertEqual(look(T + 2 * H + 1), ("Waiting on you", [READY, READY, DANA, OTHER]))
+            # sent: gone from what waits and forgotten, so the same words ready again later are said again
+            self.board_says(needs=False)
+            self.assertIsNone(look(T + 2 * H + 60))
+            self.assertEqual(handoff.remind_state()["once"], {})
+            self.board_says(("dana-s4", words, {}))
+            self.assertEqual(look(T + 2 * H + 120), ("Needs you now", [READY]))
+        self.assertEqual([handoff.remind_name({"name": n}) for n in ("Ünal O'Brien-Smith, Jr. 😀 <b>", "x" * 50, "<>{}", None)],
+                         ["Ünal O'Brien-Smith Jr. b", "x" * 40, "someone", "someone"])
+
+    def test_remind_says_a_ready_reply_once_its_user_leaves_the_computer_and_not_while_away(self):
+        self.reply_world()
+        self.agents([])
+        self.board_says(("dana-s2", "send dana the copy (message to dana)", {}), needs=False)
+        mac = self.tmp / "mac"
+        osascript = self.tmp / "bin" / "osascript"
+        osascript.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" >> {mac}\nexit 0\n")
+        osascript.chmod(0o755)
+        said = self.tmp / "claude" / "flowkit" / "remind.json"
+        remind = lambda: subprocess.run(["python3", str(self.tmp / "plugin" / "scripts" / "handoff.py"), "remind"],
+                                        capture_output=True, text=True, env=self.env).stdout
+        self.idle(5)
+        self.assertRegex(remind(), r"^remind: silent, at the computer")
+        self.flag.write_text("2026-12-18 01:00\n")
+        self.idle(3600)
+        self.assertRegex(remind(), r"^remind: silent, away since 2026-12-18 01:00")
+        self.assertFalse(mac.exists() or said.exists(), "nothing said, nothing kept")
+        self.flag.unlink()
+        self.assertRegex(remind(), r"^remind: sent through macOS notification \(")
+        self.assertEqual(mac.read_text().splitlines()[-1],
+                         "Waiting on you: Dana waits: your reply is ready (dana-copy)")
+        self.assertEqual(remind(), "remind: nothing to say\n")
+
+    def test_remind_reads_a_ready_reply_and_who_waits_from_the_board_itself(self):
+        """The board beside this plugin, on a story a person asked for: its step `(message to …)` and its session that waits."""
+        self.env["XDG_CONFIG_HOME"] = str(self.tmp)
+        self.handoff("conf", "remind", "on")
+        self.idle(3600)
+        stories = self.tmp / "claude" / "stories"
+        stories.mkdir()
+        at = time.strftime("%Y-%m-%d %H:%M", time.localtime(time.time() - 600))
+        (stories / "copy.md").write_text(
+            f"> asked copy-s1 · {at} · Dana, Slack\n> launched copy-s1 · {at} · by you\n## copy-s1 · {at}\nNext: none\n\n"
+            "FOR ME\n1. Send Dana the copy (message to Dana): /Users/me/copy.reply.md\n")
+        self.agents([{"name": "copy-s1", "sessionId": "s-copy", "status": "waiting", "waitingFor": "permission prompt",
+                      "kind": "interactive", "cwd": str(self.tmp)}])
+        self.assertEqual(self.handoff("remind", "--dry-run").stdout.splitlines(), [
+            "remind: not silent", "Waiting on you:", "- Dana waits: your reply is ready (copy)",
+            "- Dana waits: copy-s1 waits on permission prompt"])
+
     def push_answer(self, sid, answer, at):
         """What a PushNotification call made at epoch `at` and its answer leave in a transcript."""
         when = lambda t: datetime.fromtimestamp(t, timezone.utc).isoformat().replace("+00:00", "Z")
