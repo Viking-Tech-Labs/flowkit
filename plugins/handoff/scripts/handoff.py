@@ -261,6 +261,7 @@ REMIND_QUIET = 70  # seconds a rung reporter waits before its push: Claude Code 
 REMIND_WAIT = 150  # seconds a rung reporter has to show its push in its transcript before the next one is rung
 REMIND_RETRY = 10  # minutes before a reminder that nothing carried is tried again
 REMIND_BOARD = 60  # seconds a pass waits for the board's export, which says what a person waits on
+REMIND_KILL = 5  # seconds a board stopped then has to end before it is killed
 REMIND_RING = ("reminder: from flowkit's tick, not the user. Claude Code skips a push for a minute after a line is typed "
                "into a session, this one included, so first run `sleep {quiet}` with the Bash tool, run_in_background "
                "true, and end the turn; when its completion notice arrives, send the user one push notification with the "
@@ -3861,8 +3862,10 @@ def todo_check(dry):
 
 def remind_board():
     """The board's export (`flowkit-board snapshot`, through the shim beside this plugin, as todo_check
-    reaches the board), REMIND_BOARD seconds at most; None when it cannot be read: no board, a
-    non-zero exit, no JSON."""
+    reaches the board), REMIND_BOARD seconds at most, its process group stopped then and killed
+    REMIND_KILL seconds later: a board that hangs never keeps the pass, which holds the reminder's
+    lock. None when it cannot be read: no board, a non-zero exit, no JSON, or an export that could
+    not read the stories folder (its `isStoriesKnown`), which lists no step."""
     try:
         child = subprocess.Popen([sys.executable, str(Path(__file__).resolve().parent.parent / "shims" / "flowkit-board"), "snapshot"],
                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
@@ -3872,15 +3875,18 @@ def remind_board():
     try:
         out = child.communicate(timeout=REMIND_BOARD)[0]
     except subprocess.TimeoutExpired:
-        with contextlib.suppress(OSError):
-            os.killpg(child.pid, signal.SIGTERM)
-        child.communicate()
+        for sig, wait in ((signal.SIGTERM, REMIND_KILL), (signal.SIGKILL, None)):
+            with contextlib.suppress(OSError):
+                os.killpg(child.pid, sig)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                child.communicate(timeout=wait)
+                break
         return None
     try:
         data = json.loads(out) if child.returncode == 0 else None
     except ValueError:
         data = None
-    return data if isinstance(data, dict) else None
+    return data if isinstance(data, dict) and data.get("isStoriesKnown") is not False else None
 
 
 def remind_name(who):

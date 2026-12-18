@@ -6042,6 +6042,10 @@ esac
                              "and says nothing of a person")
             board.write_text(f"cat {self.export}\n")
             self.assertIsNone(look(T + 300), "nothing said twice after it")
+            self.export.write_text(json.dumps({"isStoriesKnown": False, "stories": [], "needsYou": []}))
+            self.assertIsNone(look(T + 310))
+            self.assertIn(f"reply:dana-copy|{words}", handoff.remind_state()["once"],
+                          "an export that could not read the stories folder lists no step: nothing is forgotten by it")
             # sent or dropped before the push, waiting on something, or nothing now: not said; optional: said
             self.board_says(("dana-s3", words, {}), ("dana-s3", "sent (message to dana)", {"ticked": True}),
                             ("dana-s3", "dropped (message to dana)", {"ticked": True, "dropped": True}),
@@ -6062,6 +6066,17 @@ esac
             self.assertEqual(look(T + 2 * H + 120), ("Needs you now", [READY]))
         self.assertEqual([handoff.remind_name({"name": n}) for n in ("Ünal O'Brien-Smith, Jr. 😀 <b>", "x" * 50, "<>{}", None)],
                          ["Ünal O'Brien-Smith Jr. b", "x" * 40, "someone", "someone"])
+
+    def test_remind_gives_up_on_a_board_that_hangs_and_kills_it(self):
+        """Review of PR 49, finding 2: a board that outlives its stop is killed, so the pass, which holds the reminder's
+        lock, ends."""
+        handoff, board = self.reply_world()
+        board.write_text("trap '' TERM\nsleep 40\n")
+        handoff.REMIND_BOARD = handoff.REMIND_KILL = 1
+        began = time.time()
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            self.assertIsNone(handoff.remind_board())
+        self.assertLess(time.time() - began, 20, "not the 40 s the board would have slept")
 
     def test_remind_says_a_ready_reply_once_its_user_leaves_the_computer_and_not_while_away(self):
         self.reply_world()
