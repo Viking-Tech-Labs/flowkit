@@ -147,7 +147,8 @@ cap, first in line) only on the user's word. Where a launch waits in line is its
 (handoff's README, "Priority, and what passes in the queue") until the user says otherwise in so
 many words ("make X priority", "X can wait"): then pass `--priority on|off`, or run
 `flowkit-capacity priority <id|name> on|off` for one that waits already, or `flowkit-capacity
-priority --story <slug> on|off` for a task that runs (each marks the task); never `start` in its
+priority --story <slug> on|off` for a task that runs or has several launches waiting (each marks
+the task; `--story` alone moves all its waiting launches); never `start` in its
 place, which launches over the cap. Exit 3 means the tmux driver and no tmux here: say so (run
 this session inside tmux, or `/handoff:setup` for the background driver) and stop. Exit 8 means a
 folder never trusted: the user runs `claude` there once. Put each worker's Remote Control link on

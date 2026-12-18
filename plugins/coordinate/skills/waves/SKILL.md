@@ -68,8 +68,9 @@ flowkit-capacity start <id> launches it now`) is that launch waiting already: th
 and `flowkit-capacity start <id>` only on the user's word. Where a launch waits in line is its
 folder's word until the user says otherwise in so many words ("make X priority", "X can wait"):
 then `--priority on|off`, or `flowkit-capacity priority <id|name> on|off` for one that waits
-already, or `flowkit-capacity priority --story <slug> on|off` for a task that runs (each marks the
-task), never `start` in its place.
+already, or `flowkit-capacity priority --story <slug> on|off` for a task that runs or has several
+launches waiting (each marks the task; `--story` alone moves all its waiting launches), never
+`start` in its place.
 
 ## 3. Tell, in one line, no question
 
