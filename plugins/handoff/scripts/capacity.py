@@ -953,7 +953,7 @@ def watches():
                     "armed": arm.get("armed"), "polled": arm.get("polled"), "answer": arm.get("answer") or "",
                     "fix": {"name": fix.get("name") or "", "state": fix.get("state") or ""} if fix else None,
                     "waits": waits.get("base") or None, "starts": on.get("prompt") and on.get("name") or None,
-                    "at": arm.get("at"), "says": arm.get("says") or None})
+                    "at": arm.get("at"), "says": arm.get("says") or None, "deadline": arm.get("deadline")})
     return out
 
 

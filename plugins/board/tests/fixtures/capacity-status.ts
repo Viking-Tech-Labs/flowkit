@@ -147,7 +147,8 @@ export default {
       "waits": null,
       "starts": null,
       "at": null,
-      "says": null
+      "says": null,
+      "deadline": null
     },
     {
       "name": "lib!9",
@@ -166,7 +167,8 @@ export default {
       "waits": null,
       "starts": null,
       "at": null,
-      "says": null
+      "says": null,
+      "deadline": null
     },
     {
       "name": "lib!10",
@@ -182,7 +184,8 @@ export default {
       "waits": "lib!9",
       "starts": null,
       "at": null,
-      "says": null
+      "says": null,
+      "deadline": null
     },
     {
       "name": "rerun-cut",
@@ -198,7 +201,8 @@ export default {
       "waits": null,
       "starts": "rerun-s2",
       "at": 1786867200.0,
-      "says": "the release/2.4 branch is cut"
+      "says": "the release/2.4 branch is cut",
+      "deadline": null
     },
     {
       "name": "smoke-up",
@@ -214,7 +218,8 @@ export default {
       "waits": null,
       "starts": "smoke-s2",
       "at": 1786694400.0,
-      "says": "the staging deploy of 2.4"
+      "says": "the staging deploy of 2.4",
+      "deadline": 1787299200.0
     }
   ]
 }
