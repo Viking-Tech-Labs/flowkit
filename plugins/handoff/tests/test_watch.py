@@ -864,6 +864,79 @@ class Stored(Watch):
             self.assertIn(why, out.stderr)
 
 
+class Filed(Watch):
+    """Decision 203: a task a watch writes into stands in the workspace of the watch's repository, its main checkout,
+    else in that of the session that added the watch; a story that names a listed one keeps it."""
+
+    def workspaces(self, **folders):
+        conf = self.tmp / "xdg" / "flowkit" / "workspaces.conf"
+        conf.parent.mkdir(parents=True, exist_ok=True)
+        conf.write_text("".join(f"[{name}]\n" + "".join(f"folder = {f}\n" for f in fs) + "\n" for name, fs in folders.items()))
+
+    def adder(self, workspace=None):
+        """The session that adds the watch, st-s1, filed under `workspace` in flowkit's sessions file."""
+        (self.claude / "sessions").mkdir(exist_ok=True)
+        (self.claude / "sessions" / "999999.json").write_text(json.dumps({"sessionId": SID, "name": "st-s1"}))
+        entry = {"backend": "tmux", "place": "%1", "pid": 999999, **({"workspace": workspace} if workspace else {})}
+        (self.claude / "flowkit" / "sessions.json").write_text(json.dumps({"sessions": {SID: entry}, "places": {}}))
+
+    def lines(self, story="st"):
+        path = self.claude / "stories" / f"{story}.md"
+        return [line for line in path.read_text().splitlines() if line.startswith("> workspace ")] if path.exists() else []
+
+    def test_a_watch_files_its_story_under_its_repository_s_workspace_a_worktree_s_too(self):
+        self.workspaces(mobile=[str(self.repo)], notes=[str(self.tmp / "notes")])
+        self.adder("notes")
+        out = self.watch("add", "--story", "dash-01", "--check", "exit 2", "--name", "dash-01", at=T0)
+        self.assertEqual((out.returncode, out.stderr), (0, ""))
+        self.assertTrue(out.stdout.endswith(" · workspace mobile\n"), out.stdout)
+        self.assertEqual((self.claude / "stories" / "dash-01.md").read_text(),
+                         f"# dash-01\n> workspace dash-01 · {self.stamp(T0)} · mobile\n",
+                         "a task file the watch makes is placed at once, by the repository before the session")
+        self.assertEqual(self.arm("dash-01")["filed"], "mobile")
+        tree = self.tmp / "repo-worktrees" / "w"
+        git(self.repo, "worktree", "add", "-q", "--detach", str(tree))
+        self.add("--check", "exit 2", "--name", "from-tree", cwd=tree)
+        self.assertEqual(self.lines(), [f"> workspace from-tree · {self.stamp(T0)} · mobile"],
+                         "a worktree beside the main checkout is its repository's")
+        self.add("--check", "exit 2", "--name", "again", cwd=tree, at=T0 + 60)
+        self.assertEqual(len(self.lines()), 1, "a story that names a listed workspace keeps it")
+        self.assertEqual(self.arm("again")["filed"], "")
+
+    def test_with_no_workspace_or_two_for_the_repository_the_adding_session_s_files_it(self):
+        self.adder("notes")
+        self.workspaces(notes=[str(self.tmp / "notes")])
+        self.add("--check", "exit 2", "--name", "one")
+        self.assertEqual(self.lines(), [f"> workspace one · {self.stamp(T0)} · notes"], "no workspace lists the repository")
+        self.workspaces(mobile=[str(self.repo)], studio=[str(self.tmp)], notes=[str(self.tmp / "notes")])
+        self.watch("add", "--story", "two", "--check", "exit 2", "--name", "two", at=T0)
+        self.assertEqual(self.lines("two"), [f"> workspace two · {self.stamp(T0)} · notes"],
+                         "two workspaces list the repository (one of them a folder above it): it decides nothing")
+        self.adder()
+        self.watch("add", "--story", "three", "--check", "exit 2", "--name", "three", at=T0)
+        self.assertEqual((self.lines("three"), self.arm("three")["filed"]), ([], ""), "nothing names one: no line, `default`")
+        self.adder("gone")
+        self.watch("add", "--story", "four", "--check", "exit 2", "--name", "four", at=T0)
+        self.assertEqual(self.lines("four"), [], "a workspace that is listed no more names none")
+
+    def test_a_watch_of_an_older_version_files_its_story_at_its_first_poll(self):
+        self.workspaces(mobile=[str(self.repo)])
+        self.add("--check", "exit 2", "--name", "st-up")
+        # as an add of 0.45.0 left it: no `filed`, the story's file without the line
+        path = self.dir / "st-up.json"
+        arm = json.loads(path.read_text())
+        del arm["filed"]
+        path.write_text(json.dumps(arm))
+        (self.claude / "stories" / "st.md").write_text("# st\n> watch st-up · pending · 2026-12-17 16:35")
+        self.poll(T0 + 60, name="st-up")
+        self.assertEqual((self.claude / "stories" / "st.md").read_text(),
+                         f"# st\n> watch st-up · pending · 2026-12-17 16:35\n> workspace st-up · {self.stamp(T0 + 60)} · mobile\n",
+                         "after a line end, where the file's last line has none")
+        self.assertEqual(self.arm("st-up")["filed"], "mobile")
+        self.poll(T0 + 120, name="st-up")
+        self.assertEqual(len(self.lines()), 1, "once")
+
+
 class Launches(Watch):
     """A copy of the plugin's scripts beside a fake flowkit-spawn, which writes down how it was
     called and answers what `spawns` left it. A launch is a detached wrapper's: wait for its trace."""
@@ -1770,6 +1843,113 @@ class Timed(Launches):
 
 
 WATCH_LINES = PLUGIN / "tests" / "fixtures" / "watch-lines.json"
+
+
+class Dated(Launches):
+    """Decision 204: a check that waits until the date it is given, in place of six hours: asked every minute for six
+    hours, then every tenth minute, with no step for the user before that date unless the check itself breaks."""
+    DAY = 86400
+
+    def status(self):
+        return {w["name"]: w for w in json.loads((self.claude / "capacity" / "status.json").read_text())["watches"]}
+
+    def test_a_wait_over_days_ends_at_its_date_and_asks_less_often_after_six_hours(self):
+        until = T0 + 10 * self.DAY
+        out = self.watch("add", "--story", "st", "--check", "echo not yet; exit 2", "--name", "pkg", "--deadline",
+                         self.stamp(until), at=T0)
+        self.assertEqual((out.stdout, out.stderr),
+                         (f"watching pkg · sha {self.pushed[:7]} · until green · deadline {self.stamp(until)}\n", ""))
+        self.assertEqual((self.arm("pkg")["deadline"], self.status()["pkg"]["deadline"]), (until, until),
+                         "the arm and status.json, which the board's export carries")
+        self.assertIn(f" · deadline {self.stamp(until)}", self.watch("list").stdout)
+        self.assertEqual(json.loads(self.watch("list", "--json").stdout)[0]["deadline"], until)
+        watch = self.module()
+        for t, every in [(T0, 1), (T0 + 6 * 3600, 1), (T0 + 6 * 3600 + 1, 10), (T0 + 5 * self.DAY, 10)]:
+            self.poll(t, name="pkg")
+            arm = self.arm("pkg")
+            self.assertEqual((watch.pace(arm, t), arm["targeted"], arm["answer"]), (every, t, "not yet"),
+                             "each ask moves its last move: a poller of 0.45.0 never finds it six hours old")
+        self.assertEqual(self.story(), "", "no step for the user before its date")
+        self.assertEqual(watch.pace({**arm, "deadline": None, "targeted": T0}, T0 + 5 * self.DAY), 1,
+                         "a check with no deadline: every minute, as before")
+        self.poll(until - 1, name="pkg")
+        self.assertEqual(self.story(), "")
+        self.poll(until, name="pkg")
+        said = self.story()
+        self.assertIn(f"\nWatch: no result by {self.stamp(until)} (last answer: not yet) {self.clock(until)} · sha {self.pushed[:7]} "
+                      f"· {round((until - T0) / 60)} min\n", said)
+        self.assertIn(f"\nFOR ME - 1. Look at pkg: no result by {self.stamp(until)}.\n", said)
+        self.assertEqual(self.ops("pkg"), ["add", "deadline", "done"])
+        self.assertEqual(self.events("pkg")[1]["what"], f"no result by {self.stamp(until)} (last answer: not yet)")
+
+    def test_a_dated_wait_keeps_no_computer_awake_after_its_six_hours(self):
+        self.add("--check", "exit 2", "--name", "pkg", "--deadline", self.stamp(T0 + 3 * self.DAY))
+        self.poll(T0 + 7 * 3600, name="pkg")
+        beat = self.dir / "poller.pid"
+        beat.unlink()
+        proc = subprocess.Popen([sys.executable, str(self.script), "run"], cwd=self.tmp,
+                                env={**self.env, "FLOWKIT_WATCH_POLL": "0.2", "FLOWKIT_WATCH_NOW": str(T0 + 7 * 3600)})
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.terminate)
+        self.until(beat.exists, "the poller")
+        for _ in range(3):
+            last = beat.stat().st_mtime
+            self.until(lambda: beat.stat().st_mtime > last, "its next beat")
+        self.assertFalse((self.tmp / "caffeinate.calls").exists(), "asked every tenth minute: nothing kept awake")
+
+    def test_a_check_that_breaks_before_its_date_is_reported(self):
+        self.add("--check", "echo no network >&2; exit 3", "--name", "pkg", "--deadline", self.stamp(T0 + 10 * self.DAY))
+        for n in range(16):
+            self.poll(T0 + n * 60, name="pkg")
+        self.assertEqual((self.arm("pkg")["errors"], self.story()), (16, ""), "fifteen failed asks are no outage yet")
+        self.poll(T0 + 6 * 3600 + 60, name="pkg")
+        self.assertIn("\nFOR ME - 1. Look at pkg: watch broken: no network.\n", self.story(),
+                      "failed asks for six hours: the check is broken, long before its date")
+        check = "gti ls-remote; exit $?"
+        self.add("--check", check, "--name", "cut", "--deadline", self.stamp(T0 + 10 * self.DAY), at=T0 + 7 * 3600)
+        for n in range(15):
+            self.poll(T0 + 7 * 3600 + n * 60, name="cut")
+        said = subprocess.run(["sh", "-c", check], capture_output=True, text=True).stderr.strip().splitlines()[-1]
+        self.assertIn(f"\nFOR ME - 1. Look at cut: watch broken: {said}.\n", self.story().split("\n## ")[-1],
+                      "a check the shell cannot run: after 15 asks, as today")
+        self.add("--check", "exit 3", "--name", "late", "--deadline", self.stamp(T0 + 8 * 3600 + 120), at=T0 + 8 * 3600)
+        self.poll(T0 + 8 * 3600 + 60, name="late")
+        self.poll(T0 + 8 * 3600 + 120, name="late")
+        self.assertIn(f"\nWatch: no result by {self.stamp(T0 + 8 * 3600 + 120)} (last answer: error: the check exited 3) ",
+                      self.story().split("\n## ")[-1], "its date passed while its asks failed")
+
+    def test_what_add_refuses_of_a_deadline_and_what_an_add_again_keeps(self):
+        prompt = self.tmp / "p.md"
+        prompt.write_text("Today: x\n")
+        for args, why in [(("--mr", MR, "--deadline", self.stamp(T0 + self.DAY)), "--deadline is a --check watch's"),
+                          (("--ref", "main", "--deadline", self.stamp(T0 + self.DAY)), "--deadline is a --check watch's"),
+                          (("--check", "exit 2", "--name", "x", "--deadline", "next Friday"), "--deadline takes a local date"),
+                          (("--check", "exit 2", "--name", "x", "--deadline", self.stamp(T0 - 60)), "is not after now"),
+                          (("--check", "exit 2", "--name", "x", "--deadline", self.stamp(T0 + 31 * self.DAY)),
+                           "--deadline is at most 30 days ahead"),
+                          (("--check", "exit 2", "--name", "x", "--at", self.stamp(T0 + 2 * self.DAY), "--deadline",
+                            self.stamp(T0 + self.DAY)), "is not after its --at"),
+                          (("--check", "exit 2", "--name", "x", "--deadline", self.stamp(T0 + self.DAY), "--on-green", str(prompt)),
+                           "its --on-green prompt is one the store keeps until then")]:
+            out = self.watch("add", "--story", "st", *args, at=T0)
+            self.assertEqual((out.returncode, out.stdout), (1, ""), args)
+            self.assertIn(why, out.stderr)
+        self.assertEqual(list(self.dir.glob("*.json")), [])
+        day = time.strftime("%Y-%m-%d", time.localtime(T0 + 2 * self.DAY))
+        self.add("--check", "exit 2", "--name", "pkg", "--deadline", day)
+        until = time.mktime(time.strptime(f"{day} 23:59", "%Y-%m-%d %H:%M"))
+        self.assertEqual(self.arm("pkg")["deadline"], until, "a date alone is the end of that day")
+        self.add("--check", "exit 2", "--name", "pkg", "--says", "the SDK is published", at=T0 + 600)
+        arm = self.arm("pkg")
+        self.assertEqual((arm["deadline"], arm["says"], arm["armed"]), (until, "the SDK is published", T0 + 600),
+                         "added again with none: it keeps its date")
+        out = self.watch("add", "--story", "st", "--check", "exit 2", "--name", "pkg", "--at", self.stamp(until + 60), at=T0 + 660)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("give --deadline anew, or drop the watch first", out.stderr)
+        self.add("--check", "exit 2", "--name", "pkg", "--deadline", self.stamp(T0 + 5 * self.DAY), at=T0 + 720)
+        self.assertEqual(self.arm("pkg")["deadline"], time.mktime(time.strptime(self.stamp(T0 + 5 * self.DAY), "%Y-%m-%d %H:%M")),
+                         "a date given anew replaces it")
+        self.assertEqual(self.ops("pkg"), ["add", "arm", "arm"])
 
 
 class Forge(Watch):
