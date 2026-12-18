@@ -3643,7 +3643,7 @@ def main(argv=None):
     p = sub.add_parser("priority", help="put a waiting launch among the priority ones (on) or the rest (off), "
                        "or with --story mark a task, its waiting launches too")
     p.add_argument("which", nargs="?", metavar="ID|NAME", help="its queue id, or the name of the one queued launch so named")
-    p.add_argument("state", choices=["on", "off"])
+    p.add_argument("state", metavar="on|off")
     p.add_argument("--story", default="", help="the task to mark, whether it runs or waits, in place of ID|NAME")
     p = sub.add_parser("restart-check", help="whether this machine can restart now: safe (exit 0), after what "
                        "(exit 20), unknown (exit 21); writes nothing")
@@ -3785,6 +3785,10 @@ def main(argv=None):
         print(msg, file=sys.stdout if code in (0, QUEUED) else sys.stderr)
         return code
     if args.cmd == "priority":
+        if args.state not in ("on", "off"):  # `priority a-s1`: the one word given is read as the state
+            print(f"capacity: priority takes on or off after a waiting launch's id or name, or after --story <slug>: {args.state!r}",
+                  file=sys.stderr)
+            return 2
         if bool(args.which) == bool(args.story):
             print("capacity: priority takes a waiting launch's id or name, or --story <slug>: one of them", file=sys.stderr)
             return 2

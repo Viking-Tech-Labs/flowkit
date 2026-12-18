@@ -1649,6 +1649,10 @@ class Capacity(unittest.TestCase):
         self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "story b · priority off · 1 waiting launch marked\n", ""))
         for args in (("--story", "b", "3", "on"), ("on",), ("--story", "nobody", "on")):
             self.assertEqual(self.cli("priority", *args).returncode, 2, args)
+        for args in (("b-s1",), ("b-s1", "maybe"), ("--story", "b", "maybe")):  # the state forgotten, or no state
+            r = self.cli("priority", *args)
+            self.assertEqual((r.returncode, r.stdout, r.stderr.splitlines()[-1]), (2, "", "capacity: priority takes on or off after a "
+                             f"waiting launch's id or name, or after --story <slug>: {args[-1]!r}"), args)
         self.assertEqual([(e["name"], e.get("priority")) for e in capacity.entries()], [("a-s1", False), ("a-s2", False), ("b-s1", False)])
 
     def test_a_launchs_priority_flag_wins_over_its_folder_and_a_second_launch_changes_nothing(self):
