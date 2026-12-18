@@ -854,17 +854,17 @@ test('the export carries the open watches and the capacity of status.json, each 
   const why = "no tmux server 'default' runs: start tmux, and the launch goes to its session 'studio'"
   const waiting = { ...first, id: 8, name: 'w-s1', story: 'w', needs: [], queued: 1786700200, why, eta: null, waits: 'server', asked: null }
   const out = exportOf(stories(), snap(), { status: { ...STATUS, queue: [first, waiting] } })
-  const watch = { phase: 'pipeline', fix: null, waits: null, starts: null, at: null, says: null }
+  const watch = { phase: 'pipeline', fix: null, waits: null, starts: null, at: null, says: null, deadline: null }
   expect(out.watches).toEqual([
     { ...watch, name: 'app!12', story: 'demo', state: 'pending', url: `${MR}/12`, armedAt: 1786699400000, polledAt: 1786699940000, answer: 'pipeline running' },
     { ...watch, name: 'lib!9', story: 'side', state: 'fixing', url: `${MR}/9`, armedAt: 1786696400000, polledAt: 1786698200000, answer: 'pipeline failed', fix: { name: 'side-fix-1', state: 'started' } },
     { ...watch, name: 'lib!10', story: 'next', state: 'waiting-base', url: `${MR}/10`, armedAt: 1786697000000, polledAt: 1786698260000, answer: 'pipeline failed', waits: 'lib!9' },
     // a start that waits for its time: asleep until `at`, then asking whether its event came
     { ...watch, name: 'rerun-cut', story: 'rerun', state: 'waiting-at', url: '', armedAt: 1786698000000, polledAt: null, answer: '', starts: 'rerun-s2', at: 1786867200000, says: 'the release/2.4 branch is cut' },
-    { ...watch, name: 'smoke-up', story: 'smoke', state: 'pending', url: '', armedAt: 1786525200000, polledAt: 1786699980000, answer: 'staging still runs 2.3', starts: 'smoke-s2', at: 1786694400000, says: 'the staging deploy of 2.4' },
+    { ...watch, name: 'smoke-up', story: 'smoke', state: 'pending', url: '', armedAt: 1786525200000, polledAt: 1786699980000, answer: 'staging still runs 2.3', starts: 'smoke-s2', at: 1786694400000, says: 'the staging deploy of 2.4', deadline: 1787299200000 },
   ])
-  // a status.json of handoff 0.25.0 or older has no starts, at or says: each is null
-  const older = STATUS.watches.slice(0, 1).map(({ starts, at, says, ...w }) => w)
+  // a status.json of handoff 0.25.0 or older has no starts, at, says or deadline (0.45.0 or older): each is null
+  const older = STATUS.watches.slice(0, 1).map(({ starts, at, says, deadline, ...w }) => w)
   expect(exportOf(stories(), snap(), { status: { ...STATUS, watches: older } }).watches).toEqual([out.watches?.[0]])
   const queued = { tree: '/Users/me/lib', by: 'coordinator' }
   expect(out.capacity).toEqual({

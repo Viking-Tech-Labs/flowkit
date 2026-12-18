@@ -111,6 +111,8 @@ export type Watch = {
   starts?: string | null
   at?: number | null
   says?: string | null
+  // the time a check waits until in place of six hours (epoch s): a status.json of handoff 0.45.0 or older has none
+  deadline?: number | null
 }
 
 // A pane parked at a start-up prompt, from handoff's flowkit/parked.json: claude asked before any

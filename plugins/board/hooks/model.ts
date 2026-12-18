@@ -2391,6 +2391,7 @@ const gateRows = (status: CapacityStatus) => ({
     starts: w.starts ?? null,
     at: msOf(w.at ?? null),
     says: w.says ?? null,
+    deadline: msOf(w.deadline ?? null),
   })),
   capacity: {
     at: msOf(status.at),
