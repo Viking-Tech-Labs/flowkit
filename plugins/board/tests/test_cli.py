@@ -48,6 +48,7 @@ WORLD = {
     "demo": ("> workspace demo-s1 · 2026-08-13 09:00 · billing\n> launched demo-s1 · 2026-08-13 09:00 · by billing-coord "
              "(66666666-5555-5555-5555-555555555555)\n"
              f"> about demo-s1 · 2026-08-13 09:00 · Bill by usage: the invoice runs from the meter, as {MR}/77 began it\n"
+             "> priority on · 2026-08-13 09:30 · by you\n"
              "## demo-s1 · 2026-08-13 10:00\nNext: started demo-s2, demo-review\n\n"
              f"FOR ME\n1. Merge {MR}/12 once it is green.\n2. Say which of the two names stays.\n\n"
              "> handover 0a0b0c0d · demo-s2 · 2026-08-13 10:01\n> launched demo-s2 · 2026-08-13 10:01\n", 1786699000),
@@ -151,6 +152,8 @@ LAUNCHED_RUNS = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fix
 TEST_LINES = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "test-lines.json"
 # Every line a watch writes and whether it is an alarm: the board's copy, and handoff's own.
 WATCH_LINES = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "watch-lines.json"
+# Story files and your priority mark on the task: the board's copy, and handoff's own.
+PRIORITY_MARKS = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "priority-marks.json"
 # Story texts and their FOR ME steps with the keys the board ticks: the board's copy, and handoff's own.
 FOR_ME = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "for-me.json"
 # handoff's record, which a reporter writes its final report with
@@ -465,6 +468,9 @@ class BoardCommand(unittest.TestCase):
 
     def test_the_watch_line_cases_are_handoff_s_own_fixture(self):
         self.assertEqual(module("watch-lines.ts"), json.loads(WATCH_LINES.read_text(encoding="utf-8")))
+
+    def test_the_priority_mark_cases_are_handoff_s_own_fixture(self):
+        self.assertEqual(module("priority-marks.ts"), json.loads(PRIORITY_MARKS.read_text(encoding="utf-8")))
 
     def test_the_for_me_cases_are_handoff_s_own_fixture(self):
         self.assertEqual(module("for-me.ts"), json.loads(FOR_ME.read_text(encoding="utf-8")))

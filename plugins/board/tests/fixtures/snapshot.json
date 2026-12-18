@@ -63,6 +63,7 @@
         "at": 1786554000000,
         "by": "to-do-check"
       },
+      "markedPriority": false,
       "aboutProposed": null,
       "asks": []
     },
@@ -86,6 +87,7 @@
       ],
       "creator": null,
       "about": null,
+      "markedPriority": false,
       "aboutProposed": null,
       "asks": []
     },
@@ -135,6 +137,7 @@
       ],
       "creator": null,
       "about": null,
+      "markedPriority": false,
       "aboutProposed": null,
       "asks": []
     },
@@ -183,6 +186,7 @@
         "session": "12121212-5555-5555-5555-555555555555"
       },
       "about": null,
+      "markedPriority": false,
       "aboutProposed": null,
       "asks": []
     },
@@ -427,6 +431,7 @@
         "at": 1786611600000,
         "by": "demo-s1"
       },
+      "markedPriority": true,
       "aboutProposed": null,
       "asks": []
     },
@@ -454,6 +459,7 @@
         "session": "66666666-5555-5555-5555-555555555555"
       },
       "about": null,
+      "markedPriority": false,
       "aboutProposed": null,
       "asks": []
     },
@@ -481,6 +487,7 @@
         "session": null
       },
       "about": null,
+      "markedPriority": false,
       "aboutProposed": null,
       "asks": []
     },
@@ -508,6 +515,7 @@
         "session": null
       },
       "about": null,
+      "markedPriority": false,
       "aboutProposed": null,
       "asks": []
     },
@@ -531,6 +539,7 @@
       ],
       "creator": null,
       "about": null,
+      "markedPriority": false,
       "aboutProposed": null,
       "asks": []
     },
@@ -580,6 +589,7 @@
       ],
       "creator": null,
       "about": null,
+      "markedPriority": false,
       "aboutProposed": null,
       "asks": []
     },
@@ -654,6 +664,7 @@
       ],
       "creator": null,
       "about": null,
+      "markedPriority": false,
       "aboutProposed": null,
       "asks": []
     }
@@ -856,7 +867,8 @@
       "name": "asker",
       "text": "Two things are open before I change the importer.\n\nThe export has 14 rows without a date.",
       "at": 1786700350250,
-      "nonce": "00112233445566778899aabbccddeeff"
+      "nonce": "00112233445566778899aabbccddeeff",
+      "askedBy": null
     },
     {
       "kind": "prompt",
@@ -865,7 +877,8 @@
       "session": "99999999-5555-5555-5555-555555555555",
       "name": "side-fix-1",
       "text": "permission prompt",
-      "at": null
+      "at": null,
+      "askedBy": null
     },
     {
       "kind": "prompt",
@@ -874,7 +887,8 @@
       "session": "66666666-5555-5555-5555-555555555555",
       "name": "billing-coord",
       "text": "permission prompt",
-      "at": null
+      "at": null,
+      "askedBy": null
     },
     {
       "kind": "parked",
@@ -884,7 +898,8 @@
       "name": null,
       "text": "Do you trust the files in this folder?",
       "at": 1786700300000,
-      "place": "%21"
+      "place": "%21",
+      "askedBy": null
     },
     {
       "kind": "launch",
@@ -894,7 +909,8 @@
       "name": "fresh-s2",
       "text": "no tmux server 'default' runs: start tmux, and the launch goes to its session 'notes'",
       "at": 1786700200000,
-      "queueId": 8
+      "queueId": 8,
+      "askedBy": null
     },
     {
       "kind": "next",
@@ -903,7 +919,8 @@
       "session": null,
       "name": "held-s2",
       "text": "launch pending: held-s2",
-      "at": 1786269600000
+      "at": 1786269600000,
+      "askedBy": null
     }
   ],
   "handovers": [

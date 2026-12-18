@@ -51,7 +51,8 @@ export type About = { text: string; at: number; by: string }
 // its line. creator: who its first `> launched` line says launched it, where no section stands
 // above that line. about: what it is for (aboutOf).
 // asks: its `> asked` lines (a launch marked as a person's request), each with the number of sections
-// above its line.
+// above its line. isMarkedPriority: your priority mark stands, its last `> priority` line saying `on` with no
+// final report (but one asked early) after it, as handoff's backend.py reads it (priority_mark).
 export type Mark = { launch: string; at: number; name: string; where: string | null; after: number }
 export type Story = {
   name: string
@@ -66,6 +67,7 @@ export type Story = {
   // when `flowkit-board apply` last wrote a line of its goal, an `> about` of the check's or an `> unabout`
   keptAt?: number
   asks?: Mark[]
+  isMarkedPriority?: true
   // the session ids of its recorded closes, their `Session: <id>` lines (handoff's capacity.py, SESSION_LINE)
   closedIds?: string[]
 }
@@ -240,6 +242,7 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
   const discarded: { name: string; after: number }[] = []
   let closes = 0
   let workspace = ''
+  let priority = ''
   let creator: Creator | undefined
   // A heading with a time above the first `> launched` line: the story began before that launch.
   let isPastSection = false
@@ -262,6 +265,7 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
     }
     // As handoff's backend.py reads it (story_workspace): the last such line, its last " · " field.
     if (line.startsWith('> workspace ')) workspace = line.includes(' · ') ? strip(line.slice(line.lastIndexOf(' · ') + 3)) : ''
+    priority = /^> priority (on|off) · /.exec(line)?.[1] ?? priority
     const begun = LAUNCHED.exec(line)
     if (begun !== null) {
       const [, session = '', y, mo, d, h, mi] = begun
@@ -299,6 +303,8 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
         }
         sections.push(cur)
         if (!cur.isFinal) closes += 1
+        // a final report ends the task, and your mark with it; one asked early ends nothing
+        if (cur.isFinal && cur.isEarly !== true) priority = ''
         steps = cur.forMe
         isHead = true
       }
@@ -350,6 +356,7 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
     ...(about === undefined ? {} : { about }),
     ...(keptAt === undefined ? {} : { keptAt }),
     ...(asks.length === 0 ? {} : { asks }),
+    ...(priority === 'on' ? { isMarkedPriority: true as const } : {}),
     ...(closedIds.length === 0 ? {} : { closedIds }),
   }
 }
@@ -1937,6 +1944,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
         ],
         creator: story?.creator ?? null,
         about: story?.about ?? null,
+        markedPriority: story?.isMarkedPriority === true,
         // the automatic run's proposal, while the task has no goal and none of apply's lines came after the run: a line
         // keeps its minute alone, so one of the run's own minute counts as after it
         aboutProposed: ((p): { text: string; at: number } | null =>
@@ -1958,7 +1966,8 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
       return { name: q.name, story, workspace: filedIn(q.name, tests), tests }
     }),
     workspaces: [...listed],
-    needsYou,
+    // the person whose request the chain of each one's session works for, as a step's askedBy reads the marks
+    needsYou: needsYou.map(n => ({ ...n, askedBy: n.name === null ? null : markOf(n.story, c => c.names.has(n.name ?? '')) })),
     handovers,
     ...gate,
     ...(gate.capacity === undefined

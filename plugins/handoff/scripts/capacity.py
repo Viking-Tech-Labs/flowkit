@@ -1870,12 +1870,18 @@ def start(rows, which, me, t=None):
     return code, msg
 
 
+def priority_note(story, on, me, t):
+    """Your mark on a task: `> priority on|off · <time> · by <who>` appended to its story's file (backend.priority_mark
+    reads it)."""
+    story_note(story, f"> priority {'on' if on else 'off'} · {time.strftime('%Y-%m-%d %H:%M', time.localtime(t))} · by {runner(me)}")
+
+
 def prioritize(rows, which, on, me, t=None):
     """`priority <id|name> on|off`: a waiting launch's own mark, over its folder's (prioritized): on,
     it waits among the priority ones; off, among the rest, which it leaves again once it has waited
     the wait limit (waited). Under the lock, refused without it, and for an entry in flight, as
-    `drop` is. Logged as `priority`, status.json written; the message gives its place as `status`
-    does. (exit code, message)"""
+    `drop` is. Logged as `priority`, status.json written, and its task marked too (priority_note); the
+    message gives its place as `status` does. (exit code, message)"""
     t = now() if t is None else t
     cfg = load_config()
     with lock(float(os.environ.get("FLOWKIT_CAPACITY_LOCK_WAIT") or 10)) as got:
@@ -1890,6 +1896,7 @@ def prioritize(rows, which, on, me, t=None):
             return 1, f"id={e['id']} {name} is launching (flowkit-spawn pid {e['flight'].get('pid')}): not changed"
         write_json(state_dir() / "queue" / f"{e['id']}.json", {**{k: v for k, v in e.items() if k != "id"}, "priority": on})
         log("priority", t, id=e["id"], name=name, story=story, on=on, by=runner(me))
+        priority_note(story, on, me, t)
         write_status(rows, t)
         line = in_line(entries(), cfg, t)
         n = next(n for n, x in enumerate(line, 1) if x["id"] == e["id"])
@@ -1901,6 +1908,27 @@ def prioritize(rows, which, on, me, t=None):
     if part in ("watch", "first"):
         return 0, said + " · it goes first anyway"
     return 0, said + ("" if on else f" · it has waited {cfg['wait_minutes']} minutes: priority all the same")
+
+
+def prioritize_story(rows, story, on, me, t=None):
+    """`priority --story <slug> on|off`: your mark on a task, whether it runs or waits: its line (priority_note),
+    then each of its waiting launches not in flight gets the mark `priority <id|name>` gives one. Refused for a
+    story with no file (exit 2), and without the lock. Logged as `priority` with the story, status.json written.
+    (exit code, message)"""
+    t = now() if t is None else t
+    if not (re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", story) and (claude_dir() / "stories" / f"{story}.md").is_file()):
+        return 2, f"no story file for {story!r} in {claude_dir() / 'stories'}: nothing was changed"
+    with lock(float(os.environ.get("FLOWKIT_CAPACITY_LOCK_WAIT") or 10)) as got:
+        if not got:
+            return 1, "capacity: the lock stayed busy: nothing was changed; run it again"
+        refresh(rows, t)
+        priority_note(story, on, me, t)
+        marked = [e for e in entries() if e.get("story") == story]
+        for e in marked:
+            write_json(state_dir() / "queue" / f"{e['id']}.json", {**{k: v for k, v in e.items() if k != "id"}, "priority": on})
+        log("priority", t, story=story, on=on, by=runner(me))
+        write_status(rows, t)
+    return 0, f"story {story} · priority {'on' if on else 'off'} · {len(marked)} waiting launch{'' if len(marked) == 1 else 'es'} marked"
 
 
 def drop(rows, which, me, t=None):
@@ -3612,9 +3640,11 @@ def main(argv=None):
     p.add_argument("which", metavar="ID|NAME", help="its queue id, or the name of the one queued launch so named")
     p = sub.add_parser("drop", help="take a waiting launch out of the queue")
     p.add_argument("which", metavar="ID|NAME", help="its queue id, or the name of the one queued launch so named")
-    p = sub.add_parser("priority", help="put a waiting launch among the priority ones (on) or the rest (off)")
-    p.add_argument("which", metavar="ID|NAME", help="its queue id, or the name of the one queued launch so named")
+    p = sub.add_parser("priority", help="put a waiting launch among the priority ones (on) or the rest (off), "
+                       "or with --story mark a task, its waiting launches too")
+    p.add_argument("which", nargs="?", metavar="ID|NAME", help="its queue id, or the name of the one queued launch so named")
     p.add_argument("state", choices=["on", "off"])
+    p.add_argument("--story", default="", help="the task to mark, whether it runs or waits, in place of ID|NAME")
     p = sub.add_parser("restart-check", help="whether this machine can restart now: safe (exit 0), after what "
                        "(exit 20), unknown (exit 21); writes nothing")
     p.add_argument("--json", action="store_true", help="print it as JSON (new, not yet stable)")
@@ -3755,7 +3785,11 @@ def main(argv=None):
         print(msg, file=sys.stdout if code in (0, QUEUED) else sys.stderr)
         return code
     if args.cmd == "priority":
-        code, msg = prioritize(rows, args.which, args.state == "on", self_session(rows))
+        if bool(args.which) == bool(args.story):
+            print("capacity: priority takes a waiting launch's id or name, or --story <slug>: one of them", file=sys.stderr)
+            return 2
+        code, msg = (prioritize(rows, args.which, args.state == "on", self_session(rows)) if args.which else
+                     prioritize_story(rows, args.story, args.state == "on", self_session(rows)))
         print(msg, file=sys.stderr if code else sys.stdout)
         if not code:
             for e in drain(rows):  # one it moved up may start now

@@ -412,6 +412,29 @@ class Session(Case):
         self.assertTrue(Path(json.loads((queue / "1.json").read_text())["prompt"]).is_file(), "the queued launch keeps its prompt")
         self.assertEqual(self.started(), [])
 
+    def test_a_launch_s_priority_is_your_mark_on_its_task_and_a_launch_without_one_waits_with_the_task_s(self):
+        (self.config / "capacity.conf").write_text(f"priority = {self.shop}\n[{self.shop}]\nresource simulator = a device check\n")
+        lease = self.tmp / ".claude" / "capacity" / "resources" / "simulator.json"
+        lease.parent.mkdir(parents=True)
+        lease.write_text(json.dumps({"session": f"launch:{os.getpid()}", "name": "other-s2", "taken": time.time()}))
+        story, queue = self.tmp / ".claude" / "stories" / "st.md", self.tmp / ".claude" / "capacity" / "queue"
+
+        def launch(name, *more):
+            code, answer, err = self.spawn("--repo", str(self.shop), "--name", name, "--story", "st", *more, self.prompt("Needs: simulator\n"))
+            self.assertEqual(code, 0 if "--dry-run" in more else 11, err)
+            return json.loads((queue / f"{answer['queue']['id']}.json").read_text()).get("priority") if code == 11 else None
+
+        self.assertIsNone(launch("st-s1"), "a folder's line alone marks no task, and its launch carries no mark")
+        self.assertNotIn("> priority", story.read_text())
+        launch("st-s2", "--priority", "off", "--dry-run")
+        self.assertNotIn("> priority", story.read_text(), "a dry run writes nothing")
+        self.assertIs(launch("st-s2", "--priority", "off"), False)
+        self.assertRegex(story.read_text(), r"\n> priority off · \d{4}-\d\d-\d\d \d\d:\d\d · by you\n")
+        self.assertIs(launch("st-s3"), False, "a launch into the marked task waits with its mark")
+        self.assertIs(launch("st-s4", "--priority", "on"), True)
+        self.assertEqual(story.read_text().count("> priority "), 2)
+        self.assertEqual(self.started(), [])
+
     @unittest.skipUnless(shutil.which("tmux"), "needs tmux")
     def test_with_tmux_a_start_needs_a_place_and_waits_for_a_server_or_says_so(self):
         """The tmux driver, outside tmux: a workspace without a target has no place (exit 3, with the

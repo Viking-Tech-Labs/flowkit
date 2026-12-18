@@ -881,6 +881,36 @@ def story_workspace(story, known=None):
     return last if last in known else ""
 
 
+# A final report that ends a task, as the board's parseStory reads its heading (HEADING, not EARLY): JavaScript's
+# `\d` and `\s` spelled out, since Python's own differ.
+FINAL = re.compile("## Final report · [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}"
+                   "[\t\n\v\f\r \xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]*\\Z")
+
+
+def priority_mark(text):
+    """Your priority mark in a story file's text: "on" or "off", its last `> priority on|off · <time> · by
+    <who>` line's, "" without one and once a final report (not one asked early) stands after it, which ends
+    the mark with the task. The board's markedPriority reads the same (tests/fixtures/priority-marks.json).
+    A line ends at a line feed and nowhere else."""
+    mark = ""
+    for line in text.split("\n"):
+        if line.startswith(("> priority on · ", "> priority off · ")):
+            mark = line.split()[2]
+        elif FINAL.match(line):
+            mark = ""
+    return mark
+
+
+def story_priority(story):
+    """priority_mark of a story's file, "" without one."""
+    if not NAMED.match(story or ""):
+        return ""
+    try:
+        return priority_mark((STATE.parent.parent / "stories" / f"{story}.md").read_bytes().decode("utf-8", errors="replace"))
+    except OSError:
+        return ""
+
+
 def folder_workspace(folder, known=None):
     """The one workspace that lists the folder, or one above it; "" when none does and when more
     than one does: a folder two workspaces work in decides nothing."""
