@@ -1075,9 +1075,10 @@ asked and never the reply's words, the name cut to letters, digits, spaces and `
 characters. A close or a final report that lists the step again says nothing new. The digest puts
 what a person waits on first: those replies, then the sessions that wait in a chain a person asked
 for (`<name> waits: <session> waits on <what>`), then the rest as before. It reads the board's
-export for these (`flowkit-board snapshot`, only when a pass is not silent); with no board, or one
-that fails, none of them and the rest as before, and what was said of them stays said. A reply said
-through the macOS notification alone counts as said, as any reminder does.
+export for these (`flowkit-board snapshot`, only when a pass is not silent); with no board, one
+that fails, one that has not answered in 60 seconds (stopped then) or one that could not read the
+stories folder, none of them and the rest as before, and what was said of them stays said. A reply
+said through the macOS notification alone counts as said, as any reminder does.
 
 `handoff.py remind --dry-run` prints what a pass would say now and why it would stay silent; it
 sends nothing and keeps nothing. The ring line is a line flowkit types: it never counts as you
@@ -1712,9 +1713,12 @@ and the rest, and a launch that fits starts ahead of one that waits for slots:
   appending `> priority on · <time> · by <who>` (`off` for off; `<who>` as on a `> launched` line)
   to the story's file and giving each of the task's waiting launches the mark `priority <id> on|off`
   gives one. `flowkit-capacity priority <id|name> on|off` writes its launch's task's line too, and
-  so does `flowkit-spawn --priority on|off`. A launch into a task whose mark stands, with no
-  `--priority` of its own, is queued with that mark. The mark ends with the task: a final report
-  (not one asked early) after its line ends it, and a later launch carries none until a new line.
+  so does `flowkit-spawn --priority on|off`; each moves that one launch, and the task's other
+  waiting launches keep their place until `priority --story` marks them. A launch into a task
+  whose last such line stands, with no `--priority` of its own, is queued with it: `on` among the
+  priority ones, `off` among the rest, over its folder's word. The mark ends with the task: a
+  final report (not one asked early) after its line ends it, and a later launch carries none until
+  a new line.
   A `priority =` folder marks no task. The board's export gives it as each story's
   `markedPriority`, so that an app can tell what you called priority in your own words.
 - `status` numbers the queued launches in the drain's order, the whole line, and names the group
@@ -2713,7 +2717,8 @@ New in 0.46.0, and not yet stable: a watch files its story too. A task that only
 `flowkit-watch add` writes `> workspace <watch name> · <time> · <name>` when its story's file names
 no listed workspace (and a watch an older version added writes it at its first poll by this
 version): the one workspace that lists the watch's repository, its main checkout, so a worktree
-beside it counts; else the workspace of the session that added it; with neither, no line. A story
+beside it counts; else the workspace of the session that added it; with neither, no line, and a
+file that cannot be written gets none and stops no watch (logged as `error`). A story
 that has its line keeps it, and the watch's line binds the story's later launches as a launch's
 does. A `--check` watch's repository is the folder `add` runs in: add it from the repository it
 waits on, or give `--tree`.
