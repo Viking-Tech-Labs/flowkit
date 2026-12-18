@@ -2218,6 +2218,8 @@ class Lines(Watch):
         request = self.arm()
         self.add("--check", "exit 2", "--name", "cut", "--on-green", str(prompt), "--left", "nothing left")
         check = self.arm("cut")
+        self.add("--check", "exit 2", "--name", "dated", "--deadline", self.stamp(T0 + 3 * 86400))
+        dated = self.arm("dated")
         spec = importlib.util.spec_from_file_location("flowkit_watch_lines", WATCH)
         watch = importlib.util.module_from_spec(spec)
         self.addCleanup(time.tzset)
@@ -2254,6 +2256,7 @@ class Lines(Watch):
                 (4, "no result after the merge", end("report", "merged; no result in 6 h (last answer: running)",
                                                      phase="target"), True),
                 (4, "a check's start left to you", end("report", "no result in 6 h (last answer: not yet)", arm=check), True),
+                (4, "a check's date passed", end("report", "no result by 2027-01-15 08:00 (last answer: not yet)", arm=dated), True),
                 (4, "a check's red", end("red", "check red: release 2.4 was deleted", arm=check), True),
             ]
             # the paths and the commit are this run's: written as the docs write them
