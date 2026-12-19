@@ -1921,16 +1921,17 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
       return snap.isAgentsKnown && !isStarting ? 'ended' : 'working'
     }
     // a session left for the user to start is the user's only until it runs or waits in the queue
+    const left = new Set([...owed].filter(([n, kind]) => kind === 'pending' && !chips.some(c => c.name === n) && waits(n) === undefined).map(([n]) => n))
     const states = [...owed].map(([n, kind]) => {
-      const named = chips.filter(c => c.name === n)
       if (kind === 'watching') return 'open' as const
-      return kind === 'pending' && named.length === 0 && waits(n) === undefined ? ('needs-you' as const) : stateOf(named, n)
+      return left.has(n) ? ('needs-you' as const) : stateOf(chips.filter(c => c.name === n), n)
     })
     // a final report ends it, but for a session its window launched that runs with no close of its own (195)
     const runs = launches.filter(n => owed.has(n) && chips.some(c => c.name === n && c.state !== 'ended'))
-    if (last?.isFinal === true && last.isEarly !== true)
+    if (last?.isFinal === true && last.isEarly !== true) {
       states.splice(0, states.length, ...(runs.length === 0 ? ['done' as const] : runs.map(n => stateOf(chips.filter(c => c.name === n), n))))
-    else if (states.length === 0)
+      left.clear()
+    } else if (states.length === 0)
       states.push(last === undefined ? stateOf((card?.chips ?? []).filter(c => !c.isReporter && c.state !== 'ended'), null) : last.nexts.some(n => n.kind === 'other') ? 'needs-you' : 'done')
     const urls = [...new Set(w.sections.flatMap(s => s.links.map(canonical)).filter((u): u is string => u !== null))]
     const requests = urls.map(url => request({ ref: url, number: Number(/(\d+)$/.exec(url)?.[1]), url }))
@@ -1942,9 +1943,12 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
       else if (isOpen) state = 'open'
     }
     const mine = new Set([...owed.keys(), ...closed])
-    const isStep = (card?.steps ?? []).some(s => beside.ticks?.[s.key] !== true && w.sections.some(x => x.name === s.from && x.at === s.at))
-    const isAsked = chips.some(c => (mine.has(c.name) || (w.how === 'into' && card?.chips.includes(c) === true)) && asking(c))
-    if (isStep || isAsked) state = 'needs-you'
+    // what holds it at needs-you: the open steps of its window and the one that holds a start left to the user, and who asks
+    const steps = (card?.steps ?? []).filter(
+      s => beside.ticks?.[s.key] !== true && (w.sections.some(x => x.name === s.from && x.at === s.at) || left.has(startsOf(s)?.name ?? '')),
+    )
+    const askers = chips.filter(c => (mine.has(c.name) || (w.how === 'into' && card?.chips.includes(c) === true)) && asking(c))
+    if (steps.length > 0 || askers.length > 0) state = 'needs-you'
     const waiting = [...owed.keys()].map(waits).find(q => q !== undefined)
     const its = w.name === null ? w.sections.filter(s => !s.isFinal).map(s => s.name) : [w.name]
     return {
@@ -1959,6 +1963,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
       requests,
       outputs: (beside.outputs?.get(w.story) ?? []).filter(o => o.at >= w.at && (w.until === null || o.at < w.until)),
       closedAt: last?.at ?? null,
+      needs: { steps: steps.map(s => s.key), sessions: askers.map(c => c.id).filter(id => id !== '') },
     }
   }
   const handovers = (beside.handed ?? [])

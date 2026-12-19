@@ -1038,7 +1038,11 @@
           "eta": null,
           "requests": [],
           "outputs": [],
-          "closedAt": null
+          "closedAt": null,
+          "needs": {
+            "steps": [],
+            "sessions": []
+          }
         }
       ],
       "reply": {
