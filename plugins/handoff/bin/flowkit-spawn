@@ -68,7 +68,8 @@
 #                          coordinator already (exit 4, naming it)
 #   --no-wait              a launch hold is a refusal (exit 15), not a wait
 #   --compact <percent>    the share of the context window at which the session compacts itself
-#   --orders <file>        a file added to the end of the session's system prompt
+#   --orders <file>        a file added to the end of the session's system prompt; a queued launch reads it
+#                          when it starts
 #   --about <line>         what the task is for: `> about <name> · <YYYY-MM-DD HH:MM> · <line>` in the
 #                          story's file, after the launch's `> launched` line, while that file has no
 #                          `> about` line of a launch yet (a To Do Check's is none); the board takes it as
@@ -787,6 +788,7 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         again += [] if rc else ["--no-rc"]
         again += ["--new"] if force_new else []
         again += ["--force"] if force else []
+        again += ["--orders", os.path.abspath(orders)] if orders else []
         again += ["--target", target] if target else []
         again += ["--from-watch", from_watch] if from_watch else []
         again += [prompt_copy] if prompt_copy else []

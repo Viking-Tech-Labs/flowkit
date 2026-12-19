@@ -10,6 +10,7 @@
   flowkit-start waiting
   flowkit-start found
   flowkit-start next <name> [--confirm <model>/<effort>] [--dry-run]
+  flowkit-start done <step key>... [--confirm <model>/<effort>] [--dry-run]
   flowkit-start tmux <workspace> [--dry-run]
   flowkit-start new <name> --folder <path> [--folder <path>…] [--target <server>/<session>]
                     [--story <slug>…] (--take <session> | [<prompt file>] [--confirm <model>/<effort>])
@@ -18,14 +19,14 @@
 
 The workspace list with each workspace's target and folders; a workspace's coordinator; a session
 of a story or a one-off at the rung of its kind; the sessions a close left for you to start, and
-one of them started; the coordinators that run outside a listed workspace, with what each
-launched; the workspace's tmux server, by your own tmux_cmd= line; a workspace appended
-to workspaces.conf with its coordinator, started or taken; a start that waits, ended by hand. Each
-session's start goes through flowkit-spawn, in the workspace's place or in the background, with
-the gates of a start by hand: nothing while the away flag is in effect, an effort above xhigh only
-with --confirm. The answer is one JSON object on stdout. `flowkit-start --help` has the rest: the
-object's keys, the refusals' words, the exit codes; docs/extending.md in the flowkit repository
-says what of it is stable.
+one of them started, by its name or by the to-do that holds it, marked done; the coordinators
+that run outside a listed workspace, with what each launched; the workspace's tmux server, by your
+own tmux_cmd= line; a workspace appended to workspaces.conf with its coordinator, started or taken;
+a start that waits, ended by hand. Each session's start goes through flowkit-spawn, in the
+workspace's place or in the background, with the gates of a start by hand: nothing while the away
+flag is in effect, an effort above xhigh only with --confirm. The answer is one JSON object on
+stdout. `flowkit-start --help` has the rest: the object's keys, the refusals' words, the exit
+codes; docs/extending.md in the flowkit repository says what of it is stable.
 
 The command is the handoff plugin's own (`handoff.py start`). `/handoff:setup-tmux` and the
 timer's setup copy this file to ~/.local/bin, kept at the plugin's version at every session start:
