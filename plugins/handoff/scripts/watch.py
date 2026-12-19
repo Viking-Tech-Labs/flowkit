@@ -827,7 +827,7 @@ def command(arm, cmd):
     if code == 1:
         return answer("red", f"check red: {last}" if last else "check red")
     if code == 2:
-        return answer("pending", last or "pending")
+        return answer("pending", last or err or "pending")  # a command's usage error exits 2, too: `list` then shows it
     raise (Unrunnable if code in (126, 127) else Broken)(err or last or f"the check exited {code}")
 
 
@@ -1110,7 +1110,7 @@ def doze(arm, t):
     push, a rerun at the same head, the merge, the request closed, a merge that is now blocked): the
     arm is pending again, its six hours and its wait for the merge count from now, what its end left
     the user is the watch's again (rearmed) and the answer is handled as any is. An ask that fails
-    changes nothing. After seven days of this it ends, with a section of its own in the place of the
+    ends nothing. After seven days of this it ends, with a section of its own in the place of the
     one it slept on. Nothing is asked while that one is still being written, by the wrapper of a fix
     slice that did not start or by whoever takes over a dead poller's close: the arm that writes it is
     no other watch, and there is nothing to take over yet. Once another arm of its request is awake in
@@ -1123,7 +1123,8 @@ def doze(arm, t):
     other = next((a for a in found if a["name"] != arm["name"] and a["state"] != "sleeping" and a["story"] == arm["story"]
                   and all(a.get(k) == arm.get(k) for k in ("kind", "project", "iid"))), None)
     if other:
-        lost = [] if other["on_green"] == on else [call for call in (on["run"] and f"`{on['run']}`", on["prompt"] and on["name"]) if call]
+        same = all(other["on_green"][k] == on[k] for k in ("run", "name"))  # its prompt may be a copy of the other's
+        lost = [] if same else [call for call in (on["run"] and f"`{on['run']}`", on["prompt"] and on["name"]) if call]
         if retire(arm, t, f"{other['name']} watches its request", "superseded"):
             note(arm, f"asleep no longer: {other['name']} watches {arm['url']} now"
                  + (f"; its on-green is not that watch's: {', '.join(lost)}" if lost else ""), t)
@@ -1331,7 +1332,8 @@ def hand_over(arm, t):
     """A blocked arm's heir, the next name: the watch goes on under it in the merge phase, with this
     arm's flags and on-green and with what was reported, so one reason is told once per head. The
     heir of an end the watch sleeps on (its outcome's `sleeps`) is `sleeping`, in the arm's phase and
-    at its head, with the answer that was told: doze() asks it. The
+    at its head, with the answer that was told: doze() asks it, for days, so an on-green prompt from
+    outside the store is kept there from now (keep_prompt). The
     name is written down first: a poller that takes over a dead one's close makes no second heir.
     The arm with the step done, or None once it changed."""
     if not arm.get("heir"):
@@ -1345,7 +1347,8 @@ def hand_over(arm, t):
             out = arm["outcome"]
             left = ("closer", "claimed", "outcome", "heir", "next") + (("fix", "red", "waits") if out.get("sleeps") else ())
             heir = {**{k: v for k, v in arm.items() if k not in left}, "name": name, "rev": 1, "added": t, "did": [], "worktree": "",
-                    **({"state": "sleeping", "errors": 0, "asleep": {"since": t, "said": out["sleeps"], "what": out["what"]}}
+                    **({"state": "sleeping", "errors": 0, "asleep": {"since": t, "said": out["sleeps"], "what": out["what"]},
+                        "on_green": keep_prompt(arm["on_green"], t)}
                        if out.get("sleeps") else
                        {"state": "pending", "reported": (arm.get("reported") or []) + [[out["what"], arm["sha"]]]})}
             cap.write_json(watches() / f"{name}.json", heir)
