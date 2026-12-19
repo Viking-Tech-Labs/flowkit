@@ -1183,15 +1183,23 @@ class Capacity(unittest.TestCase):
             self.assertEqual(capacity.drain([], t=t + 60), [], "not before its retry time")
             self.assertEqual(len(capacity.drain([], t=t + 5 + capacity.RETRY)), 1)
         # this flowkit-spawn died before it could give back: the next refresh finds its marker dead
-        free = []
+        free, record = [], capacity.record
         with mock.patch.object(capacity, "tell", side_effect=lambda text: free.append(self.lock_free())) as told, \
+                mock.patch.object(capacity, "record", side_effect=lambda *a: free.append(self.lock_free()) or record(*a)), \
                 mock.patch.object(capacity, "RETRY_TRIES", 2):
             capacity.take([], "nobody", set(), t=t + 400)
-        self.assertEqual(free, [True], "the user is told once the lock is given back, never under it")
+        self.assertEqual(free, [True, True], "the story and the user are told once the lock is given back, never under it")
         self.assertEqual((capacity.entries(), capacity.markers()), ([], []))
         self.assertEqual([e["event"] for e in self.log_events()][-2:], ["reclaim", "give-up"])
         self.assertEqual(self.log_events()[-1]["why"], "no session came up")
-        self.assertIn("2 tries, not queued again", (self.claude / "stories" / "demo.md").read_text())
+        said = (self.claude / "stories" / "demo.md").read_text()
+        self.assertIn("2 tries, not queued again\n", said)
+        # no session's close, and with no saved prompt left nothing to start (test_start has one that starts)
+        self.assertIn(f"\n## queue-1 · {time.strftime('%Y-%m-%d %H:%M', time.localtime(t + 400))}\nWatch: demo-s1 not started after 2 tries "
+                      f"{capacity.clock(t + 400)}\nNext: none\nDONE - nothing new\nFOR ME - Look at why demo-s1 does not start: no session "
+                      "came up.\n", said)
+        self.assertIn("   What to do: demo-s1's saved prompt, ``, is gone, so nothing can start it: ", said)
+        self.assertNotIn("Starts:", said)
         told.assert_called_once()
         self.assertEqual(self.queue_files(), [], "given up: its entry is gone, in flight or not")
 
