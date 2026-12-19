@@ -46,6 +46,14 @@ by every session that has the board open. A card with more than five steps lists
 its last line shows them all. Stories untouched for a week, and done ones after three days (unless
 a step of theirs is still open), fold into one line that unfolds.
 
+New in 0.24.0, with `handoff` 0.49.0: a step that holds a saved session's start (its last words are
+`Starts: <session>`, the `handoff` README's "A to-do that holds a start") has `start <session>` beside
+it while that session waits. One press marks the step done and starts the session, through
+`handoff`'s `flowkit-start done <key>`: what that refuses (you are marked away, uncommitted changes,
+an effort above `xhigh`, which a session's Pane cannot say yes to for you) is said under the step, which
+stays open. The `[ ]` and the text tick alone, as before: they start nothing, and the session waits on
+with `start <session>` still beside the ticked step.
+
 ## What it reads
 
 - `~/.claude/stories/<story>.md`: sections `## <session> · <YYYY-MM-DD HH:MM>` with their `Next:` lines
@@ -84,9 +92,12 @@ a step of theirs is still open), fold into one line that unfolds.
   prompt is answered; a file older than five minutes is ignored.
 - `~/.claude/flowkit/board-ticks.json`, when it exists: the FOR ME ticks (below, "`flowkit-board tick`
   and `untick`: the ticks' file").
+- `~/.claude/flowkit/waiting/*.json` (new in 0.24.0): the saved sessions that wait for your start, as
+  `handoff`'s closes leave them, and whether each one's saved prompt is still there.
 
 The Pane writes one thing, a tick, and that through `flowkit-board tick` and `untick`, and once the
-carry through `flowkit-board carry` (the same section). For this release it keeps a copy
+carry through `flowkit-board carry` (the same section); `start <session>` runs `flowkit-start done`, the
+copy in `~/.local/bin` or the installed `handoff`'s own. For this release it keeps a copy
 of the ticks in the plugin's own store too (the same section says why).
 
 ## The test queue
@@ -513,6 +524,7 @@ launches, and the stories. Every item has:
 | `session`, `name` | the session's id and its name, `null` where there is none or `claude agents` does not list it; a `launch` has the name of the session it starts, and a `next` (new with `flowkit-start next`, not yet stable) the name of the session its story's last close left pending, the first where it left several, `null` for a free-text `Next:` |
 | `text` | what to show |
 | `at` | since when it waits, or `null` where nobody knows |
+| `starts` | new in 0.24.0, not yet stable, on a `next` alone: one `{name, step}` for each session the story's last close left for you to start (every one its `text` speaks of; `[]` for a free-text `Next:`). `step` is the `key` of the open step whose own `starts` names that session ("What a To Do page reads" below), the newest where two do, else `null` |
 | `askedBy` | new in 0.23.0, not yet stable: `{name, where}`, the person whose request the session's chain works for ("What a To Do page reads" below: the chain of an `> asked` line whose names hold the item's `name`), else `null`; `null` for a `parked` pane |
 
 | `kind` | Is | Its `text` | Its own key |
@@ -583,6 +595,18 @@ that make them, as `todo.json` does:
 |---|---|
 | `origin` | `{name, at, kind}`: the session the step came from, and when it listed the step. The oldest section of its story's file, a final report included, that lists the same words before its first label (case and spacing aside, as its `key` reads them; the rule `askedBy` follows a step by), whichever section lists it now, but none older than the newest other section whose listing of those words is ticked: words listed again after a tick are another step; a final report's step that is ticked as that section's ("Ticked under an earlier key" below) is that section's step, so its origin is that section. Where that is a final report, whose reporter words each item anew and names the session it came from in an aside (`(v22c, v20)`): the session the item's asides name, the last aside that names one: a section of that name, else of the story's name, a `-` and that name, else one ending in `-` and that name, its newest up to the report; else the close whose `Next: pending` left the session whose launch the item carries; else the report itself. `kind` is `session` (a close), `watch` (a watch's section) or `report` (a final report). On a board of 66 open steps, 42 of them a final report's, this names a session or a watch for 37 of the 42 |
 | `checked` | what the To Do Check's automatic run last said of the step, `{answer, why, at, parts, person, checkedAt}` ("The To Do Check by itself" below), or `null`: for a ticked step, one no run answered, and once its `at` is no longer the one that run saw |
+
+New in 0.24.0, and not yet stable, with `handoff` 0.49.0: a step says which saved session starts once it
+is marked done (the `handoff` README, "A to-do that holds a start"):
+
+| Field | Holds |
+|---|---|
+| `starts` | `{name, kind, model, effort, confirm, savedAt}`, or `null`. `name` is the session its last words name, `Starts: <session>`; a step that a final report copied without that line holds the one the newest section before that report names in a step of the same words, a number at their start aside. It is given only while the step is open, `~/.claude/flowkit/waiting/<name>.json` holds that session for this story with its saved prompt there, and no live session has its name. `kind`, `model` and `effort` are what its close picked, each `null` where it picked none (your own defaults); `confirm` is what `--confirm` has to carry, `<model>/<effort>`, for an effort above `xhigh`, else `null`; `savedAt` is when it was saved, epoch milliseconds, or `null` |
+
+The press behind it is `flowkit-start done <key>`, with `--confirm <confirm>` once the person said yes to
+that rung: it starts the session, or queues it, and ticks the step. `parts.expect` leaves the line out;
+`text` keeps it. The cases are `starts` in `handoff`'s `tests/fixtures/for-me.json`, which the board's
+tests read too.
 
 New in 0.16.0, and not yet stable, with `handoff` 0.39.0: a step in four parts, a final report that
 keeps a step whole, and a ticked step that stays ticked. Nothing is renamed; a reader that does not
@@ -663,6 +687,14 @@ echo '["<key>", "<key>"]' | flowkit-board tick -    # the keys as a JSON list on
 Each prints the file as it is after and exits 0. It exits 2 for anything that is not a list of
 keys, and 1, with a line on stderr and the file as it was, when the file is not one this version
 reads (another `version`, another shape) or its lock stays held for five seconds.
+
+New in 0.24.0, and not yet stable: a tick starts nothing, so from inside a Claude Code session
+(`CLAUDECODE` is set) `tick` refuses a step that is not ticked and holds a session that waits ("What a
+To Do page reads", `starts`; a key of an older section that holds it too): exit 1, the file as it was,
+none of the keys ticked, and the line on stderr names `flowkit-start done <key>`, which starts the
+session and ticks the step. A tick from outside a session is yours and passes, and so does one in the
+Pane: the session then waits with no step that holds it, for `flowkit-start next <session>` or
+`flowkit-start discard <session>`.
 
 New in 0.9.0, and not yet stable: two more keys beside the ticks, which `flowkit-board apply`
 writes ("The To Do Check", below), and `version` stays 1:
@@ -840,7 +872,7 @@ the same order: `key`, `do`, `result` and `why`:
 | `applied` | made |
 | `already` | nothing to make: ticked already (a drop is a tick), not ticked, the same title, no title |
 | `gone` | the step as the check saw it is not there now, so nothing is made: no step has that key (a close after the check listed it again under its own name, or reworded it, a final report cut the list, its story's file is gone), or, `why` `again`, a newer section lists it under the same name, its `at` not the one given |
-| `refused` | not made; `why` says why: `watch`, a drop of a watch's line (tick it); `title`, a title that is empty, more than one line, holds a control character, or is no shorter than the step's text |
+| `refused` | not made; `why` says why: `watch`, a drop of a watch's line (tick it); `title`, a title that is empty, more than one line, holds a control character, or is no shorter than the step's text; new in 0.24.0, `starts`, a `tick`, a `drop` or a `sent` from inside a Claude Code session of a step that is not ticked and holds a session that waits, as `tick` refuses it (above): `flowkit-start done <key>` starts the session and ticks the step, and a start not wanted is ended first, `flowkit-start discard <session> --why <text>`. The list's other changes are made |
 
 New in 0.10.0, and not yet stable: `{"do": "about", "story": "<slug>", "text": "<one line>"}`, the
 check's `abouts` as they are. Under the same lock it appends `> about to-do-check · <YYYY-MM-DD

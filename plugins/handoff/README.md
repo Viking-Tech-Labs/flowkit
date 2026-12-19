@@ -1325,7 +1325,8 @@ FOR ME
 
   It is one session's name with nothing after it, read only as a step's very last words, so that no
   sentence makes one; a session is held by one step (where two open ones name it, either starts it).
-  `flowkit-start done <the step's key>` is the press ("Starting from a program", below): it starts the
+  `flowkit-start done <the step's key>` is the press ("Starting from a program", below), which the
+  board's Pane shows as `start <session>` beside the step (board 0.24.0): it starts the
   session behind `next`'s gates and ticks the step once that went. What flowkit writes itself holds a
   start the same way: a watch that ended with a session behind it ("Watches") and a launch the
   capacity queue gave up ("Capacity"). `handoff.py record` holds a close, and a watch's or the queue's
