@@ -10,6 +10,7 @@ import {
   countsOf,
   formeLines,
   freeWatchesOf,
+  heldOf,
   isCarryDue,
   isShown,
   isStoryFile,
@@ -29,9 +30,10 @@ import {
   parseTests,
   usageLines,
   usd,
+  waitingOf,
   watchesLabel,
 } from './model'
-import type { Agent, Stats, Story, Ticks } from './model'
+import type { Agent, Stats, Story, Ticks, Waiting } from './model'
 
 const PANE = 'board'
 // A card with more steps than this lists the open ones only, until its button shows all.
@@ -39,6 +41,8 @@ const CAP = 5
 const REFRESH_MS = 8000
 const TESTS = '.tests.md'
 const TICKS = 'flowkit/board-ticks.json'
+// A launch waits for its story's lock, for its session to be listed and for its link: minutes at most.
+const START_MS = 5 * 60_000
 // The sessions come from `claude agents --json --all`: interactive ones carry `status`, background
 // ones `state`, and `status` too while their process runs.
 const AGENTS = [
@@ -51,6 +55,7 @@ const snapshot = atom({ plugin: 'board', key: 'snapshot' } as const, null)
 const ticks = atom({ plugin: 'board', key: 'ticks' } as const, {})
 const isOlderShown = atom({ plugin: 'board', key: 'isOlderShown' } as const, false)
 const expanded = atom({ plugin: 'board', key: 'expanded' } as const, {})
+const startNotes = atom({ plugin: 'board', key: 'startNotes' } as const, {})
 
 const soft = <T,>(work: Promise<T>): Promise<T | undefined> => work.catch(() => undefined)
 
@@ -95,11 +100,12 @@ const stored = async ($: EngineInterface, key: string): Promise<Ticks> => {
   return typeof value === 'object' && value !== null ? (value as Ticks) : {}
 }
 
-// The plugin's own command, with the usual homes of bun and Node after the session's PATH.
+// The plugin's own command, with the usual homes of bun and Node after the session's PATH, and no CLAUDECODE: what
+// the Pane ticks is your press, not the session's that shows it.
 const board = ($: EngineInterface, args: readonly string[], stdin?: string) =>
   soft(
     $.process.run(
-      ['/bin/sh', '-c', 'PATH="$PATH:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin" exec "$0" "$@"', `${$.plugin.root}/bin/flowkit-board`, ...args],
+      ['/bin/sh', '-c', 'unset CLAUDECODE; PATH="$PATH:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin" exec "$0" "$@"', `${$.plugin.root}/bin/flowkit-board`, ...args],
       { ...(stdin === undefined ? {} : { stdin }), timeoutMs: 10_000 },
     ),
   )
@@ -143,6 +149,20 @@ const settle = async ($: EngineInterface, held: Held, files: readonly string[] |
 }
 
 type World = { snap: Snapshot; files: string[] | undefined; held: Held; marks: Ticks }
+
+// The saved sessions that wait for their start: handoff's entries whose saved prompt is still there.
+const loadWaiting = async ($: EngineInterface, root: string): Promise<Waiting[]> => {
+  const dir = `${root}/flowkit/waiting`
+  const rows = await Promise.all(
+    (await $.fs.list(dir))
+      .filter(f => f.name.endsWith('.json'))
+      .map(async f => {
+        const entry = waitingOf(f.name, await soft($.fs.read(`${dir}/${f.name}`)))
+        return entry !== null && (await soft($.fs.exists(entry.prompt))) === true ? entry : null
+      }),
+  )
+  return rows.filter((w): w is Waiting => w !== null)
+}
 
 // The machine's boot time (epoch ms), asked once per process (no process outlives a boot), and whether a
 // restore's worker (`pid`) lives, asked of the system only while running.json or restore.json is there to read:
@@ -196,12 +216,13 @@ const sessionsOf = async ($: EngineInterface, root: string, agents: readonly Age
 // status line writes, the ticks. A part that cannot be read leaves the rest.
 const gather = async ($: EngineInterface): Promise<World> => {
   const root = await rootOf($)
-  const [now, ran, loaded, held, stuck] = await Promise.all([
+  const [now, ran, loaded, held, stuck, waiting] = await Promise.all([
     $.clock.now(),
     soft($.process.run(AGENTS, { timeoutMs: 5000 })),
     soft(loadStories($, root)),
     soft($.fs.read(`${root}/capacity/status.json`)),
     soft($.fs.read(`${root}/flowkit/parked.json`)),
+    soft(loadWaiting($, root)),
   ])
   let agents: Agent[] | undefined
   try {
@@ -245,6 +266,7 @@ const gather = async ($: EngineInterface): Promise<World> => {
   if (watches.length > 0) snap.watches = watches
   if (found !== undefined && Object.keys(found.free).length > 0) snap.free = found.free
   if (found?.restore !== undefined) snap.restore = found.restore
+  snap.starts = Object.fromEntries([...heldOf(loaded?.stories ?? [], snap, waiting ?? [])].map(([key, w]) => [key, w.name]))
   return { snap, files: loaded?.files, held: marked, marks: mergeTicks(marked.text, marked.store, marked.base).ticks }
 }
 
@@ -271,6 +293,34 @@ const toggle = async ($: EngineInterface, key: string): Promise<void> => {
   if (merged.isRead) await $.store.set('ticksBase', base)
   const kept = await settle($, { text: held.text, store, base }, undefined)
   await update($, ticks, () => kept)
+}
+
+// "start <name>" beside a step that holds a saved session's start: handoff's `flowkit-start done` starts the session
+// behind its own gates and ticks the step once that went, and what it refuses is said under the step. The command is
+// the copy in ~/.local/bin that handoff's setup leaves, else the installed handoff's own.
+const startingNote = (name: string): string => `starting ${name}…`
+const startHeld = async ($: EngineInterface, key: string, name: string): Promise<void> => {
+  const note = (text?: string) =>
+    update($, startNotes, v => {
+      const { [key]: _, ...rest } = v
+      return text === undefined ? rest : { ...rest, [key]: text }
+    })
+  await note(startingNote(name))
+  const plugins = await soft($.fs.read(`${await rootOf($)}/plugins/installed_plugins.json`))
+  const handoff = /"handoff@flowkit":\s*\[[^\]]*?"installPath":\s*"([^"]+)"/.exec(plugins ?? '')?.[1] ?? ''
+  const ran = await soft(
+    $.process.run(['/bin/sh', '-c', 'PATH="$PATH:$HOME/.local/bin:$1/bin" exec flowkit-start done "$0"', key, handoff], { timeoutMs: START_MS }),
+  )
+  let said: { result?: unknown; text?: unknown; tickError?: unknown } = {}
+  try {
+    said = JSON.parse(ran?.stdout ?? '') as typeof said
+  } catch {
+    said = { text: ran?.stderr.trim().split('\n').pop() || 'flowkit-start gave no answer' }
+  }
+  const isGone = said.result === 'started' || said.result === 'queued' || said.result === 'ticked'
+  if (!isGone) await note(`${name} was not started: ${String(said.text)}`)
+  else await note(typeof said.tickError === 'string' ? `${name} was ${said.result}, and the step was not ticked: ${said.tickError}` : undefined)
+  await refresh($)
 }
 
 const hhmm = (ms: number): string => {
@@ -357,6 +407,8 @@ export const register: Register = on => {
       // Only a pane that is open costs a `claude agents` call.
       if ((await soft($.ui.panes()))?.some(p => p.id === PANE)) await soft(refresh($))
     })
+    // A start under way when the plugin was loaded again is followed no more.
+    await update($, startNotes, () => ({}))
     // With no board open: a reader of the ticks' file has what the store holds from this start on.
     await soft(rootOf($).then(async root => settle($, await loadTicks($, root), undefined)))
     return next(e)
@@ -376,6 +428,7 @@ export const register: Register = on => {
     const marks = await read($, ticks)
     const isOlder = await read($, isOlderShown)
     const wide = await read($, expanded)
+    const notes = await read($, startNotes)
 
     if (snap === null) return <Text dimColor>Reading the sessions and the story files…</Text>
 
@@ -436,10 +489,13 @@ export const register: Register = on => {
                   {open.length} of {c.steps.length} to do
                 </Text>
               </Text>
-              {listed.map(step => {
+              {listed.flatMap(step => {
                 const isDone = marks[step.key] === true
+                const name = snap.starts?.[step.key]
+                // said while the step holds its session or is open: a start that went leaves neither
+                const note = name === undefined && isDone ? undefined : notes[step.key]
                 hot += 1
-                return (
+                return [
                   <Box key={`row:${step.key}`} flexDirection="row" gap={1}>
                     <Button
                       key={`step:${step.key}`}
@@ -455,8 +511,14 @@ export const register: Register = on => {
                         {step.text}
                       </Button>
                     </Box>
-                  </Box>
-                )
+                    {name !== undefined && note !== startingNote(name) && (
+                      <Button key={`start:${step.key}`} plain onPress={() => startHeld($, step.key, name)}>
+                        {`start ${name}`}
+                      </Button>
+                    )}
+                  </Box>,
+                  ...(note === undefined ? [] : [<Text key={`note:${step.key}`} color="warning">{note}</Text>]),
+                ]
               })}
               {c.steps.length > CAP && (
                 <Button

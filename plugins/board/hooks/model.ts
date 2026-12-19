@@ -588,17 +588,24 @@ export const headOf = (text: string): string => {
   return (m === null ? '' : text.slice(0, m.index).trim()) || text
 }
 
+// The saved session a step holds: its text's last words `Starts: <session>`, a line of its own under What to expect:,
+// one name with nothing after it, so that no prose makes one. handoff's handoff.py (STEP_STARTS) reads the same, held
+// to the same cases (`starts` in for-me.json).
+const STARTS = /(?:^|\s)Starts:\s+([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?)$/
+
 // A step in four parts, from its labels: the words after each up to the next label (null where its
-// label is missing; the first of a label repeated), and its head; null for a step with no label.
+// label is missing; the first of a label repeated), but for a held start's line, and its head; null for a step with
+// no label.
 export type Parts = { head: string; happened: string | null; why: string | null; todo: string | null; expect: string | null }
 export const stepPartsOf = (text: string): Parts | null => {
-  const found = [...text.matchAll(new RegExp(LABEL.source, 'g'))]
+  const said = text.replace(STARTS, '')
+  const found = [...said.matchAll(new RegExp(LABEL.source, 'g'))]
   if (found.length === 0) return null
   const part = (label: string): string | null => {
     const k = found.findIndex(m => m[1] === label)
     const m = found[k]
     if (m === undefined) return null
-    return text.slice((m.index ?? 0) + m[0].length, found[k + 1]?.index ?? text.length).trim() || null
+    return said.slice((m.index ?? 0) + m[0].length, found[k + 1]?.index ?? said.length).trim() || null
   }
   return { head: headOf(text), happened: part('What happened'), why: part('Why you'), todo: part('What to do'), expect: part('What to expect') }
 }
@@ -630,6 +637,64 @@ export const chainsOf = (story: Story | undefined): Chain[] =>
 // The section that lists a step, as stepsIn folds it: the newest of the cut of its name with its text.
 export const sectionOf = (story: Story, step: Step): Section | undefined =>
   listing(cutOf(story)).reverse().find(s => s.name === step.from && s.forMe.some(t => normal(headOf(t)) === normal(headOf(step.text))))
+
+// The session a section's step holds, or null: the one its own last words name, or for a final report's copy without
+// that line the one the newest section before the report names in a step of the same words, a number at their start
+// aside (handoff's handoff.py, step_start).
+const bareOf = (text: string): string => normal(headOf(text)).replace(/^\d+[.)] /, '')
+const startIn = (story: Story, from: Section, text: string): string | null => {
+  const own = STARTS.exec(text)?.[1]
+  if (own !== undefined || !from.isFinal) return own ?? null
+  const before = story.sections.slice(0, story.sections.indexOf(from)).reverse().flatMap(s => s.forMe)
+  return before.filter(t => bareOf(t) === bareOf(text)).flatMap(t => STARTS.exec(t)?.[1] ?? [])[0] ?? null
+}
+export const startOf = (story: Story, step: Step): string | null => {
+  const from = sectionOf(story, step)
+  return from === undefined ? null : startIn(story, from, step.text)
+}
+// The same of a step's key, which may be one of a section the cut leaves out: the newest section that has it and whose
+// step holds one, as handoff's `flowkit-start done` takes a key (done_step).
+export const startAt = (story: Story, key: string): string | null => {
+  for (const s of [...story.sections].reverse()) {
+    const text = s.forMe.find(t => `${story.name}|${s.name}|${normal(headOf(t))}` === key)
+    const name = text === undefined ? null : startIn(story, s, text)
+    if (name !== null) return name
+  }
+  return null
+}
+
+// A saved session that waits for its start, from its entry (handoff's flowkit/waiting/<name>.json, which a close that
+// leaves the start to the user writes); null for a file handoff's handoff.py (waiting) passes over: its name not the
+// file's, or anything but text where text belongs. Whether the saved prompt is still there is the caller's to see, and
+// whether a live session has the name.
+export type Waiting = { name: string; story: string | null; prompt: string; kind: string | null; model: string | null; effort: string | null; savedAt: number | null }
+export const waitingOf = (file: string, text: string | undefined): Waiting | null => {
+  let entry: Obj = {}
+  try {
+    entry = objOf(JSON.parse(text ?? ''))
+  } catch {}
+  const isText = ['story', 'workspace', 'repo', 'kind', 'model', 'effort', 'why', 'by'].every(k => entry[k] == null || typeof entry[k] === 'string')
+  if (typeof entry.name !== 'string' || `${entry.name}.json` !== file || typeof entry.prompt !== 'string' || !isText) return null
+  const word = (k: string): string | null => (entry[k] as string | null | undefined) ?? null
+  return { name: entry.name, story: word('story'), prompt: entry.prompt, kind: word('kind'), model: word('model'), effort: word('effort'), savedAt: msOfSec(entry.at) }
+}
+
+// The saved session each step of the cards holds, by the step's key, ticked or not: one whose entry is the step's
+// story's and whose name no live session has.
+export const heldOf = (stories: readonly Story[], snap: Snapshot, waiting: readonly Waiting[]): Map<string, Waiting> => {
+  const live = new Set([...snap.cards.flatMap(c => c.chips), ...snap.loose].filter(c => c.state !== 'ended').map(c => c.name))
+  return new Map(
+    snap.cards.flatMap(c => {
+      const story = stories.find(s => s.name === c.story)
+      const mine = waiting.filter(w => w.story === c.story && !live.has(w.name))
+      if (story === undefined || mine.length === 0) return []
+      return c.steps.flatMap(s => {
+        const name = startOf(story, s)
+        return mine.filter(w => w.name === name).map(w => [s.key, w] as const)
+      })
+    }),
+  )
+}
 
 // The carry, once per ticks file (`flowkit-board carry`): the keys the cut newly shows on each story
 // that showed no open step by the rule before it (the final report's list only while it was the
@@ -1480,6 +1545,8 @@ export type Beside = {
   restore?: Restore | null
   asked?: readonly unknown[]
   parked?: readonly Parked[]
+  // the saved sessions that wait for their start, each with its prompt there
+  waiting?: readonly Waiting[]
   ticks?: Ticks
   tickedAt?: TickTimes
   drops?: Ticks
@@ -1574,6 +1641,8 @@ type Need = {
   nonce?: string
   place?: string | null
   queueId?: number
+  // of a `next`: each session its story's last close left to start, and the open step that holds it
+  starts?: { name: string; step: string | null }[]
 }
 
 // The session a step came from (the export's `origin`): the oldest section that lists the same words before its
@@ -1612,6 +1681,7 @@ export const originOf = (story: Story | undefined, step: Step, ticks?: Ticks): {
 // workspace, whatever its own entry says; a session of no story is in its entry's, and so is a
 // session with a role, which `snap` holds as one of no story (buildSnapshot's `roles`).
 export const EXPORT_VERSION = 1
+const PLAIN = ['low', 'medium', 'high', 'xhigh']
 export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, beside: Beside = {}) => {
   const listed = beside.workspaces ?? [DEFAULT_WORKSPACE]
   const named = (name: string | undefined): string => (name !== undefined && listed.includes(name) ? name : DEFAULT_WORKSPACE)
@@ -1666,6 +1736,15 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
     const counts = new Map<string, number>()
     for (const l of lines) if (l.story !== null) counts.set(home(l.story), (counts.get(home(l.story)) ?? 0) + 1)
     return [...counts].reduce<[string, number] | undefined>((best, c) => (best === undefined || c[1] > best[1] ? c : best), undefined)?.[0] ?? DEFAULT_WORKSPACE
+  }
+  // The saved session a step holds while it is open, with the rung its close picked and what `--confirm` has to
+  // carry: handoff's own gate, an effort above xhigh (its PLAIN).
+  const held = heldOf(stories ?? [], snap, beside.waiting ?? [])
+  const startsOf = (step: Step) => {
+    const w = beside.ticks?.[step.key] === true ? undefined : held.get(step.key)
+    if (w === undefined) return null
+    const { name, kind, model, effort, savedAt } = w
+    return { name, kind, model, effort, confirm: !effort || PLAIN.includes(effort) ? null : `${model ?? ''}/${effort}`, savedAt }
   }
   // The needs-you items, by kind: a question of the answer channel, a session at a prompt (left out
   // when its question is listed), a pane parked at a start-up prompt, a launch that waits for a
@@ -1739,6 +1818,10 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
           name: story === undefined ? null : (pendingOf(story).left[0] ?? null),
           text: c.why,
           at: last?.at ?? null,
+          starts: (story === undefined ? [] : pendingOf(story).left).map(name => ({
+            name,
+            step: c.steps.find(s => startsOf(s)?.name === name)?.key ?? null,
+          })),
         }
       }),
   ]
@@ -1918,7 +2001,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
                   person: seen.person,
                   checkedAt: seen.checkedAt,
                 }
-          const step = { ...s, ...marks(s), askedBy, message: messageOf(headOf(s.text)), parts, origin, checked: said }
+          const step = { ...s, ...marks(s), askedBy, message: messageOf(headOf(s.text)), parts, origin, checked: said, starts: startsOf(s) }
           if (beside.ticks === undefined) return step
           const ticked = beside.ticks[s.key] === true
           const title = beside.titles?.[s.key]

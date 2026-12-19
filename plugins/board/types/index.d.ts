@@ -152,6 +152,8 @@ export type Snapshot = {
   // by session id, the watches of each working session that only keeps watches
   free?: Record<string, number>
   restore?: Restore
+  // by step key, the saved session a step holds while it waits for its start
+  starts?: Record<string, string>
 }
 
 declare module 'claude-code' {
@@ -161,6 +163,8 @@ declare module 'claude-code' {
       ticks: Record<string, true>
       isOlderShown: boolean
       expanded: Record<string, true>
+      // by step key, what the Pane says under a step whose start was pressed: that it starts, or why it did not
+      startNotes: Record<string, string>
     }
   }
 }

@@ -60,6 +60,8 @@ import {
   restoreOf,
   rolesOf,
   sessionLines,
+  startAt,
+  startOf,
   stepsOf,
   storyLines,
   testLines,
@@ -72,12 +74,13 @@ import {
   todoWalkOf,
   unaboutNote,
   usageLines,
+  waitingOf,
   watchLines,
   watchesOf,
   windowsOf,
   workspacesOf,
 } from '../hooks/model'
-import type { Agent, Checks, Digest, DigestStep, Look, Story } from '../hooks/model'
+import type { Agent, Checks, Digest, DigestStep, Look, Story, Waiting } from '../hooks/model'
 import type { CapacityStatus, RestoreRun } from '../types'
 
 const HOUR = 3_600_000
@@ -964,7 +967,7 @@ test('a start the user or a coordinator discarded is pending no more, and with n
   const one = of(pend + thrown('p-s2'))
   expect(one.stories[0]).toMatchObject({ state: 'needs-you', why: 'launch pending: p-s3' })
   expect(one.needsYou).toEqual([
-    { kind: 'next', story: 'pend', workspace: 'default', session: null, name: 'p-s3', text: 'launch pending: p-s3', at: NOW - 5 * HOUR, askedBy: null },
+    { kind: 'next', story: 'pend', workspace: 'default', session: null, name: 'p-s3', text: 'launch pending: p-s3', at: NOW - 5 * HOUR, starts: [{ name: 'p-s3', step: null }], askedBy: null },
   ])
   const both = of(pend + thrown('p-s2') + thrown('p-s3', 'pend-coord: started by hand'))
   expect(both.stories[0]).toMatchObject({ state: 'done', why: 'launch discarded: p-s2, p-s3' })
@@ -985,6 +988,12 @@ test('the FOR ME steps of a story and their keys are what handoff reads in it', 
   for (const { case: what, story, steps, ...more } of forMeCases) {
     const parsed = parseStory('st', story, 0)
     expect([what, parsed === undefined ? [] : stepsOf(parsed).map(({ key, text }) => ({ key, text }))]).toEqual([what, steps])
+    // the session each step holds, as handoff's step_start reads it; no part of a step has the line
+    if ('starts' in more && parsed !== undefined) {
+      const starts = more.starts as (string | null)[]
+      expect([what, stepsOf(parsed).map(s => startOf(parsed, s)), stepsOf(parsed).map(s => startAt(parsed, s.key))]).toEqual([what, starts, starts])
+      expect([what, stepsOf(parsed).filter((s, i) => stepPartsOf(s.text)?.expect?.endsWith(starts[i] ?? 'Starts:') === true)]).toEqual([what, []])
+    }
     // a final report's step ticked under the key of the section that wrote it, or no longer as its own, as handoff's
     // report_ticks reads it
     if ('ticks' in more && parsed !== undefined) {
@@ -993,6 +1002,57 @@ test('the FOR ME steps of a story and their keys are what handoff reads in it', 
       const stale = 'staleTicks' in more ? more.staleTicks : []
       expect([what, Object.keys(carried.ticks).sort(), [...carried.stale].sort()]).toEqual([what, more.reportTicks, stale])
     }
+  }
+})
+
+// A close that saves `<story>-s2` behind its one step, and the entry handoff keeps of it.
+const PARTS = '\n   What happened: the plan is written.\n   Why you: it is yours to decide.\n   What to do: read it.\n   What to expect: ten minutes; the next slice starts.'
+const saving = (name: string, body = '') =>
+  parseStory(name, `${close(`${name}-s1`, 5 * HOUR, `pending ${name}-s2`, `FOR ME\n1. Approve the plan.${PARTS}\n   Starts: ${name}-s2\n`)}${body}`, NOW - HOUR) as Story
+const saved = (name: string, more: Record<string, unknown> = {}) =>
+  waitingOf(`${name}.json`, JSON.stringify({ name, story: name.replace(/-s\d+$/, ''), workspace: 'default', repo: '/w/app', prompt: `/p/${name}.md`, kind: 'implementation', model: 'opus', effort: 'xhigh', why: 'your approval', by: `${name}-by`, at: NOW / 1000 - 7200, ...more })) as Waiting
+
+test('a step that holds a saved session says so in the export while that session waits for it and the step is open', () => {
+  const key = 'plan|plan-s1|approve the plan.'
+  const of = (stories: Story[], waiting: Waiting[], agents: Agent[] = [], ticks: Record<string, true> = {}) => {
+    const out = exportOf(stories, buildSnapshot(stories, agents, new Map(), NOW), { waiting, ticks })
+    return [out.stories.map(c => c.steps.map(s => s.starts)), out.needsYou.map(n => [n.text, n.starts])]
+  }
+  const plan = saving('plan')
+  const held = { name: 'plan-s2', kind: 'implementation', model: 'opus', effort: 'xhigh', confirm: null, savedAt: NOW - 2 * HOUR }
+  const asks = (step: string | null) => [['launch pending: plan-s2', [{ name: 'plan-s2', step }]]]
+  expect(of([plan], [saved('plan-s2')])).toEqual([[[held]], asks(key)])
+  // an effort above xhigh names what --confirm carries, also with no model; what the close did not pick is null
+  expect(of([plan], [saved('plan-s2', { effort: 'max' })])[0]).toEqual([[{ ...held, effort: 'max', confirm: 'opus/max' }]])
+  expect(of([plan], [saved('plan-s2', { effort: 'max', model: null, kind: null, at: null })])[0]).toEqual([
+    [{ ...held, kind: null, model: null, effort: 'max', confirm: '/max', savedAt: null }],
+  ])
+  expect(of([plan], [saved('plan-s2', { model: null, effort: null })])[0]).toEqual([[{ ...held, model: null, effort: null }]])
+  // no entry, one of another story, a live session of its name, a ticked step: none, and the to-do needs you as before
+  expect(of([plan], [])).toEqual([[[null]], asks(null)])
+  expect(of([plan], [saved('plan-s2', { story: 'other' }), saved('plan-s3')])).toEqual([[[null]], asks(null)])
+  expect(of([plan], [saved('plan-s2')], [{ kind: 'interactive', status: 'idle', name: 'plan-s2', sessionId: 'x' }])[0]).toEqual([[null]])
+  expect(of([plan], [saved('plan-s2')], [{ kind: 'background', state: 'done', name: 'plan-s2', sessionId: 'x' }])[0]).toEqual([[held]])
+  expect(of([plan], [saved('plan-s2')], [], { [key]: true })).toEqual([[[null]], asks(null)])
+  // a later section hides the start from the last close, not from the step
+  expect(of([saving('plan', close('cut', HOUR, 'none'))], [saved('plan-s2')])).toEqual([[[held]], []])
+  // a final report's copy without the line holds what the section before it names, a number at its start aside
+  const report = (step: string): string => `## Final report · ${stamp(HOUR)}\nDONE\n- all of it\n\nFOR ME\n1. ${step}${PARTS}\n`
+  expect(of([saving('plan', report('2. Approve the plan.'))], [saved('plan-s2')])[0]).toEqual([[held]])
+  expect(of([saving('plan', report('Approve the new plan.'))], [saved('plan-s2')])[0]).toEqual([[null]])
+  // two open steps that name one session: both hold it, and the item names the newest
+  const twice = saving('plan', close('plan-s3', HOUR, 'pending plan-s2, plan-s4', `FOR ME\n1. Say which day.${PARTS}\n   Starts: plan-s2\n`))
+  expect(of([twice], [saved('plan-s2')])).toEqual([
+    [[held, held]],
+    [['launch pending: plan-s2, plan-s4', [{ name: 'plan-s2', step: 'plan|plan-s3|say which day.' }, { name: 'plan-s4', step: null }]]],
+  ])
+})
+
+test('an entry of a saved session is read as handoff reads it: by its file\'s name, with text where text belongs', () => {
+  expect(saved('plan-s2')).toEqual({ name: 'plan-s2', story: 'plan', prompt: '/p/plan-s2.md', kind: 'implementation', model: 'opus', effort: 'xhigh', savedAt: NOW - 2 * HOUR })
+  expect(waitingOf('a.json', '{"name": "a", "prompt": "/p/a.md"}')).toEqual({ name: 'a', story: null, prompt: '/p/a.md', kind: null, model: null, effort: null, savedAt: null })
+  for (const text of [undefined, '', '[]', 'null', '{"name": "b", "prompt": "/p/a.md"}', '{"name": "a"}', '{"name": "a", "prompt": 3}', '{"name": "a", "prompt": "/p/a.md", "repo": 5}']) {
+    expect([text, waitingOf('a.json', text)]).toEqual([text, null])
   }
 })
 
@@ -1749,7 +1809,7 @@ test('the needs-you items are what waits for the user, each with its story and i
     { kind: 'launch', story: 'fresh', workspace: 'studio', session: null, name: 'f-s3', text: why, at: 1786700200000, queueId: 8, askedBy: null },
     { kind: 'launch', story: null, workspace: 'default', session: null, name: 'adhoc-2', text: why, at: null, queueId: 10, askedBy: null },
     // the session a close left pending is named: `flowkit-start next` takes it
-    { kind: 'next', story: 'pend', workspace: 'default', session: null, name: 'p-s2', text: 'launch pending: p-s2', at: NOW - 5 * HOUR, askedBy: null },
+    { kind: 'next', story: 'pend', workspace: 'default', session: null, name: 'p-s2', text: 'launch pending: p-s2', at: NOW - 5 * HOUR, starts: [{ name: 'p-s2', step: null }], askedBy: null },
   ])
   const needy = out.stories.filter(s => s.state === 'needs-you').map(s => s.story)
   expect(needy.sort()).toEqual(['fin', 'needy', 'pend'])
@@ -2274,7 +2334,7 @@ test('the ticks file is read by its version, and a step of the export says wheth
   const steps = (ticks?: Record<string, true>, tickedAt?: Record<string, number>) =>
     exportOf(stories(), snap(), { ticks, tickedAt }).stories.find(s => s.story === 'chain')?.steps ?? []
   const [first, second] = steps()
-  expect(Object.keys(first ?? {})).toEqual(['key', 'text', 'from', 'at', 'requests', 'asksOnly', 'watch', 'later', 'askedBy', 'message', 'parts', 'origin', 'checked'])
+  expect(Object.keys(first ?? {})).toEqual(['key', 'text', 'from', 'at', 'requests', 'asksOnly', 'watch', 'later', 'askedBy', 'message', 'parts', 'origin', 'checked', 'starts'])
   expect(steps({ [second?.key ?? '']: true, 'gone|s|x': true }).map(s => [s.key === second?.key, 'ticked' in s && s.ticked])).toEqual([
     [false, false],
     [true, true],
@@ -2333,7 +2393,9 @@ const stubWorld = (on: On, agentsOut: string = JSON.stringify(AGENTS), capacity:
   const store: Record<string, unknown> = {}
   // `flowkit-board tick`, `untick` and `carry` as scripts/ticks.mjs does them, once a test says the
   // command runs: a file a tick creates is born carried, and a carry runs once per file
-  const verb = { isThere: false, runs: 0, carries: 0 }
+  const verb = { isThere: false, runs: 0, carries: 0, script: '' }
+  // `flowkit-start done` as a test says it answers
+  const starter = { argv: [] as (readonly string[])[], run: (_: string) => ({ exitCode: 127, stdout: '', stderr: 'sh: flowkit-start: not found\n' }) }
   const tell = (name: string, keys: readonly string[]) => {
     const text = files[TICKS_FILE]
     const held = ticksOf(text)
@@ -2409,14 +2471,22 @@ const stubWorld = (on: On, agentsOut: string = JSON.stringify(AGENTS), capacity:
       if (!verb.isThere) return { value: { exitCode: 127, stdout: '', stderr: 'needs bun', isStdoutTruncated: false, isStderrTruncated: false } }
       return { value: { ...carry(), isStdoutTruncated: false, isStderrTruncated: false } }
     }
+    if (e.argv[2]?.includes('flowkit-start') === true) {
+      starter.argv.push(e.argv)
+      return { value: { isStdoutTruncated: false, isStderrTruncated: false, ...starter.run(e.argv[3] ?? '') } }
+    }
     const [board, name, from] = e.argv.slice(-3)
     if (board?.endsWith('/plugins/board/bin/flowkit-board') !== true || from !== '-') return { deny: `unexpected ${e.argv.join(' ')}` }
     verb.runs += 1
+    verb.script = e.argv[2] ?? ''
     if (!verb.isThere) return { value: { exitCode: 127, stdout: '', stderr: 'needs bun', isStdoutTruncated: false, isStderrTruncated: false } }
     return { value: { ...tell(name ?? '', JSON.parse(e.init?.stdin ?? '[]') as string[]), isStdoutTruncated: false, isStderrTruncated: false } }
   })
+  on('fs.exists', (_, e) => ({ value: files[e.path] !== undefined }))
   on('fs.list', (_, e) =>
-    e.path === '/home/n/.claude/stories'
+    e.path === '/home/n/.claude/flowkit/waiting'
+      ? { value: Object.keys(files).filter(f => f.startsWith(`${e.path}/`)).map(f => ({ name: f.slice(e.path.length + 1), kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })) }
+      : e.path === '/home/n/.claude/stories'
       ? {
           value: [
             ...Object.keys(mtimes).map(name => ({ name, kind: 'file' as const, size: 1, mtimeMs: mtimes[name] ?? 0, isLink: false })),
@@ -2429,7 +2499,7 @@ const stubWorld = (on: On, agentsOut: string = JSON.stringify(AGENTS), capacity:
     const text = files[e.path]
     return text === undefined ? { deny: `ENOENT ${e.path}` } : { value: text }
   })
-  return { commands, store, files, mtimes, verb, tell }
+  return { commands, store, files, mtimes, verb, tell, starter }
 }
 
 const run = { args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } } as const
@@ -2798,4 +2868,62 @@ test('a ticks file of another version is left alone and the store serves, and a 
   store.ticksBase = { [k0]: true, [k1]: true }
   await pane.refresh()
   expect([await pane.shown(), filed(files, pane.keys), store.ticks]).toEqual([[0], [0], { [k0]: true }])
+})
+
+test('a step that holds a saved session has "start <name>" beside it: one press starts it and ticks, a refusal is said', async ($, on) => {
+  const { files, mtimes, verb, tell, starter } = stubWorld(on)
+  verb.isThere = true
+  const key = 'plan|plan-s1|approve the plan.'
+  files['/home/n/.claude/stories/plan.md'] = close('plan-s1', HOUR, 'pending plan-s2', `FOR ME\n1. Approve the plan.${PARTS}\n   Starts: plan-s2\n2. Read the notes.\n`)
+  mtimes['plan.md'] = NOW - HOUR
+  const entry = '/home/n/.claude/flowkit/waiting/plan-s2.json'
+  files[entry] = JSON.stringify({ name: 'plan-s2', story: 'plan', prompt: '/p/plan-s2.md', at: NOW / 1000 })
+  files['/home/n/.claude/plugins/installed_plugins.json'] = JSON.stringify({ plugins: { 'handoff@flowkit': [{ scope: 'user', installPath: '/c/handoff/9' }] } }, null, 2)
+  await $.session.start({ cwd: '/w/app', surface: 'terminal', isInteractive: true })
+  await $.command.run({ ...run, command: 'board' })
+  const ui = await $.ui.mount({
+    plugin: 'board',
+    surface: 'terminal',
+    component: 'Pane',
+    requestId: 'board',
+    props: { title: 'Board', isFocused: false, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
+    viewport: { columns: 100, rows: 40, isFullscreen: true },
+  })
+  const starts = async () => (await ui.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('start:')).map(b => [b.key, b.text])
+  const said = async () => (await ui.findAll({ type: 'Text' })).map(t => t.text).filter(t => /plan-s2 was|starting plan-s2/.test(t))
+  const box = async () => (await ui.findAll({ type: 'Button' })).find(b => b.key === `step:${key}`)?.text
+  expect(await starts()).toEqual([]) // its saved prompt is gone: nothing would start
+  files['/p/plan-s2.md'] = 'Repo: x\n\nToday: y\n'
+  await $.command.run({ ...run, command: 'board' })
+  expect(await starts()).toEqual([[`start:${key}`, 'start plan-s2']])
+
+  // what refuses is said under the step, which stays open; no --confirm is passed by itself
+  await ui.press({ key: `start:${key}` })
+  expect([await said(), await box(), await starts()]).toEqual([['plan-s2 was not started: sh: flowkit-start: not found'], '[ ]', [[`start:${key}`, 'start plan-s2']]])
+  expect(starter.argv[0]?.slice(3)).toEqual([key, '/c/handoff/9'])
+  starter.run = () => ({ exitCode: 13, stdout: JSON.stringify({ result: 'refused', exit: 13, refused: 'effort', text: 'plan-s2 is at opus/max: start it yourself', ticked: false, tickError: null }), stderr: '' })
+  await ui.press({ key: `start:${key}` })
+  expect([await said(), await box()]).toEqual([['plan-s2 was not started: plan-s2 is at opus/max: start it yourself'], '[ ]'])
+
+  // your own tick starts nothing and passes: the session waits on, its start still beside the step
+  await ui.press({ key: `step:${key}` })
+  expect([await box(), await starts(), starter.argv.length]).toEqual(['[x]', [[`start:${key}`, 'start plan-s2']], 2])
+  expect(verb.script).toMatch(/^unset CLAUDECODE; /) // else the command takes it for the session's own tick and refuses it
+  await ui.press({ key: `step:${key}` })
+
+  // started: the entry goes, the step is ticked by flowkit-start itself, and a tick that failed is said
+  const isTicking = { value: false }
+  starter.run = named => {
+    delete files[entry]
+    if (isTicking.value) tell('tick', [named])
+    return { exitCode: 0, stdout: JSON.stringify({ result: 'started', exit: 0, ticked: isTicking.value, tickError: isTicking.value ? null : 'no lock' }), stderr: '' }
+  }
+  await ui.press({ key: `start:${key}` })
+  expect([await said(), await box(), await starts()]).toEqual([['plan-s2 was started, and the step was not ticked: no lock'], '[ ]', []])
+  files[entry] = JSON.stringify({ name: 'plan-s2', story: 'plan', prompt: '/p/plan-s2.md', at: NOW / 1000 })
+  isTicking.value = true
+  await $.command.run({ ...run, command: 'board' })
+  await ui.press({ key: `start:${key}` })
+  expect([await said(), await box(), await starts()]).toEqual([[], '[x]', []])
+  await ui.unmount()
 })

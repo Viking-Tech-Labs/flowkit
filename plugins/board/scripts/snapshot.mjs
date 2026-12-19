@@ -56,6 +56,7 @@ import {
   windowsOf,
   workspacesOf,
 } from '../hooks/model.ts'
+import { waitingIn } from './waiting.mjs'
 
 const USAGE = `flowkit-board snapshot [--agents -]
 flowkit-board digest [<key>... | -] | check [<key>... | -] | check --auto
@@ -326,6 +327,8 @@ const beside = {
   restore,
   asked,
   parked,
+  // the sessions closes left for the user to start (handoff's flowkit/waiting), for the steps that hold one
+  waiting: waitingIn(root),
   ticks: marks === undefined ? undefined : { ...own(marks), ...Object.fromEntries(carried.map(key => [key, true])), ...reported?.ticks },
   tickedAt: { ...own(tickTimesOf(ticks)), ...reported?.at },
   drops: { ...own(dropsOf(ticks)), ...reported?.drops },
