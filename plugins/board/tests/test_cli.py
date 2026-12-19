@@ -6,6 +6,7 @@ written here by the command itself."""
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -1684,6 +1685,34 @@ class ToDoCheck(unittest.TestCase):
         file = json.loads(ticks.read_text())
         self.assertLess(abs(file.pop("unticked")[LOOK] / 1000 - time.time()), 60, "and notes when it was taken off")
         self.assertEqual(file, {"version": 1, "ticks": {}, "at": {}, "drops": {}})
+
+
+class PaneStart(unittest.TestCase):
+    """The shell line behind the Pane's `start <session>` (register.tsx, START), which the Pane's own tests answer in its place."""
+
+    def test_the_command_is_the_copy_in_local_bin_else_the_installed_handoff_s_and_is_told_the_pane_s_process(self):
+        line = re.search(r"^const START = '(.+)'$", (BOARD.parent.parent / "hooks" / "register.tsx").read_text(encoding="utf-8"), re.M).group(1)
+        with tempfile.TemporaryDirectory() as tmp:
+            home, handoff, older = Path(tmp) / "home", Path(tmp) / "handoff", Path(tmp) / "older"
+            key = "plan|plan-s1|approve kim's plan."
+
+            def command(folder, name):
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder / "flowkit-start").write_text(f'#!/bin/sh\necho "{name}|$CLAUDE_PID|$*"\n')
+                (folder / "flowkit-start").chmod(0o755)
+
+            def run():
+                return subprocess.run(["/bin/sh", "-c", line, "sh", key, str(handoff)], capture_output=True, text=True,
+                                      env={"HOME": str(home), "PATH": f"{older}:/usr/bin:/bin", "CLAUDE_PID": "1"})
+
+            command(older, "older")
+            out = run()
+            self.assertNotEqual(out.returncode, 0, "one on PATH is never taken")
+            self.assertEqual((out.stdout, out.stderr.startswith("sh: "), "flowkit-start" in out.stderr), ("", True, True), out.stderr)
+            command(handoff / "bin", "installed")
+            self.assertEqual(run().stdout, f"installed|{os.getpid()}|done {key}\n")
+            command(home / ".local" / "bin", "copy")
+            self.assertEqual(run().stdout, f"copy|{os.getpid()}|done {key}\n")
 
 
 class BoardVersion(unittest.TestCase):
