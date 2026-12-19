@@ -1187,6 +1187,46 @@ class Done(Left):
         line, = self.started()
         self.assertIn('"Approve the plan.", and started because the user marked it done', self.told(line))
 
+    def test_a_launch_the_queue_gave_up_waits_behind_a_to_do_and_starts_from_it(self):
+        """The queue tries a launch six times, then its start is the user's again: a step of a section of its own holds it."""
+        (self.config / "capacity.conf").write_text(f"[{self.shop}]\nresource simulator = a device check\n")
+        lease = self.tmp / ".claude" / "capacity" / "resources" / "simulator.json"
+        lease.parent.mkdir(parents=True)
+        lease.write_text(json.dumps({"session": f"launch:{os.getpid()}", "name": "other-s2", "taken": time.time()}))
+        self.close("st-s1", "st-s2", header="Needs: simulator\n")
+        self.assertEqual(self.start("done", self.KEY)[0], 11)
+        lease.unlink()
+        (self.shop / "left.txt").write_text("not committed\n")
+        entry, at = self.tmp / ".claude" / "capacity" / "queue" / "1.json", time.time()
+        for n in range(1, 7):  # each try is a real flowkit-spawn that finds the tree dirty
+            at += 301
+            self.assertEqual(self.run_it(PLUGIN / "bin" / "flowkit-capacity", "drain", FLOWKIT_CAPACITY_NOW=str(at))[0], 0)
+            deadline = time.time() + 60
+            while entry.exists() and json.loads(entry.read_text()).get("tries") != n:
+                self.assertLess(time.time(), deadline, f"try {n}")
+                time.sleep(0.05)
+        self.assertFalse(entry.exists(), "six tries and no more")
+        while "\n## queue-1 · " not in self.story().read_text() or not self.names():
+            self.assertLess(time.time(), deadline, "the section of the launch given up")
+            time.sleep(0.05)
+        said = self.story().read_text().split("\n## queue-1 · ")[1]
+        self.assertIn("\nNext: pending st-s2\nPrompt: ", said)
+        self.assertIn("\nWaits: the launch queue gave it up after 6 tries: repo has uncommitted changes; commit them first (or --force)\n", said)
+        self.assertIn("\nFOR ME - Look at why st-s2 does not start: repo has uncommitted changes.\n   What happened: the launch queue tried "
+                      "st-s2 6 times, 5 minutes apart, and no session came up; the last try said: repo has uncommitted changes; commit "
+                      "them first (or --force).\n", said)
+        self.assertIn(f"\n   What to do: clear that in `{self.shop}`; once st-s2 may start, mark this done; ", said)
+        waits, = self.waiting()["waiting"]
+        key = "st|queue-1|look at why st-s2 does not start: repo has uncommitted changes."
+        self.assertEqual((waits["step"], waits["by"], waits["model"], waits["effort"], waits["repo"], self.ticks()),
+                         (key, "queue-1", "sonnet", "high", str(self.shop), [self.KEY]))
+        code, answer, err = self.start("done", key)
+        self.assertEqual((code, answer["refused"], answer["ticked"]), (6, "dirty", False), err)
+        (self.shop / "left.txt").unlink()
+        code, answer, err = self.start("done", key)
+        self.assertEqual((code, answer["result"], answer["name"], answer["ticked"], self.names(), self.ticks(), len(self.started())),
+                         (0, "started", "st-s2", True, [], sorted([self.KEY, key]), 1), err)
+
     def test_a_session_may_mark_it_and_is_named(self):
         self.close("st-s1", "st-s2", rung="--model opus --effort max")
         self.runs("shop-coord")
