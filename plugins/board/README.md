@@ -372,6 +372,17 @@ login's account file while it names the record's account, else `null`; `null` fo
 (`handoff`'s README); the cases are `plugins/handoff/tests/fixtures/limit-records.json`, which the
 board's tests read too, with what that command answers for each.
 
+New in 0.25.0 (with `handoff` 0.50.0), and not yet stable: `waits` in `limit`, `true` where nothing
+continues the stop by itself any more, so that it waits for you: an API error flowkit does not
+continue (a kind other than `server_error`, `overloaded`, `authentication_failed` and
+`max_output_tokens`; `autoretry` off; you at the computer while the session is no coordinator's), one
+whose tries are used up (a login or an output limit that stopped the session again after flowkit's one
+continue, twelve hours of errors), and a usage limit that is `gave-up` or `unreachable` or whose
+resume is off. `false` while a waiter has the stop, Claude Code's own wait does (`native`) or a
+`claim` holds, and once it was `continued` or `moved`. Of a login's second stop `continuedAt` says
+when flowkit tried. A session you prompt at its terminal keeps its `limit` until that turn ends
+cleanly, so read `waits` on one that is not `working`. A board of 0.24.0 or older gives none.
+
 New in 0.22.0, and not yet stable: `refused` on every session, in `stories` and in `loose`: the
 command auto mode refused on which the session ended its turn, so that Claude Code asks you about it
 in its pane (and on your phone) while `claude agents` calls the session idle. It is read from
@@ -461,6 +472,15 @@ text of its turn that read the hand-over (`~/.claude/flowkit/handover-replies.js
 Stop hook writes), at most 4,000 characters, cut with `…`; on every hand-over that has one. A
 hand-over with no target and a reply is `answered`, listed with the done ones, its `doneAt` the
 reply's `at`. `docs/extending.md` ("The board's JSON") has each field in full.
+
+New in 0.25.0, and not yet stable: `needs` on every target, `{steps, sessions}`, what holds it at
+`needs-you`. `steps` are the `key`s of the open steps that wait for you, in the order of the story's
+`steps`: the unticked ones of its window's sections, and the one that holds a start a close of the
+window left to you (its `starts`). `sessions` are the ids of its sessions that ask you something, a
+question or a prompt. Each key is a step of the target's `story` in the same export, and what `flowkit-board
+tick` takes. Both are `[]` on a target that is not `needs-you`, and on one that waits for something
+neither can name, a close whose `Next:` is words of its own or a start no open step holds: show its
+state alone there. A board of 0.24.0 or older gives none.
 
 New, and not yet stable: a story that a launch started and no session has closed yet has an
 object too (before, a story file without a close gave none). Its file holds `> launched` lines and
