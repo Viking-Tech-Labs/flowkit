@@ -1279,6 +1279,9 @@ FOR ME
    What to expect: a minute; once she answers, the copy slice starts on her keys.
 ```
 
+  New in 0.49.0, and not yet stable: a step that holds a session's start has one line more under these
+  four, `Starts: <session>` ("A to-do that holds a start", below).
+
   `handoff.py record` writes them as they are; the board reads the labels, wherever they stand in
   the step, into its parts and the mark into `message` (the board README, "What a To Do page
   reads"). The step's tick key is made of its one line alone, the words before its first label (its whole
@@ -1300,6 +1303,39 @@ FOR ME
   an earlier close whose whole action a session did (it sent the relay, ran the command) that
   session ticks with `flowkit-board tick <key>` and names under DONE; one with any part left for
   you it never ticks.
+
+- **A to-do that holds a start** (new in 0.49.0, and not yet stable). A saved session that waits for you
+  waits for one thing, and that thing is the to-do: you mark it done, and the session starts. The step
+  says so in a line of its own after `What to expect:`, indented as its four labels are:
+
+```
+FOR ME
+1. Approve the importer's plan.
+   What happened: the plan is written and reviewed; the first slice's prompt is saved.
+   Why you: the plan sets the file format, which is yours to decide.
+   What to do: read `/Users/me/shop/docs/importer.md`, then mark this done.
+   What to expect: ten minutes of reading; demo-s2 starts once this is marked done, and builds the reader.
+   Starts: demo-s2
+```
+
+  It is one session's name with nothing after it, read only as a step's very last words, so that no
+  sentence makes one; a session is held by one step (where two open ones name it, either starts it).
+  `flowkit-start done <the step's key>` is the press ("Starting from a program", below): it starts the
+  session behind `next`'s gates and ticks the step once that went. `handoff.py record` holds a close to
+  it, and each refusal names the way out:
+  - `Next: pending <name>` needs the step that holds `<name>`, in this close or an open one of an earlier
+    close, or your own word against the start: `Waits: your word: <what you said>`. What waits for a slot,
+    a device or a busy checkout is launched, since the capacity gate queues it, and what a command can
+    check is a watch's.
+  - A step that ends in `Starts: <name>` names a session this close saves (its `Next: pending` with the
+    `Prompt:` line, the prompt there) or one that waits already: else its Done would start nothing.
+  - A Final report keeps every open step that holds a session that waits, in its words or in another
+    step with that session's `Starts:`; the line itself it may lose, since a reader takes it from the
+    section that wrote the step.
+  - No step of a close or a Final report hands you a line that starts or resumes a session or adds a
+    watch (`claude -n …`, `claude -r …`, `flowkit-spawn …`, `flowkit-start next …`, `flowkit-launch …`,
+    `flowkit-capacity start …`, `flowkit-watch add …`) in its one line, its What to do or its What to
+    expect. What happened may name one, and `claude` alone, which trusts a new folder, is yours to run.
 
 Unattended (`overnight`, the away flag set, or a headless run without the question tool) the close
 never asks: it takes the recommended option at every fork, marks it "(auto)" and lists it under
@@ -2603,6 +2639,8 @@ flowkit-start session <workspace> --kind <kind> (--story <slug> | --single) [<pr
 flowkit-start waiting                             the sessions a close left for you to start
 flowkit-start found                               the coordinators outside a workspace, and what each launched
 flowkit-start next <name>                         one of them, on the rung its close picked
+flowkit-start done <step key>…                    the to-do that holds one of them, marked done: the
+                                                  session starts (new in 0.49.0)
 flowkit-start todo-walk [<workspace>]             a walkthrough of the To Do list, one at a time
                                                   (new in 0.39.0, "Walk Me Through" below)
 flowkit-start tmux <workspace>                    the workspace's tmux server, by your own tmux_cmd
@@ -2632,6 +2670,14 @@ A close that drafted the next prompt and launched nothing (`Next: pending <name>
 behind the same two gates, with the model and the effort of its launch line. It waits no more once
 it is started or queued, once it closed, or once the session that left it closes again; the
 story's final report ends nothing, since a reporter writes it while the session still waits.
+
+`done <step key>` (new in 0.49.0, and not yet stable) is the same start by the to-do that holds it ("A
+to-do that holds a start", above; `waiting` gives the key as `step`): the session starts as `next` starts
+it, and then the to-do is ticked, with any copies' keys you give. A start that is refused ticks nothing;
+a session that runs or is queued already is not started twice, the to-do alone is ticked. A session may
+call it where the thing has happened or you said so. What it started is told, in its system prompt, which
+to-do was marked done and by whom, and that this allows no command: one that was refused is asked for
+there. Both verbs tell it how old its brief is ("saved on …, 4 days before this start").
 
 A start you will not make leaves by hand, never by age: `discard <name>` (new in 0.24.0, not yet stable;
 `--story <slug>` alone ends every start the story's last close leaves) appends `> discarded
