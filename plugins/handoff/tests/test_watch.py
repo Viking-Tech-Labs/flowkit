@@ -170,6 +170,14 @@ class Watch(unittest.TestCase):
             self.assertLess(time.time(), deadline, f"waited {seconds} s for {what}")
             time.sleep(0.05)
 
+    def handoff(self):
+        """handoff.py's readers of a story file, which the board's tests hold to the same cases."""
+        spec = importlib.util.spec_from_file_location("flowkit_handoff_rearm", self.script.parent / "handoff.py")
+        hand = importlib.util.module_from_spec(spec)
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.claude), "HOME": str(self.tmp)}):
+            spec.loader.exec_module(hand)
+        return hand
+
     @staticmethod
     def stamp(t, fmt="%Y-%m-%d %H:%M"):
         return time.strftime(fmt, time.localtime(t))
@@ -398,7 +406,7 @@ class Answers(Watch):
             with self.subTest(what):
                 said = self.story().split("## ")[-1]
                 self.assertIn(f"\nWatch: {what} ", said)
-                self.assertIn(f"\nNext: watching {name}#2\nDONE - nothing new\nFOR ME - 1. Look at {name}: {what}.\n"
+                self.assertIn(f"\nNext: watching {name}#2\nDONE - nothing new\nFOR ME - Look at {name}: {what}.\n"
                               f"OPEN - {what}; {name}#2 sleeps until that changes\n", bare(said))
                 self.assertIn(f"\n   What to do: look at {link}\n", said)
                 self.assertEqual((self.ops(name), self.arm(f"{name}#2")["state"]), (["add", "report", "done"], "sleeping"),
@@ -406,7 +414,7 @@ class Answers(Watch):
         name = self.add()
         self.poll(T0 + 60, self.mr(state="closed"), name=name)
         said = self.story().split("## ")[-1]
-        self.assertIn("\nNext: none\nDONE - nothing new\nFOR ME - 1. Look at repo!12: MR closed.\nOPEN - MR closed\n", bare(said))
+        self.assertIn("\nNext: none\nDONE - nothing new\nFOR ME - Look at repo!12: MR closed.\nOPEN - MR closed\n", bare(said))
         self.assertIn(f"\n   What to do: look at {MR}\n   What to expect: this watch has ended and writes nothing more.\n", said)
         self.assertEqual((self.ops(name), self.arm("repo!12#2")), (["add", "report", "done"], None), "a request closed is a real end")
         name = self.add()
@@ -419,7 +427,7 @@ class Answers(Watch):
         self.poll(T0 + 15 * 60, self.mr())
         self.assertEqual((self.arm()["answer"], self.story()), ("no pipeline yet", ""))
         self.poll(T0 + 15 * 60 + 1, self.mr())
-        self.assertIn(f"FOR ME - 1. Look at repo!12: no pipeline for {self.pushed[:7]} after 15 min.\n", self.story())
+        self.assertIn(f"FOR ME - Look at repo!12: no pipeline for {self.pushed[:7]} after 15 min.\n", self.story())
 
     def test_a_moved_head_retargets_and_its_old_red_is_never_reported(self):
         self.add()
@@ -474,7 +482,7 @@ class Answers(Watch):
         self.assertEqual(self.arm()["errors"], 0, "an answer ends the row")
         for n in range(16, 31):
             self.poll(T0 + n * 60, last="glab: 401 Unauthorized")
-        self.assertIn("FOR ME - 1. Look at repo!12: watch broken: glab: 401 Unauthorized.\n", self.story())
+        self.assertIn("FOR ME - Look at repo!12: watch broken: glab: 401 Unauthorized.\n", self.story())
         self.assertEqual(self.ops(), ["add", "error", "error", "report", "done"])
 
     def test_the_deadline_is_six_hours_from_the_last_move(self):
@@ -484,7 +492,7 @@ class Answers(Watch):
         self.poll(T0 + 7 * 3600, moved)
         self.assertNotIn("\n## ", self.story(), "six hours from the retarget, not from the arm")
         self.poll(T0 + 7 * 3600 + 1, moved)
-        self.assertIn("FOR ME - 1. Look at repo!12: no result in 6 h.\n   What happened: no result in 6 h (last answer: running) at ", self.story())
+        self.assertIn("FOR ME - Look at repo!12: no result in 6 h.\n   What happened: no result in 6 h (last answer: running) at ", self.story())
         self.assertEqual((self.ops("repo!12"), self.arm("repo!12#2")["state"]), (["add", "retarget", "deadline", "done"], "sleeping"))
 
     def test_a_ref_arm_asks_for_the_refs_pipeline_at_its_sha(self):
@@ -506,7 +514,7 @@ class Answers(Watch):
         self.assertEqual(self.arm(name)["errors"], 1, "any other exit is an error")
         code.write_text("1")
         self.poll(T0 + 180)
-        self.assertIn(f"FOR ME - 1. Look at build: check red: build.\n   What happened: check red: build in {self.repo} at ", self.story())
+        self.assertIn(f"FOR ME - Look at build: check red: build.\n   What happened: check red: build in {self.repo} at ", self.story())
         self.assertEqual(self.calls(), [], "no glab for a command")
 
     def test_a_repos_check_answers_for_its_merge_requests(self):
@@ -530,7 +538,7 @@ class Green(Watch):
         self.says(self.mr("success"))
         (self.answers / "mr.exit").write_text("1")
         self.poll(T0 + 60)
-        self.assertIn(f"DONE - pipeline green; MR still Draft\nFOR ME - 1. Take repo!12 out of Draft.\n", self.story())
+        self.assertIn(f"DONE - pipeline green; MR still Draft\nFOR ME - Take repo!12 out of Draft.\n", self.story())
         self.assertIn(f"   What to do: mark the MR ready on the forge: {MR}\n", self.story())
 
     def test_left_comes_from_the_close_that_registered_the_watch(self):
@@ -591,7 +599,7 @@ class Green(Watch):
         self.poll(T0 + 60, self.merged())
         self.assertEqual(git(self.repo, "branch", "--format", "%(refname:short)"), "main")
         self.poll(T0 + 120, [{"status": "failed", "web_url": "https://gitlab.com/g/p/-/pipelines/9"}])
-        self.assertIn("FOR ME - 1. Look at repo!12: merged; main pipeline red.\n", self.story())
+        self.assertIn("FOR ME - Look at repo!12: merged; main pipeline red.\n", self.story())
         self.assertIn("   What to do: look at https://gitlab.com/g/p/-/pipelines/9; its on-green was not run, your call: `echo moved`\n",
                       self.story())
         self.assertNotIn("exit 0", self.story())
@@ -618,7 +626,7 @@ class Green(Watch):
             self.add("--mr", MR, "--until", "merged", "--name", name)
             self.poll(T0 + 180, self.merged(), name=name)
             self.poll(T0 + 240, manual, jobs, bridges, name=name)
-            self.assertIn(f"FOR ME - 1. Look at {name}: merged; main pipeline {said}.", self.story(), said)
+            self.assertIn(f"FOR ME - Look at {name}: merged; main pipeline {said}.", self.story(), said)
             self.assertIn("What to do: look at https://gitlab.com/g/p/-/pipelines/9", self.story(), said)
             self.assertEqual(self.ops(name), ["add", "merged", "report", "done"], said)
 
@@ -654,7 +662,7 @@ class Green(Watch):
         self.poll(T0 + 120, [{"status": "running"}])
         self.poll(T0 + 60 + 6 * 3600 + 1, [{"status": "running"}])
         self.assertIn("\nWatch: merged; no result in 6 h (last answer: running) ", self.story(), "the board reads it as merged")
-        self.assertIn("\nFOR ME - 1. Look at repo!12: merged; no result in 6 h.\n", self.story())
+        self.assertIn("\nFOR ME - Look at repo!12: merged; no result in 6 h.\n", self.story())
         self.add("--mr", MR, "--until", "merged", "--name", "again")
         self.poll(T0 + 7 * 3600, self.merged(), name="again")
         self.assertEqual(self.watch("drop", "again", at=T0 + 7 * 3600 + 60).returncode, 0)
@@ -681,7 +689,7 @@ class Green(Watch):
         self.assertEqual(bare(self.story()), "\n".join([
             "# st", "", f"## repo!12 · {self.stamp(T0 + 180)}",
             f"Watch: merge blocked: conflict {self.stamp(T0 + 180, '%H:%M')} · sha {self.pushed[:7]} · 3 min · {MR}",
-            "Next: watching repo!12#2", "DONE - nothing new", "FOR ME - 1. Look at repo!12: merge blocked: conflict.",
+            "Next: watching repo!12#2", "DONE - nothing new", "FOR ME - Look at repo!12: merge blocked: conflict.",
             "OPEN - merge blocked: conflict; repo!12#2 waits for the merge", "LEFT - nothing left", ""]))
         heir = self.arm("repo!12#2")
         self.assertEqual((self.arm(), heir["state"], heir["phase"], heir["until"], heir["armed"], heir["reported"]),
@@ -695,7 +703,7 @@ class Green(Watch):
         self.assertEqual(self.arm("repo!12#2")["automerge"], self.pushed, "seen on, at the head")
         for n in (7, 8):
             self.poll(T0 + n * 60, self.mr("success", merge_when_pipeline_succeeds=False))
-        self.assertIn(f"\nNext: watching repo!12#3\nDONE - nothing new\nFOR ME - 1. Look at repo!12: auto-merge is off.\n",
+        self.assertIn(f"\nNext: watching repo!12#3\nDONE - nothing new\nFOR ME - Look at repo!12: auto-merge is off.\n",
                       self.story().split("\n## ")[-1], "seen on, then off: nothing was pushed since")
         moved = "b" * 40
         self.poll(T0 + 540, self.mr("running", sha=moved))
@@ -740,7 +748,7 @@ class Green(Watch):
         self.poll(T0 + 240, self.mr("success", sha=moved, merge_when_pipeline_succeeds=False))
         self.assertNotIn("\n## ", self.story(), "the moment between green and the merge looks the same")
         self.poll(T0 + 300, self.mr("success", sha=moved, merge_when_pipeline_succeeds=False))
-        self.assertIn("\nFOR ME - 1. Look at repo!12: auto-merge cancelled by a push.\nOPEN - auto-merge cancelled by a push; "
+        self.assertIn("\nFOR ME - Look at repo!12: auto-merge cancelled by a push.\nOPEN - auto-merge cancelled by a push; "
                       "repo!12#2 waits for the merge\n", bare(self.story()))
 
     def test_a_blocked_merge_request_that_merges_later_runs_its_on_green(self):
@@ -777,7 +785,7 @@ class Green(Watch):
         self.poll(T0 + 60 + 7 * 86400, conflict)
         self.assertEqual((self.arm("repo!12#2")["merging"], self.story().count("\n## ")), (T0 + 60, 1), "seven days from the green")
         self.poll(T0 + 61 + 7 * 86400, conflict)
-        self.assertIn("\nNext: watching repo!12#3\nDONE - nothing new\nFOR ME - 1. Look at repo!12: not merged in 7 days.\n",
+        self.assertIn("\nNext: watching repo!12#3\nDONE - nothing new\nFOR ME - Look at repo!12: not merged in 7 days.\n",
                       self.story().split("\n## ")[-1])
         self.assertIn(f"   What to do: look at {MR}\n", self.story().split("\n## ")[-1])
         self.assertEqual((self.ops("repo!12#2"), self.arm("repo!12#2")), (["add", "deadline", "done"], None))
@@ -794,7 +802,7 @@ class Green(Watch):
         self.assertEqual((self.arm()["errors"], self.arm()["failing"], self.story().count("\n## ")), (15, T0 + 660, 0),
                          "fifteen asks in a row, the first six hours ago: asked every tenth minute, a row is no outage yet")
         self.poll(T0 + 661 + 6 * 3600, last="glab: 401 Unauthorized")
-        self.assertIn("FOR ME - 1. Look at repo!12: watch broken: glab: 401 Unauthorized.\n", self.story())
+        self.assertIn("FOR ME - Look at repo!12: watch broken: glab: 401 Unauthorized.\n", self.story())
         self.assertIn(f"   What to do: look at {MR}; its on-green was not run, your call: `echo moved`\n", self.story())
         self.assertEqual(list(self.dir.glob("repo*.json")), [], "a broken watch is a real end: nothing sleeps on it")
 
@@ -1034,14 +1042,6 @@ class Launches(Watch):
         spec.loader.exec_module(watch)
         return watch
 
-    def handoff(self):
-        """handoff.py's readers of a story file, which the board's tests hold to the same cases."""
-        spec = importlib.util.spec_from_file_location("flowkit_handoff_rearm", self.script.parent / "handoff.py")
-        hand = importlib.util.module_from_spec(spec)
-        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.claude), "HOME": str(self.tmp)}):
-            spec.loader.exec_module(hand)
-        return hand
-
     def steps(self):
         """The sections whose FOR ME steps the story still lists, as the board and handoff.py read them."""
         hand = self.handoff()
@@ -1211,7 +1211,7 @@ class Trees(Launches):
         other = "https://gitlab.com/g/p/-/merge_requests/13"
         self.add("--mr", other)
         self.red(name="repo!13")
-        self.assertEqual(self.section("repo!13")[4:6], ["FOR ME - 1. Look at repo!13: pipeline red; no fix slice started.",
+        self.assertEqual(self.section("repo!13")[4:6], ["FOR ME - Look at repo!13: pipeline red; no fix slice started.",
                          "   What happened: pipeline red; no fix slice started: session by-hand works there, in the repository's one "
                          f"checkout, without holding repo-checkout at {self.clock(T0 + 60)}, for https://gitlab.com/g/p/-/merge_requests/13"])
         self.assertEqual(len(self.spawned()), 1)
@@ -1238,7 +1238,7 @@ class Trees(Launches):
         self.red()
         lines = self.section()
         self.assertEqual(lines[2], "Next: watching repo!12#2")
-        self.assertEqual(lines[4], "FOR ME - 1. Look at repo!12: pipeline red; no fix slice started.")
+        self.assertEqual(lines[4], "FOR ME - Look at repo!12: pipeline red; no fix slice started.")
         self.assertRegex(lines[5], r"^   What happened: pipeline red; no fix slice started: the tree has uncommitted changes, and git "
                          r"worktree add failed: .+ at \d\d:\d\d, for ")
         self.assertEqual((self.arm(), self.spawned(), self.ops("repo!12")), (None, [], ["add", "red", "fix", "report", "done"]))
@@ -1308,7 +1308,7 @@ class Launch(Launches):
                 what = (f"pipeline red; the fix slice did not start (flowkit-spawn exit {code}, {why}; its output: "
                         f"{self.dir / 'launched' / f'st-fix-{n}.log'})")
                 self.assertEqual(lines[2:6], [f"Next: watching {name}#2", "DONE - nothing new",
-                                              f"FOR ME - 1. Look at repo!2{n}: pipeline red; the fix slice did not start.",
+                                              f"FOR ME - Look at repo!2{n}: pipeline red; the fix slice did not start.",
                                               f"OPEN - {what}; {name}#2 sleeps until that changes"])
                 self.assertEqual((self.arm(name), self.ops(name)), (None, ["add", "red", "fix", "report", "done"]))
         self.assertEqual(len(self.spawned()), 3)
@@ -1349,7 +1349,7 @@ class Red(Launches):
         self.poll(T0 + 660, self.mr("failed", sha=sha), JOBS, name=name)
         self.assertEqual(bare(self.story()).split("\n## ")[-1].splitlines()[1:6], [
             f"Watch: red again after one fix: rspec, lint {self.clock(T0 + 660)} · sha {sha[:7]} · 1 min · {MR}", "Next: watching repo!12#3",
-            "DONE - nothing new", "FOR ME - 1. Look at repo!12: red again after one fix: rspec, lint.",
+            "DONE - nothing new", "FOR ME - Look at repo!12: red again after one fix: rspec, lint.",
             "OPEN - red again after one fix: rspec, lint; repo!12#3 sleeps until that changes"])
         self.assertEqual((len(self.spawned()), self.ops(name), self.arm(name)), (1, ["add", "arm", "red", "done"], None))
 
@@ -1476,7 +1476,7 @@ class Red(Launches):
         self.poll(T0 + 661 + 7 * 86400, red, name="repo!12#3")
         self.section("repo!12#3")
         self.poll(T0 + 720 + 7 * 86400, name="repo!13")
-        self.assertIn("\nFOR ME - 1. Look at repo!13: pipeline red; its base repo!12 ended with no green.\n", self.story())
+        self.assertIn("\nFOR ME - Look at repo!13: pipeline red; its base repo!12 ended with no green.\n", self.story())
         self.assertEqual((len(self.spawned()), self.ops("repo!13"), self.arm("repo!13"), self.arm("repo!13#2")["state"]),
                          (1, ["add", "red", "report", "done"], None, "sleeping"))
 
@@ -1505,7 +1505,7 @@ class Asleep(Launches):
         said = self.section(name)
         self.assertEqual(bare(said)[1:6], [
             f"Watch: red again after one fix: rspec, lint {self.clock(T0 + 660)} · sha {sha[:7]} · 1 min · {MR}", f"Next: watching {heir}",
-            "DONE - nothing new", "FOR ME - 1. Look at repo!12: red again after one fix: rspec, lint.",
+            "DONE - nothing new", "FOR ME - Look at repo!12: red again after one fix: rspec, lint.",
             f"OPEN - red again after one fix: rspec, lint; {heir} sleeps until that changes"])
         self.assertEqual(said[6:9], [
             "   Why you: the watch starts one fix slice for a red, and the request is red again after it.",
@@ -1548,7 +1548,7 @@ class Asleep(Launches):
         self.assertIn(f"\n> watch {heir} · retarget {new[:7]} · {self.stamp(t)}\n", self.story())
         self.poll(t + 60, self.mr("failed", sha=new), JOBS, name=heir)
         self.assertEqual(bare(self.section(heir))[2:5], ["Next: watching repo!12#4", "DONE - nothing new",
-                                                         "FOR ME - 1. Look at repo!12: red again after one fix: rspec, lint."])
+                                                         "FOR ME - Look at repo!12: red again after one fix: rspec, lint."])
         arm = self.arm("repo!12#4")
         self.assertEqual((arm["state"], arm["sha"], self.steps(), len(self.spawned())), ("sleeping", new, [heir], 1),
                          "one to-do, the newest red's, and no second fix slice")
@@ -1591,7 +1591,7 @@ class Asleep(Launches):
         self.poll(end, waits)
         self.assertEqual(bare(self.section())[1:6], [
             f"Watch: not merged in 7 days (last answer: waiting for approval) {self.clock(end)} · sha {self.pushed[:7]} · 10081 min · {MR}",
-            "Next: watching repo!12#2", "DONE - nothing new", "FOR ME - 1. Look at repo!12: not merged in 7 days.",
+            "Next: watching repo!12#2", "DONE - nothing new", "FOR ME - Look at repo!12: not merged in 7 days.",
             "OPEN - not merged in 7 days (last answer: waiting for approval); repo!12#2 sleeps until that changes"])
         heir = self.arm("repo!12#2")
         self.assertEqual((heir["state"], heir["phase"], heir["on_green"]["name"]), ("sleeping", "merge", "st-pin"))
@@ -1623,7 +1623,7 @@ class Asleep(Launches):
         self.assertEqual((self.story(), self.arm("repo!12#2")["state"]), (before, "sleeping"), "the moment between green and the merge looks the same")
         self.poll(t + 600, self.mr("success", has_conflicts=True), name="repo!12#2")
         self.assertEqual(bare(self.section("repo!12#2"))[2:5], ["Next: watching repo!12#3", "DONE - nothing new",
-                                                                "FOR ME - 1. Look at repo!12: merge blocked: conflict."])
+                                                                "FOR ME - Look at repo!12: merge blocked: conflict."])
         arm = self.arm("repo!12#3")
         self.assertEqual((arm["state"], arm["phase"], arm["merging"], self.steps()), ("pending", "merge", t + 600, ["repo!12#2"]),
                          "told once, in place of the wait, and the watch goes on as a blocked merge's does")
@@ -1646,7 +1646,7 @@ class Asleep(Launches):
         self.assertEqual((self.arm(heir)["state"], self.steps()), ("pending", []), "it runs again: awake")
         self.poll(T0 + 3601 + 6 * 3600, red, name=heir)
         before = self.story()
-        self.assertIn(f"\nFOR ME - 1. Look at repo!12: no result in 6 h.\n", bare(before))
+        self.assertIn(f"\nFOR ME - Look at repo!12: no result in 6 h.\n", bare(before))
         said.write_text("2 42 of 90 done\n")
         self.poll(T0 + 8 * 3600, red, name="repo!12#4")
         self.assertEqual((self.story(), self.arm("repo!12#4")["state"]), (before, "sleeping"), "further on and still no result: nothing")
@@ -1682,7 +1682,7 @@ class Asleep(Launches):
         self.assertEqual(self.story(), before)
         self.poll(T0 + 1260, self.mr(state="closed"), name="repo!12#2")
         said = self.section("repo!12#2")
-        self.assertEqual(bare(said)[2:6], ["Next: none", "DONE - nothing new", "FOR ME - 1. Look at repo!12: MR closed.", "OPEN - MR closed"])
+        self.assertEqual(bare(said)[2:6], ["Next: none", "DONE - nothing new", "FOR ME - Look at repo!12: MR closed.", "OPEN - MR closed"])
         self.assertIn("   What to expect: this watch has ended and writes nothing more.", said)
         self.assertEqual(list(self.dir.glob("repo*.json")), [], "closed without a merge: a real end, and nothing sleeps on it")
         name = self.add("--mr", "https://gitlab.com/g/p/-/merge_requests/13")
@@ -1698,7 +1698,7 @@ class Asleep(Launches):
                          "a pipeline that starts wakes it, and its six hours count from there")
         self.poll(t + 6 * 3600 + 1, self.mr("running"), name=f"{name}#2")
         self.assertEqual(bare(self.section(f"{name}#2"))[2:5], [f"Next: watching {name}#3", "DONE - nothing new",
-                                                                "FOR ME - 1. Look at repo!13: no result in 6 h."])
+                                                                "FOR ME - Look at repo!13: no result in 6 h."])
         before = self.story()
         self.poll(t + 7 * 3600, self.mr("running"), name=f"{name}#3")
         self.assertEqual(self.story(), before, "it still runs: nothing")
@@ -1731,7 +1731,7 @@ class Asleep(Launches):
         self.assertEqual((self.story(), self.arm("repo!12#2")["errors"]), (before, 0), "seven days to the minute: still asleep")
         self.poll(T0 + 121 + 7 * self.DAY, red, name="repo!12#2")
         said = self.section("repo!12#2")
-        self.assertEqual(bare(said)[2:5], ["Next: none", "DONE - nothing new", "FOR ME - 1. Look at repo!12: asleep 7 days with no change: "
+        self.assertEqual(bare(said)[2:5], ["Next: none", "DONE - nothing new", "FOR ME - Look at repo!12: asleep 7 days with no change: "
                                            "pipeline red; the fix slice did not start."])
         self.assertIn(f"   What to do: look at {MR}; its on-green was not run, your call: `echo moved`", said)
         self.assertIn("   What to expect: this watch has ended and writes nothing more.", said)
@@ -1800,18 +1800,92 @@ class OnGreen(Launches):
         self.add("--mr", MR, "--on-green-run", run, "--on-green", str(prompt), "--repo", str(other))
         self.spawns("repo has uncommitted changes; commit them first (or --force):", 6)
         self.poll(T0 + 60, self.mr("success"))
-        self.assertEqual(bare(self.section())[2:7], [
-            "Next: none", f"DONE - pipeline green; `{run}` exit 3: no such state", "FOR ME",
-            "1. Run the on-green command of repo!12 yourself.", "2. Start st-pin, which the watch could not start."])
+        kept = f"{self.claude / 'spawned' / 'st-pin'}-{time.strftime('%Y%m%d-%H%M%S', time.localtime(T0 + 60))}.md"
+        self.assertEqual(bare(self.section())[2:10], [
+            "Next: pending st-pin", f'Prompt: {kept} — launch: cd {other} && claude -n st-pin --model fable --effort xhigh "$(cat {kept})"',
+            "Waits: the watch repo!12 turned green but could not start it: flowkit-spawn exit 6, the tree has uncommitted changes; its "
+            f"output: {self.dir / 'launched' / 'st-pin.log'}", f"DONE - pipeline green; `{run}` exit 3: no such state", "FOR ME",
+            "1. Run the on-green command of repo!12 yourself.",
+            "2. Decide whether st-pin still starts: the tree has uncommitted changes.", "   Starts: st-pin"])
         self.assertIn(f"   What to do: run `{run}` yourself once you see why it failed.", self.section())
-        self.assertIn(f"   What to do: start it once that is cleared: `flowkit-spawn --story st --repo {other} --name st-pin {prompt}`",
-                      self.section())
+        self.assertIn(f"   What to do: settle what stopped it in `{other}`: the tree has uncommitted changes; once st-pin may start, mark "
+                      "this done; if it is not wanted any more, run `flowkit-start discard st-pin` first.", self.section())
+        self.assertEqual(Path(kept).read_text(), prompt.read_text(), "the user may start it days on: its prompt is kept in the store")
+        self.assertEqual(self.held(), {"st-pin": "st|repo!12|decide whether st-pin still starts: the tree has uncommitted changes."})
         self.assertIn(f"--name st-pin --model fable --effort xhigh {prompt}", self.spawned()[0], "the registering slice's model")
         name = self.add("--check", "exit 0", "--name", "build", "--on-green", str(prompt), "--repo", str(other))
         self.spawns("QUEUED #1, ~10:15 · id=3 · busy: backend is held by st-s9 since 10:00", 11)
         self.poll(T0 + 120, name=name)
         self.assertEqual(self.section(name)[2:4], ["Next: queued st-pin", "DONE - check green; queued st-pin (auto): "
                                                    "busy: backend is held by st-s9 since 10:00"])
+
+    def held(self):
+        """The sessions that wait for the user's start, each with the key of the step that holds it."""
+        out = subprocess.run([sys.executable, str(self.script.parent / "handoff.py"), "start", "waiting"], capture_output=True,
+                             text=True, env=self.env, check=True)
+        return {entry["name"]: entry["step"] for entry in json.loads(out.stdout)["waiting"]}
+
+    def test_each_end_with_a_session_behind_it_is_one_to_do_that_holds_its_start(self):
+        """Decisions 213 and 220: whatever ended the watch, the session it was to start is told of once and kept."""
+        self.session()
+        prompt, other = self.pin("Model: opus   Effort: max")
+        green = ("--on-green", str(prompt), "--repo", str(other))
+        story = self.claude / "stories" / "st.md"
+
+        def ended(name, what, why="the watch starts st-pin on green alone, and whether it still starts is your word"):
+            said = self.section(name)
+            self.assertEqual((said[2], [line for line in said if line.startswith(("FOR ME", "   Why you", "   Starts"))]), (
+                "Next: pending st-pin", [f"FOR ME - Decide whether st-pin still starts: {what}.", f"   Why you: {why}.",
+                                         "   Starts: st-pin"]), name)
+            self.assertEqual(self.held(), {"st-pin": f"st|{name}|decide whether st-pin still starts: {what}.".lower()}, name)
+            self.assertEqual(self.spawned(), [line for line in self.spawned() if " --name st-fix-" in line], "nothing started it")
+            (self.claude / "flowkit" / "waiting" / "st-pin.json").unlink()
+
+        # its target branch red after the merge
+        self.add("--mr", MR, "--until", "merged", *green)
+        git(self.origin, "update-ref", "refs/heads/main", self.pushed)
+        self.poll(T0 + 60, {"state": "merged", "sha": self.pushed, "target_branch": "main", "merge_commit_sha": self.pushed})
+        self.poll(T0 + 120, [{"status": "failed", "web_url": "https://gitlab.com/g/p/-/pipelines/9"}])
+        ended("repo!12", "merged; main pipeline red",
+              "what its target branch does after the merge is reported, never fixed, and whether it still starts is your word")
+        self.assertIn(f"   What happened: merged; main pipeline red at {self.clock(T0 + 120)}, for {MR}; st-pin was to start on its green.\n"
+                      "   Why you", self.story())
+        # the request closed, without a merge
+        git(self.repo, "checkout", "-q", "feature")
+        self.add("--mr", MR, *green, "--name", "closed")
+        self.poll(T0 + 180, self.mr(state="closed"), name="closed")
+        ended("closed", "MR closed")
+        # a branch's pipeline red, which no fix slice answers
+        self.add("--ref", "feature", "--project", "g/p", *green, "--name", "ref")
+        self.poll(T0 + 240, [{"status": "failed", "web_url": PIPELINE}], name="ref")
+        ended("ref", "feature pipeline red")
+        # a fix slice that closed and armed no watch: the red's section and the end's stand under one name
+        self.add("--mr", MR, *green, "--name", "fixed")
+        self.red(T0 + 300, name="fixed")
+        self.assertEqual(self.section("fixed")[2], "Next: started st-fix-1")
+        with story.open("a") as f:
+            f.write(f"\n## st-fix-1 · {self.stamp(T0 + 360)}\nSession: {'7' * 8 + SID[8:]}\nNext: none\n")
+        self.poll(T0 + 420, name="fixed")
+        ended("fixed", "st-fix-1 closed without arming the watch again")
+        self.assertEqual((self.arm("fixed"), self.events("fixed")[-1]["end"]), (None, "report"))
+        # one that slept, once another watch of its request is awake that does not start the session
+        self.add("--mr", MR, *green, "--name", "slept", at=T0 + 480)
+        self.poll(T0 + 540, self.mr("canceled"), name="slept")
+        self.add("--mr", MR, "--name", "beside", at=T0 + 600)
+        self.poll(T0 + 1200, self.mr("running"), name="slept#2")
+        ended("slept#2", "beside watches the request now, without its on-green")
+
+    def test_a_section_record_refuses_is_in_the_story_file_with_its_start_kept(self):
+        """A check's own words stand in the step's one line: words that record refuses there lose nothing."""
+        self.session()
+        prompt, other = self.pin()
+        check = "echo 'tell the coordinator to rebase it'; exit 1"
+        self.add("--check", check, "--name", "cut", "--on-green", str(prompt), "--repo", str(other))
+        self.poll(T0 + 60, name="cut")
+        said = "Decide whether st-pin still starts: check red: tell the coordinator to rebase it."
+        self.assertIn(f"FOR ME - {said}", self.section("cut"))
+        self.assertIsNotNone(self.handoff().relay_in_for_me(self.story()), "record refuses that line")
+        self.assertEqual((self.story().count("\n## cut · "), self.held()), (1, {"st-pin": f"st|cut|{said.lower()}"}))
 
     def test_a_prompt_the_story_file_shows_launched_since_the_arm_is_not_started_again(self):
         self.session()
@@ -1997,7 +2071,7 @@ class Timed(Launches):
         self.poll(self.AT + 6 * 3600)
         self.assertEqual(self.story(), "")
         self.poll(self.AT + 6 * 3600 + 1)
-        self.assertIn("\nFOR ME - 1. Look at cut: watch broken: no network.\n", self.story(),
+        self.assertIn("\nFOR ME - Look at cut: watch broken: no network.\n", self.story(),
                       "nothing but failed asks for six hours: the check is broken, long before its seven days")
         self.assertEqual(self.ops(), ["add", "wake", "error", "report", "done"])
         check = "gti ls-remote; exit $?"
@@ -2005,7 +2079,7 @@ class Timed(Launches):
         for n in range(15):
             self.poll(self.AT + 86400 + n * 60)
         said = subprocess.run(["sh", "-c", check], capture_output=True, text=True).stderr.strip().splitlines()[-1]
-        self.assertIn(f"\nFOR ME - 1. Look at cut: watch broken: {said}.\n", self.story().split("\n## ")[-1],
+        self.assertIn(f"\nFOR ME - Look at cut: watch broken: {said}.\n", self.story().split("\n## ")[-1],
                       "a check the shell cannot run (exit 127) never answers: no wait mends it")
 
     def rerun(self, header="Model: opus   Effort: max\nKind: implementation"):
@@ -2034,12 +2108,12 @@ class Timed(Launches):
                 for answer, after in polls:
                     code.write_text(answer)
                     self.poll(at + after)
-                self.assertEqual(bare(self.section(name))[1:9], [
+                self.assertEqual(bare(self.section(name))[1:10], [
                     f"Watch: {what} {self.clock(at + polls[-1][1])} · sha {self.pushed[:7]} · {round(polls[-1][1] / 60)} min",
                     "Next: pending st-rerun", f"Prompt: {prompt} — launch: {launch}",
                     f"Waits: the watch for {says} ended with no green: {what}", "DONE - nothing new",
-                    f"FOR ME - 1. Look at cut: {plain}.", f"OPEN - {what}",
-                    "LEFT - see the close that registered this watch"])
+                    f"FOR ME - Decide whether st-rerun still starts: {plain}.", "   Starts: st-rerun",
+                    f"OPEN - {what}; st-rerun waits for your word", "LEFT - see the close that registered this watch"])
                 self.assertEqual(self.waiting(), [{"name": "st-rerun", "story": "st", "repo": str(self.repo), "prompt": str(prompt),
                                                    "kind": "implementation", "model": "opus", "effort": "max",
                                                    "why": f"the watch for {says} ended with no green: {what}", "by": name}],
@@ -2063,9 +2137,7 @@ class Timed(Launches):
         self.assertEqual(self.section(name)[2:7], [
             "Next: pending st-rerun", f"Prompt: {prompt} — launch: {launch}",
             f"Waits: the watch for the cut turned green but could not start it: {why}", "DONE - check green",
-            "FOR ME - 1. Start st-rerun, which the watch could not start."])
-        self.assertIn(f"   What to do: start it once that is cleared: `flowkit-spawn --story st --repo {self.repo} --name st-rerun {prompt}`",
-                      self.section(name))
+            "FOR ME - Decide whether st-rerun still starts: the tree has uncommitted changes."])
         self.assertEqual([e["name"] for e in self.waiting()], ["st-rerun"], "a launch that failed is no start dropped")
         name = self.add("--check", "exit 1", "--name", "cut", "--at", self.stamp(self.AT + 3600), "--on-green", str(prompt))
         with (self.claude / "stories" / "st.md").open("a") as f:
@@ -2073,7 +2145,7 @@ class Timed(Launches):
         self.poll(self.AT + 3600)
         self.assertEqual(self.section(name)[2:5], [
             "Next: none", f"DONE - st-rerun not left to you: the story file shows it launched {self.stamp(self.AT + 1800)}, "
-            "since the watch was armed", "FOR ME - 1. Look at cut: check red."], "started by hand while it slept: never twice")
+            "since the watch was armed", "FOR ME - Look at cut: check red."], "started by hand while it slept: never twice")
 
     def test_a_launch_refused_after_its_own_launched_line_leaves_the_start_to_the_user(self):
         prompt = self.rerun()
@@ -2250,7 +2322,7 @@ class Dated(Launches):
         said = self.story()
         self.assertIn(f"\nWatch: no result by {self.stamp(until)} (last answer: not yet) {self.clock(until)} · sha {self.pushed[:7]} "
                       f"· {round((until - T0) / 60)} min\n", said)
-        self.assertIn(f"\nFOR ME - 1. Look at pkg: no result by {self.stamp(until)}.\n", said)
+        self.assertIn(f"\nFOR ME - Look at pkg: no result by {self.stamp(until)}.\n", said)
         self.assertEqual(self.ops("pkg"), ["add", "deadline", "done"])
         self.assertEqual(self.events("pkg")[1]["what"], f"no result by {self.stamp(until)} (last answer: not yet)")
 
@@ -2274,7 +2346,7 @@ class Dated(Launches):
         said = self.story()
         self.assertIn(f"\nWatch: no result by {self.stamp(until)} (last answer: not yet) {self.clock(until)} · sha {self.pushed[:7]} "
                       "· 10080 min\n", said)
-        self.assertIn(f"\nFOR ME - 1. Look at pkg: no result by {self.stamp(until)}.\n", said)
+        self.assertIn(f"\nFOR ME - Look at pkg: no result by {self.stamp(until)}.\n", said)
         self.assertEqual(self.ops("pkg"), ["add", "deadline", "done"])
 
     def test_an_arm_of_an_older_version_gets_its_seven_days_at_its_first_ask(self):
@@ -2296,7 +2368,7 @@ class Dated(Launches):
         self.assertEqual((timed["deadline"], timed["state"], self.status()["old"]["deadline"]),
                          (T0 + 9 * self.DAY, "waiting-at", t + 7 * self.DAY), "one that still sleeps: seven days from its --at")
         self.poll(t + 7 * self.DAY, name="old")
-        self.assertIn(f"\nFOR ME - 1. Look at old: no result by {self.stamp(t + 7 * self.DAY)}.\n", self.story())
+        self.assertIn(f"\nFOR ME - Decide whether p still starts: no result by {self.stamp(t + 7 * self.DAY)}.\n", self.story())
 
     def test_seven_days_count_anew_when_a_check_is_added_again_and_a_prompt_outside_the_store_gets_a_copy_there(self):
         prompt = self.tmp / "p.md"
@@ -2342,14 +2414,14 @@ class Dated(Launches):
             self.poll(T0 + n * 60, name="pkg")
         self.assertEqual((self.arm("pkg")["errors"], self.story()), (16, ""), "fifteen failed asks are no outage yet")
         self.poll(T0 + 6 * 3600 + 60, name="pkg")
-        self.assertIn("\nFOR ME - 1. Look at pkg: watch broken: no network.\n", self.story(),
+        self.assertIn("\nFOR ME - Look at pkg: watch broken: no network.\n", self.story(),
                       "failed asks for six hours: the check is broken, long before its date")
         check = "gti ls-remote; exit $?"
         self.add("--check", check, "--name", "cut", "--deadline", self.stamp(T0 + 10 * self.DAY), at=T0 + 7 * 3600)
         for n in range(15):
             self.poll(T0 + 7 * 3600 + n * 60, name="cut")
         said = subprocess.run(["sh", "-c", check], capture_output=True, text=True).stderr.strip().splitlines()[-1]
-        self.assertIn(f"\nFOR ME - 1. Look at cut: watch broken: {said}.\n", self.story().split("\n## ")[-1],
+        self.assertIn(f"\nFOR ME - Look at cut: watch broken: {said}.\n", self.story().split("\n## ")[-1],
                       "a check the shell cannot run: after 15 asks, as today")
         self.add("--check", "exit 3", "--name", "late", "--deadline", self.stamp(T0 + 8 * 3600 + 120), at=T0 + 8 * 3600)
         self.poll(T0 + 8 * 3600 + 60, name="late")
@@ -2649,7 +2721,8 @@ class Lines(Watch):
     it old. The board's tests read the cases (their copy, tests/fixtures/watch-lines.ts); after a change
     of the words that is meant, FLOWKIT_RENEW_FIXTURES=1 writes the file anew: read its diff."""
 
-    def test_every_line_a_watch_writes_is_a_case_of_the_fixture(self):
+    def sections(self):
+        """([{case, site, section, alarm}], how many places of section() write a step, this run's words and the fixture's)."""
         self.env["TZ"] = "UTC"  # the add stamps its copy of the prompt, whose path a line holds
         prompt = self.tmp / "st-next.md"
         prompt.write_text("Repo: /r   Session: st-next   Story: st\nModel: opus   Effort: high\n\nPin it.\n")
@@ -2678,50 +2751,89 @@ class Lines(Watch):
 
             bare_request = {**request, "until": "green", "on_green": {"run": "", "prompt": "", "repo": "", "name": ""}}
 
+            def green_runs(run, prompt=""):  # a request whose on-green is this command, and with `prompt` that session's start
+                return {**request, "on_green": {**request["on_green"], "run": run, "prompt": prompt}}
+
+            adds = f"flowkit-watch add --story st --mr {MR[:-2]}13"
+
             # (site: which for_me.append of section() writes it, case, arm, alarm)
             cases = [
                 (1, "a Draft the watch could not lift", end("green", "pipeline green", did=["ready"],
                                                              ready_error="glab exited 1"), False),
                 (2, "an on-green command that failed", end("green", "pipeline green", did=["run"],
                                                            ran={"exit": 1, "last": "no pin"}), True),
-                (3, "a start the watch could not make", end("green", "pipeline green", did=["prompt"],
-                                                            unstarted="the tree has uncommitted changes"), True),
+                (2, "an on-green command that adds a watch, failed", end("green", "pipeline green", did=["run"], arm=green_runs(adds),
+                                                                         ran={"exit": 1, "last": "no upstream"}), True),
+                (3, "a start the watch could not make", end(
+                    "green", "pipeline green", did=["prompt"], unstarted="flowkit-spawn exit 6, the tree has uncommitted changes; its "
+                    f"output: {self.dir / 'launched' / 'st-next.log'}"), True),
+                (3, "a start whose prompt is gone", end("green", "pipeline green", did=["prompt"], arm=green_runs("", f"{prompt}.old"),
+                                                        unstarted=f"its prompt {prompt}.old is gone"), True),
                 (4, "a second red", slept("red", "red again after one fix: rspec", link=PIPELINE), False),
                 (4, "a conflict", end("blocked", "merge blocked: conflict", heir="repo!12#2"), False),
                 (4, "auto-merge off", end("blocked", "auto-merge is off", heir="repo!12#2"), False),
                 (4, "auto-merge cancelled by a push", end("blocked", "auto-merge cancelled by a push", heir="repo!12#2"), False),
                 (4, "the request closed", end("report", "MR closed", arm=bare_request), False),
-                (4, "the request closed, its on-green not run", end("report", "MR closed"), True),
+                (4, "the request closed, its on-green command not run", end("report", "MR closed", arm=green_runs("echo pin")), True),
+                (4, "the request closed, an on-green command that adds a watch not run",
+                 end("report", "MR closed", arm=green_runs(adds)), True),
+                (5, "the request closed, a session behind it", end("report", "MR closed"), True),
                 (4, "no pipeline", slept("report", "no pipeline for abc1234 after 15 min"), False),
                 (4, "a pipeline cancelled", slept("report", "pipeline canceled", link=PIPELINE), False),
                 (4, "no result in time", slept("report", "no result in 6 h (last answer: running)"), False),
                 (4, "the watch broken", end("report", "watch broken: glab: 401 Unauthorized", arm=bare_request), False),
-                (4, "the watch broken, its on-green not run", end("report", "watch broken: glab: 401 Unauthorized"), True),
+                (5, "the watch broken, a session behind it", end("report", "watch broken: glab: 401 Unauthorized"), True),
                 (4, "no merge in a week", slept("report", "not merged in 7 days (last answer: waiting for approval)"), False),
                 (4, "a fix slice that did not start", slept("report", "pipeline red; no fix slice started: session x works there",
                                                             link=PIPELINE), True),
                 (4, "seven days asleep", end("report", "asleep 7 days with no change: red again after one fix: rspec",
                                              arm=bare_request), True),
-                (4, "a red after the merge", end("report", "merged; main pipeline red", link=PIPELINE, phase="target"), True),
-                (4, "no result after the merge", end("report", "merged; no result in 6 h (last answer: running)",
+                (5, "a fix slice that closed with no watch, a session behind it", end(
+                    "report", "st-fix-1 closed without arming the watch again", arm=green_runs("", str(prompt))), True),
+                (4, "a red after the merge", end("report", "merged; main pipeline red", link=PIPELINE, phase="target",
+                                                 arm=green_runs("echo pin")), True),
+                (5, "a red after the merge, a session behind it", end("report", "merged; main pipeline red", link=PIPELINE,
+                                                                      phase="target"), True),
+                (5, "no result after the merge", end("report", "merged; no result in 6 h (last answer: running)",
                                                      phase="target"), True),
-                (4, "a check's start left to you", end("report", "no result in 6 h (last answer: not yet)", arm=check), True),
+                (5, "a check's start left to you", end("report", "no result by 2027-01-22 08:00 (last answer: not yet)", arm=check), True),
                 (4, "a check's date passed", end("report", "no result by 2027-01-15 08:00 (last answer: not yet)", arm=dated), True),
-                (4, "a check's red", end("red", "check red: release 2.4 was deleted", arm=check), True),
+                (5, "a check's red", end("red", "check red: release 2.4 was deleted", arm=check), True),
             ]
-            # the paths and the commit are this run's: written as the docs write them
-            same = [(str(self.tmp), "/Users/me"), (request["sha"], "f" * 40), (request["sha"][:7], "f" * 7)]
             found = [{"case": case, "site": site, "section": watch.section(arm, T0 + 2760), "alarm": alarm} for site, case, arm, alarm in cases]
-            for case in found:
-                for this, that in same:
-                    case["section"] = case["section"].replace(this, that)
-            sites = inspect.getsource(watch.section).count("for_me.append(")
+            return found, inspect.getsource(watch.section).count("for_me.append("), [
+                (str(self.tmp), "/Users/me"), (request["sha"], "f" * 40), (request["sha"][:7], "f" * 7)]
+
+    def test_every_line_a_watch_writes_is_a_case_of_the_fixture(self):
+        found, sites, same = self.sections()
+        for case in found:  # the paths and the commit are this run's: written as the docs write them
+            for this, that in same:
+                case["section"] = case["section"].replace(this, that)
         self.assertEqual({case["site"] for case in found}, set(range(1, sites + 1)), "a line of each kind section() writes")
-        self.assertTrue(all("\nFOR ME - 1. " in case["section"] for case in found), "one line each")
-        self.assertFalse(any("flowkit-watch add" in case["section"] for case in found), "no step holds a line that adds a watch again")
+        self.assertTrue(all("\nFOR ME - " in case["section"] for case in found), "one line each")
         if os.environ.get("FLOWKIT_RENEW_FIXTURES") == "1":
             WATCH_LINES.write_text(json.dumps(found, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         self.assertEqual(found, json.loads(WATCH_LINES.read_text(encoding="utf-8")))
+
+    def test_every_section_goes_through_record_and_its_start_waits(self):
+        """Decision 220: `handoff.py record` reads a watch's section as a close's, so no step of one hands the user a line
+        that starts a session or adds a watch, and each end with a session behind it keeps that start behind one step."""
+        hand, here = self.handoff(), {**self.env, "TZ": "UTC"}
+        for n, case in enumerate(self.sections()[0]):
+            with self.subTest(case["case"]):
+                text, slug = case["section"], f"st-{n}"
+                out = subprocess.run([sys.executable, str(PLUGIN / "scripts" / "handoff.py"), "record", slug], input=text,
+                                     capture_output=True, text=True, env=here)
+                self.assertEqual((out.returncode, out.stderr), (0, ""), text)
+                for step in hand.story_read(text.encode())["sections"][0]["forMe"]:
+                    said = [hand.step_head(step), hand.step_part(step, "What to do"), hand.step_part(step, "What to expect")]
+                    self.assertNotRegex("\n".join(said), r"claude -|flowkit-(?:spawn|watch)|flowkit-start (?!discard )")
+                left = [(e["name"], e["step"]) for e in json.loads(subprocess.run(
+                    [sys.executable, str(PLUGIN / "scripts" / "handoff.py"), "start", "waiting"], capture_output=True, text=True,
+                    env=here, check=True).stdout)["waiting"] if e["story"] == slug]
+                held = case["site"] in (3, 5) and "is gone" not in text
+                self.assertEqual((["st-next"] if held else [], held), ([name for name, _ in left], "\n   Starts: st-next\n" in text))
+                self.assertTrue(all(step.startswith(f"{slug}|") and "|decide whether st-next still starts: " in step for _, step in left), left)
 
     def test_a_line_keeps_one_full_stop_and_the_words_after_a_path(self):
         self.add("--mr", MR, "--until", "merged")
@@ -2732,7 +2844,7 @@ class Lines(Watch):
             spec.loader.exec_module(watch)
             heads = [watch.section({**request, "state": "closing", "did": [], "next": "", "unstarted": "", "ready_error": "",
                                     "outcome": {"kind": "report", "what": what, "at": T0 + 2700, "link": ""}}, T0 + 2760)
-                     .split("\nFOR ME - 1. ", 1)[1].split("\n", 1)[0]
+                     .split("\nFOR ME - ", 1)[1].split("\n", 1)[0]
                      for what in ("merge blocked: conflict.", "watch broken: glab: open /tmp/x/config.yml: permission denied")]
         self.assertEqual(heads, [f"Look at {request['base']}: merge blocked: conflict.",
                                  f"Look at {request['base']}: watch broken: glab: open: permission denied."])

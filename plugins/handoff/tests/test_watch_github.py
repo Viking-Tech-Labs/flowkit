@@ -100,12 +100,12 @@ class GitHub(base.Launches):
         self.poll(T0 + 15 * 60, self.pr())
         self.assertEqual((self.arm()["answer"], self.story()), ("no checks yet", ""))
         self.poll(T0 + 15 * 60 + 1, self.pr())
-        self.assertIn(f"FOR ME - 1. Look at repo!12: no checks for {self.pushed[:7]} after 15 min.\n", self.story())
+        self.assertIn(f"FOR ME - Look at repo!12: no checks for {self.pushed[:7]} after 15 min.\n", self.story())
 
     def test_the_ends_that_need_the_user(self):
         name = self.add()
         self.poll(T0 + 60, self.pr(pull="CLOSED"), name=name)
-        self.assertIn("\nNext: none\nDONE - nothing new\nFOR ME - 1. Look at repo!12: PR closed.\nOPEN - PR closed\n", self.last())
+        self.assertIn("\nNext: none\nDONE - nothing new\nFOR ME - Look at repo!12: PR closed.\nOPEN - PR closed\n", self.last())
         self.assertIn(f"\n   What to do: look at {PR}\n", self.story().split("\n## ")[-1])
         self.assertEqual((self.ops(name), self.arm("repo!12#2")), (["add", "report", "done"], None), "closed: a real end")
         for n, (answer, what) in enumerate([
@@ -115,7 +115,7 @@ class GitHub(base.Launches):
             self.poll(T0 + 60, answer, name=name)
             with self.subTest(what):
                 self.assertIn(f"\nWatch: {what} ", self.last())
-                self.assertIn(f"\nNext: watching {name}#2\nDONE - nothing new\nFOR ME - 1. Look at {name}: {what}.\n"
+                self.assertIn(f"\nNext: watching {name}#2\nDONE - nothing new\nFOR ME - Look at {name}: {what}.\n"
                               f"OPEN - {what}; {name}#2 sleeps until that changes\n", self.last())
                 self.assertIn(f"\n   What to do: look at https://github.com/o/r/pull/2{n}/checks\n", self.story().split("\n## ")[-1])
                 self.assertEqual((self.ops(name), self.spawned(), self.arm(f"{name}#2")["state"]), (["add", "report", "done"], [], "sleeping"),
@@ -126,7 +126,7 @@ class GitHub(base.Launches):
         name = self.add()
         for n in range(1, 16):
             self.poll(T0 + n * 60, last="gh: To get started with GitHub CLI, please run:  gh auth login", name=name)
-        self.assertIn("FOR ME - 1. Look at repo!12: watch broken: gh: To get started with GitHub CLI, please run:  gh auth login.\n",
+        self.assertIn("FOR ME - Look at repo!12: watch broken: gh: To get started with GitHub CLI, please run:  gh auth login.\n",
                       self.last())
         self.assertEqual((self.arm(f"{name}#2"), "flowkit-watch add" in self.story()), (None, False),
                          "a broken watch is a real end, and no step holds a line that adds a watch again")
@@ -149,7 +149,7 @@ class GitHub(base.Launches):
         self.says(self.pr("SUCCESS"))
         (self.answers / "pr.exit").write_text("1")
         self.poll(T0 + 60)
-        self.assertIn("DONE - checks green; PR still Draft\nFOR ME - 1. Take repo!12 out of Draft.\n", self.last())
+        self.assertIn("DONE - checks green; PR still Draft\nFOR ME - Take repo!12 out of Draft.\n", self.last())
         self.assertIn(f"   What to do: mark the PR ready on the forge: {PR}\n", self.story())
 
     def test_the_first_red_starts_one_fix_slice_and_the_second_is_reported(self):
@@ -185,7 +185,7 @@ class GitHub(base.Launches):
         self.poll(T0 + 660, self.pr("FAILURE", self.run_("test (ubuntu-latest)", "FAILURE"), sha=sha), name="repo!12#2")
         self.assertEqual(self.last().splitlines()[1:6], [
             f"Watch: red again after one fix: test (ubuntu-latest) {self.clock(T0 + 660)} · sha {sha[:7]} · 1 min · {PR}",
-            "Next: watching repo!12#3", "DONE - nothing new", "FOR ME - 1. Look at repo!12: red again after one fix: test.",
+            "Next: watching repo!12#3", "DONE - nothing new", "FOR ME - Look at repo!12: red again after one fix: test.",
             "OPEN - red again after one fix: test (ubuntu-latest); repo!12#3 sleeps until that changes"])
         self.assertEqual((len(self.spawned()), self.arm("repo!12#2"), self.arm("repo!12#3")["state"]), (1, None, "sleeping"))
 
@@ -217,7 +217,7 @@ class GitHub(base.Launches):
         again = self.pr("FAILURE", self.run_("test", "FAILURE", job=41), self.run_("test", "FAILURE", job=42, at="2026-11-18T10:00:00Z"), sha=sha)
         self.poll(T0 + day + 600, again, name="repo!12#3")
         self.assertEqual(base.bare(self.section("repo!12#3"))[2:5], ["Next: watching repo!12#4", "DONE - nothing new",
-                                                                     "FOR ME - 1. Look at repo!12: red again after one fix: test."])
+                                                                     "FOR ME - Look at repo!12: red again after one fix: test."])
         self.assertEqual((self.arm("repo!12#4")["asleep"]["said"][3], self.steps(), len(self.spawned())), (["42"], ["repo!12#3"], 1),
                          "a rerun at the same head that fails again: told once more, in place of the first")
         self.poll(T0 + 2 * day, self.pr("PENDING", self.run_("test", None, job=43), sha=sha), name="repo!12#4")
@@ -239,7 +239,7 @@ class GitHub(base.Launches):
         self.spawns("repo has uncommitted changes; commit them first (or --force):", 6)
         failed = self.pr("FAILURE", self.run_("lint", "FAILURE", job=51), sha=sha)
         self.poll(T0 + 60, failed, name=name)
-        self.assertIn(f"FOR ME - 1. Look at {name}: checks red; the fix slice did not start.", self.section(name))
+        self.assertIn(f"FOR ME - Look at {name}: checks red; the fix slice did not start.", self.section(name))
         heir = self.arm(f"{name}#2")
         self.assertEqual((heir["state"], heir["asleep"]["said"], "fix" in heir), ("sleeping", ["red", "checks red", sha, ["51"]], False))
         before = self.story()
@@ -259,7 +259,7 @@ class GitHub(base.Launches):
                          "checks that ran green wake it into its wait for the merge")
         self.poll(T0 + 7260, waits, name=f"{name}#2")
         self.poll(T0 + 7201 + 7 * day, waits, name=f"{name}#2")
-        self.assertIn(f"\nNext: watching {name}#3\nDONE - nothing new\nFOR ME - 1. Look at {name}: not merged in 7 days.\n", self.last())
+        self.assertIn(f"\nNext: watching {name}#3\nDONE - nothing new\nFOR ME - Look at {name}: not merged in 7 days.\n", self.last())
         before = self.story()
         self.poll(T0 + 8 * day, waits, name=f"{name}#3")
         self.assertEqual((self.story(), self.arm(f"{name}#3")["state"], self.arm(f"{name}#3")["phase"]), (before, "sleeping", "merge"))
@@ -299,19 +299,19 @@ class GitHub(base.Launches):
         self.assertEqual((self.arm(name)["answer"], self.story()), ("merge blocked: conflict", ""))
         self.poll(T0 + 180, conflict)
         self.assertEqual(self.last().splitlines()[2:6], [
-            "Next: watching repo!12#2", "DONE - nothing new", "FOR ME - 1. Look at repo!12: merge blocked: conflict.",
+            "Next: watching repo!12#2", "DONE - nothing new", "FOR ME - Look at repo!12: merge blocked: conflict.",
             "OPEN - merge blocked: conflict; repo!12#2 waits for the merge"])
         self.poll(T0 + 240, conflict)
         heir = self.arm("repo!12#2")
         self.assertEqual((self.arm(name), heir["phase"], heir["answer"], self.story().count("\n## ")),
                          (None, "merge", "merge blocked: conflict", 1), "told once for this head")
         self.poll(T0 + 300, self.pr("SUCCESS", pull="CLOSED"))
-        self.assertIn("FOR ME - 1. Look at repo!12: PR closed.\n", self.last())
+        self.assertIn("FOR ME - Look at repo!12: PR closed.\n", self.last())
         self.assertIn(f"   What to do: look at {PR}\n   What to expect: this watch has ended and writes nothing more.\n", self.story())
         name = self.add("--pr", PR, "--until", "merged", "--on-green-run", "echo moved")
         self.poll(T0 + 60, self.pr("SUCCESS", pull="MERGED", mergeCommit={"oid": "c" * 40}), name=name)
         self.poll(T0 + 120, self.commit("FAILURE", self.run_("test", "FAILURE")), name=name)
-        self.assertIn("FOR ME - 1. Look at repo!12: merged; main checks red.\n", self.last())
+        self.assertIn("FOR ME - Look at repo!12: merged; main checks red.\n", self.last())
         self.assertIn(f"   What to do: look at https://github.com/o/r/commit/{'c' * 40}/checks; its on-green was not run, "
                       "your call: `echo moved`\n", self.story())
         self.assertEqual((self.ops(name), self.spawned()), (["add", "merged", "report", "done"], []))

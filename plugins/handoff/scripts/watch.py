@@ -40,8 +40,10 @@ ends before the merge with something still to change (a second red, a pipeline c
 skipped, none in 15 minutes, no result in six hours, no merge in seven days, a fix slice that did
 not start, a base that ended red) says so once and sleeps under its next name (`sleeping`, with its
 flags and its on-green): asked every tenth minute, silent while the answer is the one it told,
-awake at any other (doze), over after seven days of that. No step holds a line that adds a watch
-again. A watch added again takes over what the red or report of the same watch (its base, or its
+awake at any other (doze), over after seven days of that. An end with a session behind it, the
+--on-green prompt that did not start (start_owed), leaves the user one step, `Decide whether
+<session> still starts: …`, that holds that start (`Starts: <session>`). No step holds a line that
+starts a session or adds a watch. A watch added again takes over what the red or report of the same watch (its base, or its
 on-green prompt) left the user: a section under that end's name, `(re-armed as <name>)`, says
 `Next: watching <name>` (rearmed); so does a sleeping watch that wakes. An arm files its story
 under a workspace when the story's file names none (filed): the one that lists its repository,
@@ -653,7 +655,7 @@ def rearmed(arm, t, over=False):
         data = story_file(arm["story"]).read_bytes()
     except OSError:
         return None
-    hand = _handoff()
+    hand = cap.handoff()
     story = hand.story_read(data)
     blocks, lines = [], None  # each section's own lines, as story_read reads it: from its heading to the next
     for line in data.decode("utf-8", errors="replace").split("\n"):
@@ -1116,7 +1118,8 @@ def doze(arm, t):
     no other watch, and there is nothing to take over yet. Once another arm of its request is awake in
     its story (added under another name, or by an `add` of 0.47.0 or older, which arms no sleeping
     watch in place) it is over with an interim line, asked nothing: two watches would both act on a
-    green."""
+    green. Where that one does not start the session this one was to, it ends with a section whose
+    step holds that start."""
     was, on, found = arm["asleep"], arm["on_green"], arms()
     if any(a.get("heir") == arm["name"] for a in found):
         return
@@ -1125,7 +1128,9 @@ def doze(arm, t):
     if other:
         same = all(other["on_green"][k] == on[k] for k in ("run", "name"))  # its prompt may be a copy of the other's
         lost = [] if same else [call for call in (on["run"] and f"`{on['run']}`", on["prompt"] and on["name"]) if call]
-        if retire(arm, t, f"{other['name']} watches its request", "superseded"):
+        if lost and on["prompt"] and not launched_since(arm, on["name"]):  # a session is behind it: an end of its own says so
+            close(arm, "report", f"{other['name']} watches the request now, without its on-green", t)
+        elif retire(arm, t, f"{other['name']} watches its request", "superseded"):
             note(arm, f"asleep no longer: {other['name']} watches {arm['url']} now"
                  + (f"; its on-green is not that watch's: {', '.join(lost)}" if lost else ""), t)
         return
@@ -1299,7 +1304,7 @@ def finish(arm, t):
         if already:
             how, why = "", "launched already"
         elif not os.path.isfile(on["prompt"]) or not os.path.isdir(on["repo"]):
-            how, why = "", f"{on['prompt'] if os.path.isdir(on['repo']) else on['repo']} is gone"
+            how, why = "", f"its prompt {on['prompt']} is gone" if os.path.isdir(on["repo"]) else f"its folder {on['repo']} is gone"
         else:
             how, why, arm = spawn(arm, on["name"], on["repo"], on["prompt"], model, effort)
         arm = arm and commit(arm, did=arm["did"] + ["prompt"], next=f"{how} {on['name']}" if how else "", unstarted=why,
@@ -1316,6 +1321,10 @@ def finish(arm, t):
             return
     if green:
         testq(arm, t, "ready to test", "")
+    if start_owed(arm):  # the user may start it days from now: a prompt from outside the store is kept there
+        arm = commit(arm, on_green=keep_prompt(arm["on_green"], t))
+        if arm is None:
+            return
     if not recorded(arm):
         record(arm, section(arm, t))
     if out["kind"] == "dropped" and arm.get("discards"):
@@ -1387,14 +1396,8 @@ def launched_since(arm, name):
 
 
 def record(arm, text):
-    """A section into the story file through `handoff.py record`: the reporter's doorbell and the
-    drain are record's; a record that fails still leaves the section, appended."""
-    ring = {**os.environ, **reach(arm)[0]}
-    code, _, _ = sh([sys.executable, str(HERE / "handoff.py"), "record", arm["story"]], None, timeout=300,
-                    env=ring, stdin=text + "\n")
-    if code != 0 and not recorded(arm):
-        with story_file(arm["story"]).open("a") as f:
-            f.write(f"\n{text}\n")
+    """An arm's section into its story's file (cap.record), its doorbell rung where the watch was registered."""
+    cap.record(arm["story"], text, {**os.environ, **reach(arm)[0]})
 
 
 def retire(arm, t, how, end):
@@ -1412,10 +1415,14 @@ def retire(arm, t, how, end):
 
 
 def recorded(arm):
+    """Whether the story file holds the section of what the arm says now: its red while it is `fixing`, else its
+    end, which stands under the same name where the fix slice of that red ended with no watch (follow)."""
+    said = arm["red"] if arm["state"] == "fixing" else arm["outcome"]
     try:
-        return bool(re.search(rf"^## {re.escape(arm['name'])} · ", story_file(arm["story"]).read_text(errors="replace"), re.M))
+        text = story_file(arm["story"]).read_text(errors="replace")
     except OSError:
         return False
+    return bool(re.search(rf"^## {re.escape(arm['name'])} · .*\nWatch: {re.escape(said['what'])} ", text, re.M))
 
 
 def left_of(arm):
@@ -1437,22 +1444,6 @@ def left_line(arm):
     return f"LEFT\n{left}" if "\n" in left else f"LEFT - {left.removeprefix('- ')}"
 
 
-def parts(happened, why, todo, expect):
-    """A FOR ME step's four parts from the watch's own facts, each on an indented line under the step's
-    one line (the handoff README's "A step in four parts"), with a full stop unless it ends in one, in
-    a link or in a command, which a full stop would break."""
-    return "".join(f"\n   {label}: {text}" + ("" if re.search(r"(?:[.!?`]|https?://\S+)$", text) else ".")
-                   for label, text in (("What happened", happened), ("Why you", why), ("What to do", todo), ("What to expect", expect)))
-
-
-def plain(what):
-    """What the watch saw, for a step's one line: no aside in brackets, no path, and after a `; ` no reason
-    behind a `: ` (What happened keeps it whole)."""
-    what = re.sub(r"(?: in)? (?:/|~/)\S*?(?=[.,:;]?(?:\s|$))", "", re.sub(r" *[(][^()]*[)]", "", what))
-    first, said, rest = what.partition("; ")
-    return first + said + rest.split(": ", 1)[0]
-
-
 WHY_YOU = {"red": "the watch starts one fix slice for a red, and the request is red again after it",
            "asleep": "only a push, a rerun or the merge moves this on, and the watch makes none of them",
            "red of no request": "the watch starts a fix slice for a merge or pull request alone, and the red of a check or a branch ends it",
@@ -1463,7 +1454,8 @@ WHY_YOU = {"red": "the watch starts one fix slice for a red, and the request is 
 def section(arm, t):
     """An arm's section: its end, or, for an arm that stays `fixing`, its red with the fix slice as `Next:`.
     Each FOR ME step is one plain line that names its request or its session, then four parts from what the
-    watch saw (parts): its commands and links stand there, never in the line."""
+    watch saw (cap.parts): its commands and links stand there, never in the line. An end with a session
+    behind it (start_owed) is one step that holds that session's start (cap.start_step)."""
     done, for_me, still = [], [], "nothing"
     if arm["state"] == "fixing":
         f, out = arm["fix"], arm["red"]
@@ -1476,13 +1468,13 @@ def section(arm, t):
     on = arm["on_green"]
     owed_start = arm["state"] != "fixing" and start_owed(arm)
     seen = owed_start and launched_since(arm, on["name"])
-    back = owed_start and not seen  # the start is the user's again: `pending`, so waits() keeps it
+    back = owed_start and not seen  # whether it still starts is the user's: `pending`, so waits() keeps it
     if arm["state"] != "fixing" and out["kind"] == "green":
         done.append(out["what"])
         mr = "PR" if github(arm) else "MR"
         if "ready" in arm["did"] and arm["ready_error"]:
             done.append(f"{mr} still Draft")
-            for_me.append(f"Take {arm['base']} out of Draft." + parts(
+            for_me.append(f"Take {arm['base']} out of Draft." + cap.parts(
                 f"{out['what']} at {clock(out['at'])}, and taking the {mr} out of Draft failed: {arm['ready_error']}",
                 "the watch tries it once", f"mark the {mr} ready on the forge: {arm['url']}",
                 f"a minute; the {mr} then shows ready for review, and this watch writes nothing more"))
@@ -1495,10 +1487,14 @@ def section(arm, t):
             done.append(f"`{on['run']}` " + ("did not finish" if ran["exit"] is None else f"exit {ran['exit']}")
                         + (f": {ran['last']}" if ran["last"] else ""))
             if ran["exit"] != 0:
-                for_me.append(f"Run the on-green command of {arm['base']} yourself." + parts(
+                line = f"Run the on-green command of {arm['base']} yourself." if handed(on["run"]) else \
+                    f"Look at the on-green command of {arm['base']}, which failed."
+                for_me.append(line + cap.parts(
                     f"{out['what']} at {clock(out['at'])}, and `{on['run']}` "
                     + ("did not finish" if ran["exit"] is None else f"exited {ran['exit']}") + (f": {ran['last']}" if ran["last"] else ""),
-                    "the watch runs it once, and what it is for is not done", f"run `{on['run']}` yourself once you see why it failed",
+                    "the watch runs it once, and what it is for is not done",
+                    f"run `{on['run']}` yourself once you see why it failed" if handed(on["run"]) else
+                    "see why it failed, and decide whether what it was to start is still wanted",
                     "what that command is for happens once it runs; this watch has ended and writes nothing more"))
         if "prompt" in arm["did"] and arm["next"]:
             done.append(f"{arm['next'].split()[0]} {on['name']} (auto"
@@ -1507,93 +1503,85 @@ def section(arm, t):
         elif "prompt" in arm["did"] and arm.get("already"):
             done.append(f"{on['name']} not started again: the story file shows it launched {arm['already']}, since the watch was armed")
         elif "prompt" in arm["did"] and not seen:
-            for_me.append(f"Start {on['name']}, which the watch could not start." + parts(
+            stopped = re.sub(r"^flowkit-spawn exit \S+, |; its output: .*$", "", arm["unstarted"])
+            for_me.append(cap.start_step(
+                f"Decide whether {on['name']} still starts: {cap.plain(stopped)}",
                 f"{out['what']} at {clock(out['at'])}, and starting {on['name']} failed: {arm['unstarted']}",
-                "the watch starts it once", f"start it once that is cleared: `{launch_line(arm)}`",
-                f"{on['name']} starts in its story's tab and writes its own section when it closes"))
+                "the watch starts it once, so whether it still starts is your word",
+                f"settle what stopped it in `{on['repo']}`: {cap.plain(stopped)}", on["name"], on["prompt"],
+                "this watch has ended and writes nothing more"))
     elif arm["state"] != "fixing" and out["kind"] == "dropped":
         still = f"no longer watched: {arm.get('url') or arm['name']}" + \
             (f"; its start {arm['discards']} discarded" if arm.get("discards") else "")
     elif arm["state"] != "fixing":
         sleeps = bool(out.get("sleeps"))
-        link, again = out["link"] or arm.get("url") or arm["name"], "" if out["kind"] == "blocked" or sleeps else owed(arm)
+        link, run = out["link"] or arm.get("url") or arm["name"], "" if out["kind"] == "blocked" or sleeps else on["run"]
         expect = (f"the watch goes on as {arm['heir']}, which writes its own section once the request merges or is blocked again"
                   if out["kind"] == "blocked" else
                   f"the watch sleeps as {arm['heir']} and writes nothing while nothing changes; a push, a rerun or the merge "
                   "wakes it, with its flags and its on-green, and after 7 days asleep it ends" if sleeps
                   else "nothing more comes from this watch" if arm["phase"] == "target"
                   else "this watch has ended and writes nothing more")
-        check = arm["kind"] == "command"
-        for_me.append(f"Look at {arm['base']}: {plain(out['what'])}".rstrip(".") + "." + parts(
-            f"{out['what']} at {clock(out['at'])}" + (f", for {arm['url']}" if arm.get("url") and arm["url"] != link else "")
+        if arm["kind"] == "command":
+            expect += f"; a session that adds it again with the same name{' and prompt' if back else ''} takes this step" \
+                f"{' and the start' if back else ''} off your list"
+        happened = f"{out['what']} at {clock(out['at'])}" + (f", for {arm['url']}" if arm.get("url") and arm["url"] != link else "") \
             + (": the check exited 1, which a watch reads as red; while what it waits for has not happened, a check exits 2"
-               if check and out["kind"] == "red" else ""),
-            "the request has merged, and what its target branch does after is reported, never fixed" if arm["phase"] == "target"
-            else WHY_YOU["red" if arm["kind"] in REQUESTS else "red of no request"] if out["kind"] == "red"
-            else WHY_YOU["asleep"] if sleeps else WHY_YOU.get(out["kind"], WHY_YOU["report"]),
-            (f"look at {link}" if "://" in link else "see what it waited for") + again
-            + (f"; start {on['name']} yourself: `{by_hand(arm)}`" if back else "")
-            + (f"; adding the watch again with the same --name{' and --on-green' if back else ''} takes this step"
-               f"{' and the start' if back else ''} off your list" if check else ""),
-            expect + (f"; {on['name']} starts where you run its line" if back else "")))
+               if arm["kind"] == "command" and out["kind"] == "red" else "") \
+            + (f"; its on-green was not run: `{run}`" if run and not handed(run) else "")
+        why = "the request has merged, and what its target branch does after is reported, never fixed" if arm["phase"] == "target" \
+            else WHY_YOU["red" if arm["kind"] in REQUESTS else "red of no request"] if out["kind"] == "red" \
+            else WHY_YOU["asleep"] if sleeps else WHY_YOU.get(out["kind"], WHY_YOU["report"])
+        todo = f"look at {link}" if "://" in link else "see what it waited for"
+        run = run if run and handed(run) else ""
+        if not back:
+            for_me.append(f"Look at {arm['base']}: {cap.plain(out['what'])}." + cap.parts(
+                happened, why, todo + (f"; its on-green was not run, your call: `{run}`" if run else ""), expect))
+        else:
+            for_me.append(cap.start_step(
+                f"Decide whether {on['name']} still starts: {cap.plain(out['what'])}", f"{happened}; {on['name']} was to start on its green",
+                ("what its target branch does after the merge is reported, never fixed, and" if arm["phase"] == "target"
+                 else f"the watch starts {on['name']} on green alone, and") + " whether it still starts is your word",
+                todo + (f"; run `{run}` where it still applies (the watch runs it on green, before that start)" if run else ""),
+                on["name"], on["prompt"], expect))
         still = out["what"] + (f"; {arm['heir']} waits for the merge" if out["kind"] == "blocked" else
-                               f"; {arm['heir']} sleeps until that changes" if sleeps else "")
+                               f"; {arm['heir']} sleeps until that changes" if sleeps else
+                               f"; {on['name']} waits for your word" if back else "")
     if seen:
         done.append(f"{on['name']} not left to you: the story file shows it launched {seen}, since the watch was armed")
     if "worktree" in arm["did"]:
         done.append(arm["kept"] or "the fix worktree removed")
     left = left_line(arm)
     mine = "FOR ME\n" + "\n".join(f"{n}. {text}" for n, text in enumerate(for_me, 1)) if len(for_me) > 1 else \
-        f"FOR ME - {'1. ' + for_me[0] if for_me else 'nothing new'}"
+        f"FOR ME - {for_me[0] if for_me else 'nothing new'}"  # one step with no number: its key, its words, has none
     watch = " · ".join(filter(None, [f"Watch: {out['what']} {clock(out['at'])}", arm["sha"] and f"sha {arm['sha'][:7]}",
                                      f"{minutes_of(arm, out['at'])} min", arm.get("url")]))
     head, tail = [f"## {arm['name']} · {stamp(t)}", watch, f"Next: {arm.get('next') or 'none'}"], []
-    if back:  # as a close writes a start it leaves to the user, so waits() keeps it
+    if back:
         watcher = f"the watch {'for ' + arm['says'] if arm.get('says') else arm['name']}"
         why = f"{watcher} turned green but could not start it: {arm['unstarted']}" if out["kind"] == "green" else \
             f"{watcher} ended with no green: {out['what']}"
-        head[2:] = [f"Next: pending {on['name']}", f"Prompt: {on['prompt']} — launch: {by_hand(arm)}", f"Waits: {' '.join(why.split())}"]
+        model, effort, capped = launch_as(arm, on["prompt"])  # never capped: the user starts it
+        head[2:] = cap.start_lines(on["name"], on["prompt"], on["repo"], model, capped or effort, why)
     elif arm["state"] != "fixing" and arm.get("discards"):  # the start leaves by the hand that dropped the watch
         tail = [f"> discarded {arm['discards']} · {stamp(t)} · by {arm.get('dropper') or 'you'}: its watch {arm['name']} dropped"]
     return "\n".join([*head, f"DONE - {'; '.join(done) or 'nothing new'}", mine, f"OPEN - {still}", left, *tail])
 
 
-def launch_line(arm):
-    """The line that starts an arm's on-green prompt by hand."""
-    on = arm["on_green"]
-    return f"flowkit-spawn --story {arm['story']} --repo {on['repo']} --name {on['name']} {on['prompt']}"
-
-
 def start_owed(arm):
-    """Whether an ended arm still owes its on-green start: a command's (a time or an event a
-    command checks, which a close left to the watch) that ended with no green, or whose launch
-    failed, and that was not dropped. Unless the story file shows it launched meanwhile, its
-    section leaves the start to the user, never ended with the watch."""
+    """Whether an ended arm still owes its on-green start: one that ended with no green (a red or a report no
+    watch goes on from, the request closed, its target branch red after the merge), or whose launch failed, and
+    that was not dropped. Unless the story file shows it launched meanwhile, its section leaves the start to
+    the user, never ended with the watch."""
     out = arm["outcome"]
-    return arm["kind"] == "command" and bool(arm["on_green"]["prompt"]) and out["kind"] != "dropped" \
+    return bool(arm["on_green"]["prompt"]) and out["kind"] not in ("dropped", "blocked") and not out.get("sleeps") \
         and (out["kind"] != "green" or "prompt" in arm["did"] and not arm.get("next") and not arm.get("already"))
 
 
-def by_hand(arm):
-    """The launch line of an arm's on-green start as a close's `Prompt:` line gives it: its
-    prompt's own model and effort, else the registering slice's, never capped, since the user
-    starts it."""
-    on = arm["on_green"]
-    model, effort, capped = launch_as(arm, on["prompt"])
-    return " ".join(filter(None, [f"cd {shlex.quote(on['repo'])} && claude -n {on['name']}", model and f"--model {model}",
-                                  (capped or effort) and f"--effort {capped or effort}", f"\"$(cat {shlex.quote(on['prompt'])})\""]))
-
-
-def owed(arm):
-    """What a merge request's end that is no green, and that no watch goes on from, leaves to the user,
-    for its FOR ME: the on-green that was never run, as the user's call. No step holds a line that
-    adds the watch again: an end before the merge that something can still change is slept on
-    (close's `sleeps`), with the flags and the on-green."""
-    on = arm["on_green"]
-    if arm["kind"] not in REQUESTS:
-        return ""
-    calls = [f"`{line}`" for line in (on["run"], on["prompt"] and launch_line(arm)) if line]
-    return f"; its on-green was not run, your call: {', '.join(calls)}" if calls else ""
+def handed(run):
+    """Whether an on-green command may stand in a step as the user's to run: not one that starts a session or
+    adds a watch, which `handoff.py record` refuses there."""
+    return not cap.handoff().LAUNCH_STEP.search(run)
 
 
 AGAIN = re.compile(r"; to watch it again: `(.+?)`(?=;|\s|$)")  # the line a step of 0.47.0 or older holds: how to add its watch again
@@ -1960,7 +1948,8 @@ def unplant(arm):
 def follow(arm, t):
     """A fixing arm after its launch waits for the fix slice's close to arm the next name (`add`
     retires it then); no deadline runs meanwhile. A fix slice that closed without arming, or that
-    is gone with no close, ends the arm with an interim line."""
+    is gone with no close, ends the arm with an interim line, or where a session was to start on its
+    green with a section, whose step holds that start."""
     f = arm["fix"]
     if not recorded(arm):  # the wrapper went between the launch and the section
         record(arm, section(arm, t))
@@ -1973,6 +1962,9 @@ def follow(arm, t):
     elif t - f["at"] > GONE and int((t - f["at"]) // POLL) % 10 == 0 and gone(f["name"]):
         how, end = f"{f['name']} is gone with no close", "gone"
     else:
+        return
+    if arm["on_green"]["prompt"] and not launched_since(arm, arm["on_green"]["name"]):  # a session is behind it: its end is a section
+        close(arm, "report", how, t, next="")
         return
     kept = unplant(arm) if arm["worktree"] else ""
     if retire(arm, t, how, end):
@@ -2110,14 +2102,6 @@ FORGE_URL = re.compile(r"^https?://([^/\s]+)/(.+?)/(?:-/)?(merge_requests|pull)/
 FORGE_SECRET = re.compile(r"\b(?:gl[a-z]{2,5}-|gh[opusr]_|github_pat_)[A-Za-z0-9_-]{8,}|\bBearer\s+\S+", re.I)
 
 
-def _handoff():
-    """handoff.py, for its reader of the story files' FOR ME steps, which the board's tests hold it to."""
-    spec = importlib.util.spec_from_file_location("flowkit_handoff", HERE / "handoff.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 def forge_file():
     return cap.claude_dir() / "flowkit" / "requests.json"
 
@@ -2189,7 +2173,7 @@ def forge_named():
     reader, less those the board counts ticked (none where it would read no ticks): the ticks' file's,
     and a final report's step as its report_ticks reads it; a name without its URL resolved as the
     board resolves it (forge_urls)."""
-    hand = _handoff()
+    hand = cap.handoff()
     marks = hand.board_tick_marks()
     folder = cap.claude_dir() / "stories"
     try:

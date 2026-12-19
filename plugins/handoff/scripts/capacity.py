@@ -699,6 +699,7 @@ def state_dir():
 
 
 _TELL = []  # what a holder of the lock has for the user: said (tell) once the lock is given back
+_GIVEN_UP = []  # the launches a holder of the lock gave up (requeue): told in their stories (give_up) once it is given back
 
 
 @contextlib.contextmanager
@@ -707,7 +708,8 @@ def lock(wait=None):
     without, with one stderr line: a stuck holder must never stall every launch. Yields whether it
     was got; with wait (seconds) it says nothing and leaves going on to the caller. What is slow
     and needs no lock stays outside it: a command reads the story files, the transcripts' times and
-    what git says before (see), and what a holder has for the user is said after (_TELL)."""
+    what git says before (see), and what a holder has for the user is said after (_TELL), the section of a
+    launch it gave up written then too (_GIVEN_UP): recording one drains the queue, under this lock."""
     state_dir().mkdir(parents=True, exist_ok=True)
     fd = os.open(state_dir() / ".lock", os.O_RDWR | os.O_CREAT, 0o644)
     deadline = time.monotonic() + float(os.environ.get("FLOWKIT_CAPACITY_LOCK_WAIT") or 10 if wait is None else wait)
@@ -727,6 +729,8 @@ def lock(wait=None):
         yield got
     finally:
         os.close(fd)
+        while _GIVEN_UP:
+            give_up(*_GIVEN_UP.pop(0))
         while _TELL:
             tell(_TELL.pop(0))
 
@@ -1625,8 +1629,8 @@ def requeue(e, t, waits=None):
     """Under the lock: a drained launch whose flowkit-spawn ended with no session (e: its entry, in
     flight) waits in the queue again under its id, keeping its place, tried again RETRY on;
     the first line that try printed is the reason, in the log and, at the first failure, the story
-    file. After RETRY_TRIES failed tries it leaves the queue, the story file says so and the user
-    is told. waits: (what, why) of a launch that was not tried, since where it goes is not there
+    file. After RETRY_TRIES failed tries it leaves the queue, and its start is the user's, behind a
+    step of the story file (give_up, once the lock is given back), and they are told. waits: (what, why) of a launch that was not tried, since where it goes is not there
     yet: no try is counted, however long that lasts; the entry keeps the word as `waits`, and the
     story file says why once per word. Returns whether there was an entry to do that with."""
     if not isinstance(e, dict) or not isinstance(e.get("id"), int):
@@ -1652,7 +1656,8 @@ def requeue(e, t, waits=None):
     if tries >= RETRY_TRIES:
         (state_dir() / "queue" / f"{e['id']}.json").unlink(missing_ok=True)
         log("give-up", t, id=e["id"], name=name, story=story, why=why, tries=tries)
-        story_note(story, f"> launch failed {name} · {when} · {why} · {tries} tries, not queued again: launch it by hand")
+        story_note(story, f"> launch failed {name} · {when} · {why} · {tries} tries, not queued again")
+        _GIVEN_UP.append((e, why, tries, t))
         _TELL.append(f"{name}: its launch failed {tries} times ({why}); not queued again")
         return True
     entry = {k: v for k, v in e.items() if k not in ("id", "log_at", "flight", "waits")}
@@ -1670,6 +1675,93 @@ def story_note(story, line):
         with contextlib.suppress(OSError):
             with open(claude_dir() / "stories" / f"{story}.md", "a") as f:
                 f.write(line + "\n")
+
+
+# ---- a section a script writes into a story's file: a watch's end (watch.py), a launch given up ----
+
+def handoff():
+    """handoff.py, for its reader of the story files' FOR ME steps, which the board's tests hold it to."""
+    spec = importlib.util.spec_from_file_location("flowkit_handoff", Path(__file__).resolve().parent / "handoff.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def parts(happened, why, todo, expect):
+    """A FOR ME step's four parts from the writer's own facts, each on an indented line under the step's
+    one line (the handoff README's "A step in four parts"), with a full stop unless it ends in one, in
+    a link or in a command, which a full stop would break."""
+    return "".join(f"\n   {label}: {text}" + ("" if re.search(r"(?:[.!?`]|https?://\S+)$", text) else ".")
+                   for label, text in (("What happened", happened), ("Why you", why), ("What to do", todo), ("What to expect", expect)))
+
+
+def plain(what):
+    """What happened, for a step's one line: no aside in brackets, no path, and after a `; ` no reason
+    behind a `: ` (What happened: keeps it whole)."""
+    what = re.sub(r"(?: in)? (?:/|~/)\S*?(?=[.,:;]?(?:\s|$))", "", re.sub(r" *[(][^()]*[)]", "", what))
+    first, said, rest = what.partition("; ")
+    return (first + said + rest.split(": ", 1)[0]).rstrip(" :;.")
+
+
+def start_step(head, happened, why, todo, name, prompt, expect):
+    """The FOR ME step that holds the start of a session the user decides on: its one line, its four parts and
+    `Starts: <name>`, by which marking it done starts the session (handoff.py's STEP_STARTS). Nothing could start
+    one whose saved prompt is gone: its step says so and holds no start."""
+    if not os.path.isfile(prompt):
+        return f"{head}." + parts(happened, why, f"{name}'s saved prompt, `{prompt}`, is gone, so nothing can start it: decide "
+                                  "whether it needs a new one, then mark this done", f"nothing starts once this is marked done; {expect}")
+    return f"{head}." + parts(happened, why, f"{todo}; once {name} may start, mark this done; if it is not wanted any more, run "
+                              f"`flowkit-start discard {name}` first", f"{name} starts once this is marked done; {expect}") \
+        + f"\n   Starts: {name}"
+
+
+def start_lines(name, prompt, repo, model, effort, why):
+    """How a section leaves a session's start to the user, as a close writes it: `Next: pending`, `Prompt:` and `Waits:`,
+    by which handoff.py (waits) keeps it. `Next: none` where the saved prompt is gone (start_step)."""
+    if not os.path.isfile(prompt):
+        return ["Next: none"]
+    launch = " ".join(filter(None, [f"cd {shlex.quote(repo)} && claude -n {name}", model and f"--model {model}",
+                                    effort and f"--effort {effort}", f"\"$(cat {shlex.quote(prompt)})\""]))
+    return [f"Next: pending {name}", f"Prompt: {prompt} — launch: {launch}", f"Waits: {' '.join(why.split())}"]
+
+
+def give_up(e, why, tries, t):
+    """The section of a queued launch that left the queue after its last failed try (e: its entry), in its story's
+    file: one step, `Look at why <session> does not start: …`, holds the start, which waits for the user again.
+    It stands under the queue's own name for the launch, `queue-<id>`, and has a `Watch:` line as a watch's has:
+    under the session's name, or as a close, it would read as that session's end."""
+    name, story, prompt, argv = e.get("name") or "", e.get("story") or "", e.get("prompt") or "", e.get("argv") or []
+    given = lambda flag: argv[argv.index(flag) + 1] if flag in argv[:-1] else ""
+    if not name or not story:
+        return
+    repo, why = given("--repo") or e.get("tree") or "", why.rstrip(" :")
+    step = start_step(f"Look at why {name} does not start: {plain(why.split('; ')[0])}",
+                      f"the launch queue tried {name} {tries} times, {RETRY // 60} minutes apart, and no session came up; the last "
+                      f"try said: {why}", "the queue gives a launch up after that, and what stops this one it cannot clear",
+                      f"clear that in `{repo}`", name, prompt, "where it still cannot start, you are told why")
+    record(story, "\n".join([f"## queue-{e['id']} · {time.strftime('%Y-%m-%d %H:%M', time.localtime(t))}",
+                             f"Watch: {name} not started after {tries} tries {clock(t)}",
+                             *start_lines(name, prompt, repo, given("--model"), given("--effort"),
+                                          f"the launch queue gave it up after {tries} tries: {why}"),
+                             "DONE - nothing new", f"FOR ME - {step}", f"OPEN - {name} has not started: {why}",
+                             f"LEFT - see the close that launched {name}"]))
+
+
+def record(story, text, env=None):
+    """A section into a story's file through `handoff.py record`: the reporter's doorbell, the start it leaves to
+    the user and the drain are record's. One that fails still leaves the section, appended, and keeps that start."""
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        if subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "handoff.py"), "record", story], input=text + "\n",
+                          capture_output=True, text=True, timeout=300, env=env).returncode == 0:
+            return
+    path, head = claude_dir() / "stories" / f"{story}.md", text.split("\n", 2)
+    with contextlib.suppress(OSError):
+        if "\n".join(head[:2]) not in path.read_text(errors="replace"):
+            with path.open("a") as f:
+                f.write(f"\n{text}\n")
+    with contextlib.suppress(Exception):  # whatever record fell over: what can be kept of the start is kept
+        handoff().waits(story, re.sub(r"\s*\(.*\)\s*$", "", HEADING.match(text).group(1)), text)
+
 
 def spawn(entry):
     """Launches a queued entry as a detached flowkit-spawn with its argv; its output goes to
