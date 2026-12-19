@@ -31,13 +31,21 @@ registered tree when it is free and still on the MR's branch, in a repository of
 arms the next name; a second red is reported. An MR whose target is the branch of another arm that
 is red waits for it (`waiting-base`). On green `--on-green-run` runs a command in the tree and
 `--on-green` starts a prompt (in --repo, as --on-green-name, default the prompt file's name). A
-command with `--at` sleeps until that time (`waiting-at`: no ask, no keep-awake, no deadline), and
-its six hours count from its first ask. A command with `--deadline` waits until that time in place
-of six hours (at most 30 days after the add), asked every tenth minute once its first six hours are
-over. A watch added again takes over what the red or report of the same watch (its base, or its
+command with `--at` sleeps until that time (`waiting-at`: no ask, no keep-awake, no deadline). A
+command waits seven days for its result, from its add or its `--at`, or until its `--deadline` (at
+most 30 days after the add): the date is the arm's `deadline` either way (`deadline_default` when
+none was given), and it is asked every tenth minute once its first six hours are over; an arm of
+0.47.0 or older gets its date at its first poll (lasting). A merge or pull request's watch that
+ends before the merge with something still to change (a second red, a pipeline cancelled, manual or
+skipped, none in 15 minutes, no result in six hours, no merge in seven days, a fix slice that did
+not start, a base that ended red) says so once and sleeps under its next name (`sleeping`, with its
+flags and its on-green): asked every tenth minute, silent while the answer is the one it told,
+awake at any other (doze), over after seven days of that. No step holds a line that adds a watch
+again. A watch added again takes over what the red or report of the same watch (its base, or its
 on-green prompt) left the user: a section under that end's name, `(re-armed as <name>)`, says
-`Next: watching <name>` (rearmed). An arm files its story under a workspace when the story's file
-names none (filed): the one that lists its repository, else that of the session that added it.
+`Next: watching <name>` (rearmed); so does a sleeping watch that wakes. An arm files its story
+under a workspace when the story's file names none (filed): the one that lists its repository,
+else that of the session that added it.
 
 The poller also asks GitLab or GitHub, about every ten minutes, about each request that an open FOR
 ME step of a story file writes out by URL and no open watch looks at (decision 127): through
@@ -80,6 +88,8 @@ ERRORS = 15  # asks failed in a row (about 15 minutes) before the watch is repor
 SILENT = 6 * 3600  # a wait for a merge is broken only once such a row has also lasted this long
 DEADLINE = 6 * 3600  # from an arm's last move into its pipeline or target phase
 FURTHEST = 30 * 24 * 3600  # how far after its add a check's --deadline may lie
+WAITS = 7 * 24 * 3600  # how long a check with no --deadline waits for its result, from its add or its --at
+ASLEEP = 7 * 24 * 3600  # how long a request's watch that told its end sleeps with no change before it ends
 UNMERGED = 7 * 24 * 3600  # the wait for a merge ends after this long, in wall time
 BRISK = 30 * 60  # a wait for a merge is asked about every minute this long, then every 5th, every 10th after DEADLINE
 TAKEOVER = 10 * 60  # a close claimed this long ago is finished by whoever polls next
@@ -401,11 +411,30 @@ def named(name, base):
 def kept(before, args):
     """What an arm keeps of the one before it (the red arm a fix slice answers, or itself armed
     again) when the call does not say: --ready or --until merged, what to do on green, the
-    event in plain words and its deadline. A fix slice's close registers the bare MR."""
+    event in plain words and the deadline it was given (its seven days with none given count anew,
+    from this add). A fix slice's close registers the bare MR."""
+    given = before.get("deadline") is not None and not before.get("deadline_default")
     return {**({"ready": before["ready"], "until": before["until"]} if not args.ready and args.until == "green" else {}),
             **({"on_green": before["on_green"]} if not args.on_green and not args.on_green_run else {}),
             **({"says": before.get("says") or ""} if not args.says else {}),
-            **({"deadline": before.get("deadline")} if not args.deadline else {})}
+            **({"deadline": before["deadline"], "deadline_default": False} if given and not args.deadline else {})}
+
+
+def keep_prompt(on, t):
+    """An on-green whose prompt lies outside flowkit-spawn's store, with a stamped copy of it there in
+    its place, as flowkit-spawn makes one at a launch (`<name>-<date>-<time>.md`, which `handoff.py
+    refresh` prunes after 30 days): a check with no --deadline waits seven days, and a temporary folder
+    may be gone by then. As it is when the copy cannot be made."""
+    store = cap.claude_dir() / "spawned"
+    if not on["prompt"] or Path(on["prompt"]).resolve().parent == store.resolve():
+        return on
+    copy = store / f"{on['name']}-{time.strftime('%Y%m%d-%H%M%S', time.localtime(t))}.md"
+    try:
+        store.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(on["prompt"], copy)
+    except OSError:
+        return on
+    return {**on, "prompt": str(copy)}
 
 
 def add(args):
@@ -436,6 +465,7 @@ def add(args):
                  + (f"its --at, {stamp(at)}" if at and at > t else "now"))
         if deadline > t + FURTHEST:
             fail(f"--deadline is at most 30 days ahead, {stamp(t + FURTHEST)}: {stamp(deadline)}")
+    lasts = max(t, at or t) + WAITS if args.check and deadline is None else None  # a check's seven days, with none given
     if re.search(r"[\x00-\x1f\x7f]", says):
         fail("--says takes plain words on one line")
     tree = cap.toplevel(args.tree or os.getcwd())
@@ -506,6 +536,8 @@ def add(args):
             fail(f"{'--at waits for its time' if at is not None else '--deadline waits'}, maybe for days: its --on-green prompt "
                  f"is one the store keeps until then, {store} (`handoff.py save-prompt <name>` saves it there), not {on['prompt']}")
     stored(on_green, deadline)
+    if lasts is not None:
+        on_green = keep_prompt(on_green, t)
     me = {"sessionId": args.session, "name": ""} if args.session else cap.self_session(None)
     fresh = {**target, "base": base, "story": story, "sha": sha, "tree": tree, "repo": repo, "check": check,
              "branch": branch, "target": "",
@@ -514,25 +546,27 @@ def add(args):
              "by": {"session": me["sessionId"], "name": me["name"], "left": args.left or "",
                     "workspace": session_workspace(me["sessionId"])}, "where": where(), "tmux": tmux_target(),
              **header_of(prompt_of(me["name"])), "on_green": on_green, "worktree": "", "at": at, "says": says,
-             "deadline": deadline,
+             "deadline": lasts if deadline is None else deadline, "deadline_default": lasts is not None,
              "woke": t if at is not None and at <= t else None,
              "state": "waiting-at" if at is not None and at > t else "pending", "phase": "pipeline", "armed": t, "targeted": t,
-             "polled": None, "answer": "",
+             "polled": None, "answer": "", "asleep": None,
              "errors": 0, "seen": None, "blocked": None, "noted": [], "retargets": 0, "did": []}
     fresh["filed"] = filing(fresh)
     if old:  # the auto-merge it saw on stays seen: the fix slice's push cancels it (merging())
         fresh.update(kept(old, args), worktree=old["fix"].get("worktree") or "", automerge=old.get("automerge"))
     arm = None
     for _ in range(5):  # an arm of this target still pending, or asleep, is armed again in place, under its own name
-        same = next((a for a in arms() if a["state"] in ("pending", "waiting-at") and a["story"] == story and a["base"] == base
-                     and all(a.get(k) == v for k, v in target.items())), None)
+        same = next((a for a in arms() if a["state"] in ("pending", "waiting-at", "sleeping") and a["story"] == story
+                     and a["base"] == base and all(a.get(k) == v for k, v in target.items())), None)
+        keeps = kept(same, args) if same else {}
         if same:
-            keeps = kept(same, args)
             stored(keeps.get("on_green") or on_green, keeps.get("deadline", deadline))
             if at is not None and keeps.get("deadline") is not None and keeps["deadline"] <= at:
                 fail(f"{base} waits until {stamp(keeps['deadline'])}, its --deadline, which is not after this --at, {stamp(at)}: "
                      "give --deadline anew, or drop the watch first")
-        if not same or (arm := commit(same, **{**fresh, **kept(same, args), "worktree": same["worktree"] or fresh["worktree"]})):
+            if lasts is not None and "on_green" in keeps and "deadline" not in keeps:
+                keeps["on_green"] = keep_prompt(keeps["on_green"], t)
+        if not same or (arm := commit(same, **{**fresh, **keeps, "worktree": same["worktree"] or fresh["worktree"]})):
             break
     if arm:
         log("arm", arm, t, sha=sha)
@@ -570,6 +604,7 @@ def listing(as_json):
     for a in found:
         more = f"{a['fix']['name']} {a['fix']['state']}" if a["state"] == "fixing" else \
             a["waits"]["base"] if a["state"] == "waiting-base" else f"from {stamp(a['at'])}" if a["state"] == "waiting-at" else \
+            f"since {stamp(a['asleep']['since'])}: {a['asleep']['what']}" if a["state"] == "sleeping" else \
             "" if a["phase"] == "pipeline" else a["phase"]
         print(" · ".join(filter(None, [
             a["name"], a["story"], a["state"] + (f" ({more})" if more else ""),
@@ -608,11 +643,11 @@ def rearmed(arm, t):
     on-green prompt. When no later watch's section of its name stands after it, it ended red or in a
     report (the log's `done`), and it left the user a start or a FOR ME step, any start being the one
     this arm makes on green and, of a merge or pull request, before its merge, any flag its step's
-    `to watch it again` line names (owed()) being this arm's too, a section under that end's name,
-    `(re-armed as <this arm>)`, says `Next:
-    watching <this arm>`: the board and handoff then read no start as left (pendingOf, left_pending)
+    `to watch it again` line names (a step of 0.47.0 or older) being this arm's too, a section under
+    that end's name, `(re-armed as <this arm>)`, says `Next: watching <this arm>`: the board and handoff then read no start as left (pendingOf, left_pending)
     and none of that end's steps (listing, story_steps), and record ends the start's waiting entry. A
-    line that says what was taken over, or None."""
+    line that says what was taken over, or None. A watch that wakes from its sleep (doze) takes over
+    the same way what the end before it left."""
     try:
         data = story_file(arm["story"]).read_bytes()
     except OSError:
@@ -651,8 +686,8 @@ def rearmed(arm, t):
             or pending and not (on["prompt"] and (on["name"] in pending or same)):
         return None
     what = re.sub(r"\s+\d{2}:\d{2}\s*$", "", block[0][len("Watch: "):].split(" · ")[0]).strip()
-    asked, mine = next((m.group(1) for text in section["forMe"] if (m := AGAIN.search(text))), None), AGAIN.search(owed(arm))
-    if what.startswith("merged;") or asked and not (mine and flags(asked) <= flags(mine.group(1))):
+    asked = next((m.group(1) for text in section["forMe"] if (m := AGAIN.search(text))), None)
+    if what.startswith("merged;") or asked and not flags(asked) <= flags_of(arm):
         return None  # a request's end after its merge, or one whose step names flags this arm lacks: the step stays
     starts = f" and starts {on['name']} on green" if on["prompt"] else ""
     record(arm, "\n".join([
@@ -671,9 +706,23 @@ def rearmed(arm, t):
 # ---- the asks ----
 
 def answer(kind, text, **more):
-    """pending, green, red, report (an end that needs the user), blocked (a merge that needs the
-    user, while the watch goes on), retarget or merged."""
+    """pending, green, red, report (an end that needs the user; `gone` when its request is closed or
+    locked, which no watch sleeps on), blocked (a merge that needs the user, while the watch goes
+    on), retarget or merged."""
     return {"is": kind, "text": text, **more}
+
+
+def heard(arm, found):
+    """What an answer says, as a sleeping arm keeps it to tell a change by: its kind, its words, the
+    head it is of and its pipeline, or for a pull request's red the ids of its failed checks, which a
+    rerun at the same head changes."""
+    return [found["is"], found["text"], found.get("sha") or arm["sha"],
+            found.get("pipeline") or sorted(str(job.get("id") or job.get("url") or "") for job in found.get("jobs") or [])]
+
+
+def heard_red(arm):
+    """heard() of the red an arm keeps while its fix slice or its base is waited for."""
+    return heard(arm, {"is": "red", "text": arm["red"]["what"], "pipeline": arm["red"].get("pipeline"), "jobs": arm["red"].get("jobs")})
 
 
 def asked_in(arm):
@@ -803,7 +852,7 @@ def merge_request(arm, t):
         return answer("merged", "MR merged", head=mr.get("sha") or arm["sha"], **more,
                       merged_sha=mr.get("merge_commit_sha") or mr.get("squash_commit_sha") or mr.get("sha") or arm["sha"])
     if mr["state"] != "opened":
-        return answer("report", f"MR {mr['state']}", **more)
+        return answer("report", f"MR {mr['state']}", gone=True, **more)
     if mr.get("sha") and mr["sha"] != arm["sha"]:  # someone pushed: the armed sha is no longer the head
         return answer("retarget", f"retarget {mr['sha'][:7]}", sha=mr["sha"], **more)
     if arm["phase"] == "merge":
@@ -906,7 +955,7 @@ def pull_request(arm, t):
     if pr["state"] == "MERGED":
         return answer("merged", "PR merged", head=head, **more, merged_sha=(pr.get("mergeCommit") or {}).get("oid") or head)
     if pr["state"] != "OPEN":
-        return answer("report", f"PR {pr['state'].lower()}", **more)
+        return answer("report", f"PR {pr['state'].lower()}", gone=True, **more)
     if head != arm["sha"]:  # someone pushed: the armed sha is no longer the head
         return answer("retarget", f"retarget {head[:7]}", sha=head, **more)
     if arm["phase"] == "merge":
@@ -951,8 +1000,10 @@ def poll(name, t=None):
         elif mine := commit(arm, closer=os.getpid(), claimed=time.time()):
             finish(mine, t)
         return
-    arm = filed(arm, t)
-    if arm["state"] == "fixing":
+    arm = lasting(filed(arm, t), t)
+    if arm["state"] == "sleeping":
+        doze(arm, t)
+    elif arm["state"] == "fixing":
         follow(arm, t)
     elif arm["state"] == "waiting-base":
         waiting(arm, t)
@@ -971,9 +1022,8 @@ def poll(name, t=None):
         new = commit(arm, errors=n, failing=since, polled=t, answer=f"error: {err}", **dated(arm, t))
         if new and n == 1:
             log("error", new, t, error=err)
-        # a merge is asked about less often, for days; a timed check's event may come after hours of a network that is
-        # down, within its six hours or before its deadline, which failed asks do not stretch; a check the shell cannot
-        # run never answers
+        # a merge is asked about less often, for days; a check's event may come after hours of a network that is
+        # down, before its deadline, which failed asks do not stretch; a check the shell cannot run never answers
         timed = new and (new.get("at") is not None or new.get("deadline") is not None)
         lenient = new and (new["phase"] == "merge" or timed and not isinstance(e, Unrunnable))
         over = timed and overdue(new, t)
@@ -1018,13 +1068,71 @@ def settle(arm, found, t):
     else:
         if kind == "merged":  # merged by hand before the watch saw green: nothing left to ready
             keep["ready"] = False
-        close(arm, "green" if kind in ("green", "merged") else kind, found["text"], t, link=found.get("link") or "", **keep)
+        close(arm, "green" if kind in ("green", "merged") else kind, found["text"], t, link=found.get("link") or "",
+              sleeps=heard(arm, found) if kind == "report" and not found.get("gone") else None, **keep)
         return
     if new and new["phase"] == "merge":
         if t - merging_since(new) > UNMERGED:
-            close(new, "report", f"not merged in 7 days (last answer: {found['text']})", t, op="deadline")
+            close(new, "report", f"not merged in 7 days (last answer: {found['text']})", t, op="deadline", sleeps=heard(new, found))
     elif new and (over := overdue(new, t)):
-        close(new, "report", f"{over} (last answer: {found['text']})", t, op="deadline")
+        close(new, "report", f"{over} (last answer: {found['text']})", t, op="deadline", sleeps=heard(new, found))
+
+
+def lasting(arm, t):
+    """A check `add` gave its date as it is; one of 0.47.0 or older that was given none gets its seven
+    days now, at its first poll by this version (from its --at while it still sleeps), and its
+    on-green prompt a copy in the store (keep_prompt)."""
+    if arm["kind"] != "command" or arm.get("deadline") is not None or arm["state"] not in ("pending", "waiting-at"):
+        return arm
+    return commit(arm, deadline=max(t, arm.get("at") or t) + WAITS, deadline_default=True,
+                  on_green=keep_prompt(arm["on_green"], t)) or arm
+
+
+def doze(arm, t):
+    """A sleeping arm's ask, every tenth minute (pace): the watch of a request that told its end before
+    the merge and goes on under this name once something changes. While the answer is the one that
+    was told (heard: its kind, words, head and pipeline) nothing is written; any other wakes it (a
+    push, a rerun at the same head, the merge, the request closed): the arm is pending again, its six
+    hours and its wait for the merge count from now, what its end left the user is the watch's again
+    (rearmed) and the answer is handled as any is. An ask that fails changes nothing. After seven days
+    of this it ends, with a section of its own. Once another arm of its request is awake in its story
+    (added under another name, or by an `add` of 0.47.0 or older, which arms no sleeping watch in
+    place) it is over with an interim line, asked nothing: two watches would both act on a green."""
+    was, on = arm["asleep"], arm["on_green"]
+    other = next((a for a in arms() if a["name"] != arm["name"] and a["state"] != "sleeping" and a["story"] == arm["story"]
+                  and all(a.get(k) == arm.get(k) for k in ("kind", "project", "iid"))), None)
+    if other:
+        lost = [] if other["on_green"] == on else [call for call in (on["run"] and f"`{on['run']}`", on["prompt"] and on["name"]) if call]
+        if retire(arm, t, f"{other['name']} watches its request", "superseded"):
+            note(arm, f"asleep no longer: {other['name']} watches {arm['url']} now"
+                 + (f"; its on-green is not that watch's: {', '.join(lost)}" if lost else ""), t)
+        return
+    try:
+        found = ask(arm, t)
+    except Exception as e:
+        err = str(e) or type(e).__name__
+        new = commit(arm, errors=arm["errors"] + 1, polled=t, answer=f"error: {err}")
+        if new and new["errors"] == 1:
+            log("error", new, t, error=err)
+        last = f"error: {err}"
+    else:
+        last = ""
+        if found["is"] == "pending" and found.get("seen"):
+            # a merged-results pipeline's end counts at the second ask that sees it (merge_request): no answer yet
+            new = commit(arm, errors=0, polled=t, answer=found["text"], seen=found["seen"])
+        elif heard(arm, found) == was["said"]:
+            new = commit(arm, errors=0, polled=t, answer=found["text"])
+        else:
+            new = commit(arm, state="pending", asleep=None, errors=0, targeted=t,
+                         **({"merging": t} if arm["phase"] == "merge" else {}))
+            if new:
+                log("wake", new, t, was=was["said"][1], answer=found["text"])
+                rearmed(new, t)
+                settle(new, found, t)
+            return
+    if new and t - was["since"] > ASLEEP:
+        close(new, "report", f"asleep 7 days with no change: {was['what']}" + (f" (last answer: {last})" if last else ""), t,
+              op="deadline")
 
 
 def dated(arm, t):
@@ -1035,8 +1143,8 @@ def dated(arm, t):
 
 
 def overdue(arm, t):
-    """Why an arm's wait for a result is over at t, else "": its --deadline passed, else six hours since its last move
-    (a timed check's first ask)."""
+    """Why an arm's wait for a result is over at t, else "": its deadline passed (a check's --deadline, or its seven
+    days with none given), else six hours since its last move."""
     if arm.get("deadline") is not None:
         return f"no result by {stamp(arm['deadline'])}" if t >= arm["deadline"] else ""
     return "no result in 6 h" if t - arm["targeted"] > DEADLINE else ""
@@ -1050,8 +1158,10 @@ def merging_since(arm):
 
 def pace(arm, t):
     """How many polls apart an arm is asked: every one; a wait for a merge every 5th after its
-    first 30 minutes and every 10th after 6 hours, a check with a --deadline every 10th after its
-    first 6 hours, and from then it keeps no machine awake."""
+    first 30 minutes and every 10th after 6 hours, a check every 10th after its first 6 hours, a
+    sleeping arm every 10th, and from then it keeps no machine awake."""
+    if arm["state"] == "sleeping":
+        return 10
     if arm["state"] == "pending" and arm.get("deadline") is not None:
         return 1 if t - (arm.get("woke") or arm["armed"]) <= DEADLINE else 10
     if arm["state"] != "pending" or arm["phase"] != "merge" or t - merging_since(arm) <= BRISK:
@@ -1070,16 +1180,19 @@ def took(arm, t):
     return {"repo": arm["repo"], "minutes": minutes_of(arm, t)}
 
 
-def close(arm, kind, what, t, op=None, link="", **keep):
+def close(arm, kind, what, t, op=None, link="", sleeps=None, **keep):
     """An arm's end (green, red, report or dropped), claimed under its lock; the claimer alone
     finishes it, or the wrapper it starts when the end launches a session (an on-green prompt).
     False when another poll or an add changed the arm first. Every end after the merge says so first
-    (`merged; …`), a deadline, a broken or a dropped watch too: the board reads its request's state there."""
+    (`merged; …`), a deadline, a broken or a dropped watch too: the board reads its request's state there.
+    sleeps: the answer that was told (heard), for an end the watch sleeps on under its next name
+    (hand_over), which only a merge or pull request's has, before its merge."""
     if arm["phase"] == "target" and not what.startswith("merged"):
         what = f"merged; {what}"
     launches = kind == "green" and bool(arm["on_green"]["prompt"])
+    sleeps = sleeps if arm["kind"] in REQUESTS and arm["phase"] != "target" else None
     new = commit(arm, **keep, state="closing", closer=None if launches else os.getpid(), claimed=time.time(),
-                 outcome={"kind": kind, "what": what, "at": t, "link": link})
+                 outcome={"kind": kind, "what": what, "at": t, "link": link, **({"sleeps": sleeps} if sleeps else {})})
     if not new:
         return False
     if kind != "dropped" and (kind != "green" or new["phase"] != "target"):  # a merged arm's green is in the log
@@ -1170,7 +1283,7 @@ def finish(arm, t):
                              capped=capped, already=already)
         if arm is None:
             return
-    if out["kind"] == "blocked" and "heir" not in arm["did"]:
+    if (out["kind"] == "blocked" or out.get("sleeps")) and "heir" not in arm["did"]:
         arm = hand_over(arm, t)
         if arm is None:
             return
@@ -1195,6 +1308,8 @@ def finish(arm, t):
 def hand_over(arm, t):
     """A blocked arm's heir, the next name: the watch goes on under it in the merge phase, with this
     arm's flags and on-green and with what was reported, so one reason is told once per head. The
+    heir of an end the watch sleeps on (its outcome's `sleeps`) is `sleeping`, in the arm's phase and
+    at its head, with the answer that was told: doze() asks it. The
     name is written down first: a poller that takes over a dead one's close makes no second heir.
     The arm with the step done, or None once it changed."""
     if not arm.get("heir"):
@@ -1205,9 +1320,12 @@ def hand_over(arm, t):
     name, heir = arm["heir"], None
     with locked(name):
         if read(name) is None and not any(ev["event"] == "watch" and ev.get("name") == name for ev in cap.events()):
-            heir = {**{k: v for k, v in arm.items() if k not in ("closer", "claimed", "outcome", "heir", "next")},
-                    "name": name, "rev": 1, "added": t, "state": "pending", "did": [], "worktree": "",
-                    "reported": (arm.get("reported") or []) + [[arm["outcome"]["what"], arm["sha"]]]}
+            out = arm["outcome"]
+            left = ("closer", "claimed", "outcome", "heir", "next") + (("fix", "red", "waits") if out.get("sleeps") else ())
+            heir = {**{k: v for k, v in arm.items() if k not in left}, "name": name, "rev": 1, "added": t, "did": [], "worktree": "",
+                    **({"state": "sleeping", "errors": 0, "asleep": {"since": t, "said": out["sleeps"], "what": out["what"]}}
+                       if out.get("sleeps") else
+                       {"state": "pending", "reported": (arm.get("reported") or []) + [[out["what"], arm["sha"]]]})}
             cap.write_json(watches() / f"{name}.json", heir)
     if heir:
         log("add", heir, t, kind=heir["kind"], sha=heir["sha"], tree=heir["tree"], until=heir["until"], after=arm["name"])
@@ -1311,6 +1429,7 @@ def plain(what):
 
 
 WHY_YOU = {"red": "the watch starts one fix slice for a red, and the request is red again after it",
+           "asleep": "only a push, a rerun or the merge moves this on, and the watch makes none of them",
            "red of no request": "the watch starts a fix slice for a merge or pull request alone, and the red of a check or a branch ends it",
            "blocked": "the merge waits for a hand the watch does not have",
            "report": "the watch has ended, and nothing else looks at it"}
@@ -1371,11 +1490,14 @@ def section(arm, t):
         still = f"no longer watched: {arm.get('url') or arm['name']}" + \
             (f"; its start {arm['discards']} discarded" if arm.get("discards") else "")
     elif arm["state"] != "fixing":
-        link, again = out["link"] or arm.get("url") or arm["name"], "" if out["kind"] == "blocked" else owed(arm)
+        sleeps = bool(out.get("sleeps"))
+        link, again = out["link"] or arm.get("url") or arm["name"], "" if out["kind"] == "blocked" or sleeps else owed(arm)
         expect = (f"the watch goes on as {arm['heir']}, which writes its own section once the request merges or is blocked again"
-                  if out["kind"] == "blocked" else "nothing more comes from this watch" if arm["phase"] == "target"
-                  else "this watch has ended and writes nothing more"
-                  + ("; armed again, it writes its own section when that pipeline ends" if "to watch it again" in again else ""))
+                  if out["kind"] == "blocked" else
+                  f"the watch sleeps as {arm['heir']} and writes nothing while nothing changes; a push, a rerun or the merge "
+                  "wakes it, with its flags and its on-green, and after 7 days asleep it ends" if sleeps
+                  else "nothing more comes from this watch" if arm["phase"] == "target"
+                  else "this watch has ended and writes nothing more")
         check = arm["kind"] == "command"
         for_me.append(f"Look at {arm['base']}: {plain(out['what'])}".rstrip(".") + "." + parts(
             f"{out['what']} at {clock(out['at'])}" + (f", for {arm['url']}" if arm.get("url") and arm["url"] != link else "")
@@ -1383,13 +1505,14 @@ def section(arm, t):
                if check and out["kind"] == "red" else ""),
             "the request has merged, and what its target branch does after is reported, never fixed" if arm["phase"] == "target"
             else WHY_YOU["red" if arm["kind"] in REQUESTS else "red of no request"] if out["kind"] == "red"
-            else WHY_YOU.get(out["kind"], WHY_YOU["report"]),
+            else WHY_YOU["asleep"] if sleeps else WHY_YOU.get(out["kind"], WHY_YOU["report"]),
             (f"look at {link}" if "://" in link else "see what it waited for") + again
             + (f"; start {on['name']} yourself: `{by_hand(arm)}`" if back else "")
             + (f"; adding the watch again with the same --name{' and --on-green' if back else ''} takes this step"
                f"{' and the start' if back else ''} off your list" if check else ""),
             expect + (f"; {on['name']} starts where you run its line" if back else "")))
-        still = out["what"] + (f"; {arm['heir']} waits for the merge" if out["kind"] == "blocked" else "")
+        still = out["what"] + (f"; {arm['heir']} waits for the merge" if out["kind"] == "blocked" else
+                               f"; {arm['heir']} sleeps until that changes" if sleeps else "")
     if seen:
         done.append(f"{on['name']} not left to you: the story file shows it launched {seen}, since the watch was armed")
     if "worktree" in arm["did"]:
@@ -1437,33 +1560,32 @@ def by_hand(arm):
 
 
 def owed(arm):
-    """What a merge request's end that is no green leaves to the user, for its FOR ME. Before the
-    merge: the whole `flowkit-watch add` line that arms it again, when a bare one would lose a flag
-    or the on-green. After it (a red target): the on-green that was never run, as the user's call."""
+    """What a merge request's end that is no green, and that no watch goes on from, leaves to the user,
+    for its FOR ME: the on-green that was never run, as the user's call. No step holds a line that
+    adds the watch again: an end before the merge that something can still change is slept on
+    (close's `sleeps`), with the flags and the on-green."""
     on = arm["on_green"]
     if arm["kind"] not in REQUESTS:
         return ""
-    if arm["phase"] == "target":
-        calls = [f"`{line}`" for line in (on["run"], on["prompt"] and launch_line(arm)) if line]
-        return f"; its on-green was not run, your call: {', '.join(calls)}" if calls else ""
-    if arm["until"] != "merged" and not arm["ready"] and not on["run"] and not on["prompt"]:
-        return ""
-    by = arm["by"]
-    argv = ["flowkit-watch", "add", "--story", arm["story"], "--pr" if github(arm) else "--mr", arm["url"], "--name", arm["base"],
-            "--tree", arm["tree"], *(["--ready"] if arm["ready"] else []), *(["--until", "merged"] if arm["until"] == "merged" else []),
-            *(["--on-green-run", on["run"]] if on["run"] else []),
-            *(["--on-green", on["prompt"], "--repo", on["repo"], "--on-green-name", on["name"]] if on["prompt"] else []),
-            *(["--session", by["session"]] if by["session"] else []), *(["--left", by["left"]] if by["left"] else [])]
-    return f"; to watch it again: `{shlex.join(argv)}`"
+    calls = [f"`{line}`" for line in (on["run"], on["prompt"] and launch_line(arm)) if line]
+    return f"; its on-green was not run, your call: {', '.join(calls)}" if calls else ""
 
 
-AGAIN = re.compile(r"; to watch it again: `(.+?)`(?=;|\s|$)")  # owed()'s line in a step
+AGAIN = re.compile(r"; to watch it again: `(.+?)`(?=;|\s|$)")  # the line a step of 0.47.0 or older holds: how to add its watch again
+
+
+def flags_of(arm):
+    """An arm's own --ready, --until and on-green, as flags() reads them from a line."""
+    on = arm["on_green"]
+    return {*([("--ready", "")] if arm["ready"] else []), *([("--until", "merged")] if arm["until"] == "merged" else []),
+            *([("--on-green-run", on["run"])] if on["run"] else []),
+            *([("--on-green", os.path.realpath(on["prompt"])), ("--on-green-name", on["name"])] if on["prompt"] else [])}
 
 
 def flags(line):
-    """What a `flowkit-watch add` line asks of a watch beyond its request, as owed() writes it: its
-    --ready, --until and on-green, each (flag, value), a prompt by its real path. A line that does not
-    parse is itself, which no other line's flags hold."""
+    """What a `flowkit-watch add` line asks of a watch beyond its request, as a step of 0.47.0 or older holds
+    one (AGAIN): its --ready, --until and on-green, each (flag, value), a prompt by its real path. A line that
+    does not parse is itself, which no other line's flags hold."""
     try:
         argv = shlex.split(line)
     except ValueError:
@@ -1556,11 +1678,13 @@ def failed(arm, red):
 def red(arm, found, keep, t):
     """A merge request's red. The first one starts one fix slice, unless the MR's target is the
     branch of another arm that is red itself: that base is fixed in its own story, and this arm
-    waits for it (`waiting-base`). A second red is the user's: a section, no slice."""
+    waits for it (`waiting-base`). A second red is the user's: a section, no slice, and the watch
+    sleeps on it under its next name (doze)."""
     link = found.get("link") or ""
     if reds(arm):
         names = ", ".join(job["name"] for job in failed(arm, found))
-        close(arm, "red", "red again after one fix" + (f": {names}" if names else ""), t, link=link, **keep)
+        close(arm, "red", "red again after one fix" + (f": {names}" if names else ""), t, link=link,
+              sleeps=heard(arm, found), **keep)
         return
     was = {"what": found["text"], "link": link, "pipeline": found.get("pipeline"), "at": t,
            **({"jobs": found["jobs"]} if "jobs" in found else {})}
@@ -1592,12 +1716,12 @@ def fixing(arm, t, merge=""):
 def fix(arm, t):
     """The wrapper's launch of a fix slice: its tree, its brief, flowkit-spawn. Then the red's
     section, `Next: started|queued <session>`, while the arm stays `fixing`; or a report when no
-    session started."""
+    session started, which the watch sleeps on as on a second red."""
     f, was = arm["fix"], arm["red"]
     try:
         tree, planted, why = place(arm)
     except Stuck as e:
-        close(arm, "report", f"{was['what']}; no fix slice started: {e}", t, link=was["link"])
+        close(arm, "report", f"{was['what']}; no fix slice started: {e}", t, link=was["link"], sleeps=heard_red(arm))
         return
     model, effort, capped = launch_as(arm)
     arm = commit(arm, fix={**f, "tree": tree, "worktree": planted, "why": why, "capped": capped},
@@ -1611,7 +1735,7 @@ def fix(arm, t):
     if arm is None:
         return
     if not how:
-        close(arm, "report", f"{was['what']}; the fix slice did not start ({why})", t, link=was["link"])
+        close(arm, "report", f"{was['what']}; the fix slice did not start ({why})", t, link=was["link"], sleeps=heard_red(arm))
         return
     arm = commit(arm, fix={**arm["fix"], "state": how, "queued": why}, next=f"{how} {f['name']}", closer=None)
     if arm is None:
@@ -1854,7 +1978,8 @@ def waiting(arm, t):
             log("fix", new, t, fix=new["fix"]["name"], merge=base["branch"])
             wrap(new["name"])
     elif not still:
-        close(arm, "report", f"{was['what']}; its base {base['base']} ended with no green", t, link=was["link"])
+        close(arm, "report", f"{was['what']}; its base {base['base']} ended with no green", t, link=was["link"],
+              sleeps=heard_red(arm))
 
 
 # ---- the test queue ----
@@ -2353,10 +2478,11 @@ def ensure():
 
 
 def run():
-    """The one poller: asks every open arm once a minute (pace(): a long wait for a merge less
-    often), keeps the machine awake while an arm is asked every minute or ending (never for one
-    that only waits for its fix slice, its base or, past its first half hour, its merge), touches
-    its heartbeat every loop and is gone when no arm is open."""
+    """The one poller: asks every open arm once a minute (pace(): a long wait for a merge, a check
+    past its first six hours and a sleeping arm less often), keeps the machine awake while an arm is
+    asked every minute or ending (never for one that only waits for its fix slice, its base or, past
+    its first half hour, its merge, nor for one that sleeps), touches its heartbeat every loop and is
+    gone when no arm is open."""
     for key in set(os.environ) - set(scrubbed()):
         del os.environ[key]
     if not take():
