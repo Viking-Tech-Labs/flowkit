@@ -644,9 +644,12 @@ class BoardCommand(unittest.TestCase):
         mine, error, other = limits()
         self.assertEqual(mine, {"cause": "usage", "error": "rate_limit", "at": 1786700100500, "state": "waiting",
                                 "reset": 1786703400000, "continuesAt": 1786703580000, "continuedAt": 1786696000250, "tries": 1,
-                                "login": {"config": str(work), "email": "me@example.com"}, "claim": None})
+                                "login": {"config": str(work), "email": "me@example.com"}, "claim": None, "waits": False})
         self.assertEqual(error, {"cause": "error", "error": "server_error", "at": 1786700200000, "state": None, "reset": None,
-                                 "continuesAt": None, "continuedAt": None, "tries": 2, "login": None, "claim": None})
+                                 "continuesAt": None, "continuedAt": None, "tries": 2, "login": None, "claim": None, "waits": True})
+        for pid, waits in ((os.getpid(), False), (gone(), True), ("", True)):
+            (retry / "x2-502.lock").write_text(str(pid))
+            self.assertIs(limits()[1]["waits"], waits, f"an API error's waiter is the one its lock names: {pid}")
         self.assertIsNone(other, "a record of another process than the session's live one")
         (retry / "x1.json").write_text(json.dumps({**json.loads((retry / "x1.json").read_text()), "continues_at": {**plan, "pid": gone()}}))
         self.assertIsNone(limits()[0]["continuesAt"], "the plan of a waiter that died")
