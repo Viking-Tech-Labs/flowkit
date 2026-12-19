@@ -90,6 +90,10 @@ elif args[:1] == ["--bg"]:
     print("backgrounded · abc123")
 """)
         stub.chmod(0o755)
+        # a notice of macOS is kept in the file `told`: none from a test reaches the person
+        stub = self.tmp / "bin" / "osascript"
+        stub.write_text(f"#!/bin/sh\nfor a; do last=$a; done\necho \"$last\" >> {self.tmp / 'told'}\n")
+        stub.chmod(0o755)
 
     def agents(self, rows):
         (self.tmp / "agents.json").write_text(json.dumps(rows))
@@ -1229,6 +1233,12 @@ class Done(Left):
         code, answer, err = self.start("done", key)
         self.assertEqual((code, answer["result"], answer["name"], answer["ticked"], self.names(), self.ticks(), len(self.started())),
                          (0, "started", "st-s2", True, [], sorted([self.KEY, key]), 1), err)
+        told, deadline = self.tmp / "told", time.time() + 60
+        while not (told.exists() and told.read_text()):  # sent after the section is written, by a process of its own
+            self.assertLess(time.time(), deadline, "the notice of the launch given up")
+            time.sleep(0.05)
+        self.assertEqual(told.read_text(), "st-s2: its launch failed 6 times (repo has uncommitted changes; commit them first (or "
+                         "--force):); not queued again\n", "one notice")
 
     def test_a_session_may_mark_it_and_is_named(self):
         self.close("st-s1", "st-s2", rung="--model opus --effort max")
