@@ -2102,20 +2102,20 @@ flowkit-watch add --story <slug> --check '<command>' --name <n> --at 'YYYY-MM-DD
 - Until `--at`, a local time, the watch sleeps (`waiting-at`): read every minute and asked
   nothing, with no deadline, keeping no computer awake. A computer asleep or off at that time
   asks at its next wake. From its first ask at or after `--at` it is a command's watch like any
-  other, asked every minute, and its six hours count from that ask, as do the minutes its section
-  and the log give. An `--at` already past asks at once; the same `--check` and `--name` added
+  other, and the minutes its section and the log give count from that ask; its seven days (0.48.0,
+  below; six hours before) count from `--at`. An `--at` already past asks at once; the same `--check` and `--name` added
   again while it sleeps moves it to the new time, its `--says` and its `--on-green` kept where
   the call gives none.
 - `--check` exits 0 once the event happened and 2 while it has not: `git ls-remote --exit-code
   origin refs/heads/<branch>` exits 2 for a branch that is not cut yet.
-- Asks that fail (the network down at that hour) do not end it before its six hours are over;
-  then it is reported as any watch with no result. A check the shell cannot run (exit 126 or
-  127) is reported after 15 failed asks, as any watch's.
+- Asks that fail (the network down at that hour) end it only as a broken watch, once 15 in a
+  row have also lasted six hours (since 0.48.0; before, at its six hours, as no result). A check
+  the shell cannot run (exit 126 or 127) is reported after 15 failed asks, as any watch's.
 - Its prompt is one the store keeps until then, `~/.claude/spawned/` (`handoff.py save-prompt`
   saves it there): `add` refuses any other, also one the watch keeps of an earlier `add`, since
   a temporary folder may be gone by that day.
 - Green starts the session as any `--on-green` does: through the capacity gate, an effort above
-  `xhigh` capped, whether or not you are away. With no green (red, six hours, a broken check),
+  `xhigh` capped, whether or not you are away. With no green (red, its date passed, a broken check),
   or a launch that did not start, the start is yours again: the watch's section says `Next:
   pending <name>` with its `Prompt:` and `Waits:` lines, as a close that launched nothing does,
   so `flowkit-start waiting` lists it again, with the prompt's own model and effort, and FOR ME
@@ -2159,7 +2159,7 @@ them out too, and one written before the watch was added again keeps its list un
 green left (a Draft the watch could not lift, an on-green command that failed, a start it could not
 make) is not taken over, nor is a start the new watch does not make, nor a request's end after its
 merge (`merged; …`, reported and never fixed), nor one whose step says how to add it again
-(`to watch it again: …`) by a watch that lacks one of that line's `--ready`, `--until merged` and
+(`to watch it again: …`, which a step of 0.47.0 or older holds) by a watch that lacks one of that line's `--ready`, `--until merged` and
 on-green: a bare add would drop them. A check still ends red when it exits 1, its FOR ME step says
 so, with the 2 of a check whose event has not happened yet, and that adding the watch again takes
 the step off your list.
@@ -2174,10 +2174,10 @@ flowkit-watch add --story <slug> --check '<command>' --name <n> --deadline 'YYYY
     [--at 'YYYY-MM-DD HH:MM'] [--says '<words>'] [--on-green <saved prompt>]
 ```
 
-- It waits until that local time in place of six hours; a date alone is the end of that day
+- It waits until that local time in place of six hours (of seven days, since 0.48.0); a date alone is the end of that day
   (23:59). `add` refuses one that is not after the add (and after `--at`) or that lies more than 30
   days after it, and refuses the option on a merge request or a ref, whose wait for the merge runs
-  seven days already. Without it nothing changes.
+  seven days already.
 - It is asked every minute for its first six hours (from the add, or from its first ask with
   `--at`), then every tenth minute, and keeps no computer awake from then.
 - The date passed with no green and no red, it is reported as six hours are: `no result by
@@ -2193,6 +2193,45 @@ flowkit-watch add --story <slug> --check '<command>' --name <n> --deadline 'YYYY
   `drop` and `add` again.
 - `add` and `list` print `deadline <YYYY-MM-DD HH:MM>`; `list --json` and `status.json` give each
   watch's `deadline` (epoch seconds, `null` without one), and the board's export carries it.
+
+New in 0.48.0, and not yet stable: a watch that ran out no longer hands you a line to run. A check
+that ended `no result in 6 h` left you its session to start, and a request's watch that ended before
+the merge a `flowkit-watch add` line. Three changes:
+
+- **A check waits seven days.** A `--check` watch with no `--deadline` waits seven days for its
+  result, from its add or from its `--at`, where it waited six hours. The date is its `deadline`,
+  like one that was given: `add` and `list` print it, `list --json`, `status.json` and the board's
+  export carry it, and the arm's `deadline_default` says that none was given. It is asked every
+  minute for its first six hours and every tenth minute after, keeping no computer awake from
+  then, and ends on day 7 as `no result by <date>`. `--deadline` still sets another date, 30 days
+  ahead at most. A watch that is open at the update gets its seven days at its first ask by this
+  version. Added again while it waits, it keeps a date that was given, and its seven days count
+  anew. Asks that fail are reported as `watch broken: …` once 15 in a row have also lasted six
+  hours, a watch's with `--at` too. An `--on-green` prompt from outside the store, which six hours
+  could leave where it was, gets a copy in `~/.claude/spawned/` (`<name>-<date>-<time>.md`, as
+  `flowkit-spawn` makes one at a launch) and the watch starts that copy; with `--at` or
+  `--deadline`, `add` still refuses it.
+- **A request's watch sleeps on an end that can still change.** A merge or pull request's watch
+  that ends before the merge with something left to change (red again after one fix; a pipeline or
+  checks cancelled, manual or skipped; none after 15 minutes; no result in six hours; no merge in
+  seven days; a fix slice that did not start; a base that ended red) writes its section with its
+  one FOR ME step, then goes on under its next name (`app!12#2`) in the state `sleeping`, with its
+  `--ready`, its `--until merged` and its on-green: asked every tenth minute, the computer not kept
+  awake. While the answer is the one it told (its kind and words, the head, its pipeline; for a
+  pull request the ids of its failed checks) it writes nothing: one section and one step however
+  long that lasts. Any other answer wakes it: a push, a rerun at the same head, the merge, the
+  request closed. It is `pending` again, its six hours and its wait for the merge count from
+  there, a section `<name> (re-armed as <name>#2)` takes the step off your list, and the answer is
+  handled as any is: a red after it is told once more and slept on again. Asks that fail change
+  nothing. After seven days asleep it ends, with a section of its own (`asleep 7 days with no
+  change: …`). A request closed without a merge, an end after the merge, a broken watch and `drop`
+  are ends as they were. A merge request that waits for a red base waits on while the base's watch
+  sleeps. A watch that sleeps is over, with a `> watch` line, once another watch of its request is
+  awake in the same story (one added under another `--name`, or by a session that still runs 0.47.0).
+- **No step holds a `flowkit-watch add` line.** The step of an end the watch sleeps on says what
+  to look at. One of a real end before the merge names the on-green that was not run (`its
+  on-green was not run, your call: …`), as an end after the merge does. `flowkit-watch add` for a
+  request whose watch sleeps arms that watch again in place.
 
 **Registering.** `add` runs in the tree that was pushed and arms the sha of `@{u}`, not `HEAD`: a
 close commits its docs after the push. It asks the code host nothing, so a close never waits for the
@@ -2243,7 +2282,8 @@ under no capacity lock, with `CLAUDE_PID`, `TMUX_PANE` and `CLAUDE_CODE_*` taken
 environment so that nothing it starts passes for a session, and keeps the computer awake
 (`caffeinate`, where there is one) while a watch is pending. A watch that has waited half an hour
 for its merge is asked every five minutes from then, every ten after six hours, and keeps the
-computer awake no longer: a merge can be days away. The tick, every recorded close and every `flowkit-spawn` that ends start
+computer awake no longer: a merge can be days away. A check past its first six hours and a watch
+that sleeps (0.48.0) are asked every tenth minute and keep nothing awake either. The tick, every recorded close and every `flowkit-spawn` that ends start
 it again when it is gone or its heartbeat is older than three minutes. Since 0.18.0 a poller
 writes the kinds of watch it asks into `poller.kinds`, and since 0.20.0 its version; one
 that cannot ask an open watch (see GitHub above), or whose version is older than that of the
@@ -2273,7 +2313,8 @@ which stands for no promise.
   green, start that". A session of that name which the story file shows launched (`> launched
   <name>`) since the watch was registered is not started a second time, and DONE says so.
 - **`--until merged`** (the chain end `merge`): after green the watch waits for the merge, seven
-  days at most, counted on the wall clock from the green (`not merged in 7 days` is reported). A
+  days at most, counted on the wall clock from the green (`not merged in 7 days` is reported, and
+  since 0.48.0 slept on: Asleep, below). A
   missing approval is a line and the wait goes on. Since 0.19.0 a merge that will not come as
   things are no longer ends the watch: a conflict, or on GitLab an auto-merge the watch saw on and
   now finds off (`auto-merge cancelled by a push` when the head moved since it was seen on, else
@@ -2323,20 +2364,46 @@ which stands for no promise.
   watch (`app!12#2`) with a bare `flowkit-watch add --story <slug> --mr <url>`, which keeps the
   flags of the one before; a watch registered with a `--name` of its own is found by it, so the
   brief's line carries that `--name`. A red after one fix is reported with its failed jobs: the
-  second is yours. A red command or ref is reported too.
+  second is yours, and the watch sleeps on it (below). A red command or ref is reported too.
 - **A red base.** A merge request whose target is the branch of another watch that is red waits
   for it (`waiting-base`): the base is fixed in its own story, and the base's green pipeline, not
   its merge, starts the one slice that merges the base in.
-- **Reported**, each a section with `Next: none`: no pipeline for the armed head after 15 minutes;
+- **Reported**, each a section: no pipeline for the armed head after 15 minutes;
   a pipeline that is `manual`, `canceled` or `skipped` (after the merge, only as said above); 15
   asks failed in a row (`watch broken:` with the error: `glab`'s login, the network, a command that cannot run; while a watch waits for
-  its merge, only once the first of them is also six hours old; a timed watch's, at the end of
-  its six hours, as no result, unless its check cannot run); six hours with no result since
+  its merge, and for a check, only once the first of them is also six hours old, unless the check
+  cannot run); six hours with no result since
   the watch last moved (registered, a new head, the merge), the time it spent waiting for a
-  merge, `fixing` or `waiting-base` aside. A merge request's watch that ends this way before the
-  merge, and had `--until merged`, `--ready` or an on-green, prints in FOR ME the whole
-  `flowkit-watch add` line that registers it again. An ask whose tree is gone by then (a worktree
-  removed while the merge was waited for) is made from the repository.
+  merge, `fixing` or `waiting-base` aside; for a check, its date (seven days, or its
+  `--deadline`). The section says `Next: none`, but for a merge or pull request's end before the
+  merge that something can still change, which the watch sleeps on (next). An ask whose tree is
+  gone by then (a worktree removed while the merge was waited for) is made from the repository.
+- **Asleep** (new in 0.48.0, and not yet stable): a merge or pull request's watch whose end before
+  the merge can still change (a second red, a pipeline cancelled, manual or skipped, none in 15
+  minutes, no result in six hours, no merge in seven days, a fix slice that did not start, a base
+  that ended red) tells it once and goes on under its next name, `sleeping`:
+  ```
+  ## app!12#2 · 2026-11-17 16:40
+  Watch: red again after one fix: rspec 16:40 · sha def5678 · 9 min · https://gitlab.com/g/p/-/merge_requests/12
+  Next: watching app!12#3
+  DONE - nothing new
+  FOR ME - 1. Look at app!12: red again after one fix: rspec.
+     What happened: red again after one fix: rspec at 16:40, for https://gitlab.com/g/p/-/merge_requests/12
+     Why you: the watch starts one fix slice for a red, and the request is red again after it.
+     What to do: look at https://gitlab.com/g/p/-/pipelines/7
+     What to expect: the watch sleeps as app!12#3 and writes nothing while nothing changes; a push, a rerun or the merge wakes it, with its flags and its on-green, and after 7 days asleep it ends.
+  OPEN - red again after one fix: rspec; app!12#3 sleeps until that changes
+  LEFT - <the registering close's LEFT>
+  ```
+  `app!12#3` is asked every tenth minute and keeps no computer awake. The same answer (its kind and
+  words, the head, its pipeline; a pull request's failed checks by their ids) writes nothing, and
+  an ask that fails changes nothing. Any other answer wakes it: it is `pending` again, a section
+  `app!12#2 (re-armed as app!12#3)` takes the step off your list, and the answer is handled as any
+  is (green readies, runs and starts what the first watch was given; a new red is told once more).
+  Seven days asleep end it with a section of its own, `asleep 7 days with no change: …`, whose
+  step names an on-green that was not run. `flowkit-watch list` shows since when it sleeps and on
+  what. A request closed without a merge, an end after the merge, a broken watch and a drop are
+  never slept on.
 - `flowkit-watch drop <name>` ends a watch with a section of its own (`Watch: dropped`); one with an
   `--on-green` prompt discards that start with it (above).
 

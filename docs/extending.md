@@ -254,7 +254,9 @@ an end of the same watch left you writes a section under that end's name,
 `## <name> (re-armed as <new>) · <time>`, with `Next: watching <new>` (the `handoff` README's
 "Watches"). A reader takes the part in brackets off the name, as of any heading, reads that `Next:`
 as a close's like any other, and lists no FOR ME step of a watch's section that a later watch's
-section of its name follows, as the board and `handoff.py` do.
+section of its name follows, as the board and `handoff.py` do. From `handoff` 0.48.0 a watch that
+slept on its end writes the same section when it wakes, and no step of a watch holds a
+`flowkit-watch add` line: one of 0.47.0 or older may (`; to watch it again: …`).
 
 A line of your own: append `> <word> <session> · <YYYY-MM-DD HH:MM> · <text>` with a word that is
 not in the table (your tool's name is a good one). flowkit reads past a line it does not know.
@@ -1461,7 +1463,9 @@ until a release's notes say they stay, and while they do `version` does not coun
   milliseconds: the time a watch of a start that waits for its time sleeps until, its `state`
   `waiting-at` until then and `pending` from its first ask on) and `says` (the event it waits for,
   in plain words), each null where the watch has none and where `handoff` 0.25.0 or older wrote
-  `status.json`, whose version stays 3. Take a `state` you do not know as a watch that is open.
+  `status.json`, whose version stays 3. Take a `state` you do not know as a watch that is open:
+  `sleeping` (new in `handoff` 0.48.0, not yet stable) is a merge or pull request's watch that told
+  its end before the merge and goes on once the answer changes (the `handoff` README's "Watches").
   New in board 0.12.0 and `handoff` 0.34.0, and not yet stable: a `queue` row's `group`, the part
   of the line it waits in, `watch`, `first`, `priority` or `queue` (the rest), in the drain's
   order; the rows stay oldest first, and sorted by `group` in that order, then by `id`, they are
@@ -1499,8 +1503,10 @@ until a release's notes say they stay, and while they do `version` does not coun
   your own word on one task: a `priority =` folder of `capacity.conf` and a queue row's `group` say
   nothing of it.
 - `deadline` on a watch (new in board 0.23.0 and handoff 0.46.0, not yet stable): the time a
-  `--check` watch waits until in place of six hours, epoch milliseconds; `null` without one and from
-  a `status.json` of `handoff` 0.45.0 or older.
+  `--check` watch waits until, epoch milliseconds: its `--deadline`, or from `handoff` 0.48.0, where
+  none was given, seven days after its add or its `--at` (before, `null` for such a watch, which
+  waited six hours); `null` for a watch of a request or a ref and from a `status.json` of `handoff`
+  0.45.0 or older.
 - `askedBy` on every item of `needsYou` (new in board 0.23.0, not yet stable): `{"name", "where"}`,
   the person whose request the chain of the item's session works for, as a step's `askedBy` reads
   the `> asked` lines; `null` otherwise. `handoff`'s reminder puts what a person waits on first by it.

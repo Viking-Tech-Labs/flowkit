@@ -28,7 +28,9 @@ pipeline ends, the watch writes its own section under that name (green, red with
 started as `Next: started <name>`, or what it reports to the user) and rings you the same way.
 A watch that waits for a merge which a conflict or a switched-off auto-merge blocks writes that
 as a section too, with a FOR ME and `Next: watching <name>#2`: the watch goes on under that name,
-a promise like the first.
+a promise like the first. So does one whose end before the merge can still change (a second red,
+a pipeline cancelled or missing, no merge in seven days): it sleeps under that name, writes
+nothing while nothing changes, and ends with a section of its own after seven days of that.
 A section headed `<name> (re-armed as <new>)` says the watch was added again and took over what its
 end `<name>` left: that end's FOR ME steps and its `Next: pending` start give no item in your report,
 and `<new>` is a promise like the first.
