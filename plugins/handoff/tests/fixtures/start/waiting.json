@@ -12,7 +12,9 @@
       "effort": "high",
       "why": "flowkit-spawn exit 6, uncommitted changes",
       "by": "st-s1",
-      "at": 1796110200
+      "at": 1796110200,
+      "step": "st|st-s1|approve the plan.",
+      "savedAt": 1796110200000
     }
   ]
 }

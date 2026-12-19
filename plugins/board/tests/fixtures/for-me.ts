@@ -456,5 +456,151 @@ export default [
       }
     ],
     "record": "FOR ME step 1 of s1, 'Send Sam the copy question (message to Sam). What happened: the copy stopped at ', asks for a message to Sam and names no saved text under What to do."
+  },
+  {
+    "case": "a step's last words `Starts: <session>`, a line of its own under What to expect:, are the session it holds (`starts`, beside each step, null for none); its key is its head's as before",
+    "story": "## s1 · 2026-12-19 10:00\nSession: x · Repo: /r\nNext: none\n\nFOR ME\n1. Approve the plan.\n   What happened: s1 saved the next slice.\n   Why you: only you can tap the device.\n   What to do: tap through the screen.\n   What to expect: a minute; the next slice starts.\n   Starts: st-s2\n2. Tap through the new screen.\n   What happened: s1 saved the next slice.\n   Why you: only you can tap the device.\n   What to do: tap through the screen.\n   What to expect: a minute; the next slice starts.\n3. Say which layout stays.\n   What happened: s1 saved the next slice.\n   Why you: only you can tap the device.\n   What to do: tap through the screen.\n   What to expect: a minute; the next slice starts.\n   Starts:  st_v2.b \n",
+    "steps": [
+      {
+        "key": "st|s1|approve the plan.",
+        "text": "Approve the plan. What happened: s1 saved the next slice. Why you: only you can tap the device. What to do: tap through the screen. What to expect: a minute; the next slice starts. Starts: st-s2"
+      },
+      {
+        "key": "st|s1|tap through the new screen.",
+        "text": "Tap through the new screen. What happened: s1 saved the next slice. Why you: only you can tap the device. What to do: tap through the screen. What to expect: a minute; the next slice starts."
+      },
+      {
+        "key": "st|s1|say which layout stays.",
+        "text": "Say which layout stays. What happened: s1 saved the next slice. Why you: only you can tap the device. What to do: tap through the screen. What to expect: a minute; the next slice starts. Starts:  st_v2.b"
+      }
+    ],
+    "starts": [
+      "st-s2",
+      null,
+      "st_v2.b"
+    ],
+    "record": null
+  },
+  {
+    "case": "only its last words, one session's name: `Starts:` in the middle of a step, before another word, with two names, a name that ends in a stop, or inside a word, holds none; a step of one line or of three parts may",
+    "story": "## s1 · 2026-12-19 10:00\nSession: x · Repo: /r\nNext: none\n\nFOR ME\n1. Approve the plan. Starts: st-s2\n   What happened: s1 saved the next slice.\n   Why you: only you can tap the device.\n   What to do: tap through the screen.\n   What to expect: a minute; the next slice starts.\n2. Say when the job runs.\n   What happened: s1 saved the next slice.\n   Why you: only you can tap the device.\n   What to do: tap through the screen.\n   What to expect: the log line says Starts: at 10:00.\n3. Tap the two screens.\n   What happened: s1 saved the next slice.\n   Why you: only you can tap the device.\n   What to do: tap through the screen.\n   What to expect: a minute; the next slice starts.\n   Starts: st-s2, st-s3\n4. Read the notes.\n   What happened: s1 saved the next slice.\n   Why you: only you can tap the device.\n   What to do: tap through the screen.\n   What to expect: a minute; the next slice starts.\n   Starts: st-s2.\n5. Look at the page.\n   What happened: s1 saved the next slice.\n   Why you: only you can tap the device.\n   What to do: tap through the screen.\n   What to expect: it reads\n   RestStarts: st-s2\n6. Push the tags. Starts: st-s4\n",
+    "steps": [
+      {
+        "key": "st|s1|approve the plan. starts: st-s2",
+        "text": "Approve the plan. Starts: st-s2 What happened: s1 saved the next slice. Why you: only you can tap the device. What to do: tap through the screen. What to expect: a minute; the next slice starts."
+      },
+      {
+        "key": "st|s1|say when the job runs.",
+        "text": "Say when the job runs. What happened: s1 saved the next slice. Why you: only you can tap the device. What to do: tap through the screen. What to expect: the log line says Starts: at 10:00."
+      },
+      {
+        "key": "st|s1|tap the two screens.",
+        "text": "Tap the two screens. What happened: s1 saved the next slice. Why you: only you can tap the device. What to do: tap through the screen. What to expect: a minute; the next slice starts. Starts: st-s2, st-s3"
+      },
+      {
+        "key": "st|s1|read the notes.",
+        "text": "Read the notes. What happened: s1 saved the next slice. Why you: only you can tap the device. What to do: tap through the screen. What to expect: a minute; the next slice starts. Starts: st-s2."
+      },
+      {
+        "key": "st|s1|look at the page.",
+        "text": "Look at the page. What happened: s1 saved the next slice. Why you: only you can tap the device. What to do: tap through the screen. What to expect: it reads RestStarts: st-s2"
+      },
+      {
+        "key": "st|s1|push the tags. starts: st-s4",
+        "text": "Push the tags. Starts: st-s4"
+      }
+    ],
+    "starts": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      "st-s4"
+    ]
+  },
+  {
+    "case": "a step a Final report copied without the line holds the session the newest section before it names in a step of the same words, a leading number aside; one in other words holds none, and neither does a close's step that repeats the words without it",
+    "story": "## s1 · 2026-12-19 10:00\nSession: x · Repo: /r\nNext: none\n\nFOR ME\n1. Approve the plan.\n   What happened: s1 saved the next slice.\n   Why you: only you can tap the device.\n   What to do: tap through the screen.\n   What to expect: a minute; the next slice starts.\n   Starts: st-s2\n2. Tap the screen.\n   What happened: s1 saved the next slice.\n   Why you: only you can tap the device.\n   What to do: tap through the screen.\n   What to expect: a minute; the next slice starts.\n   Starts: st-s3\n3. Read the notes.\n   What happened: s1 saved the next slice.\n   Why you: only you can tap the device.\n   What to do: tap through the screen.\n   What to expect: a minute; the next slice starts.\n   Starts: st-s5\n\n## s2 · 2026-12-19 11:00\nSession: x · Repo: /r\nNext: none\n\nFOR ME\n1. approve  the plan.\n   What happened: s1 saved the next slice.\n   Why you: only you can tap the device.\n   What to do: tap through the screen.\n   What to expect: a minute; the next slice starts.\n   Starts: st-s4\n2. Read the notes.\n   What happened: s1 saved the next slice.\n   Why you: only you can tap the device.\n   What to do: tap through the screen.\n   What to expect: a minute; the next slice starts.\n\n## Final report · 2026-12-19 12:00\nSession: x · Repo: /r\nNext: none\n\nFOR ME\n1. 2. Approve the plan.\n   What happened: s1 saved the next slice.\n   Why you: only you can tap the device.\n   What to do: tap through the screen.\n   What to expect: a minute; the next slice starts.\n2. Tap the new screen.\n   What happened: s1 saved the next slice.\n   Why you: only you can tap the device.\n   What to do: tap through the screen.\n   What to expect: a minute; the next slice starts.\n3. Tap the screen.\n   What happened: s1 saved the next slice.\n   Why you: only you can tap the device.\n   What to do: tap through the screen.\n   What to expect: a minute; the next slice starts.\n   Starts: st-s6\n\n## s3 · 2026-12-19 13:00\nSession: x · Repo: /r\nNext: none\n\nFOR ME\n1. Tap the screen.\n   What happened: s1 saved the next slice.\n   Why you: only you can tap the device.\n   What to do: tap through the screen.\n   What to expect: a minute; the next slice starts.\n",
+    "steps": [
+      {
+        "key": "st|s3|tap the screen.",
+        "text": "Tap the screen. What happened: s1 saved the next slice. Why you: only you can tap the device. What to do: tap through the screen. What to expect: a minute; the next slice starts."
+      },
+      {
+        "key": "st|Final report|2. approve the plan.",
+        "text": "2. Approve the plan. What happened: s1 saved the next slice. Why you: only you can tap the device. What to do: tap through the screen. What to expect: a minute; the next slice starts."
+      },
+      {
+        "key": "st|Final report|tap the new screen.",
+        "text": "Tap the new screen. What happened: s1 saved the next slice. Why you: only you can tap the device. What to do: tap through the screen. What to expect: a minute; the next slice starts."
+      }
+    ],
+    "starts": [
+      null,
+      "st-s4",
+      null
+    ]
+  },
+  {
+    "case": "a watch's step, on the heading's own line, holds a session as a close's does",
+    "story": "## st-cut · 2026-12-19 14:00\nWatch: check red 13:58 · sha abc1234 · 12 min\nNext: none\nDONE - nothing new\nFOR ME - 1. Decide whether st-s2 still starts: the check is red.\n   What happened: s1 saved the next slice.\n   Why you: only you can tap the device.\n   What to do: tap through the screen.\n   What to expect: a minute; the next slice starts.\n   Starts: st-s2\nOPEN - nothing\nLEFT - nothing left\n",
+    "steps": [
+      {
+        "key": "st|st-cut|1. decide whether st-s2 still starts: the check is red.",
+        "text": "1. Decide whether st-s2 still starts: the check is red. What happened: s1 saved the next slice. Why you: only you can tap the device. What to do: tap through the screen. What to expect: a minute; the next slice starts. Starts: st-s2"
+      }
+    ],
+    "starts": [
+      "st-s2"
+    ],
+    "record": null
+  },
+  {
+    "case": "record refuses a step whose `Starts:` is not its last words with one session's name",
+    "story": "## s1 · 2026-12-19 10:00\nSession: x · Repo: /r\nNext: none\n\nFOR ME\n1. Approve the plan.\n   What happened: s1 saved the next slice.\n   Why you: it is your call.\n   What to do: say yes.\n   Starts: st-s2\n   What to expect: a minute.\n",
+    "steps": [
+      {
+        "key": "st|s1|approve the plan.",
+        "text": "Approve the plan. What happened: s1 saved the next slice. Why you: it is your call. What to do: say yes. Starts: st-s2 What to expect: a minute."
+      }
+    ],
+    "starts": [
+      null
+    ],
+    "record": "FOR ME step 1 of s1, 'Approve the plan. What happened: s1 saved the next slice. Why you: it is your ca', has `Starts:` where no reader takes it for the session the step holds."
+  },
+  {
+    "case": "record refuses a step with two sessions behind it",
+    "story": "## s1 · 2026-12-19 10:00\nSession: x · Repo: /r\nNext: none\n\nFOR ME\n1. Approve the plan.\n   What happened: s1 saved the next slice.\n   Why you: only you can tap the device.\n   What to do: tap through the screen.\n   What to expect: a minute; the next slice starts.\n   Starts: st-s2\n   Starts: st-s3\n",
+    "steps": [
+      {
+        "key": "st|s1|approve the plan.",
+        "text": "Approve the plan. What happened: s1 saved the next slice. Why you: only you can tap the device. What to do: tap through the screen. What to expect: a minute; the next slice starts. Starts: st-s2 Starts: st-s3"
+      }
+    ],
+    "starts": [
+      "st-s3"
+    ],
+    "record": "FOR ME step 1 of s1, 'Approve the plan. What happened: s1 saved the next slice. Why you: only you can ', has `Starts:` where no reader takes it"
+  },
+  {
+    "case": "record refuses a step that hands the user a line that starts a session, resumes one or adds a watch, and reads past one that What happened: names; `claude` alone, which trusts a folder, is the user's hands",
+    "story": "## s1 · 2026-12-19 10:00\nSession: x · Repo: /r\nNext: none\n\nFOR ME\n1. Trust the new folder.\n   What happened: `flowkit-spawn --story st --name st-s2 /Users/me/.claude/spawned/st-s2.md` ended with exit 8.\n   Why you: only you can tap the device.\n   What to do: run `cd /Users/me/shop && claude` once and accept the prompt.\n   What to expect: a minute; the next slice starts.\n   Starts: st-s2\n2. Start the copy slice.\n   What happened: s1 saved the next slice.\n   Why you: only you can tap the device.\n   What to do: run `cd /Users/me/shop && claude -n st-s3 --model opus \"$(cat /Users/me/.claude/spawned/st-s3.md)\"`\n   What to expect: a minute; the next slice starts.\n",
+    "steps": [
+      {
+        "key": "st|s1|trust the new folder.",
+        "text": "Trust the new folder. What happened: `flowkit-spawn --story st --name st-s2 /Users/me/.claude/spawned/st-s2.md` ended with exit 8. Why you: only you can tap the device. What to do: run `cd /Users/me/shop && claude` once and accept the prompt. What to expect: a minute; the next slice starts. Starts: st-s2"
+      },
+      {
+        "key": "st|s1|start the copy slice.",
+        "text": "Start the copy slice. What happened: s1 saved the next slice. Why you: only you can tap the device. What to do: run `cd /Users/me/shop && claude -n st-s3 --model opus \"$(cat /Users/me/.claude/spawned/st-s3.md)\"` What to expect: a minute; the next slice starts."
+      }
+    ],
+    "starts": [
+      "st-s2",
+      null
+    ],
+    "record": "FOR ME step 2 of s1, 'Start the copy slice. What happened: s1 saved the next slice. Why you: only you ', gives the user a line that starts or resumes a session or adds a watch ('claude -n st-s3"
   }
 ]

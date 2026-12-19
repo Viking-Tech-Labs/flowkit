@@ -296,9 +296,11 @@ class Handoff(unittest.TestCase):
                 handoff.BOARD_TICKS.write_text(json.dumps(case["ticks"]))
                 carried, stale = handoff.report_ticks("st", story, *handoff.board_tick_marks())
                 self.assertEqual((sorted(carried), sorted(stale)), (case["reportTicks"], case.get("staleTicks", [])), case["case"])
-            if "record" in case:  # what record says of the close's steps (182, 185): null where it records them
+            if "starts" in case:  # the session each step holds (220), null for none
+                self.assertEqual([handoff.step_start(story, step) for step in steps], case["starts"], case["case"])
+            if "record" in case:  # what record says of the close's steps (182, 185, 220): null where it records them
                 said = handoff.steps_unwhole(case["story"]) or handoff.relay_in_for_me(case["story"]) \
-                    or handoff.message_unsaved("st", case["story"])
+                    or handoff.message_unsaved("st", case["story"]) or handoff.launch_in_for_me(case["story"])
                 self.assertEqual(said and said[:len(case["record"] or "")], case["record"], case["case"])
 
     def test_record_refuses_a_for_me_step_an_earlier_close_still_holds_or_one_the_board_would_hide(self):
