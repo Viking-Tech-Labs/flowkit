@@ -366,16 +366,21 @@ def link(info):
 def rows(capture):
     """A captured screen as rows of (text, typed). Claude Code draws a prompt suggestion dim in an
     empty prompt box, which a plain capture shows as typed text, so `typed` has the dim characters
-    blanked. tmux writes a change of attributes where it happens and not again on the next row, so
-    the capture is read as one stream."""
-    found, dim = [], False
+    blanked, and with them the one before them that stands in reverse: the suggestion's first letter,
+    under the cursor Claude Code draws while its terminal has the focus. tmux writes a change of
+    attributes where it happens and not again on the next row, so the capture is read as one stream."""
+    found, dim, reverse = [], False, False
     for line in capture.splitlines():
         text = typed = ""
+        under = False  # the last character alone stands in reverse: the cursor is on it
         parts = SEQUENCE.split(line)  # text, an attribute change's codes (None for another sequence), text, …
         for part, codes in zip(parts[::2], [*parts[1::2], None]):
+            typed = typed[:-1] + " " if part and dim and under else typed
+            under = len(part) == 1 and reverse and not dim if part else under
             text, typed = text + part, typed + (" " * len(part) if dim else part)
             for code in COLOUR.sub("c", codes).split(";") if codes is not None else ():
                 dim = code == "2" if code in ("", "0", "2", "22") else dim
+                reverse = code == "7" if code in ("", "0", "7", "27") else reverse
         found.append((text, typed))
     return found
 

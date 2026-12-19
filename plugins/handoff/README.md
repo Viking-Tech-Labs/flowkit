@@ -627,7 +627,9 @@ session has ended cleanly: it waits for you. The record says for each API error 
 continues it as things are now (`resume`), which the board's `limit` gives as `waits`. A session whose turn
 is over while a background shell of its own still runs (a Monitor: Claude Code's record of its
 process says `shell`) is at rest for every continue flowkit types; before, it was looked at again
-every 30 minutes and typed into only once that shell had ended.
+every 30 minutes and typed into only once that shell had ended. And the hint Claude Code puts in the
+empty box after such a stop (`Once fixed, send a message`) is no draft, whether or not the cursor
+stands on its first letter, for every line flowkit types.
 
 ## Usage limits
 

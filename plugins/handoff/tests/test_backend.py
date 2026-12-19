@@ -163,12 +163,16 @@ class TmuxBackend(Case):
         for line, below, why, what in (
                 ("\x1b[39m❯\xa0", (), "", "an empty box"),
                 ("\x1b[39m❯\xa0\x1b[2mship it\x1b[0m", (), "", "a suggestion"),
+                ("\x1b[39m❯\xa0\x1b[7mO\x1b[0;2mnce fixed, send a message\x1b[0m", (), "",
+                 "Claude Code 2.1.353's hint after a login stop, its cursor on the first letter"),
+                ("\x1b[39m❯\xa0\x1b[7mO\x1b[0m", (), "draft", "one letter typed, the cursor on it"),
+                ("\x1b[39m❯\xa0/mod\x1b[7me\x1b[0;2ml\x1b[0m", (), "draft", "a word typed, its completion after it"),
                 ("\x1b[39m❯\xa0half typed", (), "draft", "a draft"),
                 ("\x1b[39m❯\xa0", ("  \x1b[2mEnter to confirm · Esc to cancel\x1b[0m",), "dialog", "a dialog below the box"),
                 ("\x1b[39m❯\xa0half typed", ("❯ 1. Yes", "  2. No"), "dialog", "a menu wins over a draft")):
             self.box(line, below)
             self.assertEqual((self.t.parked(self.pane), self.t.parked("%7")), (why, why), what)
-            self.assertEqual(self.t.draft(self.pane), "half typed" in line, what)
+            self.assertEqual(self.t.draft(self.pane), why == "draft" or "half typed" in line, what)
         self.shows("$ a bare shell")
         self.assertEqual((self.t.parked(self.pane), self.t.draft(self.pane)), ("no prompt box", False))
         self.assertEqual(set(self.calls()), {"tmux capture-pane -p -e -t %7"})
