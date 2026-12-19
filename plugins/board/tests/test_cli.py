@@ -579,6 +579,9 @@ class BoardCommand(unittest.TestCase):
         off.write_text(json.dumps({"at": now - 60, "by": "you", "bootId": "boot-2"}))
         self.assertIsNone(said()[2]["hold"], "lifted since the boot")
 
+    def test_the_hand_over_window_cases_are_handoff_s_own_fixture(self):
+        self.assertEqual(module("handover-windows.ts"), json.loads(LIMIT_RECORDS.with_name("handover-windows.json").read_text(encoding="utf-8")))
+
     def test_the_limit_record_cases_are_handoff_s_own_fixture(self):
         self.assertEqual(module("limit-records.ts"), json.loads(LIMIT_RECORDS.read_text(encoding="utf-8")))
 

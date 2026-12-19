@@ -4794,6 +4794,16 @@ esac
             handoff.retry_set(self.SID, handled=at + 1, typing=None)
             self.assertFalse(handoff.limit_take(self.SID, at + 1), "handled since")
 
+    def test_a_titled_close_and_the_hand_overs_windows_are_read_as_the_board_reads_them(self):
+        """The board's tests read the same cases (tests/fixtures/handover-windows.ts, a copy)."""
+        handoff = self.module()
+        for case in json.loads((PLUGIN / "tests" / "fixtures" / "handover-windows.json").read_text(encoding="utf-8")):
+            data = case["story"].encode("utf-8")
+            self.assertEqual([s["name"] for s in handoff.story_read(data)["sections"]], case["sections"], case["case"])
+            self.assertEqual([{"id": w["id"], "name": w["name"], "sections": [s["name"] for s in w["sections"]],
+                               "links": list(dict.fromkeys(link for s in w["sections"] for link in s["links"]))}
+                              for w in handoff.story_windows(data)], case["windows"], case["case"])
+
     def test_limit_records_fixture_is_what_handoff_answers(self):
         """The cases the board maps to a session's `limit` (its copy is tests/fixtures/limit-records.ts): the claim it
         shows is the one handoff honours, and what `flowkit-session continue` answers then is the fixture's."""

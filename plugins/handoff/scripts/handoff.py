@@ -5365,6 +5365,9 @@ STORY_ITEM = re.compile(rf"(?: {{0,3}}[0-9]+[.)]|[-*]){JS_S}+({JS_DOT}*)\Z")
 STORY_MORE = re.compile(rf"{JS_S}+[^{JS_S[1:-1]}]")
 STORY_BLOCK_END = re.compile(rf"(?:\*\*)?(?:DONE|OPEN|LEFT)(?:\*\*)?(?:{JS_S}*\Z|{JS_S}*:|{JS_S}+[—–(-])|## |Next:")
 STORY_NOTHING = re.compile(rf"(?:nothing|none|n/a|no steps)\b[^.;:]*[.;:]?{JS_S}*\Z", re.I | re.A)
+STORY_LINK = re.compile(rf"https?://[^{JS_S[1:-1]})>\]]+/(?:merge_requests|pull)/[0-9]+")  # a section's request links, parseStory's LINK
+STORY_SAID = re.compile(r"> (?:about|told|stopped|handover|asked) ")  # people's words in a story file: no link of a section
+STORY_HANDOVER = re.compile(r"> handover ([0-9a-f]{8}) · (into|[A-Za-z0-9][A-Za-z0-9._-]*) · [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}\Z")
 FOUND_QUIET = 7 * 86400  # the board's QUIET_DAYS: a story not over and this long unchanged is shown no more
 FOUND_TOOLS = (b"flowkit-spawn", b"flowkit-start", b"flowkit-watch")  # a transcript's lines that can hold a launch call
 
@@ -5373,18 +5376,44 @@ def js_trim(text):
     return re.sub(rf"^{JS_S}+|{JS_S}+$", "", text)
 
 
-def story_read(data):
+def story_next(text):
+    """What a `Next:` line says after the colon, as the board's parseNext reads it: (kind, names)."""
+    text = js_trim(text)
+    named = re.match(rf"(started|spawned|pending|queued|watching){JS_S}+({JS_DOT}+)\Z", text, re.I | re.A)
+    if not named:
+        return "none" if re.match(r"none\b", text, re.I | re.A) else "other", []
+    kind = named.group(1).lower()
+    return kind if kind in ("pending", "queued", "watching") else "started", [
+        n for n in (js_trim(n) for n in re.split(rf"{JS_S}*,{JS_S}*", re.sub(
+            rf"{JS_S}*\({JS_DOT}*\Z", "", re.sub(r"\([^)]*\)", "", named.group(2))))) if n not in ("", "none")]
+
+
+def story_named(data):
+    """The sessions a story file's lines name, the board's namedIn: its `> launched` and `> handover` lines and the
+    names of its `Next:` lines."""
+    names = set()
+    for line in data.decode("utf-8", errors="replace").split("\n"):
+        begun, handed, said = STORY_LAUNCH.match(line), STORY_HANDOVER.match(line), STORY_NEXT.match(line)
+        names.update([begun.group(1)] if begun else [handed.group(2)] if handed else story_next(said.group(1))[1] if said else [])
+    return names
+
+
+def story_read(data, whole=None):
     """A story file's bytes as the board reads them, None for a file with no section and no
     `> launched` line: {"creator" (its first `> launched` line's, with no section's heading above
     it, as the board's `creatorOf` gives it), "launched" ([(name, "YYYY-MM-DD HH:MM" or None)]),
     "sections" ([{"name", "at" ("YYYY-MM-DD HH:MM"), "final", "watch" (a `Watch:` line right under
     its heading), "next": (kind, names) of its last `Next:` line, "nexts" ([(kind, names)] of every
-    one, in the file's order), "forMe" ([its FOR ME steps' texts]), "early" (a Final report asked
-    early)}]), "discarded" ([(name, closes before it)]), "dropped" ({the names whose newest
-    `> launched` line has a `> discarded` line of its name below it})}. A line ends at a line feed alone."""
+    one, in the file's order), "forMe" ([its FOR ME steps' texts]), "links" ([its request links, each
+    once, as written]), "early" (a Final report asked early)}]), "discarded" ([(name, closes before
+    it)]), "dropped" ({the names whose newest `> launched` line has a `> discarded` line of its name
+    below it})}. A line ends at a line feed alone. A close with a title in front of its session's name
+    (`## <title> · <session> · <time>`, with a `Next:` line as every close) has that session's name
+    where the file names it (story_named, of `whole` when `data` is a part of it)."""
     found = {"creator": None, "launched": [], "sections": [], "discarded": [], "dropped": set()}
     past = launch = block = under = False
-    cur, closes = None, 0
+    cur, closes, titled, names = None, 0, None, None
+    aside = lambda title: re.sub(rf"{JS_S}*\({JS_DOT}*\){JS_S}*\Z", "", title)
     for line in data.decode("utf-8", errors="replace").split("\n"):
         was_under, under = under, False
         begun = STORY_LAUNCH.match(line)
@@ -5407,7 +5436,8 @@ def story_read(data):
         if head:
             past, cur, block = True, None, False
             if not head.group(1).endswith(" — findings"):
-                cur = {"name": re.sub(rf"{JS_S}*\({JS_DOT}*\){JS_S}*\Z", "", head.group(1)), "at": head.group(2),
+                titled = aside(head.group(1).rpartition(" · ")[2]) if " · " in head.group(1) else None
+                cur = {"name": aside(head.group(1)), "at": head.group(2), "links": [],
                        "final": head.group(1) in FINAL_NAMES, "watch": False, "next": ("none", []), "nexts": [], "forMe": [],
                        "early": head.group(1) == FINAL_NAMES[1] or bool(STORY_EARLY.match(line))}
                 found["sections"].append(cur)
@@ -5420,18 +5450,15 @@ def story_read(data):
         if cur is None:
             continue
         cur["watch"] = cur["watch"] or (was_under and line.startswith("Watch: "))
+        for link in () if STORY_SAID.match(line) else STORY_LINK.findall(line):
+            cur["links"] += [link] if link not in cur["links"] else []
         said = STORY_NEXT.match(line)
         if said:
             block = False
-            text = js_trim(said.group(1))
-            named = re.match(rf"(started|spawned|pending|queued|watching){JS_S}+({JS_DOT}+)\Z", text, re.I | re.A)
-            if named:
-                kind = named.group(1).lower()
-                cur["next"] = (kind if kind in ("pending", "queued", "watching") else "started",
-                               [n for n in (js_trim(n) for n in re.split(rf"{JS_S}*,{JS_S}*", re.sub(
-                                   rf"{JS_S}*\({JS_DOT}*\Z", "", re.sub(r"\([^)]*\)", "", named.group(2))))) if n not in ("", "none")])
-            else:
-                cur["next"] = ("none" if re.match(r"none\b", text, re.I | re.A) else "other", [])
+            if titled:
+                names = story_named(data if whole is None else whole) if names is None else names
+                cur["name"], titled = titled if titled in names else cur["name"], None
+            cur["next"] = story_next(said.group(1))
             cur["nexts"].append(cur["next"])
             continue
         mine = STORY_FOR_ME.match(line)
@@ -5450,6 +5477,33 @@ def story_read(data):
     for section in found["sections"]:
         section["forMe"] = [step for step in section["forMe"] if step and not STORY_NOTHING.match(step)]
     return found if found["sections"] or found["launched"] else None
+
+
+def story_windows(data):
+    """The targets of the hand-overs a story file's bytes hold, as the board's windowsOf gives them: one for each `>
+    handover` line, its `id`, its `name` (the launched session's, None for `into`), its `sections` (story_read's: those
+    down to the next such line, then the closes further down of the sessions it owes) and the names it still `owes` a
+    section."""
+    lines = data.decode("utf-8", errors="replace").split("\n")
+    marks = [(n, m) for n, m in ((n, STORY_HANDOVER.match(line)) for n, line in enumerate(lines)) if m]
+    read = lambda part: story_read("\n".join(part).encode("utf-8"), data) or {"sections": [], "launched": []}
+    said = lambda section: [name for _, names in section["nexts"] for name in names]
+    found = []
+    for k, (n, m) in enumerate(marks):
+        end = marks[k + 1][0] if k + 1 < len(marks) else len(lines)
+        part = read(lines[n + 1:end])
+        into, sections = m.group(2) == "into", part["sections"]
+        owes = {*([] if into else [m.group(2)]), *(name for name, _ in part["launched"]), *(x for s in sections for x in said(s))}
+        have = {s["name"] for s in sections if not s["final"]}
+        later, free = {mark.group(2) for _, mark in marks[k + 1:]}, into and not have
+        for s in read(lines[end + 1:])["sections"]:
+            if not s["final"] and s["name"] not in have and (s["name"] in owes or free and s["name"] not in later):
+                sections.append(s)
+                have.add(s["name"])
+                owes.update(said(s))
+                free = False
+        found.append({"id": m.group(1), "name": None if into else m.group(2), "sections": sections, "owes": owes - have})
+    return found
 
 
 def step_words(text):

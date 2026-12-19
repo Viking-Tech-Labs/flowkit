@@ -50,7 +50,8 @@ under a workspace when the story's file names none (filed): the one that lists i
 else that of the session that added it.
 
 The poller also asks GitLab or GitHub, about every ten minutes, about each request that an open FOR
-ME step of a story file writes out by URL and no open watch looks at (decision 127): through
+ME step of a story file writes out by URL, or a hand-over of the last seven days names in its targets'
+sections, and no open watch looks at (decision 127): through
 capacity.conf's `glab =` or `gh =`, else the CLI of the newest watch on that host, the one that last
 answered there, the one on the PATH. It asks gitlab.com, github.com and the hosts capacity.conf's
 `forge_hosts =` names, no other: a URL in a step's text sends no CLI to a host of its choosing. What
@@ -2086,8 +2087,8 @@ JS_S = "\t\n\v\f\r \xa0  -     　﻿"  # JavaScript's \s, inside 
 FORGE_REF = re.compile(rf"(https?://[^{JS_S})>\]`'\"]+/(?:merge_requests|pull)/[0-9]+)"
                        rf"|\b(MR|PR|merge request|pull request)s?[{JS_S}]*[!#]?([0-9]+)\b"
                        r"|(?<![\w.!#/-])([A-Za-z0-9][\w.-]*)?!([0-9]+)(?:#[0-9]+)?(?!\w)", re.I | re.A)
-SECTION_LINK = re.compile(r"https?://[^\s)>\]]+/(?:merge_requests|pull)/[0-9]+")  # the board's LINK: a section's links
-STORY_HEAD = re.compile(r"^## (.+?) · [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}\s*$")  # a section's heading, as parseStory's
+HANDED_DAYS = 7  # the board's HANDOVER_DAYS: how long after its `at` it lists a hand-over
+STORY_HEAD = re.compile(r"^## (.+?) · ([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2})\s*$")  # a section's heading, as parseStory's
 STORY_EARLY = re.compile(r"^(## Final report · [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}) \(asked early\)(\s*)$")  # its EARLY
 
 
@@ -2096,7 +2097,6 @@ def story_head(line):
     return STORY_HEAD.match(STORY_EARLY.sub(r"\1\2", line))
 
 
-ASIDE = re.compile(r"^> (?:about|told|stopped|handover|asked) ")  # people's words in a story file: no link of a section
 BARE_REF = re.compile(r"^([A-Za-z0-9][\w.-]*)?!([0-9]+)$")  # a test line's request named by its number alone
 FORGE_URL = re.compile(r"^https?://([^/\s]+)/(.+?)/(?:-/)?(merge_requests|pull)/([0-9]+)", re.I)  # the board's REQUEST
 FORGE_SECRET = re.compile(r"\b(?:gl[a-z]{2,5}-|gh[opusr]_|github_pat_)[A-Za-z0-9_-]{8,}|\bBearer\s+\S+", re.I)
@@ -2140,11 +2140,10 @@ def forge_urls(text, links=(), named=None):
     return list(found)
 
 
-def forge_watched():
-    """The request URL each watch looked at, by its name before any `#`, as the board's namedOf: the
-    `Watch:` line right under a section's heading in every story file, its last field a request's URL,
-    then the open watches."""
-    named = {}
+def forge_endings():
+    """What the watches that ended wrote of their requests: (the section's name, its time, its words without
+    their clock, the request's URL) for each `Watch:` line right under a section's heading, in every story
+    file, whose last field is a request's URL, as the board's watchOf reads one."""
     for path in sorted((cap.claude_dir() / "stories").glob("*.md")):
         if "." in path.name[:-3]:
             continue
@@ -2157,9 +2156,14 @@ def forge_watched():
             fields = line[len("Watch: "):].split(" · ") if head and line.startswith("Watch: ") else []
             url = forge_canonical(fields[-1].strip()) if len(fields) > 1 and re.fullmatch(r"https?://\S+", fields[-1].strip()) else None
             if url:
-                named[re.sub(r"#[0-9]+$", "", head)] = url
-            found = story_head(line)
-            head = found and found.group(1)
+                yield *head.groups(), re.sub(r"\s+[0-9]{2}:[0-9]{2}\s*$", "", fields[0]).strip(), url
+            head = story_head(line)
+
+
+def forge_watched():
+    """The request URL each watch looked at, by its name before any `#`, as the board's namedOf: the
+    sections of those that ended (forge_endings), then the open watches."""
+    named = {re.sub(r"#[0-9]+$", "", name): url for name, _, _, url in forge_endings()}
     for arm in arms():
         url = forge_canonical(arm.get("url") or "")
         if url and arm.get("name"):
@@ -2199,22 +2203,60 @@ def forge_named():
     return list(found)
 
 
+def forge_linked(sections):
+    """The request URLs sections (handoff.py's story_read) name, canonical, each once."""
+    return list(dict.fromkeys(filter(None, (forge_canonical(link) for section in sections for link in section["links"]))))
+
+
 def forge_links(story):
     """The request URLs the sections of a story's file name, canonical, each once: what the board's
     export reads a bare `!12` against (parseStory's links; a review's findings and the `> ` lines of
     people's words are none)."""
     try:
-        text = (cap.claude_dir() / "stories" / f"{story}.md").read_bytes().decode("utf-8", errors="replace")
+        read = cap.handoff().story_read((cap.claude_dir() / "stories" / f"{story}.md").read_bytes())
     except OSError:
         return []
-    found, inside = {}, False
-    for line in text.split("\n"):
-        head = story_head(line)
-        if head or line.startswith("## "):
-            inside = bool(head) and not head.group(1).endswith(" — findings")
-        elif inside and not ASIDE.match(line):
-            found.update(dict.fromkeys(filter(None, (forge_canonical(u.rstrip(".,;:")) for u in SECTION_LINK.findall(line)))))
-    return list(found)
+    return forge_linked(read["sections"] if read else [])
+
+
+def forge_said():
+    """The state of each request by the newest word of the watches that ended, as the board's saidOf and
+    seenOf read them: `merged; …` and `MR merged` merged, `MR closed` closed, a dropped or a broken
+    watch's, one's whose last ask failed and another state's nothing, the rest open."""
+    said = {}
+    for _, at, what, url in forge_endings():
+        word = re.match(r"(?:MR|PR) (\w+)", what)
+        state = "merged" if re.match(r"merged\b", what) else \
+            None if re.match(r"dropped\b|watch broken: ", what) or "(last answer: error: " in what else word.group(1) if word else "open"
+        if state in ("open", "merged", "closed") and at >= said.get(url, ("",))[0]:
+            said[url] = at, state
+    return {url: state for url, (_, state) in said.items()}
+
+
+def forge_handed(t, known):
+    """The request URLs named by the hand-overs the board still lists (handovers.jsonl, HANDED_DAYS): the
+    links of their targets' sections (handoff.py's story_windows). Two lists: those to ask about, and
+    those asked about no more whose answer stays in the file (`known`, its entries), the board's only
+    word of them: a closed one once its target's last section is a final report or owes no session's
+    close. One that only a watch saw merged is in neither: the board has that from its section. A
+    hand-over answered with no launch has no target, and names none."""
+    hand = cap.handoff()
+    listed = {row["id"] for row in hand.handovers() if row["at"] >= (t - HANDED_DAYS * 86400) * 1000}
+    ask, rest, said = {}, {}, None
+    for path in sorted((cap.claude_dir() / "stories").glob("*.md")) if listed else ():
+        try:
+            data = path.read_bytes() if "." not in path.name[:-3] else b""
+        except OSError:
+            continue
+        for target in hand.story_windows(data) if b"> handover " in data else ():
+            sections = target["sections"] if target["id"] in listed else []
+            over = bool(sections) and (sections[-1]["final"] and not sections[-1]["early"] or not target["owes"])
+            for url in forge_linked(sections):
+                said = forge_said() if said is None else said
+                heard = known[url].get("state") if isinstance(known.get(url), dict) else None
+                if heard == "merged" or said.get(url) != "merged":
+                    (rest if over and (heard or said.get(url)) == "closed" else ask)[url] = None
+    return list(ask), [url for url in rest if url not in ask]
 
 
 def forge_lines():
@@ -2353,22 +2395,25 @@ def forge_ask(url, tool):
 
 def forge_pass(t, one=False, beat=None):
     """Decision 127: flowkit asks the forge about each request that an open FOR ME step writes out by
-    URL and that no open watch looks at, so a request merged or closed with no watch reaches the
-    board. The steps are scanned once every FORGE_EVERY; a request is asked when forge_due says so,
+    URL, a test-queue line or a hand-over the board still lists names (forge_lines, forge_handed) and
+    that no open watch looks at, so a request merged or closed with no watch reaches the
+    board. They are scanned once every FORGE_EVERY; a request is asked when forge_due says so,
     `one` at most one of them (a pass of the poller's loop: a forge that hangs holds the watches up
     by FORGE_WAIT at most). Each answer, or why the ask failed, goes to flowkit/requests.json, which
-    the board reads, written only when a scan or an ask changed it; a request no open step names any
-    more leaves it at the next scan."""
+    the board reads, written only when a scan or an ask changed it; a request none of them names any
+    more leaves it at the next scan, and `rest` are those kept in it and asked about no more."""
     with locked(".requests"):
         data = forge_read()
         scanned = data.get("scanned")
         if not isinstance(scanned, (int, float)) or not 0 <= t - scanned < FORGE_EVERY:
             kept = data["requests"]
-            data["requests"] = {url: kept[url] if isinstance(kept.get(url), dict) else {}
-                                for url in dict.fromkeys(forge_named() + [url for _, _, url in forge_lines() if url])}
+            handed, rest = forge_handed(t, kept)
+            named = dict.fromkeys(forge_named() + [url for _, _, url in forge_lines() if url] + handed)
+            data["rest"] = [url for url in rest if url not in named and isinstance(kept.get(url), dict)]
+            data["requests"] = {url: kept[url] if isinstance(kept.get(url), dict) else {} for url in [*named, *data["rest"]]}
             data["scanned"] = data["at"] = t
             cap.write_json(forge_file(), data)
-        due = [url for url, entry in data["requests"].items() if forge_due(entry, t)]
+        due = [url for url, entry in data["requests"].items() if url not in (data.get("rest") or ()) and forge_due(entry, t)]
         if due:
             covered = {forge_canonical(arm.get("url") or "") for arm in arms() if arm.get("kind") in REQUESTS}
             due = sorted((url for url in due if url not in covered), key=lambda url: data["requests"][url].get("asked") or 0)
