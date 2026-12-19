@@ -296,7 +296,7 @@ const toggle = async ($: EngineInterface, key: string): Promise<void> => {
 }
 
 // "start <name>" beside a step that holds a saved session's start: handoff's `flowkit-start done` starts the session
-// behind its own gates and ticks the step once that went, and what it refuses is said under the step. The command is
+// behind its own gates and ticks the step once that went; what it refuses or queues is said under the step. The command is
 // the copy in ~/.local/bin that handoff's setup leaves, which finds the newest handoff, else the installed handoff's
 // own ($2), never one on PATH: a session's PATH may name an older release's folder. CLAUDE_PID is the process that
 // shows the Pane: one inherited from a tmux server may name another session as who marked the step done.
@@ -322,7 +322,8 @@ const startHeld = async ($: EngineInterface, key: string, name: string): Promise
   // an effort above xhigh takes your own yes, which nothing inside a session can give: the line that gives it
   const line = said.refused === 'effort' ? `; in a shell of your own: flowkit-start done '${key.replace(/'/g, "'\\''")}' --confirm ${String(said.model ?? '')}/${String(said.effort)}` : ''
   if (!isGone) await note(`${name} was not started: ${String(said.text)}${line}`)
-  else await note(typeof said.tickError === 'string' ? `${name} was ${said.result}, and the step was not ticked: ${said.tickError}` : undefined)
+  else if (typeof said.tickError === 'string') await note(`${name} was ${said.result}, and the step was not ticked: ${said.tickError}`)
+  else await note(said.result === 'queued' ? `${name} was queued: ${String(said.text)}` : undefined)
   await refresh($)
 }
 
@@ -495,8 +496,7 @@ export const register: Register = on => {
               {listed.flatMap(step => {
                 const isDone = marks[step.key] === true
                 const name = snap.starts?.[step.key]
-                // said while the step holds its session or is open: a start that went leaves neither
-                const note = name === undefined && isDone ? undefined : notes[step.key]
+                const note = notes[step.key]
                 hot += 1
                 return [
                   <Box key={`row:${step.key}`} flexDirection="row" gap={1}>

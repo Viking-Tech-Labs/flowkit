@@ -2928,5 +2928,15 @@ test('a step that holds a saved session has "start <name>" beside it: one press 
   await $.command.run({ ...run, command: 'board' })
   await ui.press({ key: `start:${key}` })
   expect([await said(), await box(), await starts()]).toEqual([[], '[x]', []])
+
+  // a launch that waits in the queue says so under the step it ticked
+  files[entry] = JSON.stringify({ name: 'plan-s2', story: 'plan', prompt: '/p/plan-s2.md', at: NOW / 1000 })
+  await $.command.run({ ...run, command: 'board' })
+  starter.run = () => {
+    delete files[entry]
+    return { exitCode: 11, stdout: JSON.stringify({ result: 'queued', exit: 11, text: 'all 3 slots are used', ticked: true, tickError: null }), stderr: '' }
+  }
+  await ui.press({ key: `start:${key}` })
+  expect([await said(), await box(), await starts()]).toEqual([['plan-s2 was queued: all 3 slots are used'], '[x]', []])
   await ui.unmount()
 })

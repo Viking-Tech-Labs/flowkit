@@ -48,12 +48,13 @@ a step of theirs is still open), fold into one line that unfolds.
 
 New in 0.24.0, with `handoff` 0.49.0: a step that holds a saved session's start (its last words are
 `Starts: <session>`, the `handoff` README's "A to-do that holds a start") has `start <session>` beside
-it while that session waits. One press marks the step done and starts the session, through
-`handoff`'s `flowkit-start done <key>`: what that refuses (you are marked away, uncommitted changes) is
-said under the step, which stays open, and for an effort above `xhigh`, which nothing inside a session
-can say yes to for you, the line to run in a shell of your own. The start is noted as made by the
-session that shows the Pane. The `[ ]` and the text tick alone, as before: they start nothing, and the session waits on
-with `start <session>` still beside the ticked step.
+it while that session waits. One press runs `handoff`'s `flowkit-start done <key>`, which starts the
+session and ticks the step. Under the step the Pane says what came in the way: a refusal, which leaves
+the step open (you are marked away, uncommitted changes), or that the launch waits in the queue. An
+effort above `xhigh` needs your own yes, which nothing inside a session can give: the Pane names the
+line to run in a shell of your own. The start is noted as made by the session that shows the Pane. The
+`[ ]` and the text tick alone, as before: they start nothing, and the session waits on with `start
+<session>` still beside the ticked step.
 
 ## What it reads
 
@@ -525,7 +526,7 @@ launches, and the stories. Every item has:
 | `session`, `name` | the session's id and its name, `null` where there is none or `claude agents` does not list it; a `launch` has the name of the session it starts, and a `next` (new with `flowkit-start next`, not yet stable) the name of the session its story's last close left pending, the first where it left several, `null` for a free-text `Next:` |
 | `text` | what to show |
 | `at` | since when it waits, or `null` where nobody knows |
-| `starts` | new in 0.24.0, not yet stable, on a `next` alone: one `{name, step}` for each session the story's last close left for you to start (every one its `text` speaks of; `[]` for a free-text `Next:`). `step` is the `key` of the open step whose own `starts` names that session ("What a To Do page reads" below), the newest where two do, else `null` |
+| `starts` | new in 0.24.0, not yet stable, on a `next` alone: one `{name, step}` for each session the story's last close left for you to start (every one its `text` speaks of; `[]` for a free-text `Next:`). `step` is the `key` of the open step whose own `starts` names that session ("What a To Do page reads" below), the newest where two do, else `null`. A session started or queued since is in the list until its story's file says more: `flowkit-start waiting` says which still wait |
 | `askedBy` | new in 0.23.0, not yet stable: `{name, where}`, the person whose request the session's chain works for ("What a To Do page reads" below: the chain of an `> asked` line whose names hold the item's `name`), else `null`; `null` for a `parked` pane |
 
 | `kind` | Is | Its `text` | Its own key |
