@@ -1754,9 +1754,10 @@ def record(story, text, env=None):
         if subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "handoff.py"), "record", story], input=text + "\n",
                           capture_output=True, text=True, timeout=300, env=env).returncode == 0:
             return
-    path, head = claude_dir() / "stories" / f"{story}.md", text.split("\n", 2)
+    path = claude_dir() / "stories" / f"{story}.md"
     with contextlib.suppress(OSError):
-        if "\n".join(head[:2]) not in path.read_text(errors="replace"):
+        if not path.exists() or "\n".join(text.split("\n", 2)[:2]) not in path.read_text(errors="replace"):
+            path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("a") as f:
                 f.write(f"\n{text}\n")
     with contextlib.suppress(Exception):  # whatever record fell over: what can be kept of the start is kept
