@@ -166,7 +166,7 @@ user's sessions, so it is off until the user turns it on.
    30 minutes, then every 30, for up to 12 hours, and types one line asking the session to carry
    on, never while the session is busy, its pane is in copy mode or holds a draft; a background
    session is resumed with that line instead; an output-token-limit stop gets one continue asking
-   for smaller pieces. Without it, the error is still recorded and the tab labelled `error`.
+   for smaller pieces, and a stop on the login one, two minutes after it. Without it, the error is still recorded and the tab labelled `error`.
 2. Ask with AskUserQuestion: turn it on (recommended), or leave it off. Without the
    AskUserQuestion tool, change nothing: print the command below, and stop.
 3. Write the answer: `handoff.py conf autoretry <on|off>`. The next error reads it; nothing needs
