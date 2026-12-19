@@ -77,7 +77,9 @@ file:
    typed twice and claude exited both times, nothing runs in that pane (a `REPORTER` line before
    it means the reporter came up and runs): say so, name the tab and slot, and give the user the
    launch line. Exit 3 (not inside tmux): give the user the printed launch
-   line. Exit 11, `QUEUED #<n>, ~<HH:MM> · id=<id> · <why>`, is not a failure: the launch waits in
+   line. Both are an answer in this reply, never a FOR ME step: `handoff.py record` refuses a step
+   with a launch line, and a close that saves this session instead writes the step it waits for,
+   ending in `Starts: <name>` (the close, step 7). Exit 11, `QUEUED #<n>, ~<HH:MM> · id=<id> · <why>`, is not a failure: the launch waits in
    the machine's queue and starts by itself (no slot or resource was free, another launch of the
    story held its turn for a minute, or the line typed for it never ran and was taken back): say
    so with the time and the why, and never launch it again. A one-off (`single`) is not queued in

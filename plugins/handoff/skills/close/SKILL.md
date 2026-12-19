@@ -28,8 +28,8 @@ session should do and goes into its Today section verbatim.
   put its usage line in the close; then follow "Unattended" below.
 - `spawn`: after the close, start the next session without the user (step 9): save its prompt
   and launch it through `flowkit-spawn` with Remote Control on: in the story's tmux tab, or in
-  the background with `driver=background`. Where it cannot launch, the saved prompt and its launch
-  line go to the user instead.
+  the background with `driver=background`. Where it cannot launch, the saved session waits for a
+  FOR ME step, and starts when the user marks that step done (step 7).
 
 **Unattended** applies with `overnight`, when `handoff.py state` reports `away: since …`, or when
 the AskUserQuestion tool is not available to you (a headless run). Decide by those three facts,
@@ -58,6 +58,12 @@ other session still uses them, and ends with what is ready for the user to try i
    start new work here. Stop with TaskStop the background work this session started that
    nothing waits on any more, a Bash moved to the background at its timeout among it: a task
    left running keeps the session busy, and no tick closes its tab. DONE names what stays.
+   **A command auto mode refused** that the work still needs is asked for before this close, never
+   in it: make that call once more as the last of your turn, with nothing of the close begun. The
+   turn ends on it, the user sees the whole command and allows it once, it runs, and this session
+   closes then, however long that takes. Never a FOR ME step that asks for it, nor one that resumes
+   an ended session for it. Work that goes on without it hands the command to the next session: its
+   prompt gives the command, whole, and why it was refused, and that session asks the same way.
 3. **Docs sweep** (skipped with `quick`). Every doc this session touched or made stale: the plan
    doc gets a dated subsection with the decisions taken (each "(auto)" where taken unattended);
    statements that no longer match the code are fixed in the same commit. A docs commit may come
@@ -127,10 +133,22 @@ other session still uses them, and ends with what is ready for the user to try i
      link, and every command and path it needs in backticks) and `What to expect:` (how long it
      takes, what the user sees when it worked, and what starts or is unblocked after it: a step
      that unblocks more work names what follows it here). `What to expect:` comes last. The board
-     gives them as the step's parts (the README's "A step in four parts"). The one line is one
+     gives them as the step's parts (the README's "A step in four parts").
+     **A step that holds the next session's start.** A session this close saves and does not launch
+     (`Next: pending <name>`, step 10) waits for one thing only the user can do: an answer, a
+     decision, a device, a folder to trust, their yes. That thing is the step, and it ends in one
+     line more under `What to expect:`, indented as it is: `Starts: <name>`, that one session's name
+     with nothing after it. The user marks the step done and the session starts (the README's "A
+     to-do that holds a start"); What to expect says so. One session is held by one step. For a
+     session whose effort needs the user's yes the step is that yes: `Approve <name> at
+     <model>/<effort>.` No step tells the user to start or resume a session or to add a watch, and
+     none holds a line that does (`claude -n …`, `claude -r …`, `flowkit-spawn …`, `flowkit-watch add
+     …`). What waits for nothing of theirs is no step: it is launched (step 9), since the capacity
+     gate queues what waits for a slot, a device or a busy checkout, or it is a watch's (step 9b).
+     The one line is one
      plain sentence, verb first, that keeps the person or the request it is about (`!78`, `PR
-     36`), and holds no path, no command, no reason in brackets and no session's name; a step that
-     can wait says so in the middle of that sentence (`Merge !12 once its pipeline is green`, `…,
+     36`), and holds no path, no command, no reason in brackets and no session's name (but for the yes
+     to one's effort); a step that can wait says so in the middle of that sentence (`Merge !12 once its pipeline is green`, `…,
      after the release`, `… (optional)`). A step that asks the user to send a person a text says
      so in its one line, `(message to <Name>)`. A step never sends the user to another section, a
      DONE or "the line above" for what it needs; a list inside a step uses `-`, since a line that
@@ -145,18 +163,22 @@ other session still uses them, and ends with what is ready for the user to try i
      whose whole action this session did (it sent the relay, ran the command, merged) this session
      ticks, `flowkit-board tick <key>` (its key from `flowkit-board digest`), and names under DONE,
      as "Ticked: <its one line>", which step 10 records in the story file; a step with any part left
-     for the user is never ticked by a session. A step an earlier close of the
+     for the user is never ticked by a session. One that ends in `Starts: <name>` is marked done with
+     `flowkit-start done <key>` instead, which starts that session and ticks the step, and only where
+     the thing has happened or the user said so in this session. A step an earlier close of the
      story still holds (in the FOR ME of the story file's newest Final report or a section after
      it, else of any section, and not ticked on the board) is not written again, in the same
-     words or in others (the same request asked again, a launch line given before): name it
+     words or in others (the same request asked again): name it
      under OPEN instead, as "<the ask> waits for you: <that close>'s FOR ME", so the reply still
      says it. A step that changed is written new.
      `handoff.py record` (step 10) refuses a FOR ME line that repeats such a step word for word,
      and one that asks again, under the name of the close that listed it, a step the board shows
      ticked (it would stay hidden: reword it), one that holds "(auto)", a step without its four
      labels or with `What to expect:` not last, one whose line or What to do tells the user to
-     tell a session something, and a `(message to <Name>)` step whose What to do names no saved
-     text; fix the close and record it again.
+     tell a session something, a `(message to <Name>)` step whose What to do names no saved
+     text, a step that gives the user a line that starts or resumes a session or adds a watch,
+     `Starts:` anywhere but last or with a session nothing saved, and a `Next: pending` no step
+     holds (step 10); fix the close and record it again.
    - **A text for the user is a file.** Every text this session drafted for the user to send or
      paste (a chat reply, an e-mail, a review comment) is saved, before the close blocks, with
      `handoff.py save-text <story> <name>`, the text alone on stdin, ready to paste: no heading,
@@ -194,7 +216,7 @@ other session still uses them, and ends with what is ready for the user to try i
    everything green); a dirty tree goes under OPEN and nothing launches. Never save two prompts
    for one slice.
    1. Save the prompt: `handoff.py save-prompt <next name>`, the prompt on stdin. It prints the
-      saved path. The launch line, for the user and the story record, is
+      saved path. The launch line, which stands in the story record alone (step 10), is
       `cd <repo> && claude -n <next name> [--model <model>] [--effort <effort>] "$(cat <saved path>)"`.
    2. Launch it, absolute paths, no `cd`:
       ```sh
@@ -235,9 +257,9 @@ other session still uses them, and ends with what is ready for the user to try i
       - exit 10, stderr `session '<name>' exited twice at start-up in pane <id>; its output is
         in the pane`: the launch was typed twice and claude exited both times; nothing runs in
         that pane (a `REPORTER` line before it means the reporter came up and runs). Say so
-        under OPEN, put the launch line under FOR ME naming the tab and slot ("tab <tab> slot
-        <n> is at a shell: claude exited twice, its output is in the pane"), and step 10 writes
-        `Next: pending <name>`.
+        under OPEN. The FOR ME step is to look at that tab and slot, where claude exited twice with
+        its output in the pane, and to clear what it says; it ends in `Starts: <name>`, and step 10
+        writes `Next: pending <name>`.
       - `SPAWNED driver=background id=<id> … rc=<url|pending> listed=<0|1>`: started in the
         background. DONE gets one line: the session's name, `claude attach <name>` to open it,
         its Remote Control link; with `listed=0` (`claude agents` did not list it within 15 s)
@@ -264,13 +286,18 @@ other session still uses them, and ends with what is ready for the user to try i
         the session's name, `queued as id=<id>, starts ~<HH:MM>`. Step 10 writes `Next: queued
         <name>`. Run `flowkit-capacity start <id>` (over the cap, first in line) only when the
         user says so.
-      - exit 3 (not inside tmux), 4 (a session of that name runs, or another launch is starting it), 6 (uncommitted changes),
-        7 (driver not available), 8 (the folder was never trusted: FOR ME is to run `claude` in
-        the repo once and accept the prompt, then the launch line) or 9 (`claude --bg` failed,
-        its output printed): nothing launched. Say why under OPEN, put the launch line
-        under FOR ME as the step that starts the next session, and step 10 writes
-        `Next: pending <name>`. Never retry with `--force`: a running namesake or a dirty tree
-        means two sessions would share one working tree.
+      - exit 4 (a session of that name runs, or another launch is starting it): look at
+        `claude agents --json`. Where it is this very slice, started before, step 10 writes `Next:
+        started <name>`. Where another session has the name, save the prompt under a new one
+        (`<name>-2`) and launch that.
+      - exit 3 (not inside tmux), 6 (uncommitted changes), 7 (driver not available), 8 (the folder
+        was never trusted) or 9 (`claude --bg` failed, its output printed): nothing launched. Say
+        why under OPEN, and step 10 writes `Next: pending <name>`. The FOR ME step is what stands in
+        the way, and ends in `Starts: <name>`: give the launch a place (open tmux, or give the
+        workspace a `target`), say what becomes of the uncommitted changes, name a driver that is
+        there, run `claude` in the repo once and accept the prompt, look at what `claude --bg` said.
+      - Never retry with `--force`: a running namesake or a dirty tree means two sessions would
+        share one working tree.
    After a successful spawn this session touches the repo no more: no edits, no commits; the
    next session owns the working tree.
 
@@ -338,13 +365,17 @@ other session still uses them, and ends with what is ready for the user to try i
     - On green the watch starts the session as it starts any `--on-green` prompt: through the
       capacity gate, an effort above `xhigh` capped, since nobody approved that launch, whether or
       not the user is away. With no green (red, its date passed, a check that keeps failing) its
-      section leaves the start to the user (`Next: pending <name>` with its `Prompt:` line), and
-      `flowkit-watch drop <name>` discards the start.
+      section asks the user whether the session still starts, a step that holds that start, and
+      `flowkit-watch drop <name>` discards it.
+    - **Another session's close** is such an event, once nothing else of that session's chain takes
+      the tree: `--check "grep -q '^## <session> · ' ~/.claude/stories/<its story>.md || exit 2"`.
     Its last line is `watching <name> · …`, ending `· asks from <time>` when `--at` lies ahead:
     step 10 writes `Next: watching <name>`, and DONE gets one line, "<next name> starts on
     <name>: <the event>", with ", from <time>" when the line gave one. A
-    wait no command can check (a person's answer, a review, a decision) stays `pending` (step 10),
-    and so does one whose `add` failed, with the reason under OPEN.
+    wait no command can check (a person's answer, a review, a decision) is the user's: the session
+    stays `pending` (step 10) behind a FOR ME step that ends in `Starts: <next name>` (step 7). So
+    does one whose `add` failed, with the reason under OPEN: its step asks the user to mark it done
+    once the event has happened.
 10. **Record the close in the story file**, as the last tool call before the reply. The story's
     slug is the `Story:` of the prompt this session started from (started from a command: of the
     brief in the pick-up block); with none, skip this step. Pipe
@@ -366,11 +397,19 @@ other session still uses them, and ends with what is ready for the user to try i
       starts it. The prompt must be
       saved: if step 9 did not save it, run `handoff.py save-prompt <name>` now, and add the
       `Prompt:` line with the path it printed and the launch line of step 9.1, and under it a
-      `Waits:` line with the reason in one line (`the close ran without spawn`, `flowkit-spawn
-      exit 6, uncommitted changes`). `handoff.py record` then prints `waiting: <name>`: the
-      session is listed by `flowkit-start waiting`, where a program of the user's can start it.
-      No such line means the `Prompt:` line was not in step 9.1's form: the launch line under
-      FOR ME still starts the session, so record nothing twice;
+      `Waits:` line with the reason in one line (`the plan needs your yes`, `flowkit-spawn
+      exit 6, uncommitted changes`). Something must hold the start, or `record` refuses the close:
+      - a FOR ME step of this close, or an open one of an earlier close of the story, that ends in
+        `Starts: <name>` (step 7): whatever waits for the user's answer, their hands, a folder to
+        trust or their yes to an effort;
+      - else, only where the user held the start back themselves (a `/handoff:close` without
+        `spawn`, `prompt-only`, "don't spawn", "stop after this slice"), their own word: `Waits:
+        your word: <what they said>`. The session then waits with no step, where the user's app or
+        `flowkit-start waiting` lists it.
+      `handoff.py record` then prints `waiting: <name>`: the session is kept, and the step's Done
+      or `flowkit-start next <name>` starts it. No such line means the `Prompt:` line was not in step
+      9.1's form, and nothing would start the session: record the heading once more with its
+      `Next:`, `Prompt:` and `Waits:` lines alone, put right;
     - `watching <name> (<link>)` when step 9a or 9b registered a watch: the name `flowkit-watch add`
       printed, several joined by `, ` before the one bracket (a watch of step 9b has no link). The story is not done until each
       has its own section. A close that also started a session writes that `Next:` line first

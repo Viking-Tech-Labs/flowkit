@@ -234,6 +234,45 @@ class Handoff(unittest.TestCase):
         self.assertIn("send it yourself with `flowkit-session tell <session> \"<text>\"`", walk)
         self.assertIn("An approval (a merge, a release, a production command) is theirs: you never send it", walk)
 
+    def test_the_texts_hold_a_start_behind_a_to_do_and_hand_out_no_launch_line(self):
+        """Decisions 211, 213, 214 (217) and 218: what a session is told to write keeps a saved session's start behind the
+        to-do it waits for, gives the user no line that starts one, and asks for a refused command before the close."""
+        def text(*path):
+            return " ".join(PLUGIN.joinpath(*path).read_text().split())
+        skill = text("skills", "close", "SKILL.md")
+        for words in ("`Starts: <name>`, that one session's name with nothing after it", "`Approve <name> at <model>/<effort>.`",
+                      "No step tells the user to start or resume a session or to add a watch, and none holds a line that does",
+                      "The launch line, which stands in the story record alone (step 10), is",
+                      "is marked done with `flowkit-start done <key>` instead, which starts that session and ticks the step, and only "
+                      "where the thing has happened or the user said so in this session",
+                      "`Waits: your word: <what they said>`", "Something must hold the start, or `record` refuses the close",
+                      "**A command auto mode refused** that the work still needs is asked for before this close, never in it: make that "
+                      "call once more as the last of your turn", "hands the command to the next session",
+                      "--check \"grep -q '^## <session> · ' ~/.claude/stories/<its story>.md || exit 2\""):
+            self.assertIn(words, skill)
+        for words in ("launch line under FOR ME", "under FOR ME as the step that starts", "a launch line given before",
+                      "launch line go to the user"):
+            self.assertNotIn(words, skill)
+        template = text("skills", "close", "prompt-template.md")
+        self.assertIn("A command auto mode refuses that the work still needs is the last call of your turn, before the close", template)
+        self.assertIn("[Refused: `<the command, whole>`, by auto mode: <its reason>;", template)
+        reporter = text("scripts", "reporter.md")
+        for words in ("Copy that line with the rest, last and alone on its line", "Name every saved session that no step holds",
+                      "Never write a step that starts or resumes a session", "A section `queue-<id>`"):
+            self.assertIn(words, reporter)
+        # the step it shows as an example is one `record` takes
+        shown = PLUGIN.joinpath("scripts", "reporter.md").read_text()
+        shown = re.search(r"^      1\. Approve .*?\n\n", shown, re.M | re.S).group(0)
+        handoff = self.module()
+        report = "## Final report · 2026-12-19 10:00\nFOR ME\n" + re.sub(r"^      ", "", shown, flags=re.M)
+        self.assertIsNone(handoff.steps_unwhole(report) or handoff.relay_in_for_me(report) or handoff.launch_in_for_me(report))
+        step, = handoff.story_read(report.encode())["sections"][0]["forMe"]
+        self.assertEqual(handoff.STEP_STARTS.search(step).group(1), "st-s3")
+        walk = text("scripts", "todo-walk.md")
+        self.assertIn("is marked done with `flowkit-start done <key>` in place of `apply`", walk)
+        self.assertIn("`flowkit-start discard <session> --why \"dropped in the walkthrough\"`", walk)
+        self.assertIn("Both are an answer in this reply, never a FOR ME step", text("skills", "spawn", "SKILL.md"))
+
     def test_record_wants_a_close_heading_then_rings_in_one_call(self):
         story = self.tmp / "claude" / "stories" / "my-story.md"
         out = self.handoff("record", "my-story", stdin="closed without a heading\nDONE\n- x\n")
