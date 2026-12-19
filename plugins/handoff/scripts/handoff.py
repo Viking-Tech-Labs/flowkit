@@ -1578,7 +1578,8 @@ def retry_wait(sid):
     free prompt box, never over a dialog). It takes the stop under the records' lock before it
     types (limit_take), as `flowkit-session continue` does, and ends once that has continued it.
     While it waits the record's `resume` says whether it would type as things are now
-    (api_resumes): the board reads it."""
+    (api_resumes): the board reads it. A session that runs in no tmux pane it leaves to the user
+    at its first try, as a usage limit's waiter does: `unreachable`, `resume` off, one line."""
     rec = retry_record(sid)
     if not rec or not rec.get("pid"):
         return
@@ -1636,9 +1637,13 @@ def retry_wait(sid):
                 time.sleep(min(5, unit / 12))
                 continue
             if now_seen == seen:
-                typed = limit_continue(rec, retry_text(rec)) == ""
-                retry_update(sid, lambda r: r and (continued(r, at) if typed else {**r, "typing": None}))
-                if typed:
+                why = limit_continue(rec, retry_text(rec))
+                if why == "unreachable":  # no pane will come: it waits for the user, and its record says so
+                    limit_mark(sid, "unreachable", f"> retry {rec['name']} · {time.strftime('%Y-%m-%d %H:%M')} · not continued: "
+                               "it does not run in a tmux pane; it waits for you", state="unreachable", resume=False, typing=None)
+                    return
+                retry_update(sid, lambda r: r and (continued(r, at) if why == "" else {**r, "typing": None}))
+                if why == "":
                     return
             if rec["kind"] == "max_output_tokens":
                 return

@@ -623,7 +623,10 @@ time limit") gets one try, since the saved login often works again by then: abou
 flowkit types the same line, under the same switch and for the same sessions as after a server error,
 and never over a dialog or into a pane that shows no prompt box, where it looks again every 30 minutes.
 That holds for every continue of this waiter now: before, the line after a server error was held
-back by copy mode and a draft alone, and went into a pane with a dialog open. A login
+back by copy mode and a draft alone, and went into a pane with a dialog open. A session that
+runs in no tmux pane is left to you at the waiter's first try: its record says `unreachable`, as a
+usage limit's does, one line says `not continued: it does not run in a tmux pane; it waits for you`,
+and the waiter ends, where it looked again every 30 minutes for twelve hours. A login
 stop after that try (or after Continue Now, `flowkit-session continue`) gets none until a turn of the
 session has ended cleanly: it waits for you. The record says for each API error whether flowkit
 continues it as things are now (`resume`), which the board's `limit` gives as `waits`. A session whose turn
