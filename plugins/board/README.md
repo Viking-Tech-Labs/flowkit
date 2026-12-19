@@ -157,7 +157,8 @@ starts a fix slice (`Next: started <name>`), which the card follows like any pro
 
 `/where` lists the open watches under CAPACITY, one line each: the name, the story, the state
 (`pending`, `fixing` with its fix slice, `waiting-base` with the watch it waits for, `waiting-at`
-with the time it sleeps until, or the phase after the pipeline: `merge`, `target`) and when it
+with the time it sleeps until, `sleeping` from `handoff` 0.48.0 for a request's watch that told its
+end and waits for a change, or the phase after the pipeline: `merge`, `target`) and when it
 was armed:
 
 ```
@@ -484,8 +485,11 @@ it sleeps until (its `state` is `waiting-at` until then, `pending` from its firs
 `says`, the event it waits for in plain words; each is `null` where the watch has none, and a
 `status.json` written by `handoff` 0.25.0 or older carries none of them.
 New in 0.23.0 (with `handoff` 0.46.0), and not yet stable: `deadline`, the time a `--check` watch waits
-until in place of six hours (`flowkit-watch add … --deadline`), epoch milliseconds; `null` without one
-and from a `status.json` of `handoff` 0.45.0 or older.
+until (`flowkit-watch add … --deadline`; from `handoff` 0.48.0, with none given, seven days after its
+add or its `--at`), epoch milliseconds; `null` without one
+and from a `status.json` of `handoff` 0.45.0 or older. With `handoff` 0.48.0 a watch's `state` may
+also be `sleeping`: a request's watch that told its end before the merge and goes on once the
+answer changes.
 
 `capacity` (new, not yet stable):
 

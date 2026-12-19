@@ -306,7 +306,9 @@ other session still uses them, and ends with what is ready for the user to try i
     <name>". The pipeline goes under neither FOR ME, OPEN nor LEFT: the watch owns it, and writes
     its own section under `<name>` when the pipeline ends, with this close's LEFT in it. Green
     is `Next: none`; the first red starts one fix slice in the story, marked "(auto)"; a second
-    red, a pipeline that never starts and a broken watch are reported to the user there. A merge
+    red, a pipeline that never starts and a broken watch are reported to the user there, once, and
+    the watch sleeps on what a push, a rerun or the merge can still change: no step tells the user
+    to add it again. A merge
     (other than `merge`'s own auto-merge), a release and a message to a person still wait for
     the user's word.
     When `add` fails (exit 1, the reason on stderr: no `glab` on the PATH, or `gh` for a pull
@@ -326,13 +328,16 @@ other session still uses them, and ends with what is ready for the user to try i
       an error. For a branch not cut yet: `git ls-remote --exit-code origin refs/heads/<branch>`,
       which exits 2 while the branch is missing.
     - `--at` is the local time from which to ask, when the event has one: until then the watch
-      sleeps (no ask, no deadline, the computer not kept awake), and from its first ask it asks
-      every minute for six hours. Without `--at` it asks from now.
+      sleeps (no ask, the computer not kept awake). Without `--at` it asks from now.
+    - It waits seven days for its result, from now or from `--at`: asked every minute for six
+      hours, every tenth minute after. `--deadline 'YYYY-MM-DD[ HH:MM]'` gives another date, 30
+      days ahead at most, for an event further away. Never add the same watch again on a schedule
+      to stretch a wait.
     - `--says` is the event in plain words, what a `Waits:` line would have said: the app and the
       board's export show it.
     - On green the watch starts the session as it starts any `--on-green` prompt: through the
       capacity gate, an effort above `xhigh` capped, since nobody approved that launch, whether or
-      not the user is away. With no green (red, six hours, a check that keeps failing) its
+      not the user is away. With no green (red, its date passed, a check that keeps failing) its
       section leaves the start to the user (`Next: pending <name>` with its `Prompt:` line), and
       `flowkit-watch drop <name>` discards the start.
     Its last line is `watching <name> · …`, ending `· asks from <time>` when `--at` lies ahead:
