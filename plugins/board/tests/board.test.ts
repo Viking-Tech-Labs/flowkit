@@ -2473,7 +2473,7 @@ const stubWorld = (on: On, agentsOut: string = JSON.stringify(AGENTS), capacity:
     }
     if (e.argv[2]?.includes('flowkit-start') === true) {
       starter.argv.push(e.argv)
-      return { value: { isStdoutTruncated: false, isStderrTruncated: false, ...starter.run(e.argv[3] ?? '') } }
+      return { value: { isStdoutTruncated: false, isStderrTruncated: false, ...starter.run(e.argv[4] ?? '') } }
     }
     const [board, name, from] = e.argv.slice(-3)
     if (board?.endsWith('/plugins/board/bin/flowkit-board') !== true || from !== '-') return { deny: `unexpected ${e.argv.join(' ')}` }
@@ -2900,10 +2900,13 @@ test('a step that holds a saved session has "start <name>" beside it: one press 
   // what refuses is said under the step, which stays open; no --confirm is passed by itself
   await ui.press({ key: `start:${key}` })
   expect([await said(), await box(), await starts()]).toEqual([['plan-s2 was not started: sh: flowkit-start: not found'], '[ ]', [[`start:${key}`, 'start plan-s2']]])
-  expect(starter.argv[0]?.slice(3)).toEqual([key, '/c/handoff/9'])
-  starter.run = () => ({ exitCode: 13, stdout: JSON.stringify({ result: 'refused', exit: 13, refused: 'effort', text: 'plan-s2 is at opus/max: start it yourself', ticked: false, tickError: null }), stderr: '' })
+  expect(starter.argv[0]?.slice(3)).toEqual(['sh', key, '/c/handoff/9'])
+  starter.run = () => ({ exitCode: 13, stdout: JSON.stringify({ result: 'refused', exit: 13, refused: 'effort', text: 'plan-s2 is at opus/max: start it yourself', model: 'opus', effort: 'max', ticked: false, tickError: null }), stderr: '' })
   await ui.press({ key: `start:${key}` })
-  expect([await said(), await box()]).toEqual([['plan-s2 was not started: plan-s2 is at opus/max: start it yourself'], '[ ]'])
+  expect([await said(), await box()]).toEqual([
+    [`plan-s2 was not started: plan-s2 is at opus/max: start it yourself; in a shell of your own: flowkit-start done '${key}' --confirm opus/max`],
+    '[ ]',
+  ])
 
   // your own tick starts nothing and passes: the session waits on, its start still beside the step
   await ui.press({ key: `step:${key}` })

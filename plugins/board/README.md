@@ -49,9 +49,10 @@ a step of theirs is still open), fold into one line that unfolds.
 New in 0.24.0, with `handoff` 0.49.0: a step that holds a saved session's start (its last words are
 `Starts: <session>`, the `handoff` README's "A to-do that holds a start") has `start <session>` beside
 it while that session waits. One press marks the step done and starts the session, through
-`handoff`'s `flowkit-start done <key>`: what that refuses (you are marked away, uncommitted changes,
-an effort above `xhigh`, which a session's Pane cannot say yes to for you) is said under the step, which
-stays open. The `[ ]` and the text tick alone, as before: they start nothing, and the session waits on
+`handoff`'s `flowkit-start done <key>`: what that refuses (you are marked away, uncommitted changes) is
+said under the step, which stays open, and for an effort above `xhigh`, which nothing inside a session
+can say yes to for you, the line to run in a shell of your own. The start is noted as made by the
+session that shows the Pane. The `[ ]` and the text tick alone, as before: they start nothing, and the session waits on
 with `start <session>` still beside the ticked step.
 
 ## What it reads
@@ -692,7 +693,8 @@ New in 0.24.0, and not yet stable: a tick starts nothing, so from inside a Claud
 (`CLAUDECODE` is set) `tick` refuses a step that is not ticked and holds a session that waits ("What a
 To Do page reads", `starts`; a key of an older section that holds it too): exit 1, the file as it was,
 none of the keys ticked, and the line on stderr names `flowkit-start done <key>`, which starts the
-session and ticks the step. A tick from outside a session is yours and passes, and so does one in the
+session and ticks the step. It keeps a session from a slip, no more: a call without that variable is
+taken for yours. A tick from outside a session is yours and passes, and so does one in the
 Pane: the session then waits with no step that holds it, for `flowkit-start next <session>` or
 `flowkit-start discard <session>`.
 

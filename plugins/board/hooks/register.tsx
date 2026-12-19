@@ -297,7 +297,10 @@ const toggle = async ($: EngineInterface, key: string): Promise<void> => {
 
 // "start <name>" beside a step that holds a saved session's start: handoff's `flowkit-start done` starts the session
 // behind its own gates and ticks the step once that went, and what it refuses is said under the step. The command is
-// the copy in ~/.local/bin that handoff's setup leaves, else the installed handoff's own.
+// the copy in ~/.local/bin that handoff's setup leaves, which finds the newest handoff, else the installed handoff's
+// own ($2), never one on PATH: a session's PATH may name an older release's folder. CLAUDE_PID is the process that
+// shows the Pane: one inherited from a tmux server may name another session as who marked the step done.
+const START = 'export CLAUDE_PID=$PPID; s="$HOME/.local/bin/flowkit-start"; [ -x "$s" ] || s="$2/bin/flowkit-start"; exec "$s" done "$1"'
 const startingNote = (name: string): string => `starting ${name}…`
 const startHeld = async ($: EngineInterface, key: string, name: string): Promise<void> => {
   const note = (text?: string) =>
@@ -308,17 +311,17 @@ const startHeld = async ($: EngineInterface, key: string, name: string): Promise
   await note(startingNote(name))
   const plugins = await soft($.fs.read(`${await rootOf($)}/plugins/installed_plugins.json`))
   const handoff = /"handoff@flowkit":\s*\[[^\]]*?"installPath":\s*"([^"]+)"/.exec(plugins ?? '')?.[1] ?? ''
-  const ran = await soft(
-    $.process.run(['/bin/sh', '-c', 'PATH="$PATH:$HOME/.local/bin:$1/bin" exec flowkit-start done "$0"', key, handoff], { timeoutMs: START_MS }),
-  )
-  let said: { result?: unknown; text?: unknown; tickError?: unknown } = {}
+  const ran = await soft($.process.run(['/bin/sh', '-c', START, 'sh', key, handoff], { timeoutMs: START_MS }))
+  let said: { result?: unknown; refused?: unknown; text?: unknown; model?: unknown; effort?: unknown; tickError?: unknown } = {}
   try {
     said = JSON.parse(ran?.stdout ?? '') as typeof said
   } catch {
     said = { text: ran?.stderr.trim().split('\n').pop() || 'flowkit-start gave no answer' }
   }
   const isGone = said.result === 'started' || said.result === 'queued' || said.result === 'ticked'
-  if (!isGone) await note(`${name} was not started: ${String(said.text)}`)
+  // an effort above xhigh takes your own yes, which nothing inside a session can give: the line that gives it
+  const line = said.refused === 'effort' ? `; in a shell of your own: flowkit-start done '${key.replace(/'/g, "'\\''")}' --confirm ${String(said.model ?? '')}/${String(said.effort)}` : ''
+  if (!isGone) await note(`${name} was not started: ${String(said.text)}${line}`)
   else await note(typeof said.tickError === 'string' ? `${name} was ${said.result}, and the step was not ticked: ${said.tickError}` : undefined)
   await refresh($)
 }
