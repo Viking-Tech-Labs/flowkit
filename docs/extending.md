@@ -219,7 +219,7 @@ per event, each starting with `> `:
 | Line | Written when |
 |---|---|
 | `> launched <name> · <time> · by <who>` | `flowkit-spawn` started a session for the story. `<who>` (new in 0.25.0, not yet stable) launched it: `<name> (<session id>)` of the nearest session `claude agents` lists among the launch's parent processes, `a session (<session id>)` where its name is not one word, `you` from outside any session (an app, a terminal, a script of yours); a queued launch keeps who queued it. A watch's launch ends `· launched-by: watch <arm>` instead, and a line from before has neither. The story's first such line, with no section above it, is who made it: the board's export gives it as the story's `creator` ([The board's JSON](#the-boards-json)). New in board 0.20.0 and handoff 0.43.0, and not yet stable: the session the file's newest such line of its name started is the story's while it runs, until a close of its name at or after that line's minute, a `> discarded` line of its name below it, a close of it in another story since, or a newer such line of its name in another story; meanwhile the story reads by that session, whatever its last section says, a final report too. One that ended or is gone changes nothing |
-| `> queued <name> · …`, `> launch failed <name> · …` | the capacity gate held a launch, a launch could not start (its story's turn did not come, its typed line never ran, the tmux session it goes to may not be made yet), or a queued one failed |
+| `> queued <name> · …`, `> launch failed <name> · …` | the capacity gate held a launch, a launch could not start (its story's turn did not come, its typed line never ran, the tmux session it goes to may not be made yet), or a queued one failed. New in handoff 0.49.0, and not yet stable: a queued launch that failed six times also gets a section of its own, `## queue-<id> · <time>`, its first line `Watch: <name> not started after <n> tries <HH:MM>`: no session's close, and its FOR ME step holds the start |
 | `> launch lost <name> · <time> · <why>` | a queued launch failed and its entry was gone from the queue: nothing starts it again |
 | `> held <name> · <time> · <reason>` | a launch waited in the launch hold |
 | `> parked <name> · <time> · <first line>` | a launched session sits at a start-up prompt |
@@ -268,7 +268,10 @@ that the newest section before that report names in a step of the same words, a 
 aside. The cases are `starts` in `plugins/handoff/tests/fixtures/for-me.json`, beside `steps`: hold a
 reader of your own to them. `handoff.py record` refuses a close whose `Next: pending <name>` no step
 holds, unless its `Waits:` line reads `your word: <what you said>` (the `handoff` README, "A to-do that
-holds a start").
+holds a start"). A watch that ends with a session behind it, whatever it watched, and a launch the
+queue gave up leave the start the same way: `Next: pending <name>` and one step that ends in `Starts:
+<name>`. From 0.49.0 no step of any section holds a line that starts or resumes a session or adds a
+watch; one from before may.
 
 A line of your own: append `> <word> <session> · <YYYY-MM-DD HH:MM> · <text>` with a word that is
 not in the table (your tool's name is a good one). flowkit reads past a line it does not know.
@@ -929,7 +932,9 @@ whose next session waits for a time or an event a command can check registers a 
 "Watches"), and says `Next: watching <arm>`: nothing waits for you meanwhile. When that watch ends
 with no green, or its launch does not start, its section says `Next: pending <name>` with the
 `Prompt:` and `Waits:` lines, so the start is listed here again, `by` the watch's name; and
-`flowkit-watch drop <arm>` discards it, as `discard` does.
+`flowkit-watch drop <arm>` discards it, as `discard` does. New in 0.49.0: so does any watch with an
+`--on-green` prompt, a request's or a ref's too, with a step that holds the start, and so does the
+launch queue for a launch it gave up after six tries, `by` `queue-<id>`.
 The list also leaves out a name a live session carries (one started by hand with the launch line)
 and one whose saved prompt is gone.
 
