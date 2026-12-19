@@ -1579,18 +1579,72 @@ class Asleep(Launches):
         before = self.story()
         self.poll(T0 + 10 * self.DAY, waits, name="repo!12#2")
         self.assertEqual((self.story(), self.spawned()), (before, []), "still waiting for approval: nothing")
-        t = T0 + 11 * self.DAY
-        self.poll(t, self.mr("success"), name="repo!12#2")
-        arm = self.arm("repo!12#2")
-        self.assertEqual((arm["state"], arm["merging"], arm["answer"]), ("pending", t, "waiting for the merge"),
-                         "approved: awake, and its wait for the merge counts anew")
+        for status in ("unchecked", "not_approved", "mergeable"):  # GitLab looks at it anew after each push to the target
+            self.poll(T0 + 11 * self.DAY, self.mr("success", detailed_merge_status=status), name="repo!12#2")
+        self.assertEqual((self.story(), self.arm("repo!12#2")["state"]), (before, "sleeping"),
+                         "a wait for the merge in other words is still the wait that was told")
+        t = T0 + 12 * self.DAY
+        self.poll(t, self.mr("success", state="merged", merge_commit_sha=self.pushed), name="repo!12#2")
         self.assertIn("\nDONE - repo!12#2 watches again and starts st-pin on green: what repo!12 left you at ", self.story())
-        self.poll(t + 60, self.mr("success", state="merged", merge_commit_sha=self.pushed), name="repo!12#2")
         self.assertEqual(self.arm("repo!12#2")["phase"], "target")
-        self.poll(t + 120, [{"status": "success"}], name="repo!12#2")
+        self.poll(t + 60, [{"status": "success"}], name="repo!12#2")
         self.assertEqual(self.section("repo!12#2")[2], "Next: started st-pin")
         self.assertTrue(self.spawned()[0].startswith(f"{self.repo}|no CLAUDE_PID|--from-watch repo!12#2 --story st --repo {self.repo} "
                                                      "--name st-pin "), self.spawned())
+
+    def test_a_merge_that_is_blocked_while_it_sleeps_wakes_it_at_the_second_ask(self):
+        self.add("--mr", MR, "--until", "merged")
+        self.poll(T0 + 60, self.mr("success"))
+        self.poll(T0 + 61 + 7 * self.DAY, self.mr("success", detailed_merge_status="not_approved"))
+        before, t = self.story(), T0 + 8 * self.DAY
+        self.poll(t, self.mr("success", has_conflicts=True), name="repo!12#2")
+        self.assertEqual((self.story(), self.arm("repo!12#2")["state"]), (before, "sleeping"), "the moment between green and the merge looks the same")
+        self.poll(t + 600, self.mr("success", has_conflicts=True), name="repo!12#2")
+        self.assertEqual(bare(self.section("repo!12#2"))[2:5], ["Next: watching repo!12#3", "DONE - nothing new",
+                                                                "FOR ME - 1. Look at repo!12: merge blocked: conflict."])
+        arm = self.arm("repo!12#3")
+        self.assertEqual((arm["state"], arm["phase"], arm["merging"], self.steps()), ("pending", "merge", t + 600, ["repo!12#2"]),
+                         "told once, in place of the wait, and the watch goes on as a blocked merge's does")
+
+    def test_a_check_of_the_repositorys_own_that_words_every_answer_anew_wakes_nothing(self):
+        conf, said = self.tmp / "xdg" / "flowkit" / "capacity.conf", self.tmp / "said"
+        conf.parent.mkdir(parents=True)
+        conf.write_text(f"[{self.repo}]\nslots = 1\ncheck = read c m < {said}; echo \"$m\"; exit $c\n")
+        said.write_text("1 3 tests failed at 10:00\n")
+        name, heir, sha, red = self.second_red()
+        self.assertEqual(self.arm(heir)["asleep"], {"since": T0 + 660, "said": ["red", "", sha, []], "what": "red again after one fix"})
+        before = self.story()
+        for n in range(3):
+            said.write_text(f"1 3 tests failed at 10:{n + 1}0\n")
+            self.poll(T0 + 1260 + n * 600, red, name=heir)
+        self.assertEqual((self.story(), self.arm(heir)["answer"]), (before, "check red: 3 tests failed at 10:30"),
+                         "the time in its last line is no change")
+        said.write_text("2 41 of 90 done\n")
+        self.poll(T0 + 3600, red, name=heir)
+        self.assertEqual((self.arm(heir)["state"], self.steps()), ("pending", []), "it runs again: awake")
+        self.poll(T0 + 3601 + 6 * 3600, red, name=heir)
+        before = self.story()
+        self.assertIn(f"\nFOR ME - 1. Look at repo!12: no result in 6 h.\n", bare(before))
+        said.write_text("2 42 of 90 done\n")
+        self.poll(T0 + 8 * 3600, red, name="repo!12#4")
+        self.assertEqual((self.story(), self.arm("repo!12#4")["state"]), (before, "sleeping"), "further on and still no result: nothing")
+        said.write_text("0 90 of 90 done\n")
+        self.poll(T0 + 9 * 3600, red, name="repo!12#4")
+        self.assertEqual(self.section("repo!12#4")[3], "DONE - check green: 90 of 90 done")
+
+    def test_nothing_is_asked_while_the_end_it_sleeps_on_is_still_being_written(self):
+        """A fix slice that did not start ends in its wrapper, whose record can take long, while the poller asks the rest."""
+        name, heir, sha, red = self.second_red("--on-green-run", "echo moved")
+        told = {**self.arm(heir), "name": name, "state": "closing", "asleep": None, "heir": heir, "did": ["heir"], "claimed": time.time(),
+                "closer": os.getpid(), "outcome": {"kind": "red", "what": "red again after one fix", "at": T0 + 660, "link": ""}}
+        (self.dir / f"{name}.json").write_text(json.dumps(told))
+        before, asked = self.story(), len(self.calls())
+        self.poll(T0 + 665, self.mr("running", sha=sha), name=heir)
+        self.assertEqual((self.arm(heir) and self.arm(heir)["state"], self.story(), len(self.calls())), ("sleeping", before, asked),
+                         "the watch that writes it is no other watch of the request, and its to-do cannot be taken over yet")
+        (self.dir / f"{name}.json").unlink()
+        self.poll(T0 + 725, self.mr("running", sha=sha), name=heir)
+        self.assertEqual((self.arm(heir)["state"], self.steps()), ("pending", []), "once it stands there, it goes on as ever")
 
     def test_a_pipeline_cancelled_or_missing_is_slept_on_and_a_request_closed_ends_it(self):
         self.add("--mr", MR, "--until", "merged")
@@ -1659,8 +1713,12 @@ class Asleep(Launches):
                                            "pipeline red; the fix slice did not start."])
         self.assertIn(f"   What to do: look at {MR}; its on-green was not run, your call: `echo moved`", said)
         self.assertIn("   What to expect: this watch has ended and writes nothing more.", said)
-        self.assertEqual((self.ops("repo!12#2"), self.arm("repo!12#2"), self.story().count("\n## repo!12")),
-                         (["add", "error", "deadline", "done"], None, 2), "ended for good, with a section of its own")
+        self.assertEqual((self.ops("repo!12#2"), self.arm("repo!12#2")), (["add", "error", "deadline", "done"], None),
+                         "ended for good, with a section of its own")
+        self.assertIn(f"\n## repo!12 (re-armed as repo!12#2) · {self.stamp(T0 + 121 + 7 * self.DAY)}\n", self.story())
+        self.assertIn("\nDONE - repo!12#2 ends with no change, and its own section takes the place of what repo!12 left you at "
+                      f"{self.clock(T0 + 120)} (pipeline red; the fix slice did not start", self.story())
+        self.assertEqual(self.steps(), ["repo!12#2"], "one to-do of one request, the newest")
 
     def test_a_watch_that_sleeps_is_over_once_another_watch_of_its_request_is_awake(self):
         self.add("--mr", MR, "--on-green-run", "echo moved")

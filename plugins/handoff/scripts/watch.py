@@ -637,7 +637,7 @@ def drop(name, t):
     fail(f"{name} kept changing; try again")
 
 
-def rearmed(arm, t):
+def rearmed(arm, t, over=False):
     """What a watch added again takes over: the newest watch's section of its story whose name is one
     of the base's arms, or whose start (`Next: pending`, with its `Prompt:` line) is this arm's
     on-green prompt. When no later watch's section of its name stands after it, it ended red or in a
@@ -647,7 +647,8 @@ def rearmed(arm, t):
     that end's name, `(re-armed as <this arm>)`, says `Next: watching <this arm>`: the board and handoff then read no start as left (pendingOf, left_pending)
     and none of that end's steps (listing, story_steps), and record ends the start's waiting entry. A
     line that says what was taken over, or None. A watch that wakes from its sleep (doze) takes over
-    the same way what the end before it left."""
+    the same way what the end before it left; so does one that ends asleep (`over`), whose own section
+    follows and asks for the same."""
     try:
         data = story_file(arm["story"]).read_bytes()
     except OSError:
@@ -690,16 +691,18 @@ def rearmed(arm, t):
     if what.startswith("merged;") or asked and not flags(asked) <= flags_of(arm):
         return None  # a request's end after its merge, or one whose step names flags this arm lacks: the step stays
     starts = f" and starts {on['name']} on green" if on["prompt"] else ""
+    left = f"what {section['name']} left you at {section['at'][11:]} ({what})"
     record(arm, "\n".join([
         f"## {section['name']} (re-armed as {arm['name']}) · {stamp(t)}",
         " · ".join(filter(None, [f"Watch: re-armed as {arm['name']} {clock(t)}", arm["sha"] and f"sha {arm['sha'][:7]}"])),
         f"Next: watching {arm['name']}",
-        f"DONE - {arm['name']} watches again{starts}: what {section['name']} left you at {section['at'][11:]} ({what}) "
-        "is the watch's again", "FOR ME - nothing new", "OPEN - nothing", left_line(arm)]))
+        f"DONE - {arm['name']} ends with no change, and its own section takes the place of {left}" if over else
+        f"DONE - {arm['name']} watches again{starts}: {left} is the watch's again", "FOR ME - nothing new", "OPEN - nothing",
+        left_line(arm)]))
     for name in pending:
         unwait({"discards": name, "story": arm["story"]})
     gone = " and ".join(filter(None, [pending and f"the start of {', '.join(pending)}", section["forMe"] and "its FOR ME steps"]))
-    return (f"took over what {section['name']} left you at {section['at'][11:]} ({what}): {gone} "
+    return (f"took over {left}: {gone} "
             f"{'are' if section['forMe'] else 'is'} the watch's again")
 
 
@@ -715,9 +718,21 @@ def answer(kind, text, **more):
 def heard(arm, found):
     """What an answer says, as a sleeping arm keeps it to tell a change by: its kind, its words, the
     head it is of and its pipeline, or for a pull request's red the ids of its failed checks, which a
-    rerun at the same head changes."""
-    return [found["is"], found["text"], found.get("sha") or arm["sha"],
+    rerun at the same head changes. No words of a wait (`running`, `waiting for approval`: a forge that
+    looks at a merge anew words it anew, and nothing happened) nor of a repository's own check, which
+    may count or tell the time."""
+    words = "" if found["is"] == "pending" or arm["check"] else found["text"]
+    return [found["is"], words, found.get("sha") or arm["sha"],
             found.get("pipeline") or sorted(str(job.get("id") or job.get("url") or "") for job in found.get("jobs") or [])]
+
+
+def unchanged(arm, found):
+    """Whether a sleeping arm's answer is the one it told (heard). So is a pull request's red whose
+    failed checks are those it told and more: GitHub says red at the first that fails, and the others
+    of the same run end after it."""
+    says, told = heard(arm, found), arm["asleep"]["said"]
+    return says == told or says[0] == "red" and says[:3] == told[:3] and isinstance(says[3], list) \
+        and isinstance(told[3], list) and set(told[3]) <= set(says[3])
 
 
 def heard_red(arm):
@@ -1091,15 +1106,21 @@ def lasting(arm, t):
 def doze(arm, t):
     """A sleeping arm's ask, every tenth minute (pace): the watch of a request that told its end before
     the merge and goes on under this name once something changes. While the answer is the one that
-    was told (heard: its kind, words, head and pipeline) nothing is written; any other wakes it (a
-    push, a rerun at the same head, the merge, the request closed): the arm is pending again, its six
-    hours and its wait for the merge count from now, what its end left the user is the watch's again
-    (rearmed) and the answer is handled as any is. An ask that fails changes nothing. After seven days
-    of this it ends, with a section of its own. Once another arm of its request is awake in its story
-    (added under another name, or by an `add` of 0.47.0 or older, which arms no sleeping watch in
-    place) it is over with an interim line, asked nothing: two watches would both act on a green."""
-    was, on = arm["asleep"], arm["on_green"]
-    other = next((a for a in arms() if a["name"] != arm["name"] and a["state"] != "sleeping" and a["story"] == arm["story"]
+    was told (unchanged: its kind, words, head and pipeline) nothing is written; any other wakes it (a
+    push, a rerun at the same head, the merge, the request closed, a merge that is now blocked): the
+    arm is pending again, its six hours and its wait for the merge count from now, what its end left
+    the user is the watch's again (rearmed) and the answer is handled as any is. An ask that fails
+    changes nothing. After seven days of this it ends, with a section of its own in the place of the
+    one it slept on. Nothing is asked while that one is still being written, by the wrapper of a fix
+    slice that did not start or by whoever takes over a dead poller's close: the arm that writes it is
+    no other watch, and there is nothing to take over yet. Once another arm of its request is awake in
+    its story (added under another name, or by an `add` of 0.47.0 or older, which arms no sleeping
+    watch in place) it is over with an interim line, asked nothing: two watches would both act on a
+    green."""
+    was, on, found = arm["asleep"], arm["on_green"], arms()
+    if any(a.get("heir") == arm["name"] for a in found):
+        return
+    other = next((a for a in found if a["name"] != arm["name"] and a["state"] != "sleeping" and a["story"] == arm["story"]
                   and all(a.get(k) == arm.get(k) for k in ("kind", "project", "iid"))), None)
     if other:
         lost = [] if other["on_green"] == on else [call for call in (on["run"] and f"`{on['run']}`", on["prompt"] and on["name"]) if call]
@@ -1117,20 +1138,21 @@ def doze(arm, t):
         last = f"error: {err}"
     else:
         last = ""
-        if found["is"] == "pending" and found.get("seen"):
-            # a merged-results pipeline's end counts at the second ask that sees it (merge_request): no answer yet
-            new = commit(arm, errors=0, polled=t, answer=found["text"], seen=found["seen"])
-        elif heard(arm, found) == was["said"]:
-            new = commit(arm, errors=0, polled=t, answer=found["text"])
+        if unchanged(arm, found) or found["is"] == "pending" and found.get("seen"):
+            # what counts at the second ask that sees it, a merged-results pipeline's end (merge_request) and a
+            # merge that is blocked (blocked), is no answer yet at the first
+            new = commit(arm, errors=0, polled=t, answer=found["text"], seen=found.get("seen") or arm["seen"],
+                         blocked=found.get("blocked"))
         else:
             new = commit(arm, state="pending", asleep=None, errors=0, targeted=t,
                          **({"merging": t} if arm["phase"] == "merge" else {}))
             if new:
-                log("wake", new, t, was=was["said"][1], answer=found["text"])
+                log("wake", new, t, was=was["what"], answer=found["text"])
                 rearmed(new, t)
                 settle(new, found, t)
             return
     if new and t - was["since"] > ASLEEP:
+        rearmed(new, t, over=True)
         close(new, "report", f"asleep 7 days with no change: {was['what']}" + (f" (last answer: {last})" if last else ""), t,
               op="deadline")
 

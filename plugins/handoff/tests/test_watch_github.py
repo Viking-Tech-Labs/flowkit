@@ -210,8 +210,10 @@ class GitHub(base.Launches):
         before = self.story()
         for t in (T0 + 1260, T0 + day):
             self.poll(t, red, name="repo!12#3")
+        more = self.pr("FAILURE", self.run_("test", "FAILURE", job=41), self.run_("lint", "FAILURE", job=44), sha=sha)
+        self.poll(T0 + day + 60, more, name="repo!12#3")  # GitHub says red at the first that fails
         self.assertEqual((self.story(), len(self.spawned()), self.steps()), (before, 1, ["repo!12#2"]),
-                         "one section and one to-do however long nothing changes")
+                         "one section and one to-do however long nothing changes, and one more red check of the same run is no change")
         again = self.pr("FAILURE", self.run_("test", "FAILURE", job=41), self.run_("test", "FAILURE", job=42, at="2026-11-18T10:00:00Z"), sha=sha)
         self.poll(T0 + day + 600, again, name="repo!12#3")
         self.assertEqual(base.bare(self.section("repo!12#3"))[2:5], ["Next: watching repo!12#4", "DONE - nothing new",
