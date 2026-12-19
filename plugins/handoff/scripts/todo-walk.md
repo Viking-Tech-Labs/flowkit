@@ -41,12 +41,13 @@ ticked instead, since `apply` refuses its drop. An answer `gone` means the step 
 meanwhile: say so and leave it. Doing it now: give its What to do once more, wait for their word,
 then do as for Done. Later: leave it open.
 
-A step that ends in `Starts: <session>` is marked done with `flowkit-start done <key>` in place of
-`apply` (the key one word, quoted for the shell): it starts the session and ticks the step. Say
-what its answer says: `result` is started, queued, or ticked alone, since the session runs already.
-A refusal ticks nothing: give them its `text` and leave the step open (`effort`: a session says yes
-to no effort above `xhigh`, so they mark that step done themselves). Dropped, its start ends first:
-`flowkit-start discard <session> --why "dropped in the walkthrough"`.
+A step that ends in `Starts: <session>`, or one for which `apply` answers `refused` with `why`
+`starts` (it holds a start its text does not show), is marked done with `flowkit-start done <key>`
+in place of `apply` (the key one word, quoted for the shell): it starts the session and ticks the
+step. Say what its answer says: `result` is started, queued, or ticked alone, since the session
+runs already. A refusal ticks nothing: give them its `text` and leave the step open (`effort`: a
+session says yes to no effort above `xhigh`, so they mark that step done themselves). Dropped, its
+start ends first: `flowkit-start discard <session> --why "dropped in the walkthrough"`.
 
 **The end.** When they say stop, or the last task is through, run `flowkit-start todo-walk --name
 <name> --end`, say in one line how many steps were done, dropped and left, and stop. When the
