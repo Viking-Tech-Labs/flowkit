@@ -211,6 +211,17 @@ const parseNext = (rest: string): Next => {
 // Every name a section's `Next:` lines carry, whatever their kind.
 const namesOf = (s: Section): string[] => s.nexts.flatMap(n => n.names)
 
+// The sessions a story's file names: its `> launched` and `> handover` lines, and the names of its `Next:` lines.
+const namedIn = (text: string): ReadonlySet<string> =>
+  new Set(
+    text.split('\n').flatMap(line => {
+      const name = LAUNCHED.exec(line)?.[1] ?? HANDOVER.exec(line)?.[2]
+      return name === undefined ? parseNext(NEXT.exec(line)?.[1] ?? '').names : [name]
+    }),
+  )
+// A heading's words without the aside after them: "s3 (re-pointed …)" is s3.
+const unasided = (title: string): string => title.replace(/\s*\(.*\)\s*$/, '')
+
 // A merge or pull request's URL as a watch stores it (handoff's watch.py, MR_URL and PR_URL), so that
 // two ways of writing one compare equal: `https`, the host in lower case, the path up to the number,
 // GitLab's with its `/-/`.
@@ -235,8 +246,11 @@ const watchOf = (line: string): { what: string; url: string | null } => {
 // handoff's handoff.py skips it, even when its text quotes a close.
 export const isStoryFile = (name: string): boolean => name.endsWith('.md') && !name.slice(0, -3).includes('.')
 
-// A file with no section is no story; with isUnclosedRead, one that a `> launched` line started is.
-export const parseStory = (name: string, text: string, mtimeMs: number, isUnclosedRead = false): Story | undefined => {
+// A file with no section is no story; with isUnclosedRead, one that a `> launched` line started is. A close with a
+// title in front of its session's name, `## <title> · <session> · <time>`, is that session's where the file names it
+// (namedIn, of `whole` when the text is a part of the file): its section has a `Next:` line, as every close has and a
+// note does not. handoff's handoff.py (story_read) reads the same, held to its tests/fixtures/handover-windows.json.
+export const parseStory = (name: string, text: string, mtimeMs: number, isUnclosedRead = false, whole = text): Story | undefined => {
   const sections: Section[] = []
   const launched: NonNullable<Story['launched']> = []
   const discarded: { name: string; after: number }[] = []
@@ -251,6 +265,8 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
   let steps: string[] | undefined
   let isInBlock = false
   let isHead = false
+  let titled: string | undefined
+  let sessions: ReadonlySet<string> | undefined
   const asks: Mark[] = []
   for (const line of text.split('\n')) {
     const isUnderHead = isHead
@@ -290,9 +306,9 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
       // "— findings" lists are reviews, not closes.
       if (!/ — findings$/.test(title)) {
         const [, , y, mo, d, h, mi] = head
+        titled = title.includes(' · ') ? unasided(title.slice(title.lastIndexOf(' · ') + 3)) : undefined
         cur = {
-          // "## s3 (re-pointed …) · stamp" is the close of s3.
-          name: title.replace(/\s*\(.*\)\s*$/, ''),
+          name: unasided(title),
           at: new Date(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi)).getTime(),
           isFinal: title === 'Final report' || title === 'Final report (asked early)',
           ...(title === 'Final report (asked early)' || EARLY.test(line) ? { isEarly: true as const } : {}),
@@ -324,6 +340,8 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
     }
     const next = NEXT.exec(line)
     if (next !== null) {
+      if (titled !== undefined && (sessions ??= namedIn(whole)).has(titled)) cur.name = titled
+      titled = undefined
       cur.next = parseNext(next[1] ?? '')
       cur.nexts.push(cur.next)
       isInBlock = false
@@ -393,7 +411,7 @@ export const windowsOf = (story: string, text: string, mtimeMs: number): Window[
   return marks.map(({ i, m }, k) => {
     const next = marks[k + 1]
     const body = lines.slice(i + 1, next?.i ?? lines.length)
-    const part = parseStory(story, body.join('\n'), mtimeMs, true)
+    const part = parseStory(story, body.join('\n'), mtimeMs, true, text)
     const isInto = m[2] === 'into'
     const starts = body.flatMap(line => {
       const begun = LAUNCHED.exec(line)
@@ -404,7 +422,7 @@ export const windowsOf = (story: string, text: string, mtimeMs: number): Window[
     const have = new Set(sections.filter(s => !s.isFinal).map(s => s.name))
     const since = new Set(marks.slice(k + 1).map(mark => mark.m[2]))
     let isAny = isInto && have.size === 0
-    for (const s of next === undefined ? [] : (parseStory(story, lines.slice(next.i + 1).join('\n'), mtimeMs, true)?.sections ?? [])) {
+    for (const s of next === undefined ? [] : (parseStory(story, lines.slice(next.i + 1).join('\n'), mtimeMs, true, text)?.sections ?? [])) {
       if (s.isFinal || have.has(s.name) || !(owes.has(s.name) || (isAny && !since.has(s.name)))) continue
       sections.push(s)
       have.add(s.name)
@@ -3214,9 +3232,9 @@ export const askTextOf = (ask: {
   ]
   if (step.requests.length > 0) lines.push(`Requests: ${step.requests.map(requestWords).join('; ')}`)
   if (ask.sessions.length > 0) lines.push(`Sessions: ${ask.sessions.map(sessionWords).join('; ')}`)
-  // its heading as parseStory reads one: a close's name may have an aside after it ("## s3 (re-pointed …) · stamp")
+  // its heading as parseStory reads one: a close's name may have a title before it and an aside after it
   const name = step.origin.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const from = new RegExp(`^## ${name}(?:\\s*\\(.*\\)\\s*)? · ${stampOf(step.origin.at)}\\s*$`, 'm').exec(ask.file)?.index ?? -1
+  const from = new RegExp(`^## (?:.+ · )?${name}(?:\\s*\\(.*\\)\\s*)? · ${stampOf(step.origin.at)}\\s*$`, 'm').exec(ask.file)?.index ?? -1
   const told = ask.file.slice(Math.max(0, from)).trimEnd()
   const shown =
     told.length <= ASK_STORY_MAX

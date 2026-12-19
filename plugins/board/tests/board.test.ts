@@ -7,6 +7,7 @@ import status from './fixtures/capacity-status'
 import forMeCases from './fixtures/for-me'
 import lastClose from './fixtures/last-close'
 import closedCases from './fixtures/closed'
+import handoverWindows from './fixtures/handover-windows'
 import launchedBy from './fixtures/launched-by'
 import launchedRuns from './fixtures/launched-runs'
 import priorityMarkCases from './fixtures/priority-marks'
@@ -1154,6 +1155,13 @@ test('a hand-over line is no part of a section and takes no link; its window run
   expect(handedOf('{"id":"0123abcd","at":1,"session":"s","name":"","text":"go"}\n{"id":"0123ABCD","at":1,"text":"x"}\n{"id":"4567cdef","at":1.5,"text":"x"}\nnot json\nnull\n')).toEqual([
     { id: '0123abcd', at: 1, session: 's', name: null, workspace: null, text: 'go' },
   ])
+})
+
+test('a close with a title in front of its session\'s name is that session\'s, and a hand-over\'s window holds it, as handoff reads them', () => {
+  for (const { case: what, story, sections, windows } of handoverWindows) {
+    expect([what, parseStory('a', story, 0)?.sections.map(s => s.name)]).toEqual([what, sections])
+    expect([what, windowsOf('a', story, 0).map(w => ({ id: w.id, name: w.name, sections: w.sections.map(s => s.name), links: [...new Set(w.sections.flatMap(s => s.links))] }))]).toEqual([what, windows])
+  }
 })
 
 const MRS = 'https://gitlab.com/g/p/-/merge_requests'

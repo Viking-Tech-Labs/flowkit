@@ -2696,6 +2696,59 @@ class Forge(Watch):
                                                     "capacity.conf:2: forge_hosts belongs above the first [<repo path>] section\n"))
         self.assertEqual(len(self.calls()), 1)
 
+    def hand(self, text, ago=3600, hid="0000000a", story="fs"):
+        """A hand-over `ago` seconds before T0 and its task's file, `text` under its `> handover` line."""
+        with (self.claude / "flowkit" / "handovers.jsonl").open("a") as f:
+            f.write(json.dumps({"id": hid, "at": int((T0 - ago) * 1000), "session": "c0", "name": "coord", "workspace": None,
+                                "text": "work"}) + "\n")
+        path = self.claude / "stories" / f"{story}.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"# {story}\n\n> handover {hid} · {story}-s1 · 2026-12-07 08:00\n> launched {story}-s1 · 2026-12-07 08:00 · by you\n\n{text}")
+
+    @staticmethod
+    def closing(name, next_, links="", at="09:00"):
+        return f"## {name} · 2026-12-07 {at}\nNext: {next_}\n\nMR: {links}\n\n"
+
+    def test_a_request_only_a_hand_over_names_is_asked_at_a_step_s_pace_until_it_merged(self):
+        """Decision 222: the links of its target's sections, a close with a title before its session's name and one under
+        a later hand-over's line among them."""
+        mr = MR[:-2]
+        self.hand(self.closing("The export · fs-s1", "started fs-s2", MR) + "> handover 0000000b · into · 2026-12-07 10:00\n"
+                  + self.closing("fs-s2", "none", f"{mr}13", "11:00"))
+        self.says({"state": "opened"}, "glab: 502 Bad Gateway", last={"id": 5})
+        self.assertEqual(self.asked(T0), f"open · {MR}\ncould not ask: {self.tmp / 'bin' / 'glab'}: glab: 502 Bad Gateway · {mr}13\n")
+        self.assertEqual(self.asks(), [self.api(12), self.api(13)])
+        self.says({"state": "merged"}, {"state": ["no", "word"]})
+        self.asked(T0 + 599)
+        self.assertEqual(len(self.calls()), 2, "nothing is due within ten minutes")
+        self.asked(T0 + 600)
+        self.assertEqual(self.asks()[2:], [self.api(12), self.api(13)], "an open one and a failed ask after ten minutes")
+        self.asked(T0 + 1200)
+        self.assertEqual(len(self.calls()), 4, "a second failure waits twenty minutes; a merged one is never asked again")
+        self.says({"state": "opened"})
+        self.asked(T0 + 1800)
+        self.assertEqual(self.asks()[4:], [self.api(13)])
+        self.assertEqual(self.file()["requests"][MR]["state"], "merged", "its answer stays for the board while the hand-over is listed")
+
+    def test_a_hand_over_past_its_seven_days_one_done_and_one_answered_ask_for_nothing(self):
+        mr, week = MR[:-2], 7 * 86400
+        watched = lambda n, what: f"## app!{n} · 2026-12-07 10:00\nWatch: {what} 10:00 · sha abc1234 · 5 min · {mr}{n}\nNext: none\n\n"
+        self.hand(self.closing("old-s1", "none", f"{mr}21"), ago=week + 60, hid="0000000c", story="old")
+        self.hand(self.closing("done-s1", "watching app!22, app!23", f"{mr}22 {mr}23") + watched(22, "merged; main pipeline green")
+                  + watched(23, "MR closed"), hid="0000000d", story="done")
+        self.hand(self.closing("run-s1", "started run-s2", f"{mr}24") + watched(24, "MR closed"), hid="0000000e", story="run")
+        with (self.claude / "flowkit" / "handovers.jsonl").open("a") as f:  # answered: no launch, so no line in any story
+            f.write(json.dumps({"id": "0000000f", "at": int(T0 * 1000), "session": "c0", "name": "coord", "workspace": None, "text": MR}) + "\n")
+        self.hand(self.closing("new-s1", "none", f"{mr}25"), ago=week - 3600, hid="00000010", story="new")
+        self.says({"state": "closed"}, {"state": "closed"})
+        self.assertEqual(self.asked(T0), f"closed · {mr}25\nclosed · {mr}24\n")
+        self.assertEqual(self.asks(), [self.api(25), self.api(24)], "what a watch saw merged is asked for nobody, what it saw closed only "
+                         "while its task still owes a close")
+        self.asked(T0 + 600)
+        self.assertEqual(self.asks()[2:], [self.api(24)], "a closed one of a hand-over that is done is asked no more")
+        self.assertEqual((self.file()["requests"][f"{mr}25"]["state"], self.file()["rest"]), ("closed", [f"{mr}25"]), "and its answer is kept")
+        self.assertEqual(self.asked(T0 + week), "", "seven days on, no hand-over is listed")
+
     def test_with_no_watch_open_the_poller_makes_one_pass_and_ends(self):
         (self.dir / "poller.pid").unlink()
         self.steps(f"Merge {MR}.")
