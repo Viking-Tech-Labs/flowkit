@@ -377,10 +377,12 @@ continues the stop by itself any more, so that it waits for you: an API error fl
 continue (a kind other than `server_error`, `overloaded`, `authentication_failed` and
 `max_output_tokens`; `autoretry` off; you at the computer while the session is no coordinator's), one
 whose tries are used up (a login or an output limit that stopped the session again after flowkit's one
-continue, twelve hours of errors), and a usage limit that is `gave-up` or `unreachable` or whose
-resume is off. `false` while a waiter has the stop, Claude Code's own wait does (`native`) or a
-`claim` holds, and once it was `continued` or `moved`. Of a login's second stop `continuedAt` says
-when flowkit tried. A session you prompt at its terminal keeps its `limit` until that turn ends
+continue, twelve hours of errors), one of a session that runs in no tmux pane (`unreachable`), and a
+usage limit that is `gave-up` or `unreachable` or whose resume is off (Claude Code's own wait may
+still continue that last one, where your settings have it: flowkit does not look). `false` while a
+waiter that would type has the stop (an API error's waiter that still lives after you came back to
+the computer would not: `true`), Claude Code's own wait does (`native`) or a `claim` holds, and once
+it was `continued` or `moved`. Of a login's second stop `continuedAt` says when flowkit tried. A session you prompt at its terminal keeps its `limit` until that turn ends
 cleanly, so read `waits` on one that is not `working`. A board of 0.24.0 or older gives none.
 
 New in 0.22.0, and not yet stable: `refused` on every session, in `stories` and in `loose`: the

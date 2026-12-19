@@ -2566,10 +2566,10 @@ about a step's. Once it hears that such a request merged it sets each of those l
 the release`, `QA on develop` and the like): a look after the release stays as it is. A request an
 open watch looks at is the watch's, as before, so its lines go `merged` once that watch has ended.
 
-New in 0.50.0, and not yet stable: and about each request a hand-over of the last seven days names
-(`flowkit-session hand`), so that what you handed over reads merged once it has merged: every link in
-the sections of its targets, those under its `> handover` line and the closes further down of the
-sessions it owes, as the board reads them. The pace is a step's. One that has merged, by the forge's
+New in 0.50.0, and not yet stable: the poller asks as well about each request a hand-over of the
+last seven days names (`flowkit-session hand`), so that what you handed over reads merged once it
+has merged: every link in the sections of its targets, those under its `> handover` line and the
+closes further down of the sessions it owes, as the board reads them. The pace is a step's. One that has merged, by the forge's
 word or that of a watch that ended, is asked about no more, and neither is a closed one once no
 session of that hand-over is owed a close.
 
