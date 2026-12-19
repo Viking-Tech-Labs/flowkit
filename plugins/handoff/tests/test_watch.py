@@ -1553,6 +1553,25 @@ class Asleep(Launches):
         self.assertEqual((arm["state"], arm["sha"], self.steps(), len(self.spawned())), ("sleeping", new, [heir], 1),
                          "one to-do, the newest red's, and no second fix slice")
 
+    def test_added_again_it_is_armed_in_place_with_its_flags_or_the_ones_given(self):
+        name, heir, sha, red = self.second_red("--ready", "--on-green-run", "echo moved")
+        again, new = self.fix_closes(self.repo, T0 + self.DAY)
+        arm = self.arm(heir)
+        self.assertEqual((again, arm["state"], arm["asleep"], arm["sha"], arm["armed"], arm["ready"], arm["on_green"]["run"]),
+                         (heir, "pending", None, new, T0 + self.DAY, True, "echo moved"), "a bare add keeps its flags and its on-green")
+        self.assertEqual((self.steps(), self.ops(heir), sorted(p.name for p in self.dir.glob("repo*.json"))),
+                         ([], ["add", "arm"], [f"{heir}.json"]), "one watch of the request, and the to-do is its again")
+        self.poll(T0 + self.DAY + 60, self.mr("canceled", sha=new), name=heir)
+        self.section(heir)
+        last = "repo!12#4"
+        self.assertEqual((self.arm(last)["state"], self.steps()), ("sleeping", [heir]))
+        (self.claude / "spawned" / "st-release.md").write_text("Model: opus   Effort: high\n\nToday: the release.\n")
+        self.assertEqual(self.add("--mr", MR, "--until", "merged", "--on-green", str(self.claude / "spawned" / "st-release.md"),
+                                  at=T0 + 2 * self.DAY), last)
+        arm = self.arm(last)
+        self.assertEqual((arm["state"], arm["until"], arm["ready"], arm["on_green"]["run"], arm["on_green"]["name"], self.steps()),
+                         ("pending", "merged", False, "", "st-release", []), "the flags and the on-green given take the place of its own")
+
     def test_a_merge_wakes_it_and_ends_it_green(self):
         name, heir, sha, red = self.second_red("--ready", "--on-green-run", "echo moved")
         self.poll(T0 + 5 * self.DAY, self.mr("failed", sha=sha, state="merged"), name=heir)
@@ -1576,6 +1595,9 @@ class Asleep(Launches):
             "OPEN - not merged in 7 days (last answer: waiting for approval); repo!12#2 sleeps until that changes"])
         heir = self.arm("repo!12#2")
         self.assertEqual((heir["state"], heir["phase"], heir["on_green"]["name"]), ("sleeping", "merge", "st-pin"))
+        copy = self.claude / "spawned" / f"st-pin-{self.stamp(end, '%Y%m%d-%H%M%S')}.md"
+        self.assertEqual((heir["on_green"]["prompt"], copy.read_text()), (str(copy), prompt.read_text()))
+        prompt.unlink()  # a temporary folder, gone by the day of the merge
         before = self.story()
         self.poll(T0 + 10 * self.DAY, waits, name="repo!12#2")
         self.assertEqual((self.story(), self.spawned()), (before, []), "still waiting for approval: nothing")
@@ -1589,8 +1611,8 @@ class Asleep(Launches):
         self.assertEqual(self.arm("repo!12#2")["phase"], "target")
         self.poll(t + 60, [{"status": "success"}], name="repo!12#2")
         self.assertEqual(self.section("repo!12#2")[2], "Next: started st-pin")
-        self.assertTrue(self.spawned()[0].startswith(f"{self.repo}|no CLAUDE_PID|--from-watch repo!12#2 --story st --repo {self.repo} "
-                                                     "--name st-pin "), self.spawned())
+        self.assertEqual(self.spawned(), [f"{self.repo}|no CLAUDE_PID|--from-watch repo!12#2 --story st --repo {self.repo} "
+                                          f"--name st-pin --model opus --effort high {copy}"])
 
     def test_a_merge_that_is_blocked_while_it_sleeps_wakes_it_at_the_second_ask(self):
         self.add("--mr", MR, "--until", "merged")
@@ -2196,6 +2218,12 @@ class Dated(Launches):
 
     def status(self):
         return {w["name"]: w for w in json.loads((self.claude / "capacity" / "status.json").read_text())["watches"]}
+
+    def test_a_command_that_exits_2_for_a_wrong_call_shows_what_it_said(self):
+        self.add("--check", "echo 'usage: poll [--for TAG]' >&2; exit 2", "--name", "pkg")
+        self.poll(T0 + 60, name="pkg")
+        self.assertEqual((self.arm("pkg")["state"], self.arm("pkg")["answer"]), ("pending", "usage: poll [--for TAG]"),
+                         "seven days is long to wait behind a bare `pending`")
 
     def test_a_wait_over_days_ends_at_its_date_and_asks_less_often_after_six_hours(self):
         until = T0 + 10 * self.DAY
