@@ -471,6 +471,7 @@
             "continuesAt": 1786703580000,
             "continuedAt": 1786696000250,
             "tries": 1,
+            "waits": false,
             "login": {
               "config": null,
               "email": "me@example.com"

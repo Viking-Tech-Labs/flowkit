@@ -1282,7 +1282,12 @@ export const askedOf = (records: readonly unknown[] | undefined): Asked[] => {
 // of another process than the session's live one (`pid`). `continuesAt` is the continue a waiter planned
 // for this very stop, only while that waiter lives (`isWaiterAlive`, of the pid it wrote) and no claim
 // holds, never for an API error. `login` is a usage limit's: its config folder, and the email of that
-// login's account file (`account`, its oauthAccount) while the file names the record's account.
+// login's account file (`account`, its oauthAccount) while the file names the record's account. `waits`: nothing
+// continues the stop by itself any more. Of a usage limit, the waiter gave up or cannot reach the session, or its
+// resume is off (a waiter that died is started again by the tick); of an API error, the record says flowkit does not
+// continue it as things are (`resume`), or no waiter of it lives (`isWaiterAlive`, of the pid in its lock), one started
+// within WAITER_MS aside. Never once it went on, nor while a claim or Claude Code's own wait has it.
+const WAITER_MS = 30_000
 export type SessionLimit = {
   cause: 'usage' | 'error'
   error: string
@@ -1294,6 +1299,7 @@ export type SessionLimit = {
   tries: number
   login: { config: string | null; email: string | null } | null
   claim: { by: string; until: number } | null
+  waits: boolean
 }
 export const limitOf = (record: unknown, pid: number | undefined, now: number, isWaiterAlive: boolean, account: unknown): SessionLimit | null => {
   const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
@@ -1313,6 +1319,8 @@ export const limitOf = (record: unknown, pid: number | undefined, now: number, i
   const owner = obj(rec.account)
   const who = obj(account)
   const isOwner = typeof owner.account === 'string' && who.accountUuid === owner.account && (who.organizationUuid ?? null) === (owner.organization ?? null)
+  const isOver = rec.handled === at && ['continued', 'moved', 'native'].includes(String(rec.state))
+  const isLeft = isUsage ? rec.state === 'gave-up' || rec.state === 'unreachable' : !isWaiterAlive && now - at * 1000 >= WAITER_MS
   return {
     cause: isUsage ? 'usage' : 'error',
     error: typeof rec.kind === 'string' ? rec.kind : 'unknown',
@@ -1322,6 +1330,7 @@ export const limitOf = (record: unknown, pid: number | undefined, now: number, i
     continuesAt: isUsage && claim === null && isWaiterAlive && plan.stop === at ? ms(plan.at) : null,
     continuedAt: ms(rec.continued_at),
     tries: num(isUsage ? rec.continues : rec.attempts) ?? 0,
+    waits: claim === null && !isOver && (rec.resume === false || isLeft),
     login: isUsage && 'config' in rec ? { config: typeof rec.config === 'string' ? rec.config : null, email: isOwner && typeof who.emailAddress === 'string' ? who.emailAddress : null } : null,
     claim,
   }

@@ -230,6 +230,7 @@ UNRUN = ("Permission for this action was denied by the Claude Code auto mode cla
 ALLOW_ONCE = "Yes, run this exact command once, as one whole string:"  # Allow Once's line; the command follows, in quotes
 FROM_SESSION = re.compile(r"From (?:session \S+|a session), not the user\. ")  # how `tell` opens a line a session sends
 RETRY_KINDS = ("server_error", "overloaded")  # what the API-error waiter continues; rate_limit has limit_wait
+LOGIN_STOP = "authentication_failed"  # "Login reached its time limit": one continue, RETRY_STEPS[0] after it, then the user's
 RETRY_STEPS = (2, 5, 10, 20, 30)  # minutes the waiter waits before each continue, then every 30
 RETRY_HOURS = 12
 SETTLE = 10  # seconds after the error before the transcript is read as the session's resting state
@@ -1396,12 +1397,22 @@ def limit_resume():
     return setting("limitresume", "on") != "off" and auto_continue() is not False
 
 
+def api_resumes(rec):
+    """Whether flowkit continues an API error's stop by itself as things are now, its record's `resume`:
+    a kind it continues (RETRY_KINDS; the output-token limit once; the login once until a turn ended
+    cleanly, `relogged`), with autoretry=on while the user is away or awake, or a coordinator's."""
+    kind = rec.get("kind")
+    return (kind in RETRY_KINDS or kind == "max_output_tokens" and not rec.get("attempts")
+            or kind == LOGIN_STOP and not rec.get("relogged")) \
+        and setting("autoretry", "off") == "on" and (reachable() or coordinating(rec["session"], rec.get("name")))
+
+
 def api_error_hook():
     """StopFailure: an API error ended the turn, so Stop (and its idle hold) did not fire. Writes
     the retry record that labels the tab `error` (`limit` for a usage limit), logs one line, and
     starts the waiter that continues the session: after a usage limit unless limit resume is off,
-    after an API error with autoretry=on while the user is away or awake, and for a coordinator
-    (coordinating) while they are at the computer too."""
+    after an API error flowkit continues (api_resumes) with autoretry=on while the user is away or
+    awake, and for a coordinator (coordinating) while they are at the computer too."""
     data = json.load(sys.stdin)
     sid = str(data.get("session_id") or "")
     if data.get("agent_id") or not SAFE.match(sid):
@@ -1424,6 +1435,8 @@ def api_error_hook():
     def change(rec):
         rec = rec or {"first": now, "attempts": 0}
         resumed = rec.get("pid") != (int(pid) if pid.isdigit() else None)  # the first stop, or of a new process
+        if rec.get("kind") == LOGIN_STOP and (rec.get("state") == "continued" or now - (rec.get("typing") or 0) < TYPING):
+            rec["relogged"] = True  # its one continue went in, or goes in right now: this stop is what came of it
         rec.pop("state", None)  # the stop before's: this one has none until its waiter or a continue gives it one
         rec.update(session=sid, kind=kind, at=now, pid=int(pid) if pid.isdigit() else None,
                    name=info.get("name") or sid[:8], background=info.get("kind") == "background",
@@ -1435,16 +1448,15 @@ def api_error_hook():
                 config = os.environ.get("CLAUDE_CONFIG_DIR")  # the account under it changes
                 rec.update(config=config, account=identity(config))
             fresh[0] = once(rec, "retry")
+        else:
+            rec["resume"] = api_resumes(rec)
         return rec
 
     rec = retry_update(sid, change)
     details = " ".join(str(data.get("error_details") or "").split())[:160]
     if fresh[0]:
         retry_log(rec, f"> retry {rec['name']} · {time.strftime('%Y-%m-%d %H:%M')} · {kind}{' · ' + details if details else ''}")
-    if not rec["pid"] or not (rec["resume"] if kind == "rate_limit" else
-                              setting("autoretry", "off") == "on" and (reachable() or coordinating(sid, rec["name"]))):
-        return
-    if kind in RETRY_KINDS + ("rate_limit",) or (kind == "max_output_tokens" and rec["attempts"] == 0):
+    if rec["pid"] and rec["resume"]:
         subprocess.Popen([sys.executable, __file__, "retry-wait", sid], start_new_session=True,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
@@ -1519,9 +1531,15 @@ def type_noted(row, text):
     return pane, why
 
 
+def at_rest(rec):
+    """The session of a record sits at its prompt: idle, or its turn over while a background shell of
+    its own still runs (`shell`, as with a Monitor, which a coordinator nearly always has)."""
+    return session_file(rec["pid"], rec["session"]).get("status") in ("idle", "shell")
+
+
 def continue_session(rec, text):
     """Type `text` as the session's next prompt, or resume a background one with it, once every
-    check passes: still idle, the pane is the live process's, not in copy mode, no draft."""
+    check passes: still at rest, the pane is the live process's, not in copy mode, no draft."""
     if not session_file(rec["pid"], rec["session"]):
         return False
     if rec.get("background"):
@@ -1530,7 +1548,7 @@ def continue_session(rec, text):
             return False
         wake("", text, sid=rec["session"])
         return True
-    if session_file(rec["pid"], rec["session"]).get("status") != "idle":
+    if not at_rest(rec):
         return False
     found = TMUX.locate(pid=rec["pid"])
     if found is None or found.copy or draft(found):
@@ -1549,11 +1567,12 @@ def retry_text(rec):
 
 def continued(rec, at, reset=None):
     """A record once the continue of its stop `at` is typed: counted (a usage limit's continues, an API
-    error's attempts), when, for which reset, handled, the word that it is being typed gone."""
+    error's attempts), when, for which reset, handled, the word that it is being typed gone. A login
+    that is out stops the session again at once: that stop's record takes no word of the one before."""
     now = time.time()
     if rec.get("kind") != "rate_limit":
-        return {**rec, "attempts": rec.get("attempts", 0) + 1, "continued_at": now, "handled": at,
-                "state": "continued", "typing": None}
+        return {**rec, "attempts": rec.get("attempts", 0) + 1, "continued_at": now, "handled": at, "typing": None,
+                **({"state": "continued"} if rec.get("at") == at else {})}
     return {**rec, "continues": rec.get("continues", 0) + 1, "continued_at": now, "continued_for": reset or now,
             "handled": at, "state": "continued", "typing": None, "continues_at": None}
 
@@ -1562,9 +1581,11 @@ def retry_wait(sid):
     """The waiter one StopFailure starts: locked on session id plus pid, the computer kept awake
     while it waits. It waits the next step of RETRY_STEPS (minutes, then every 30) and types one
     continue, which is its own probe: the next error starts a waiter that keeps the count, and the
-    next Stop deletes the record. Gives up 12 hours after the first error. It takes the stop under
-    the records' lock before it types (limit_take), as `flowkit-session continue` does, and ends
-    once that has continued it."""
+    next Stop deletes the record. Gives up 12 hours after the first error. A stop on the login it
+    types at the first step, as a usage limit's waiter does (limit_continue: never over a dialog).
+    It takes the stop under the records' lock before it types (limit_take), as `flowkit-session
+    continue` does, and ends once that has continued it. While it waits the record's `resume` says
+    whether it would type as things are now (api_resumes): the board reads it."""
     rec = retry_record(sid)
     if not rec or not rec.get("pid"):
         return
@@ -1602,24 +1623,27 @@ def retry_wait(sid):
             if rec["at"] != at:  # a new error: wait the next step from it, the count kept
                 at = rec["at"]
                 step = 0 if rec["kind"] == "max_output_tokens" else \
-                    RETRY_STEPS[min(rec["attempts"], len(RETRY_STEPS) - 1)]
+                    RETRY_STEPS[0 if rec["kind"] == LOGIN_STOP else min(rec["attempts"], len(RETRY_STEPS) - 1)]
                 settle = SETTLE * unit / 60
                 due = at + max(step * unit, settle)
                 time.sleep(max(at + settle - time.time(), 0))
                 seen = snapshot(rec["transcript"])
             if rec.get("handled") == at:  # continued meanwhile, by `flowkit-session continue`
                 return
+            resumes = api_resumes(rec)
+            if rec.get("resume") is not resumes:
+                retry_update(sid, lambda r: {**r, "resume": resumes} if r and r.get("at") == at else None)
             if time.time() < due:
                 time.sleep(min(5, due - time.time()))
                 continue
-            if setting("autoretry", "off") != "on" or not (reachable() or coordinating(sid, rec.get("name"))):
+            if not resumes:
                 return
             now_seen = snapshot(rec["transcript"])
             if now_seen == seen and not limit_take(sid, at):  # being typed by hand, or continued since: look again
                 time.sleep(min(5, unit / 12))
                 continue
             if now_seen == seen:
-                typed = continue_session(rec, retry_text(rec))
+                typed = limit_continue(rec, retry_text(rec)) == "" if rec["kind"] == LOGIN_STOP else continue_session(rec, retry_text(rec))
                 retry_update(sid, lambda r: r and (continued(r, at) if typed else {**r, "typing": None}))
                 if typed:
                     return
@@ -1906,7 +1930,7 @@ def limit_continue(rec, text):
     mode, and parked's: no prompt box, a dialog, a draft)."""
     if rec.get("background"):
         return "" if continue_session(rec, text) else "not idle"
-    if session_file(rec["pid"], rec["session"]).get("status") != "idle":
+    if not at_rest(rec):
         return "not idle"
     found = limit_pane(rec)
     if found is None:

@@ -3226,14 +3226,86 @@ esac
         self.assertEqual(self.typed(0.5), "", "one continue per record")
 
     def test_retry_leaves_the_rest_alone(self):
-        for kw, error in ((dict(), "authentication_failed"), (dict(), "invalid_request"),
-                          (dict(), "unknown"), (dict(away=False), "server_error"),
-                          (dict(autoretry="off"), "server_error")):
+        for kw, error in ((dict(), "invalid_request"), (dict(), "unknown"), (dict(away=False), "server_error"),
+                          (dict(away=False), "authentication_failed"), (dict(autoretry="off"), "server_error"),
+                          (dict(autoretry="off"), "authentication_failed")):
             self.retry_setup(**kw)
             self.api_error(error)
+            self.assertIs(self.record()["resume"], False, f"said at once: {kw} {error}")
             self.assertEqual(self.typed(0.5), "", f"{kw} {error}")
-            self.assertIsNotNone(self.record())
             self.flag.unlink(missing_ok=True)
+
+    def test_retry_gives_a_login_stop_one_continue_and_a_second_one_none_until_a_turn_ended_cleanly(self):
+        """Decision 226. The session keeps a Monitor, as the coordinators it happened to: its turn is over, its record
+        says `shell`."""
+        login = "authentication_failed"
+        self.retry_setup(status="shell")
+        self.env["FLOWKIT_RETRY_MINUTE"] = "0.4"
+        self.api_error(login, "Login reached its time limit")
+        self.assertIs(self.record()["resume"], True)
+        self.assertIn(f"Your last turn ended on an API error ({login}) at ", self.typed())
+        rec = self.record()
+        self.assertEqual((rec["state"], rec["handled"], rec["attempts"]), ("continued", rec["at"], 1))
+        self.assertGreaterEqual(rec["continued_at"] - rec["at"], 0.8, "two minutes after the stop")
+        for error in (login, "invalid_request", login):  # another error between two login stops gives no second try
+            self.calls.unlink(missing_ok=True)
+            self.api_error(error)
+            again = self.record()
+            self.assertEqual((again["resume"], again.get("state"), again["continued_at"], again["attempts"]),
+                             (False, None, rec["continued_at"], 1), f"{error}: it waits, and says when flowkit tried")
+            self.assertEqual(self.typed(1.2), "", error)
+        self.handoff("api-ok", stdin=json.dumps({"session_id": self.SID}))
+        self.api_error(login)
+        self.assertIs(self.record()["resume"], True, "a turn ended cleanly: the next login stop is a first one")
+
+    def test_retry_a_login_stop_that_comes_while_its_continue_is_typed_is_the_second(self):
+        """A login that is out fails the moment the line is read, before the one who typed it has written so."""
+        self.retry_setup(autoretry="off")
+        self.api_error("authentication_failed")
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            handoff = self.module()
+            first = self.record()["at"]
+            self.assertTrue(handoff.limit_take(self.SID, first))
+            (self.tmp / "flowkit" / "handoff.conf").write_text("autoretry=on\n")
+            self.api_error("authentication_failed")
+            rec = handoff.retry_update(self.SID, lambda r: handoff.continued(r, first))
+            self.assertEqual((rec["resume"], rec.get("state"), rec["attempts"], rec["at"] > first), (False, None, 1, True))
+        self.assertEqual(self.typed(0.5), "")
+
+    def test_retry_types_a_login_stop_s_continue_over_nothing_and_looks_again(self):
+        for kw in (dict(screen=self.box("❯ ", "  ❯ 1. Yes\n    2. No\n  Enter to confirm · Esc to cancel\n")),
+                   dict(screen="│ > half a thought\n"), dict(in_mode="1"), dict(status="busy"), dict(screen="no box\n")):
+            self.retry_setup(**kw)
+            self.api_error("authentication_failed")
+            self.assertEqual(self.typed(0.8), "", kw)
+            lock, = (self.tmp / "claude" / "flowkit" / "retry").glob(f"{self.SID}-{self.pid}.lock")
+            os.kill(int(lock.read_text()), 0)  # its waiter lives and looks again after 30 minutes
+        (self.tmp / "screen").write_text("│ > \n")
+        self.assertIn("(authentication_failed)", self.typed(4))
+
+    def test_retry_the_record_says_while_its_waiter_waits_whether_it_would_type(self):
+        self.retry_setup()
+        self.env["FLOWKIT_RETRY_MINUTE"] = "60"
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            handoff = self.module()
+            now = time.time()
+            handoff.retry_update(self.SID, lambda _: {"first": now, "attempts": 0, "session": self.SID, "kind": "server_error", "at": now,
+                                                      "pid": self.pid, "name": "s4", "transcript": str(self.transcript), "resume": True})
+            said = []
+
+            def nap(_):
+                said.append(self.record()["resume"])
+                if len(said) == 2:
+                    self.flag.unlink()  # the user is back at the computer, and it is no coordinator's
+                elif len(said) == 4:
+                    self.flag.write_text(time.strftime("%Y-%m-%d %H:%M") + "\n")
+                elif len(said) == 6:
+                    handoff.retry_set(self.SID, kind="invalid_request", at=now + 1)  # another stop, of a kind never continued
+                elif len(said) == 9:
+                    (handoff.RETRY / f"{self.SID}.json").unlink()
+            with mock.patch.object(handoff.time, "sleep", side_effect=nap):
+                handoff.retry_wait(self.SID)
+        self.assertEqual(said, [True, True, False, False, True, True, True, False, False])
 
     def test_retry_awake_counts_like_away(self):
         self.retry_setup(away=False)
@@ -5079,6 +5151,16 @@ esac
         self.assertIn("API error (overloaded)", self.typed())
         rec = self.record()
         self.assertEqual((rec["state"], rec["handled"], rec["attempts"], rec["typing"]), ("continued", rec["at"], 1, None))
+        # a login stop of a session that keeps a Monitor: the press is its one try, the next stop waits for the user
+        self.handoff("api-ok", stdin=json.dumps({"session_id": self.SID}))
+        self.retry_setup(autoretry="off", status="shell")
+        self.api_error("authentication_failed")
+        self.assertEqual(self.said("continue", "s4"), (0, "continued"))
+        self.assertIn("API error (authentication_failed)", self.typed())
+        (self.tmp / "flowkit" / "handoff.conf").write_text("autoretry=on\n")
+        self.api_error("authentication_failed")
+        self.assertIs(self.record()["resume"], False)
+        self.assertEqual(self.said("continue", "s4"), (0, "continued"), "a press is taken every time")
         # a usage limit its waiter plans, then claimed: the claim is the answer
         self.limit_setup(reset=time.time() + 600)
         self.api_error("rate_limit")

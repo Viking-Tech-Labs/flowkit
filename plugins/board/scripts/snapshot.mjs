@@ -260,8 +260,9 @@ const asked = (soft(() => readdirSync(pending)) ?? [])
   .filter(n => n.endsWith('.json') && !n.startsWith('.'))
   .map(n => json(text(`${pending}/${n}`)))
   .filter(r => Number.isInteger(r?.hook_pid) && r.hook_pid > 0 && isAlive(r.hook_pid))
-// The retry record of each live session's process (handoff's handoff.py), whether the waiter that wrote
-// its planned continue lives, and for a usage limit the account file of its login (handoff's account_file).
+// The retry record of each live session's process (handoff's handoff.py), whether its waiter lives (a usage
+// limit's: the one that wrote the planned continue; an API error's: the one whose lock holds its pid), and for a
+// usage limit the account file of its login (handoff's account_file).
 const accounts = new Map()
 const accountOf = config => {
   const path = `${config || homedir()}/.claude.json`
@@ -273,7 +274,7 @@ for (const a of agents ?? []) {
   if (typeof a?.sessionId !== 'string' || !/^[\w.-]+$/.test(a.sessionId) || !Number.isInteger(a.pid)) continue
   const record = json(text(`${root}/flowkit/retry/${a.sessionId}.json`))
   if (record?.pid !== a.pid) continue
-  const waiter = record.continues_at?.pid
+  const waiter = record.kind === 'rate_limit' ? record.continues_at?.pid : Number(text(`${root}/flowkit/retry/${a.sessionId}-${a.pid}.lock`))
   const account = record.kind === 'rate_limit' && 'config' in record ? accountOf(record.config) : undefined
   retries.set(a.sessionId, { record, pid: a.pid, isWaiterAlive: Number.isInteger(waiter) && waiter > 0 && isAlive(waiter), account })
 }
