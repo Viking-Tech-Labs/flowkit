@@ -44,6 +44,7 @@ WAITING = ["name", "story", "workspace", "repo", "prompt", "kind", "model", "eff
 TMUX = ["server", "session", "runs", "since", "settled", "sessions", "there", "command"]  # the `tmux` of `flowkit-start tmux`
 NEW = ["file", "created", "written", "lines", "target", "folders", "shared", "stories"]  # the `new` of `flowkit-start new`
 DISCARD = ["names", "file", "lines", "entries", "written"]  # the `discard` of `flowkit-start discard`
+DONE = ["step", "ticked", "tickError"]  # what `flowkit-start done` adds to the answer
 PARTS = ("\n   What happened: the slice is saved.\n   Why you: only you can say it.\n   What to do: say it.\n   What to expect: a "
          "minute.")
 HANDOFF = PLUGIN / "scripts" / "handoff.py"
@@ -802,6 +803,8 @@ class Waiting(Left):
         self.assertEqual((line[1:6], line[line.index("--name") + 1], line[-1].splitlines()[-1]),
                          (["--remote-control", "--model", "sonnet", "--effort", "high"], "st-s2", "Today: the next slice."))
         self.assertEqual(self.names(), [], "started: it waits no more")
+        self.assertRegex(line[line.index("--append-system-prompt") + 1], r"\AIts brief was saved on \S+ \S+, (under a|\d+) minutes? before "
+                         r"this start: check the brief's facts against the tree first\.\Z")
         self.assertEqual(self.start("next", "st-s2")[0], 16)
 
     def test_next_files_a_story_nothing_named_a_workspace_for_under_none(self):
@@ -1049,6 +1052,184 @@ class Recorded(Left):
             "Trust the folder.", "run `cd /Users/me/shop && claude` once and accept the prompt", "c")))
         watch = "## app!7 · 2026-12-01 09:40\nWatch: red 09:40 · sha 1234567\nNext: none\nDONE - red\nFOR ME - "
         self.handoff("record", "st", stdin=watch + step.format("Start st-s2.", "run `flowkit-spawn --story st /Users/me/a.md`", "c") + "\n")
+
+
+RUNTIME = shutil.which("bun") or shutil.which("node") and not subprocess.run(
+    ["node", "-e", "process.exit(process.features.typescript ? 0 : 1)"], capture_output=True).returncode
+
+
+@unittest.skipUnless(RUNTIME, "flowkit-board needs bun, or Node 22.18 or newer")
+class Done(Left):
+    """`flowkit-start done`: a to-do marked done and the session it holds started."""
+
+    KEY = "st|st-s1|approve the plan."
+
+    def ticks(self):
+        path = self.tmp / ".claude" / "flowkit" / "board-ticks.json"
+        return sorted(json.loads(path.read_text())["ticks"]) if path.exists() else []
+
+    def told(self, line):
+        """What a started session's system prompt was given."""
+        return line[line.index("--append-system-prompt") + 1] if "--append-system-prompt" in line else ""
+
+    def test_the_session_starts_behind_next_s_gates_and_its_to_do_is_ticked(self):
+        self.close("st-s1", "st-s2")
+        code, answer, err = self.start("done", self.KEY, "--dry-run")
+        self.assertEqual((code, answer["result"], list(answer), answer["step"], answer["ticked"]), (0, "dry-run", KEYS + DONE, self.KEY, False),
+                         err)
+        self.golden("done-dry-run.json", answer)
+        self.away()
+        code, answer, err = self.start("done", self.KEY)
+        self.assertEqual((code, answer["refused"], answer["ticked"], answer["tickError"]), (12, "away", False, None), err)
+        (self.tmp / ".claude" / "away").unlink()
+        (self.shop / "left.txt").write_text("not committed\n")
+        code, answer, err = self.start("done", self.KEY)
+        self.assertEqual((code, answer["refused"], answer["step"], answer["ticked"]), (6, "dirty", self.KEY, False), err)
+        self.golden("refused-done-dirty.json", answer)
+        (self.shop / "left.txt").unlink()
+        self.assertEqual((self.names(), self.started(), self.ticks(), list((self.tmp / ".claude" / "spawned").glob("*-held-*"))),
+                         (["st-s2"], [], [], []), "a dry run and a refusal start nothing, tick nothing and leave nothing")
+        entry = self.tmp / ".claude" / "flowkit" / "waiting" / "st-s2.json"
+        entry.write_text(json.dumps({**json.loads(entry.read_text()), "at": int(time.time()) - 4 * 86400 - 60}))
+        code, answer, err = self.start("done", self.KEY)
+        self.assertEqual((code, answer["result"], answer["name"], answer["story"], answer["step"], answer["ticked"], answer["tickError"]),
+                         (0, "started", "st-s2", "st", self.KEY, True, None), err)
+        self.golden("done-started.json", answer)
+        self.assertEqual((self.names(), self.ticks()), ([], [self.KEY]))
+        line, = self.started()
+        self.assertEqual((line[1:6], line[-1].splitlines()[-1]),
+                         (["--remote-control", "--model", "sonnet", "--effort", "high"], "Today: the next slice."))
+        self.assertRegex(self.told(line), r'\AThis session waited for a to-do of the user\'s, "Approve the plan\.", and started because the user '
+                         r"marked it done on \d{4}-\d\d-\d\d \d\d:\d\d\. .*it allows no command\. .*\nIts brief was saved on "
+                         r"\d{4}-\d\d-\d\d \d\d:\d\d, 4 days before this start: check the brief's facts against the tree first\.\Z")
+        self.assertRegex(self.story().read_text(), r"\n> launched st-s2 · \S+ \S+ · by you\n")
+
+    def test_a_second_done_starts_nothing_twice(self):
+        self.close("st-s1", "st-s2")
+        self.assertEqual(self.start("done", self.KEY)[0], 0)
+        self.assertEqual(len(self.started()), 1)
+        self.runs("st-s2")
+        for path in (self.tmp / ".claude" / "flowkit").glob("board-ticks.json"):
+            path.unlink()  # as if the first one's tick had failed
+        code, answer, err = self.start("done", self.KEY, "--dry-run")
+        self.assertEqual((code, answer["result"], answer["ticked"], self.ticks()), (0, "dry-run", False, []), err)
+        self.away()  # nothing is started, so no gate applies
+        code, answer, err = self.start("done", self.KEY)
+        self.assertEqual((code, answer["result"], answer["ticked"], answer["session"]["id"], self.ticks(), self.started()),
+                         (0, "ticked", True, SID, [self.KEY], []), err)
+        self.assertEqual(answer["text"], "st-s2 runs already: the to-do alone was marked done")
+        self.golden("done-ticked.json", answer)
+
+    def test_a_session_flowkit_spawn_alone_finds_running_is_not_started_again(self):
+        self.close("st-s1", "st-s2")
+        self.agents([{"name": "st-s2", "sessionId": SID, "pid": os.getpid(), "kind": "background", "id": "abc123"}])
+        self.assertEqual(self.start("next", "st-s2")[0], 4)
+        code, answer, err = self.start("done", self.KEY)
+        self.assertEqual((code, answer["result"], answer["text"], self.ticks(), self.started()),
+                         (0, "ticked", "st-s2 runs or is being started already: the to-do alone was marked done", [self.KEY], []), err)
+
+    def test_a_tick_that_fails_says_so_and_the_start_stands(self):
+        self.close("st-s1", "st-s2")
+        ticks = self.tmp / ".claude" / "flowkit" / "board-ticks.json"
+        ticks.write_text(json.dumps({"version": 2, "ticks": {}}))
+        code, answer, err = self.start("done", self.KEY)
+        self.assertEqual((code, answer["result"], answer["ticked"]), (0, "started", False), err)
+        self.assertIn("is no ticks file of version 1", answer["tickError"])
+        self.assertIn("st-s2 was started, and the to-do was not marked done: ", err)
+        self.assertEqual(len(self.started()), 1)
+        self.runs("st-s2")
+        code, answer, err = self.start("done", self.KEY)
+        self.assertEqual((code, answer["refused"], answer["ticked"], self.started()), (1, "failed", False, []), err)
+        self.assertIn("is no ticks file of version 1", answer["tickError"])
+
+    def test_of_two_to_dos_that_hold_one_session_the_one_marked_is_ticked(self):
+        self.close("st-s1", "st-s2")
+        self.handoff("record", "st", stdin=f"## st-s3 · 2026-12-01 09:40\nSession: {SID} · Repo: {self.shop}\nNext: none\nFOR ME\n"
+                     f"1. Say which day suits.{PARTS}\n   Starts: st-s2\n")
+        self.assertEqual(self.waiting()["waiting"][0]["step"], "st|st-s3|say which day suits.")
+        code, answer, err = self.start("done", self.KEY)
+        self.assertEqual((code, answer["result"], answer["step"], self.ticks(), len(self.started())), (0, "started", self.KEY, [self.KEY], 1), err)
+        self.runs("st-s2")
+        code, answer, err = self.start("done", "st|st-s3|say which day suits.")
+        self.assertEqual((code, answer["result"], len(self.ticks()), self.started()), (0, "ticked", 2, []), err)
+
+    def test_a_step_a_final_report_copied_is_one_to_do_with_it(self):
+        self.close("st-s1", "st-s2")
+        self.handoff("record", "st", stdin=f"## Final report · 2026-12-01 10:00\nFOR ME\n1. Approve the plan.{PARTS}\n")
+        copy = "st|Final report|approve the plan."
+        self.assertEqual(self.waiting()["waiting"][0]["step"], copy)
+        for key in (self.KEY, copy):
+            self.assertEqual(self.start("done", key, "--dry-run")[1]["step"], key)
+        code, answer, err = self.start("done", copy, self.KEY)
+        self.assertEqual((code, answer["step"], self.ticks()), (0, copy, sorted([copy, self.KEY])), err)
+
+    def test_a_launch_the_gate_queues_is_ticked_and_its_session_is_told_once_it_starts(self):
+        (self.config / "capacity.conf").write_text(f"[{self.shop}]\nresource simulator = a device check\n")
+        lease = self.tmp / ".claude" / "capacity" / "resources" / "simulator.json"
+        lease.parent.mkdir(parents=True)
+        lease.write_text(json.dumps({"session": f"launch:{os.getpid()}", "name": "other-s2", "taken": time.time()}))
+        self.close("st-s1", "st-s2", header="Needs: simulator\n")
+        code, answer, err = self.start("done", self.KEY)
+        self.assertEqual((code, answer["result"], answer["queue"]["position"], answer["ticked"], self.ticks(), self.names()),
+                         (11, "queued", 1, True, [self.KEY], []), err)
+        code, again, err = self.start("done", self.KEY)
+        self.assertEqual((code, again["result"], again["session"], again["text"]),
+                         (0, "ticked", None, "st-s2 waits in the launch queue already: the to-do alone was marked done"), err)
+        self.close("st-s1", "st-s2", header="Needs: simulator\n", step="Approve the plan once more.")  # saved again: the gate knows it
+        code, again, err = self.start("done", "st|st-s1|approve the plan once more.")
+        self.assertEqual((code, again["result"], len(self.ticks())), (0, "ticked", 2), err)
+        entry, = (self.tmp / ".claude" / "capacity" / "queue").glob("*.json")
+        self.assertEqual(self.started(), [])
+        lease.unlink()
+        code, answer, err = self.spawn("--from-queue", entry.stem, *json.loads(entry.read_text())["argv"])
+        self.assertEqual((code, answer["result"]), (0, "started"), err)
+        line, = self.started()
+        self.assertIn('"Approve the plan.", and started because the user marked it done', self.told(line))
+
+    def test_a_session_may_mark_it_and_is_named(self):
+        self.close("st-s1", "st-s2", rung="--model opus --effort max")
+        self.runs("shop-coord")
+        self.agents([{"name": "shop-coord", "sessionId": SID, "pid": os.getpid(), "kind": "interactive", "status": "busy"}])
+        inside = {"CLAUDECODE": "1", "CLAUDE_PID": str(os.getpid())}
+        code, answer, err = self.start("done", self.KEY, "--confirm", "opus/max", **inside)
+        self.assertEqual((code, answer["refused"], answer["confirm"], answer["ticked"], self.names()), (13, "effort", None, False, ["st-s2"]),
+                         "a session says yes to no effort above xhigh")
+        self.close("st-s1", "st-s2")
+        code, answer, err = self.start("done", self.KEY, **inside)
+        self.assertEqual((code, answer["result"], answer["ticked"]), (0, "started", True), err)
+        line, = self.started()
+        self.assertIn("started because the session shop-coord marked it done on ", self.told(line))
+        self.assertIn(f" · by shop-coord ({SID})\n", self.story().read_text())
+
+    def test_an_effort_above_xhigh_needs_the_yes(self):
+        self.close("st-s1", "st-s2", rung="--model opus --effort max")
+        code, answer, err = self.start("done", self.KEY)
+        self.assertEqual((code, answer["refused"], answer["confirm"], answer["ticked"], self.ticks()), (13, "effort", "opus/max", False, []), err)
+        code, answer, err = self.start("done", self.KEY, "--confirm", "opus/max")
+        self.assertEqual((code, answer["result"], answer["ticked"]), (0, "started", True), err)
+
+    def test_what_is_no_to_do_with_a_start_is_refused_and_ticks_nothing(self):
+        self.close("st-s1", "st-s2")
+        self.handoff("record", "st", stdin=f"## st-s3 · 2026-12-01 09:40\nSession: {SID} · Repo: {self.shop}\nNext: none\nFOR ME\n"
+                     f"1. Read the notes.{PARTS}\n")
+        self.handoff("save-prompt", "st-s5", stdin="Repo: x\n\nToday: y\n")
+        prompt = self.tmp / ".claude" / "spawned" / "st-s5.md"
+        self.handoff("record", "st", stdin=f"## st-s4 · 2026-12-01 09:41\nNext: pending st-s5\nPrompt: {prompt} — launch: cd {self.shop} "
+                     f"&& claude -n st-s5\nFOR ME\n1. Tap the screen.{PARTS}\n   Starts: st-s5\n")
+        for keys, code, word, text in ((["nope|s1|a"], 2, "story", "no story 'nope'"), (["st|approve the plan."], 2, "usage", "not a step's key"),
+                                       ([], 2, "usage", "called wrongly"), ([self.KEY, "--why", "x"], 2, "usage", "called wrongly"),
+                                       ([self.KEY, "st|st-s4|tap the screen."], 2, "usage", "these to-dos hold 2 sessions, st-s2, st-s5"),
+                                       (["st|st-s3|read the notes."], 16, "gone", "`flowkit-board tick <key>` marks it done"),
+                                       (["st|st-s3|a step that is none"], 16, "gone", "no session waits behind this to-do")):
+            got, answer, err = self.start("done", *keys)
+            self.assertEqual((got, answer["refused"], answer["ticked"], list(answer)), (code, word, False, KEYS + DONE), (keys, err))
+            self.assertIn(text, answer["text"])
+        self.assertEqual(self.start("discard", "st-s2")[0], 0)
+        code, answer, err = self.start("done", self.KEY)
+        self.assertEqual((code, answer["refused"], answer["step"], answer["ticked"]), (16, "gone", self.KEY, False), err)
+        self.assertIn("`flowkit-board tick <key>` marks the to-do done without it", answer["text"])
+        self.golden("refused-done-gone.json", answer)
+        self.assertEqual((self.ticks(), self.started(), self.names()), ([], [], ["st-s5"]))
 
 
 @unittest.skipUnless(shutil.which("tmux"), "needs tmux")

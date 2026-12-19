@@ -5043,6 +5043,7 @@ START = """flowkit-start: a session started by a program of yours, with no termi
   flowkit-start waiting
   flowkit-start found
   flowkit-start next <name> [--confirm <model>/<effort>] [--dry-run]
+  flowkit-start done <step key>... [--confirm <model>/<effort>] [--dry-run]
   flowkit-start tmux <workspace> [--dry-run]
   flowkit-start new <name> --folder <path> [--folder <path>…] [--target <server>/<session>]
                     [--story <slug>…] (--take <session> | [<prompt file>] [--confirm <model>/<effort>])
@@ -5084,7 +5085,16 @@ next        one of them, started: the story's session <name>, with its saved pro
             on the model and the effort its close picked (the launch line in the story file, not
             the ladder asked again). Once it is started or queued it waits no more, as after a
             close of its own or another close of the session that left it; its story's final
-            report ends nothing.
+            report ends nothing. Its system prompt says how old its brief is.
+done        a to-do marked done, and the session it holds started: <step key> is the key of a FOR ME
+            step (`key` in `flowkit-board snapshot`, `step` in waiting) that ends in `Starts: <name>`;
+            with it any keys of its copies. The session is started as next starts it, and once that
+            went or was queued every key given is ticked (`flowkit-board tick`); a start that is
+            refused ticks nothing. A session that runs or waits in the launch queue already is not
+            started again: the keys are ticked alone (result `ticked`, exit 0). A start that went with
+            a tick that did not is exit 0 (11 queued) with `ticked` false and why in `tickError`. The
+            session's system prompt names the to-do, says who marked it done (you, or the session
+            this is called from) and that this allows no command, and how old its brief is.
 tmux        the tmux server of the workspace's `target = <server>/<session>`, when none runs:
             started by tmux_cmd= of handoff.conf and by nothing else, since flowkit knows no
             restore of yours and a server started beside one would keep it from running. The
@@ -5160,15 +5170,14 @@ The answer is one JSON object on stdout, every key there whatever the answer (nu
 nothing to say); what flowkit-spawn prints goes to stderr with the lines about the rung.
 
   result    started, queued, refused or dry-run; from tmux also up (a server runs: nothing done),
-            from new --take also taken, from discard also discarded, from todo-walk --at and --end
-            also noted
+            from new --take also taken, from discard also discarded, from done also ticked (the
+            session ran or was queued already), from todo-walk --at and --end also noted
   exit      the exit code
   refused   why not, one word: usage, workspace (not listed), folder, away, rung, conf, effort,
-            gone (next, discard: no session of that name waits; todo-walk: not the walkthrough
-            started last), inside, exists (new: the name is
-            listed), story (new, discard: no such story), session (new --take: no running session
-            answers),
-            and flowkit-spawn's: driver, outside, nowhere, running, coordinator, busy, dirty,
+            gone (next, discard: no session of that name waits; done: the to-do holds none that
+            does; todo-walk: not the walkthrough started last), inside, exists (new: the name is
+            listed), story (new, discard, done: no such story), session (new --take: no running
+            session answers), and flowkit-spawn's: driver, outside, nowhere, running, coordinator, busy, dirty,
             untrusted, start, exited, lock, unstarted, server, restore, held, queued, failed,
             interrupted
   text      the sentence that goes with a refusal or a queued launch, for a person
@@ -5194,14 +5203,20 @@ nothing to say); what flowkit-spawn prints goes to stderr with the lines about t
             says what was written): names (the starts ended, or to be), file (their story's file,
             null without one), lines (what is or would be appended), entries (the files under
             waiting/ that go), written
+  step, ticked, tickError
+            in the answer of done alone: the key given that holds the session (null before one is
+            found), whether this call ticked the keys (false for a refusal and a dry run), and why
+            flowkit-board did not
 
 Exit codes are flowkit-spawn's, and six of its own (12, 13, 14, 16, 17 and 18):
 
   0   started, a dry run answered, a list printed, (tmux) a server that runs already, (new)
-      a session taken, or (discard) a start discarded
+      a session taken, (discard) a start discarded, or (done) a to-do ticked whose session ran
+      or was queued already
   1   not started, and not queued
   2   called wrongly, a workspace that is not listed (new: one that is), no folder, a value of
-      handoff.conf that cannot be used (tmux: no tmux_cmd= line), or (new, discard) no such story
+      handoff.conf that cannot be used (tmux: no tmux_cmd= line), or (new, discard, done) no such
+      story
   3   no place to launch in: not inside tmux and the workspace has no `target`
   4   a session of that name runs, or the workspace has a coordinator (new --take: the session is
       another workspace's; discard: a session of that name runs, so it waits for no start;
@@ -5213,8 +5228,8 @@ Exit codes are flowkit-spawn's, and six of its own (12, 13, 14, 16, 17 and 18):
   13  the effort needs --confirm, or cannot be confirmed here
   14  rung_cmd is set and gave no rung
   15  a launch hold is set
-  16  no session of that name waits (next, discard); todo-walk --at and --end: the name is not the
-      walkthrough started last, or it ended
+  16  no session of that name waits (next, discard), or none behind that to-do (done);
+      todo-walk --at and --end: the name is not the walkthrough started last, or it ended
   17  tmux is not started from inside a Claude Code session
   18  new --take: no running session answers to the word, or more than one does
   19  flowkit-spawn's: the launch waits in the queue already (refused `queued`); `text` names its
@@ -5225,6 +5240,8 @@ START_KEYS = ("result", "exit", "refused", "text", "kind", "model", "effort", "r
 TMUX_KEYS = (*START_KEYS, "tmux")  # the keys of `flowkit-start tmux`'s answer: the same, and the server's state
 NEW_KEYS = (*START_KEYS, "new")  # the keys of `flowkit-start new`'s answer: the same, and what is written
 DISCARD_KEYS = (*START_KEYS, "discard")  # the keys of `flowkit-start discard`'s answer: the same, and what is ended
+DONE_KEYS = (*START_KEYS, "step", "ticked", "tickError")  # the keys of `flowkit-start done`'s answer: the same, and the to-do's tick
+BOARD_TICK = 30  # seconds `flowkit-board tick` has
 PLAIN = ("low", "medium", "high", "xhigh")  # the efforts a program starts without the person's own yes
 TMUX_ASK = 120  # seconds tmux_cmd has
 SPAWN_BIN = Path(__file__).resolve().parent.parent / "bin" / "flowkit-spawn"
@@ -5777,6 +5794,88 @@ def found_answer(say=None):
     return {"coordinators": coords, "unfound": unfound, "loose": loose}
 
 
+def queued_launch(name):
+    """Whether a launch of that session waits in the capacity queue, or is being started from it."""
+    with contextlib.suppress(OSError):
+        for path in (CLAUDE / "capacity" / "queue").glob("*.json"):
+            with contextlib.suppress(OSError, ValueError, AttributeError):
+                if json.loads(path.read_text()).get("name") == name:
+                    return True
+    return False
+
+
+def done_step(keys):
+    """What `flowkit-start done <key>…` marks done: (the key given that holds a session's start, that session, the
+    step's one line), or (exit code, refusal word, sentence). A key is looked for in every section of its story, the
+    newest first: one from before a Final report that copied the step names the same to-do."""
+    held = {}
+    for key in keys:
+        slug = key.partition("|")[0]
+        if key.count("|") < 2:
+            return 2, "usage", f"not a step's key, `<story>|<section>|<its words>` as `flowkit-board snapshot` gives it: {key!r}"
+        story = story_at(slug)
+        if story is None:
+            return 2, "story", f"no story {slug!r} in {home_short(STORIES)}"
+        for section in reversed(story["sections"]):
+            text = next((t for t in section["forMe"] if f"{slug}|{section['name']}|{step_words(step_head(t))}" == key), None)
+            name = text and step_start(story, {"text": text, "section": section})
+            if name:
+                held.setdefault(name, (key, name, step_head(text)))
+                break
+    if len(held) > 1:
+        return 2, "usage", f"these to-dos hold {len(held)} sessions, {', '.join(sorted(held))}: mark one to-do done at a time, with its " \
+            "copies' keys"
+    return next(iter(held.values())) if held else (
+        16, "gone", "no session waits behind this to-do: none of its sections ends it in `Starts: <session>`; `flowkit-board tick "
+        "<key>` marks it done")
+
+
+def board_tick(keys):
+    """The keys ticked on the board, through its own command as todo_check reaches it: {"ticked", "tickError" (why
+    not)}."""
+    try:
+        done = subprocess.run([sys.executable, str(Path(__file__).resolve().parent.parent / "shims" / "flowkit-board"), "tick", *keys],
+                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                              errors="replace", timeout=BOARD_TICK)
+        why = None if done.returncode == 0 else (done.stderr.strip().splitlines() or [f"flowkit-board ended with exit {done.returncode}"])[-1]
+    except subprocess.TimeoutExpired:
+        why = f"flowkit-board gave no answer in {BOARD_TICK} seconds"
+    except (OSError, ValueError) as e:
+        why = f"flowkit-board could not be run ({e})"
+    return {"ticked": why is None, "tickError": why}
+
+
+def lasted(seconds):
+    """A time that passed, in its largest whole unit: `4 days`, `1 hour`, `12 minutes`."""
+    for unit, size in (("day", 86400), ("hour", 3600), ("minute", 60)):
+        n = int(seconds // size)
+        if n > 0:
+            return f"{n} {unit}{'s' if n > 1 else ''}"
+    return "under a minute"
+
+
+def held_facts(entry, to_do, who):
+    """What a session that waited for its start is told in its system prompt: the to-do whose Done started it (None:
+    `next` did), who marked it done and that this allows no command, and how old its brief is."""
+    now, stamp = time.time(), lambda at: time.strftime("%Y-%m-%d %H:%M", time.localtime(at))
+    facts = []
+    if to_do:
+        facts.append(f"This session waited for a to-do of the user's, {json.dumps(to_do, ensure_ascii=False)}, and started because "
+                     f"{who} marked it done on {stamp(now)}. That says the thing in it has happened and nothing more: it allows no "
+                     "command. One that was refused before, and any other that needs the user's yes, is asked for in this session.")
+    if isinstance(entry["at"], (int, float)):
+        facts.append(f"Its brief was saved on {stamp(entry['at'])}, {lasted(now - entry['at'])} before this start: check the brief's "
+                     "facts against the tree first.")
+    return "\n".join(facts)
+
+
+def caller_name(inside):
+    """Who calls: "you" from outside any session, else the session's name, "a session" where it has none (`inside`:
+    in_session's answer)."""
+    who = session_file(os.environ.get("CLAUDE_PID", "")).get("name") if inside else "you"
+    return who if isinstance(who, str) and who else "a session"
+
+
 def start(argv):
     """`handoff.py start …`, which bin/flowkit-start runs: the answer as one JSON object on stdout
     and the exit code (START has both). The gates of its own come before anything is asked of
@@ -5790,7 +5889,7 @@ def start(argv):
     known = {}
 
     def out(code, **fields):
-        keys = TMUX_KEYS if argv[0] == "tmux" else NEW_KEYS if argv[0] == "new" else DISCARD_KEYS if argv[0] == "discard" else START_KEYS
+        keys = {"tmux": TMUX_KEYS, "new": NEW_KEYS, "discard": DISCARD_KEYS, "done": DONE_KEYS}.get(argv[0], START_KEYS)
         print(json.dumps({key: {**known, **fields}.get(key) for key in keys} | {"exit": code}), flush=True)
         return code
 
@@ -5850,7 +5949,9 @@ def start(argv):
              **({"--folder": 1, "--target": 1, "--take": 1, "--story": 1} if verb == "new" else {}),
              **({"--story": 1, "--why": 1} if verb == "discard" else {})}
     many = ("--folder", "--story") if verb == "new" else ()  # given once for each value
-    opts, words, wrong = {}, [], verb not in ("coord", "session", "next", "tmux", "new", "discard")
+    opts, words, wrong = {}, [], verb not in ("coord", "session", "next", "done", "tmux", "new", "discard")
+    if verb == "done":
+        known.update(ticked=False)
     while args:
         word = args.pop(0)
         # a flag is no option's value; --about's is free text, a `-` at its start too
@@ -5863,7 +5964,8 @@ def start(argv):
             words.append(word)
     coord, take = verb in ("coord", "new"), opts.get("--take")
     kind = "coord" if coord else KINDS.get(opts.get("--kind") or "") if verb == "session" else None
-    if wrong or not (0 if verb == "discard" else 1) <= len(words) <= (2 if verb in ("coord", "session", "new") else 1) \
+    if wrong or not (0 if verb == "discard" else 1) <= len(words) <= (
+            2 if verb in ("coord", "session", "new") else len(words) if verb == "done" else 1) \
             or (verb == "session" and (kind in (None, "coord") or ("--story" in opts) == ("--single" in opts))) \
             or (verb in ("next", "discard") and words and not SAFE.match(words[0])) \
             or (verb == "discard" and not words and "--story" not in opts) \
@@ -5872,7 +5974,7 @@ def start(argv):
                    if key in opts):
         return refuse(2, "usage", "called wrongly: flowkit-start workspaces | waiting | found | coord <workspace> [<prompt file>] | session "
                       "<workspace> --kind <kind> (--story <slug> | --single) [--name <name>] [--about <line>] [<prompt file>] | next "
-                      "<name> | tmux "
+                      "<name> | done <step key>… | tmux "
                       "<workspace> | new <name> --folder <path>… [--target <server>/<session>] [--story <slug>…] (--take <session> "
                       "| [<prompt file>]) | discard (<name> [--story <slug>] | --story <slug>) [--why <text>] | todo-walk [<workspace>] "
                       "[--order <task>,…] | todo-walk --name <name> (--at <task> | --end), with [--repo "
@@ -5888,13 +5990,34 @@ def start(argv):
             12, "away", f"you are marked away since {flag['stamp']} (set by {flag['by']}), and nothing is started "
             "while that flag is in effect: `flowkit-away back` clears it", **more)
 
-    if verb == "next":
+    def ticked_alone(how):
+        """`done` on a to-do whose session was started before: nothing is started, the keys given are ticked."""
+        marked = {} if dry else board_tick(words)
+        if marked.get("tickError"):
+            return refuse(1, "failed", f"{name} {how} already: nothing was started, and the to-do was not marked done: "
+                          f"{marked['tickError']}", **marked)
+        return out(0, result="dry-run" if dry else "ticked", text=f"{name} {how} already: the to-do alone "
+                   f"{'would be' if dry else 'was'} marked done", **marked)
+
+    to_do = None
+    if verb in ("next", "done"):
         name = words[0]
+        if verb == "done":
+            found = done_step(words)
+            if isinstance(found[0], int):
+                return refuse(*found)
+            key, name, to_do = found
+            known.update(step=key, story=key.partition("|")[0])
         known.update(name=name)
-        entry = next((e for e in waiting() if e["name"] == name), None)
+        entry = next((e for e in waiting() if e["name"] == name and (not to_do or e["story"] == known["story"])), None)
+        runs = next((row for row in sessions() if row.get("name") == name), None) if to_do else None
+        if runs or to_do and not entry and queued_launch(name):  # nothing is started, so no gate applies
+            known.update(workspace=backend.workspace(known["story"], "", "", "", listed)[0], session=taken(runs) if runs else None)
+            return ticked_alone("runs" if runs else "waits in the launch queue")
         if not entry:
             return refuse(16, "gone", f"no session named {name!r} waits for a start: it was started, it closed, or its saved "
-                          "prompt is gone (`flowkit-start waiting` lists what waits)")
+                          "prompt is gone (`flowkit-start waiting` lists what waits)"
+                          + ("; `flowkit-board tick <key>` marks the to-do done without it" if to_do else ""))
         repo, prompt, story = entry["repo"] or "", entry["prompt"], entry["story"]
         wanted = entry["workspace"] if entry["workspace"] in listed else backend.workspace(story or "", "", "", repo, listed)[0]
         known.update(kind=entry["kind"], story=story, workspace=wanted)
@@ -5935,7 +6058,7 @@ def start(argv):
     if away():
         return 12
     compact, orders = "", None
-    if verb == "next":  # the rung its close picked, as the launch line in the story file has it
+    if verb in ("next", "done"):  # the rung its close picked, as the launch line in the story file has it
         model, effort = entry["model"] or "", entry["effort"] or ""
         rung, what = f"{model}/{effort}" if effort else model, f"session {name}"
         known.update(model=model or None, effort=effort or None, rung=f"the close of {entry['by']}")
@@ -5966,12 +6089,22 @@ def start(argv):
         return refuse(13, "effort", f"{what} is at {needs}: an effort above xhigh is started only with --confirm {needs}, which "
                       "a program passes once the person said yes to that model and that effort"
                       + (f" (--confirm {opts['--confirm']} names another rung)" if "--confirm" in opts else ""))
-    named = verb != "next" or wanted != backend.DEFAULT  # an entry's `default` is nothing named: asking for it would file the story there
+    facts = None
+    if verb in ("next", "done") and not dry:  # kept while its launch waits in the queue, which starts it with the same file
+        facts = SPAWNED / f"{name}-held-{time.strftime('%Y%m%d-%H%M%S')}.md"
+        who = caller_name(in_session()) if to_do else ""
+        who = {"you": "the user", "a session": who}.get(who, f"the session {who}")
+        try:
+            SPAWNED.mkdir(parents=True, exist_ok=True)
+            facts.write_text(held_facts(entry, to_do, who) + "\n", encoding="utf-8")
+        except OSError as e:
+            return refuse(1, "failed", f"{home_short(facts)} was not written: {e}")
+    named = verb not in ("next", "done") or wanted != backend.DEFAULT  # an entry's `default` is nothing named: asking for it would file the story there
     line = [str(SPAWN_BIN), "--json", "--no-wait", *(["--workspace", wanted] if named else []), "--repo", repo,
             *(["--name", name] if name else []), *(["--about", opts["--about"]] if "--about" in opts else []),
             *(["--model", model] if model else []), *(["--effort", effort] if effort else []),
             *(["--coord", *(["--compact", compact] if compact else []), *(["--orders", str(orders)] if orders else [])] if coord
-              else ["--story", story] if story else ["--single"])]
+              else ["--story", story] if story else ["--single"]), *(["--orders", str(facts)] if facts else [])]
 
     def spawn(trial, env=None):
         """flowkit-spawn's answer to the launch, a dry run where `trial`: (its exit code, the keys to
@@ -6004,6 +6137,14 @@ def start(argv):
         if stop is not None:
             return stop
     code, answer = spawn(dry)
+    if facts and code != 11:
+        facts.unlink(missing_ok=True)
+    if to_do and code is not None and answer.get("refused") in ("running", "queued"):  # started before, as flowkit-spawn alone sees it
+        return ticked_alone("runs or is being started" if answer["refused"] == "running" else "waits in the launch queue")
+    if to_do and not dry and code in (0, 11):
+        answer.update(board_tick(words))
+        if answer["tickError"]:
+            say(f"{name} was {'started' if code == 0 else 'queued'}, and the to-do was not marked done: {answer['tickError']}")
     if verb == "new" and code != 0:  # its workspace is written by now
         answer = unled(answer) if code is None else {**answer, "text": unled(answer.get("text") or "its coordinator did not start")}
     return refuse(1, "failed", answer) if code is None else out(code, **answer)
@@ -6025,8 +6166,7 @@ def start_discard(name, opts, dry, listed, refuse, out):
         return refuse(2, "usage", "from inside a Claude Code session a discard says why: --why <text>, which its line keeps")
     if slug and not (STORIES / f"{slug}.md").is_file():
         return refuse(2, "story", f"no story {slug}: {home_short(STORIES / f'{slug}.md')} is not there", name=name or None, story=slug)
-    who = session_file(os.environ.get("CLAUDE_PID", "")).get("name") if inside else "you"
-    by = f"by {who if isinstance(who, str) and who else 'a session'}" + (f": {why}" if why else "")
+    by = f"by {caller_name(inside)}" + (f": {why}" if why else "")
     live = {info.get("name") for info in sessions()}
 
     def owner(word):
@@ -6124,11 +6264,8 @@ def todo_walk_running(walk):
     if walk is None or walk["end"]:
         return None
     name = walk["start"]["name"]
-    with contextlib.suppress(OSError):
-        for path in (CLAUDE / "capacity" / "queue").glob("*.json"):
-            with contextlib.suppress(OSError, ValueError, AttributeError):
-                if json.loads(path.read_text()).get("name") == name:
-                    return "queued"
+    if queued_launch(name):
+        return "queued"
     try:
         rows = backend.agents()
     except (OSError, ValueError, subprocess.SubprocessError):
