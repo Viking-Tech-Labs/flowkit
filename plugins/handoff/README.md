@@ -77,8 +77,8 @@ that holds longer rewrites the time). `FLOWKIT_IGNORE_HOLD=1` skips the wait; `-
 says the launch would wait. A close or `/handoff:spawn` that finds the file runs the launch as a
 background task, since the wait can outlast the Bash tool's timeout.
 
-Outside tmux nothing launches: the close prints the launch line under FOR ME and records the
-prompt as pending. After a launch the closing session leaves the repo alone.
+Outside tmux nothing launches: the close records the prompt as pending, behind a FOR ME step that
+asks for a place to launch in (since 0.49.0; "A to-do that holds a start", below). After a launch the closing session leaves the repo alone.
 
 Whichever copy of `flowkit-spawn` is called, the installed release answers: a session keeps the
 plugin directory it started with, and an older cache directory can sit before the newest on the
@@ -706,6 +706,11 @@ is yours to send, from the app or your terminal: a session's `tell` opens with i
 and `hand`, which write none, refuse it from a session (exit 5). Leave It is `flowkit-session leave
 <session>`: nothing is typed, and the ask in the session's pane stays.
 
+New in 0.49.0, and not yet stable: a close never hands such a command to you as a step. A session that still
+needs it makes the call once more as the last of its turn, before its close, so that Allow Once can
+answer it, and closes once it ran; one whose work goes on without it gives the command to the next
+session, in its prompt, and that session asks the same way. No ended session is resumed for it.
+
 ## Two logins on one config folder
 
 New in 0.10.0. Claude Code keeps who is logged in in one file, `.claude.json`: inside
@@ -1321,8 +1326,10 @@ FOR ME
   It is one session's name with nothing after it, read only as a step's very last words, so that no
   sentence makes one; a session is held by one step (where two open ones name it, either starts it).
   `flowkit-start done <the step's key>` is the press ("Starting from a program", below): it starts the
-  session behind `next`'s gates and ticks the step once that went. `handoff.py record` holds a close to
-  it, and each refusal names the way out:
+  session behind `next`'s gates and ticks the step once that went. What flowkit writes itself holds a
+  start the same way: a watch that ended with a session behind it ("Watches") and a launch the
+  capacity queue gave up ("Capacity"). `handoff.py record` holds a close, and a watch's or the queue's
+  section, to it, and each refusal names the way out:
   - `Next: pending <name>` needs the step that holds `<name>`, in this close or an open one of an earlier
     close, or your own word against the start: `Waits: your word: <what you said>`. What waits for a slot,
     a device or a busy checkout is launched, since the capacity gate queues it, and what a command can
@@ -1332,7 +1339,7 @@ FOR ME
   - A Final report keeps every open step that holds a session that waits, in its words or in another
     step with that session's `Starts:`; the line itself it may lose, since a reader takes it from the
     section that wrote the step.
-  - No step of a close or a Final report hands you a line that starts or resumes a session or adds a
+  - No step of any section hands you a line that starts or resumes a session or adds a
     watch (`claude -n …`, `claude -r …`, `flowkit-spawn …`, `flowkit-start next …`, `flowkit-launch …`,
     `flowkit-capacity start …`, `flowkit-watch add …`) in its one line, its What to do or its What to
     expect. What happened may name one, and `claude` alone, which trusts a new folder, is yours to run.
@@ -1785,8 +1792,29 @@ on those events only.
 that died) puts its entry back under its id, so it keeps its place: tried again 5 minutes on,
 the first line that try printed as its `why` (`launch failed: …`), logged as `requeue`, and at the
 first failure a `> launch failed <name> · … · queued again` line in the story file. After 6 failed
-tries it leaves the queue (`give-up`), the story file says to launch it by hand and a notification
-tells you. A launch whose tmux session is not there and may not be made yet (see
+tries it leaves the queue (`give-up`) and a notification tells you. New in 0.49.0, and not yet stable:
+its start is then yours again, behind a to-do ("A to-do that holds a start"), in a section the queue
+writes into the story file once its lock is free. The section stands under the queue's own name for the
+launch, `queue-<id>`, with a `Watch:` line as a watch's has, so nothing takes it for the session's close:
+
+```
+## queue-12 · 2026-12-19 08:10
+Watch: demo-s2 not started after 6 tries 08:10
+Next: pending demo-s2
+Prompt: /Users/me/.claude/spawned/demo-s2.md — launch: cd /Users/me/shop && claude -n demo-s2 "$(cat /Users/me/.claude/spawned/demo-s2.md)"
+Waits: the launch queue gave it up after 6 tries: repo has uncommitted changes; commit them first (or --force)
+DONE - nothing new
+FOR ME - Look at why demo-s2 does not start: repo has uncommitted changes.
+   What happened: the launch queue tried demo-s2 6 times, 5 minutes apart, and no session came up; the last try said: repo has uncommitted changes; commit them first (or --force).
+   Why you: the queue gives a launch up after that, and what stops this one it cannot clear.
+   What to do: clear that in `/Users/me/shop`; once demo-s2 may start, mark this done; if it is not wanted any more, run `flowkit-start discard demo-s2` first.
+   What to expect: demo-s2 starts once this is marked done; where it still cannot start, you are told why.
+   Starts: demo-s2
+OPEN - demo-s2 has not started: repo has uncommitted changes; commit them first (or --force)
+LEFT - see the close that launched demo-s2
+```
+
+(Before, the story file said to launch it by hand.) A launch whose tmux session is not there and may not be made yet (see
 [Workspaces](#workspaces)) is no failed try either: its entry stays queued with `waits` (`restore`
 or `server`) and the reason as its `why`, logged as `wait`, looked at again 5 minutes on for as
 long as it takes, and the story file gets one `> queued` line per thing waited for. A drained
@@ -2154,8 +2182,8 @@ flowkit-watch add --story <slug> --check '<command>' --name <n> --at 'YYYY-MM-DD
   `xhigh` capped, whether or not you are away. With no green (red, its date passed, a broken check),
   or a launch that did not start, the start is yours again: the watch's section says `Next:
   pending <name>` with its `Prompt:` and `Waits:` lines, as a close that launched nothing does,
-  so `flowkit-start waiting` lists it again, with the prompt's own model and effort, and FOR ME
-  carries its launch line. Not when the story file shows that session launched since the watch
+  so `flowkit-start waiting` lists it again, with the prompt's own model and effort, and its FOR ME
+  step holds that start (since 0.49.0, below; before, the step carried the launch line). Not when the story file shows that session launched since the watch
   was registered, by anything but this watch's own launch: DONE says so instead. This holds for
   every `--check` watch with an `--on-green` prompt, timed or not.
 - `flowkit-watch drop <name>` discards the start with the watch: the section says `Next: none`
@@ -2273,6 +2301,44 @@ the merge a `flowkit-watch add` line. Three changes:
   on-green was not run, your call: …`), as an end after the merge does. `flowkit-watch add` for a
   request whose watch sleeps arms that watch again in place.
 
+New in 0.49.0, and not yet stable: an end with a session behind it is one to-do. A watch with an
+`--on-green` prompt that ends with that session not started asks you whether it still starts, in one
+step that holds the start ("A to-do that holds a start"): marked done, the session starts.
+
+```
+## app!12 · 2026-12-19 16:05
+Watch: merged; main pipeline red 16:04 · sha abc1234 · 41 min · https://gitlab.com/g/p/-/merge_requests/12
+Next: pending app-s2
+Prompt: /Users/me/.claude/spawned/app-s2.md — launch: cd /Users/me/app && claude -n app-s2 --model opus --effort high "$(cat /Users/me/.claude/spawned/app-s2.md)"
+Waits: the watch app!12 ended with no green: merged; main pipeline red
+DONE - nothing new
+FOR ME - Decide whether app-s2 still starts: merged; main pipeline red.
+   What happened: merged; main pipeline red at 16:04, for https://gitlab.com/g/p/-/merge_requests/12; app-s2 was to start on its green.
+   Why you: what its target branch does after the merge is reported, never fixed, and whether it still starts is your word.
+   What to do: look at https://gitlab.com/g/p/-/pipelines/7; once app-s2 may start, mark this done; if it is not wanted any more, run `flowkit-start discard app-s2` first.
+   What to expect: app-s2 starts once this is marked done; nothing more comes from this watch.
+   Starts: app-s2
+OPEN - merged; main pipeline red; app-s2 waits for your word
+LEFT - <the registering close's LEFT>
+```
+
+- The start is kept whatever ended the watch and whatever it watched: a red check or its date passed, a
+  ref's red, a launch that did not start, a request closed without a merge, a broken watch, seven days
+  asleep, a target branch red, or with no result, after the merge. Before, a check's alone was kept. A
+  watch that sleeps on its end, or goes on past a blocked merge, has the start with it, and asks nothing.
+- So is the start of a watch that used to end with a line alone: one whose fix slice closed without
+  registering the next watch, or is gone (a section under the same name as its red's), and one that
+  slept while another watch of its request, without its on-green, was added.
+- A prompt from outside `~/.claude/spawned/` is copied into it at that end, since you may start the
+  session days later. One whose prompt is gone starts nothing: its step says so and holds no start.
+- An `--on-green-run` command that was not run, or failed, stays in the step as yours to run, unless it
+  starts a session or adds a watch itself: then What happened: names it, and no step hands it to you.
+- That adding a check's watch again takes the step and the start off your list stands under What to
+  expect:, as something a session does.
+- `handoff.py record` reads a watch's section as a close's. One it refuses, for words a check printed
+  say, is appended as it is, and its start is kept. A section's only step has no number before it
+  (`FOR ME - Look at …`), so a report that copies it under a number has the same words.
+
 **Registering.** `add` runs in the tree that was pushed and arms the sha of `@{u}`, not `HEAD`: a
 close commits its docs after the push. It asks the code host nothing, so a close never waits for the
 network. It keeps `glab`'s path (`gh`'s for GitHub) from the session's PATH, the tree and its
@@ -2369,7 +2435,7 @@ which stands for no promise.
   Watch: merge blocked: conflict 16:09 · sha abc1234 · 45 min · https://gitlab.com/g/p/-/merge_requests/12
   Next: watching app!12#2
   DONE - nothing new
-  FOR ME - 1. merge blocked: conflict: https://gitlab.com/g/p/-/merge_requests/12
+  FOR ME - Look at app!12: merge blocked: conflict. <its four parts, as below>
   OPEN - merge blocked: conflict; app!12#2 waits for the merge
   LEFT - <the registering close's LEFT>
   ```
@@ -2382,8 +2448,8 @@ which stands for no promise.
   another, at a commit that holds the merge (a later push superseded it), is judged by that newest
   one, and its line says so. Both on GitLab only; before the merge a `manual` pipeline stays a
   report, since a manual job there is a real gate. A red target is reported, never fixed (a fix there is a
-  new merge request: your call), with the `--on-green` that was not run printed in FOR ME as
-  your call too. Every end after the merge begins `merged; ` (new in 0.28.0), no result in six
+  new merge request: your call), with the `--on-green-run` command that was not run as your call too
+  and, since 0.49.0, the `--on-green` session behind that step. Every end after the merge begins `merged; ` (new in 0.28.0), no result in six
   hours, a broken and a dropped watch too: the board reads the request as merged there.
   Then, when the tree is the main checkout on that branch, clean and nobody works in it (read
   as for a fix slice's tree: a coordinator that sits there is nobody), it
@@ -2427,7 +2493,7 @@ which stands for no promise.
   Watch: red again after one fix: rspec 16:40 · sha def5678 · 9 min · https://gitlab.com/g/p/-/merge_requests/12
   Next: watching app!12#3
   DONE - nothing new
-  FOR ME - 1. Look at app!12: red again after one fix: rspec.
+  FOR ME - Look at app!12: red again after one fix: rspec.
      What happened: red again after one fix: rspec at 16:40, for https://gitlab.com/g/p/-/merge_requests/12
      Why you: the watch starts one fix slice for a red, and the request is red again after it.
      What to do: look at https://gitlab.com/g/p/-/pipelines/7
@@ -2444,7 +2510,7 @@ which stands for no promise.
   app!12#3)` takes the step off your list, and the answer is handled as any is (green readies, runs
   and starts what the first watch was given; a new red is told once more). Seven days asleep end it
   with a section of its own, `asleep 7 days with no change: …`, whose step takes the place of the
-  first and names an on-green that was not run. `flowkit-watch list` shows since when it sleeps and
+  first and names an on-green command that was not run, or holds the start of its session. `flowkit-watch list` shows since when it sleeps and
   on what. A request closed without a merge, an end after the merge, a broken watch and a drop are
   never slept on.
 - `flowkit-watch drop <name>` ends a watch with a section of its own (`Watch: dropped`); one with an
@@ -2499,8 +2565,8 @@ New in 0.35.0, and not yet stable: every FOR ME step a watch writes in its own s
 from the watch's own facts, under the step's one line: `What happened:` (which request, what its
 pipeline did, which job failed, what merged), `Why you:` (what is blocked on you, or why no session
 can do it) and `What to do:` (the one thing, with its link), as "What a close writes" has them. New
-in 0.39.0: a fourth, `What to expect:`, what the watch does next and what you will see (a launch
-it could not make starts once you run its line; a watch armed again writes its own section when
+in 0.39.0: a fourth, `What to expect:`, what the watch does next and what you will see (a session
+it did not start starts once you mark the step done, since 0.49.0; a watch armed again writes its own section when
 that pipeline ends; nothing more comes from a watch that ended); the one line is a plain sentence
 with the request it is about, its commands and the failed command's words under What to do and
 What happened, never "see DONE".
