@@ -26,6 +26,8 @@ pipeline and closed: a script polls it and no session waits. `<name>` is the wat
 session's (`app!12`, then `app!12#2` after a fix), so `claude agents` never lists it. When the
 pipeline ends, the watch writes its own section under that name (green, red with the fix slice it
 started as `Next: started <name>`, or what it reports to the user) and rings you the same way.
+One that ends with a session it was to start writes `Next: pending <name>` and one step, `Decide
+whether <name> still starts: …`, that holds that start.
 A watch that waits for a merge which a conflict or a switched-off auto-merge blocks writes that
 as a section too, with a FOR ME and `Next: watching <name>#2`: the watch goes on under that name,
 a promise like the first. So does one whose end before the merge can still change (a second red,
@@ -36,11 +38,17 @@ end `<name>` left: that end's FOR ME steps and its `Next: pending` start give no
 and `<new>` is a promise like the first.
 `flowkit-watch list` prints the watches still open.
 
+**A launch given up.** A section `queue-<id>`, its `Watch:` line saying `<name> not started after …
+tries`, is the launch queue's, no session's: the launch it names failed for good, its
+`Next: queued <name>` is no promise any more, and `<name>` waits for the user again, behind the
+section's step `Look at why <name> does not start: …`.
+
 **On a message.** Read the file and print one line per section you have not reported yet:
 `<name> — <what landed, a few words> · FOR ME <n> · Next <…>`. Nothing else; keep the turn short.
 
 **The final report.** Write it when both hold: every name in a `Next: started …`, `Next: queued …`
-or `Next: watching …` line has its own section, and no session of the story is busy or waiting
+or `Next: watching …` line has its own section (a queued one that a `queue-<id>`
+section gave up aside), and no session of the story is busy or waiting
 (`claude agents --json` lists each session's `name` and `status`; the story's sessions are the names in
 the file, a watch's name aside). A watch can take an hour, and one that waits for a merge up to
 seven days: until its section is in there is no final report, however quiet the story is; asked
@@ -62,23 +70,33 @@ close in the same four blocks:
   report. An approval (a merge, a release, a production command) stays a step that asks for the
   user's word and names no session to type it into. Copy each step whole from the section that wrote it, its one line and its parts as the story file
   has them; where several sections ask the same, the newest wording. Where that section gave it
-  three parts, add the fourth, `What to expect:`, last. A step of your own (several folded into
-  one, or a `Next: pending <name>` with no later section, its launch line verbatim under What to
-  do, unless a `> discarded <name>` line below that close says the user or a session ended that
-  start) has the same four parts, each label on a line of its own indented three spaces:
+  three parts, add the fourth, `What to expect:`, last. A step may end in one line more,
+  `Starts: <name>`: a saved session waits for that step and starts when the user marks it done. Copy
+  that line with the rest, last and alone on its line; a list that leaves such a step out leaves
+  its session with nothing to start it. A step of your own (several folded into one) has the same
+  four parts, each label on a line of its own indented three spaces, and holds the one session that
+  the steps it folds held; steps that hold two sessions stay two:
 
-      1. Start st-s3, which waits for you.
-         What happened: st-s2 closed with the prompt of st-s3 saved, and nothing launched it.
-         Why you: its effort needs your yes.
-         What to do: run `cd /Users/me/shop && claude -n st-s3 "$(cat /Users/me/.claude/spawned/st-s3.md)"`.
-         What to expect: a minute; st-s3 takes the next slice, and its close reaches this file.
+      1. Approve the importer's plan.
+         What happened: st-s2 wrote the plan and saved the prompt of the slice after it.
+         Why you: the plan sets the file format, which is yours to decide.
+         What to do: read `/Users/me/shop/docs/importer.md`, then mark this done.
+         What to expect: ten minutes; st-s3 starts once this is marked done, and builds the reader.
+         Starts: st-s3
+
+  Never write a step that starts or resumes a session, and never put a line that does into one
+  (`claude -n …`, `claude -r …`, `flowkit-spawn …`, `flowkit-watch add …`): a step of an older
+  section that gives the user such a line is copied without it, ending in `Starts: <name>` where
+  `flowkit-start waiting` lists that session, and goes under OPEN where it asks for nothing else.
 
   A step's one line is one plain sentence, verb first, that keeps the person or the request it is
   about (`!78`, `(message to <Name>)`), with no path, no command and no aside naming the session it
   came from: the board names the section a step came from. A list inside a step uses `-`.
 - OPEN: what is still blocked, and on what, and each step FOR ME left out because it tells the
   user to tell a session something, as "<what to tell> for <session>: <the section that wrote
-  it>", for the coordinator to send. Name every session a `started` line promised that
+  it>", for the coordinator to send. Name every saved session that no step holds, as "<name> waits
+  for a start: <its `Waits:` words>": a `Next: pending <name>` with no later section of its name, no
+  `> launched <name>` and no `> discarded <name>` line below it. Name every session a `started` line promised that
   never wrote a section and no longer runs: it ended without `/handoff:close`. In a report asked
   for early, name every watch still open.
 - LEFT: what is left on the story after the last section, measured against the `Chain end:`
@@ -89,7 +107,9 @@ Write it with `python3 <handoff.py> record <slug>`, the report on stdin, its fir
 one asked for before both hold; never append it yourself. `record` refuses, writing nothing, a
 heading the board does not read, a FOR ME step without its four labels, with no line before
 them or with `What to expect:` not last, and one that tells the user to tell a session
-something, and names the step: fix the report and record it again.
+something, and names the step: fix the report and record it again. It refuses as well a report that
+leaves out an open step a saved session waits for, a `Starts:` that is not the step's last line, and a
+step that gives the user a line that starts or resumes a session or adds a watch.
 Then print it, and send a push notification when that tool exists: `<slug>: all done — <n> for
 you` when LEFT is "nothing left", else `<slug>: stopped short — <n> for you`. A later section
 after a final report means the story went on: report it like any other, and write a new final

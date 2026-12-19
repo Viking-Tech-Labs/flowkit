@@ -9,7 +9,9 @@ of the plan remain after this one. `Kind:` is one word for the slice's kind of w
 `capacity.conf` may give a weight (`weight implementation = 2`), so the gate knows what the chain
 counts: with a ladder plugged in, the ladder's kind for the slice (step 6); a word of that file's
 own where one fits the slice better (`test` for a slice that is a device test). All three stay
-in the header, before its first blank line.
+in the header, before its first blank line. The `Refused:` line hands on a command auto mode
+refused and this session went on without (step 2), whole: the next session asks for it itself,
+since no brief is the user's yes to it.
 
 ```
 Repo: <absolute path>   Session: <next session's name>[   Story: <slug>][   Report-to: <session>]
@@ -29,6 +31,8 @@ Verified facts: <bullets>
 
 What the docs do not say: <bullets: what exists only in this session's head>
 
+[Refused: `<the command, whole>`, by auto mode: <its reason>; where the work needs it, make that call yourself]
+
 Today: <the slice, in order, with the check that proves each item done>
 
 Don't: <scope fences: files or areas not to touch, things already decided>
@@ -36,6 +40,9 @@ Don't: <scope fences: files or areas not to touch, things already decided>
 Keep Today's items as a checklist in your replies and tick them as you go; check it before
 ending any turn. A text-only message is a progress report, not the end: while an item is
 open, keep working or say what blocks it.
+
+A command auto mode refuses that the work still needs is the last call of your turn, before the
+close: the user allows it once, it runs, and you go on.
 
 [Chain end: <the story's line>[; this slice is the chain's LAST: it does that work, then closes without `spawn`; where it pushed, its close registers the watch (step 9a) and nobody waits for the pipeline]]
 Stop when: <done condition>, or when a step needs the user's hands; then close with
