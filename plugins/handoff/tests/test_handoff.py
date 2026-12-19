@@ -1897,6 +1897,16 @@ class Handoff(unittest.TestCase):
         self.assertEqual((out.returncode, out.stdout), (0, "spawned: 3 prompt copies older than 30 days removed\n"))
         self.assertEqual(sorted(f.name for f in store.iterdir()), ["s2.md", "s3-20261027-120000.md"])
         self.assertEqual(self.handoff("refresh", str(PLUGIN)).stdout, "")
+        # the copy a session waits with stays while its to-do is open, and goes once nothing waits for it
+        held, entry = store / "s4-20260926-120000.md", self.tmp / "claude" / "flowkit" / "waiting" / "s4.json"
+        entry.parent.mkdir(parents=True, exist_ok=True)
+        entry.write_text(json.dumps({"name": "s4", "prompt": str(held)}))
+        (entry.parent / "s5.json").write_text('{"name": "s5", "prompt": 3}')
+        held.write_text("x\n")
+        os.utime(held, (old, old))
+        self.assertEqual((self.handoff("refresh", str(PLUGIN)).stdout, held.exists()), ("", True))
+        entry.unlink()
+        self.assertIn("1 prompt copy older than 30 days removed", self.handoff("refresh", str(PLUGIN)).stdout)
 
     def installed_kit(self):
         """A sandbox HOME and config dir with the kit installed (its tmux.conf in place)."""

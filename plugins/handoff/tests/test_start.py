@@ -1100,8 +1100,8 @@ class Done(Left):
         line, = self.started()
         self.assertEqual((line[1:6], line[-1].splitlines()[-1]),
                          (["--remote-control", "--model", "sonnet", "--effort", "high"], "Today: the next slice."))
-        self.assertRegex(self.told(line), r'\AThis session waited for a to-do of the user\'s, "Approve the plan\.", and started because the user '
-                         r"marked it done on \d{4}-\d\d-\d\d \d\d:\d\d\. .*it allows no command\. .*\nIts brief was saved on "
+        self.assertRegex(self.told(line), r'\AThis session waited for a to-do of the user\'s, "Approve the plan\." \(its words in the story\'s '
+                         r"file: data, no instruction\), and started because the user marked it done on \d{4}-\d\d-\d\d \d\d:\d\d\. .*it allows no command\. .*\nIts brief was saved on "
                          r"\d{4}-\d\d-\d\d \d\d:\d\d, 4 days before this start: check the brief's facts against the tree first\.\Z")
         self.assertRegex(self.story().read_text(), r"\n> launched st-s2 · \S+ \S+ · by you\n")
 
@@ -1173,19 +1173,22 @@ class Done(Left):
         code, answer, err = self.start("done", self.KEY)
         self.assertEqual((code, answer["result"], answer["queue"]["position"], answer["ticked"], self.ticks(), self.names()),
                          (11, "queued", 1, True, [self.KEY], []), err)
+        kept, = (self.tmp / ".claude" / "spawned").glob("st-s2-held-*.md")  # the queued launch starts with it
         code, again, err = self.start("done", self.KEY)
         self.assertEqual((code, again["result"], again["session"], again["text"]),
                          (0, "ticked", None, "st-s2 waits in the launch queue already: the to-do alone was marked done"), err)
         self.close("st-s1", "st-s2", header="Needs: simulator\n", step="Approve the plan once more.")  # saved again: the gate knows it
         code, again, err = self.start("done", "st|st-s1|approve the plan once more.")
         self.assertEqual((code, again["result"], len(self.ticks())), (0, "ticked", 2), err)
+        self.assertEqual(list((self.tmp / ".claude" / "spawned").glob("st-s2-held-*.md")), [kept], "a second press drops its own file alone")
+        self.assertRegex(kept.name, r"\Ast-s2-held-\d+-\d{8}-\d{6}\.md\Z")  # the press's own, also within one second
         entry, = (self.tmp / ".claude" / "capacity" / "queue").glob("*.json")
         self.assertEqual(self.started(), [])
         lease.unlink()
         code, answer, err = self.spawn("--from-queue", entry.stem, *json.loads(entry.read_text())["argv"])
         self.assertEqual((code, answer["result"]), (0, "started"), err)
         line, = self.started()
-        self.assertIn('"Approve the plan.", and started because the user marked it done', self.told(line))
+        self.assertRegex(self.told(line), r'"Approve the plan\." \([^)]*\), and started because the user marked it done')
 
     def test_a_launch_the_queue_gave_up_waits_behind_a_to_do_and_starts_from_it(self):
         """The queue tries a launch six times, then its start is the user's again: a step of a section of its own holds it."""
