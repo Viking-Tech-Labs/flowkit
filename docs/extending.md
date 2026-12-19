@@ -262,7 +262,9 @@ session's name, `## <title> · <session> · <YYYY-MM-DD HH:MM>`. It is that sess
 its name, where the words after the heading's last ` · ` before the time are a session the file
 names (a `> launched` line, a `> handover` line, a `Next:` line) and the section has a `Next:` line,
 as every close has. Any other heading with a ` · ` in it, a note that ends in a session's name among
-them, is read by all its words, as before. Cases: `plugins/handoff/tests/fixtures/handover-windows.json`.
+them, is read by all its words, as before. A FOR ME step under such a close has the session's name
+in its `key` from then on, where it had the whole heading's words: a tick set on it under a board of
+0.24.0 or older comes off once. Cases: `plugins/handoff/tests/fixtures/handover-windows.json`.
 
 New in handoff 0.49.0, and not yet stable: a FOR ME step may hold a session's start. Its last words are
 then `Starts: <session>`, a line of its own under `What to expect:` and indented as that one is, with one
@@ -1669,9 +1671,12 @@ until a release's notes say they stay, and while they do `version` does not coun
   `plugins/handoff/tests/fixtures/limit-records.json`, which the board's tests read too: hold a
   reader of your own to it. New in board 0.25.0 and `handoff` 0.50.0, and not yet stable: `waits`,
   `true` where nothing continues the stop by itself any more, so that it waits for you: a kind
-  flowkit does not continue, its tries used up (`gave-up`; a login's second stop), `unreachable`, any
-  API error while `autoretry` is off; `false` while a waiter, Claude Code's own wait or a claim has
-  it, and once it went on. A board of 0.24.0 or older gives none: there take `gave-up`, `unreachable`
+  flowkit does not continue, its tries used up (`gave-up`; a login's second stop), `unreachable` (a
+  usage limit's or an API error's: no tmux pane), any API error while `autoretry` is off or while
+  you are at the computer and the session is no coordinator's, its waiter alive or not, and a usage
+  limit whose resume is off (Claude Code's own wait may still continue that one: flowkit does not
+  look); `false` while a waiter that would type, Claude Code's own wait or a claim has it, and once
+  it went on. A board of 0.24.0 or older gives none: there take `gave-up`, `unreachable`
   and every API error but `server_error` and `overloaded` as waiting for you.
 - `refused` on every session, in `stories[].sessions` and in `loose` (new in board 0.22.0, not yet
   stable), with `handoff` 0.45.0: the command auto mode refused on which the session ended its turn,
