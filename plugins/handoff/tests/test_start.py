@@ -1051,7 +1051,8 @@ class Recorded(Left):
         self.handoff("record", "st", stdin=self.section("st-s1", forme=step.format(
             "Trust the folder.", "run `cd /Users/me/shop && claude` once and accept the prompt", "c")))
         watch = "## app!7 · 2026-12-01 09:40\nWatch: red 09:40 · sha 1234567\nNext: none\nDONE - red\nFOR ME - "
-        self.handoff("record", "st", stdin=watch + step.format("Start st-s2.", "run `flowkit-spawn --story st /Users/me/a.md`", "c") + "\n")
+        said = self.refused(watch + step.format("Start st-s2.", "run `flowkit-spawn --story st /Users/me/a.md`", "c") + "\n")
+        self.assertIn("FOR ME step 1 of app!7, ", said, "a watch's section is read as a close")
 
 
 RUNTIME = shutil.which("bun") or shutil.which("node") and not subprocess.run(

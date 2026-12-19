@@ -4498,13 +4498,13 @@ LAUNCH_STEP = re.compile(
 
 
 def launch_in_for_me(text):
-    """Why a FOR ME step of a close or a Final report hands the user a line that starts or resumes a session or adds a
-    watch (LAUNCH_STEP, in its one line, its What to do or its What to expect), or None: no to-do is about a session, a
-    saved one starts when the to-do it waits for is marked done. What happened: and Why you: may name such a command. A
-    watch's section is not read."""
+    """Why a FOR ME step of a close, a Final report or a watch's section hands the user a line that starts or resumes a
+    session or adds a watch (LAUNCH_STEP, in its one line, its What to do or its What to expect), or None: no to-do is
+    about a session, a saved one starts when the to-do it waits for is marked done. What happened: and Why you: may name
+    such a command."""
     close = story_read(text.encode("utf-8", errors="replace"))
     for section in close["sections"] if close else []:
-        for n, said in enumerate([] if section["watch"] else section["forMe"], 1):
+        for n, said in enumerate(section["forMe"], 1):
             found = next(filter(None, (LAUNCH_STEP.search(where) for where in (
                 step_head(said), step_part(said, "What to do"), step_part(said, "What to expect")) if where)), None)
             if found:
@@ -4533,7 +4533,7 @@ def starts_unheld(slug, text):
     the story's (held_starts), or the user's own word against the start (WORD_HELD); and a step of a close names a
     session this record saves (pending_prompts) or one that waits already and that this record does not end (waits). A
     Final report's list stands for the steps before it, so it keeps each open one that holds a session that waits: the
-    step in its words, or another that ends in that session's name. A watch's section is not read."""
+    step in its words, or another that ends in that session's name. A watch's section is read as a close."""
     close = story_read(text.encode("utf-8", errors="replace"))
     held = held_starts(slug, story_at(slug))
     wait = {entry["name"]: entry["by"] for entry in waiting() if entry["story"] == slug}
@@ -4543,8 +4543,6 @@ def starts_unheld(slug, text):
             found = STEP_STARTS.search(said)
             if found:
                 own.setdefault(found.group(1), (n, said))
-        if section["watch"]:
-            continue
         if section["final"]:
             words = {step_bare(said) for said in section["forMe"]}
             for name, steps in held.items():
@@ -4663,8 +4661,8 @@ def waits(slug, by, text):
     backend.WAITING, which `flowkit-start waiting` lists and `flowkit-start next` starts. First the
     story's entries this close ends: the closing session's own (it ran) and those its earlier close
     left (it closes again); another session's close, a watch's section and the Final report end
-    none (a reporter writes that report while the session still waits, its launch line under
-    FOR ME), but for the section of a watch added again (watch.py's rearmed), which is recorded
+    none (a reporter writes that report while the session still waits, and keeps the step that
+    holds it), but for the section of a watch added again (watch.py's rearmed), which is recorded
     under the name of the end it took over and so ends the entry that end left. Then an entry for
     the record's `Next: pending <name>` with its
     `Prompt:` line, whose launch line gives the folder, the model and the effort as the close

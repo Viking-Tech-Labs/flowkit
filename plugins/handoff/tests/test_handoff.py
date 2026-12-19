@@ -426,7 +426,7 @@ class Handoff(unittest.TestCase):
         handoff = self.module()
         for case in json.loads((PLUGIN / "tests" / "fixtures" / "watch-lines.json").read_text(encoding="utf-8")):
             for check in (handoff.steps_unwhole(case["section"]), handoff.relay_in_for_me(case["section"]),
-                          handoff.message_unsaved("st", case["section"])):
+                          handoff.message_unsaved("st", case["section"]), handoff.launch_in_for_me(case["section"])):
                 self.assertIsNone(check, case["case"])
         world = json.loads((PLUGIN.parent / "board" / "tests" / "fixtures" / "steps.json").read_text(encoding="utf-8"))["lines"]
         for name, lines in world.items():  # its final report goes through record in the board's tests; its closes are older
