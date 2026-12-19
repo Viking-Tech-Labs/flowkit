@@ -2650,6 +2650,7 @@ class Lines(Watch):
     of the words that is meant, FLOWKIT_RENEW_FIXTURES=1 writes the file anew: read its diff."""
 
     def test_every_line_a_watch_writes_is_a_case_of_the_fixture(self):
+        self.env["TZ"] = "UTC"  # the add stamps its copy of the prompt, whose path a line holds
         prompt = self.tmp / "st-next.md"
         prompt.write_text("Repo: /r   Session: st-next   Story: st\nModel: opus   Effort: high\n\nPin it.\n")
         self.add("--mr", MR, "--until", "merged", "--on-green-run", "echo pin", "--on-green", str(prompt),
