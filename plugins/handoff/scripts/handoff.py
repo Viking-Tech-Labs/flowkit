@@ -1538,22 +1538,14 @@ def at_rest(rec):
 
 
 def continue_session(rec, text):
-    """Type `text` as the session's next prompt, or resume a background one with it, once every
-    check passes: still at rest, the pane is the live process's, not in copy mode, no draft."""
+    """Resume a background session with `text` as its next prompt, once it is idle."""
     if not session_file(rec["pid"], rec["session"]):
         return False
-    if rec.get("background"):
-        row = next((a for a in backend.agents() if isinstance(a, dict) and a.get("sessionId") == rec["session"]), None)
-        if row is None or backend.mode(row) != "idle":
-            return False
-        wake("", text, sid=rec["session"])
-        return True
-    if not at_rest(rec):
+    row = next((a for a in backend.agents() if isinstance(a, dict) and a.get("sessionId") == rec["session"]), None)
+    if row is None or backend.mode(row) != "idle":
         return False
-    found = TMUX.locate(pid=rec["pid"])
-    if found is None or found.copy or draft(found):
-        return False
-    return TMUX.type(found, text) == ""
+    wake("", text, sid=rec["session"])
+    return True
 
 
 def retry_text(rec):
@@ -1582,10 +1574,11 @@ def retry_wait(sid):
     while it waits. It waits the next step of RETRY_STEPS (minutes, then every 30) and types one
     continue, which is its own probe: the next error starts a waiter that keeps the count, and the
     next Stop deletes the record. Gives up 12 hours after the first error. A stop on the login it
-    types at the first step, as a usage limit's waiter does (limit_continue: never over a dialog).
-    It takes the stop under the records' lock before it types (limit_take), as `flowkit-session
-    continue` does, and ends once that has continued it. While it waits the record's `resume` says
-    whether it would type as things are now (api_resumes): the board reads it."""
+    types at the first step. It types as a usage limit's waiter does (limit_continue: only into a
+    free prompt box, never over a dialog). It takes the stop under the records' lock before it
+    types (limit_take), as `flowkit-session continue` does, and ends once that has continued it.
+    While it waits the record's `resume` says whether it would type as things are now
+    (api_resumes): the board reads it."""
     rec = retry_record(sid)
     if not rec or not rec.get("pid"):
         return
@@ -1643,7 +1636,7 @@ def retry_wait(sid):
                 time.sleep(min(5, unit / 12))
                 continue
             if now_seen == seen:
-                typed = limit_continue(rec, retry_text(rec)) == "" if rec["kind"] == LOGIN_STOP else continue_session(rec, retry_text(rec))
+                typed = limit_continue(rec, retry_text(rec)) == ""
                 retry_update(sid, lambda r: r and (continued(r, at) if typed else {**r, "typing": None}))
                 if typed:
                     return

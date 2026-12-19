@@ -621,7 +621,9 @@ has a waiter of its own (see "Usage limits"); anything else (an invalid request)
 New in 0.50.0, and not yet stable: a stop on the login (`authentication_failed`, "Login reached its
 time limit") gets one try, since the saved login often works again by then: about two minutes after it
 flowkit types the same line, under the same switch and for the same sessions as after a server error,
-and never over a dialog or into a box with no prompt, where it looks again every 30 minutes. A login
+and never over a dialog or into a pane that shows no prompt box, where it looks again every 30 minutes.
+That holds for every continue of this waiter now: before, the line after a server error was held
+back by copy mode and a draft alone, and went into a pane with a dialog open. A login
 stop after that try (or after Continue Now, `flowkit-session continue`) gets none until a turn of the
 session has ended cleanly: it waits for you. The record says for each API error whether flowkit
 continues it as things are now (`resume`), which the board's `limit` gives as `waits`. A session whose turn

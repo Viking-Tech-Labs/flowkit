@@ -164,7 +164,7 @@ user's sessions, so it is off until the user turns it on.
    for a coordinator, which it continues while the user is at the computer too, and only on
    `server_error` and `overloaded`, one waiter per session waits 2, 5, 10, 20 and
    30 minutes, then every 30, for up to 12 hours, and types one line asking the session to carry
-   on, never while the session is busy, its pane is in copy mode or holds a draft; a background
+   on, never while the session is busy, its pane is in copy mode, holds a draft or shows a dialog; a background
    session is resumed with that line instead; an output-token-limit stop gets one continue asking
    for smaller pieces, and a stop on the login one, two minutes after it. Without it, the error is still recorded and the tab labelled `error`.
 2. Ask with AskUserQuestion: turn it on (recommended), or leave it off. Without the
