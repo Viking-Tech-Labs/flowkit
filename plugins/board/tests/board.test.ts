@@ -1221,7 +1221,7 @@ test('each target\'s state is worked out from its window, and a hand-over with n
     state: 'queued',
     doneAt: null,
     targets: [
-      { story: 'queued', at: NOW - 5 * HOUR, how: 'launch', name: 'queued-s1', askedBy: null, state: 'queued', queuePlace: 2, eta: 1786700200000, requests: [], outputs: [], closedAt: null },
+      { story: 'queued', at: NOW - 5 * HOUR, how: 'launch', name: 'queued-s1', askedBy: null, state: 'queued', queuePlace: 2, eta: 1786700200000, requests: [], outputs: [], closedAt: null, needs: { steps: [], sessions: [] } },
     ],
     reply: null,
   })
@@ -1251,6 +1251,38 @@ test('each target\'s state is worked out from its window, and a hand-over with n
   const windows = Object.entries(HANDED).flatMap(([name, text]) => windowsOf(name, text, NOW - HOUR))
   const handed = [{ id: 'aaaaaaa3', at: NOW - HOUR, session: null, name: null, workspace: 'nowhere', text: 'x' }]
   expect(exportOf(all, buildSnapshot(all, undefined, new Map(), NOW), { handed, windows }).handovers.map(h => [h.state, h.workspace])).toEqual([['working', 'default']])
+})
+
+test('a target says what holds it at needs-you: its open steps, the step that holds a start, and who asks', () => {
+  const texts = {
+    two: `# two\n${handOver('00000020', 'two-s1', 5)}${close('two-s1', 4 * HOUR, 'none', 'FOR ME\n1. Run the migration.\n2. Say which name stays.\n')}${close('two-s0', 3 * HOUR, 'none', 'FOR ME\n1. A later step.\n')}`,
+    asks: `# asks\n${handOver('00000021', 'asks-s1', 5)}> launched asks-s1 · ${stamp(5 * HOUR)} · by you\n`,
+    into: `# into\n${close('into-s1', 6 * HOUR, 'started into-s2')}${handOver('00000022', 'into', 5)}`,
+    // the close above the hand-over wrote the step that holds the start this window's close left
+    held: `# held\n${close('held-s1', 6 * HOUR, 'none', 'FOR ME\n1. Approve the plan.\n   Why you: it is yours.\n   What to expect: the slice starts.\n   Starts: held-s3\n2. An older step.\n')}${handOver('00000023', 'held-s2', 5)}${close('held-s2', 4 * HOUR, 'pending held-s3')}`,
+    words: `# words\n${handOver('00000024', 'words-s1', 5)}${close('words-s1', 4 * HOUR, 'his word on the copy')}`,
+    bare: `# bare\n${handOver('00000025', 'bare-s1', 5)}${close('bare-s1', 4 * HOUR, 'pending bare-s2')}`,
+    done: `# done\n${handOver('00000026', 'done-s1', 5)}${close('done-s1', 4 * HOUR, 'none')}`,
+  }
+  const start = waitingOf('held-s3.json', JSON.stringify({ name: 'held-s3', story: 'held', prompt: '/p/held-s3.md' })) as Waiting
+  const of = (more: Parameters<typeof handedExport>[0] = {}) =>
+    Object.fromEntries(handedExport({ waiting: [start], ...more }, texts).flatMap(h => h.targets.map(t => [t.story, [t.state, t.needs.steps, t.needs.sessions]])))
+  const keys = ['two|two-s1|run the migration.', 'two|two-s1|say which name stays.']
+  expect(of()).toEqual({
+    two: ['needs-you', ['two|two-s0|a later step.', ...keys], []],
+    asks: ['needs-you', [], ['asks-s1-id']],
+    into: ['working', [], []],
+    held: ['needs-you', ['held|held-s1|approve the plan.'], []],
+    // nothing to name: words of its own after Next:, a start no open step holds
+    words: ['needs-you', [], []],
+    bare: ['needs-you', [], []],
+    done: ['done', [], []],
+  })
+  const first = of({ ticks: { [keys[0] ?? '']: true, 'two|two-s0|a later step.': true, 'held|held-s1|approve the plan.': true } })
+  expect([first.two, first.held]).toEqual([['needs-you', [keys[1]], []], ['needs-you', [], []]])
+  // a question in the answer channel counts as its session's
+  const asked = [{ contract: 1, nonce: 'n1', session_id: 'into-s2-id', started: NOW / 1000 - 60, said: 'Which?' }]
+  expect(of({ asked }).into).toEqual(['needs-you', [], ['into-s2-id']])
 })
 
 test('a launch marked as a person\'s request: its chain by names alone, the steps it listed, the tests of its requests, its queue and asks', () => {
