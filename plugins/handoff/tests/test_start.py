@@ -1125,7 +1125,7 @@ class Done(Left):
         self.close("st-s1", "st-s2")
         self.agents([{"name": "st-s2", "sessionId": SID, "pid": os.getpid(), "kind": "background", "id": "abc123"}])
         self.assertEqual(self.start("next", "st-s2")[0], 4)
-        code, answer, err = self.start("done", self.KEY)
+        code, answer, err = self.start("done", self.KEY, CLAUDECODE="1")  # its entry is still there: the board ticks it all the same
         self.assertEqual((code, answer["result"], answer["text"], self.ticks(), self.started()),
                          (0, "ticked", "st-s2 runs or is being started already: the to-do alone was marked done", [self.KEY], []), err)
 
@@ -1236,6 +1236,9 @@ class Done(Left):
         self.assertEqual((code, answer["refused"], answer["confirm"], answer["ticked"], self.names()), (13, "effort", None, False, ["st-s2"]),
                          "a session says yes to no effort above xhigh")
         self.close("st-s1", "st-s2")
+        code, out, err = self.run_it(PLUGIN / "shims" / "flowkit-board", "tick", self.KEY, **inside)
+        self.assertEqual((code, out, self.ticks(), self.names()), (1, "", [], ["st-s2"]), "its plain tick would leave st-s2 unstarted")
+        self.assertIn("`flowkit-start done <key>` starts st-s2 and ticks the step", err)
         code, answer, err = self.start("done", self.KEY, **inside)
         self.assertEqual((code, answer["result"], answer["ticked"]), (0, "started", True), err)
         line, = self.started()

@@ -117,6 +117,7 @@
             "kind": "session"
           },
           "checked": null,
+          "starts": null,
           "ticked": true,
           "tickedAt": null,
           "dropped": false,
@@ -134,6 +135,71 @@
         "held-report",
         "held-s1",
         "held-s2"
+      ],
+      "creator": null,
+      "about": null,
+      "markedPriority": false,
+      "aboutProposed": null,
+      "asks": []
+    },
+    {
+      "story": "importer",
+      "state": "needs-you",
+      "why": "launch pending: importer-s2",
+      "closes": 1,
+      "touchedMs": 1786190000000,
+      "next": "pending importer-s2",
+      "steps": [
+        {
+          "key": "importer|importer-s1|approve the importer's plan.",
+          "text": "Approve the importer's plan. What happened: the plan is written and reviewed; the first slice's prompt is saved. Why you: the plan sets the file format, which is yours to decide. What to do: read `/Users/me/shop/docs/importer.md`, then mark this done. What to expect: ten minutes of reading; importer-s2 starts once this is marked done. Starts: importer-s2",
+          "from": "importer-s1",
+          "at": 1786183200000,
+          "requests": [],
+          "asksOnly": null,
+          "watch": null,
+          "later": [],
+          "askedBy": null,
+          "message": null,
+          "parts": {
+            "head": "Approve the importer's plan.",
+            "happened": "the plan is written and reviewed; the first slice's prompt is saved.",
+            "why": "the plan sets the file format, which is yours to decide.",
+            "todo": "read `/Users/me/shop/docs/importer.md`, then mark this done.",
+            "expect": "ten minutes of reading; importer-s2 starts once this is marked done.",
+            "by": "importer-s1"
+          },
+          "origin": {
+            "name": "importer-s1",
+            "at": 1786183200000,
+            "kind": "session"
+          },
+          "checked": null,
+          "starts": {
+            "name": "importer-s2",
+            "kind": "implementation",
+            "model": "opus",
+            "effort": "max",
+            "confirm": "opus/max",
+            "savedAt": 1786183200000
+          },
+          "ticked": false,
+          "tickedAt": null,
+          "dropped": false,
+          "title": null,
+          "titledAt": null,
+          "sentAt": null
+        }
+      ],
+      "links": [],
+      "tests": [],
+      "workspace": "default",
+      "sessions": [],
+      "forMeFrom": "importer-s1",
+      "members": [
+        "importer-report",
+        "importer-s1",
+        "importer-s2"
       ],
       "creator": null,
       "about": null,
@@ -231,6 +297,7 @@
             "kind": "session"
           },
           "checked": null,
+          "starts": null,
           "ticked": false,
           "tickedAt": null,
           "dropped": false,
@@ -256,6 +323,7 @@
             "kind": "session"
           },
           "checked": null,
+          "starts": null,
           "ticked": true,
           "tickedAt": 1786699500000,
           "dropped": true,
@@ -569,6 +637,7 @@
             "kind": "report"
           },
           "checked": null,
+          "starts": null,
           "ticked": true,
           "tickedAt": null,
           "dropped": false,
@@ -619,6 +688,7 @@
             "kind": "session"
           },
           "checked": null,
+          "starts": null,
           "ticked": false,
           "tickedAt": null,
           "dropped": false,
@@ -644,6 +714,7 @@
             "kind": "report"
           },
           "checked": null,
+          "starts": null,
           "ticked": false,
           "tickedAt": null,
           "dropped": false,
@@ -920,6 +991,28 @@
       "name": "held-s2",
       "text": "launch pending: held-s2",
       "at": 1786269600000,
+      "starts": [
+        {
+          "name": "held-s2",
+          "step": null
+        }
+      ],
+      "askedBy": null
+    },
+    {
+      "kind": "next",
+      "story": "importer",
+      "workspace": "default",
+      "session": null,
+      "name": "importer-s2",
+      "text": "launch pending: importer-s2",
+      "at": 1786183200000,
+      "starts": [
+        {
+          "name": "importer-s2",
+          "step": "importer|importer-s1|approve the importer's plan."
+        }
+      ],
       "askedBy": null
     }
   ],

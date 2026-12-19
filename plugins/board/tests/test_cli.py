@@ -22,7 +22,7 @@ KEY = "a|a-s1|push main."  # that step's key
 STEP_AT = 1792144800000  # and its close's time, read in UTC
 MARKS = {"requests": [], "asksOnly": None, "watch": None, "later": [], "askedBy": None, "message": None,
          "parts": None, "origin": {"name": "a-s1", "at": STEP_AT, "kind": "session"},
-         "checked": None}  # what the board reads in it: nothing, but the close it came from
+         "checked": None, "starts": None}  # what the board reads in it: nothing, but the close it came from
 AGENTS = [{"kind": "interactive", "status": "busy", "name": "a-s2", "sessionId": "x1", "cwd": "/w/app"}]
 
 # One whole export, every key of it: what the command prints for the small world below, with `at`
@@ -35,7 +35,8 @@ MR = "https://gitlab.com/g/p/-/merge_requests"
 WORKSPACES = "[billing]\ntarget = default/billing\nfolder = /Users/me/app\n\n[notes]\nfolder = /Users/me/notes\n"
 # name: (its file, its change time). demo is filed and running, side has a red watch and needs you,
 # next names a workspace that is listed no more, fresh has no close yet, late sits at a start-up
-# prompt, held left its next launch to the user, and plan's newest close is billing's coordinator's.
+# prompt, held left its next launch to the user, importer too, behind a to-do that holds it (its entry is SAVED),
+# and plan's newest close is billing's coordinator's.
 # rerun's next session waits for a time (its watch sleeps until then), smoke's for an event its
 # watch asks about since that time came. shipped and reworked have a final report a later section
 # follows: its list cuts the closes before it; shipped's one step before was ticked, so the report's
@@ -64,6 +65,12 @@ WORLD = {
              "## late-s1 · 2026-08-10 10:00\nNext: started late-s2\n\n", 1786695000),
     "held": ("> launched held-s1 · 2026-08-09 09:00\n## held-s1 · 2026-08-09 10:00\nNext: pending held-s2 (saved prompt)\n\n"
              "FOR ME\n1. Start held-s2 when you choose.\n", 1786694000),
+    "importer": ("## importer-s1 · 2026-08-08 10:00\nNext: pending importer-s2\n\nFOR ME\n1. Approve the importer's plan.\n"
+                 "   What happened: the plan is written and reviewed; the first slice's prompt is saved.\n"
+                 "   Why you: the plan sets the file format, which is yours to decide.\n"
+                 "   What to do: read `/Users/me/shop/docs/importer.md`, then mark this done.\n"
+                 "   What to expect: ten minutes of reading; importer-s2 starts once this is marked done.\n"
+                 "   Starts: importer-s2\n", 1786190000),
     "plan": ("> workspace billing-coord · 2026-08-13 06:00 · notes\n## billing-coord · 2026-08-13 06:30\nNext: none\n\n"
              "> launched plan-s2 · 2026-08-13 06:31 · by billing-coord (66666666-5555-5555-5555-555555555555)\n", 1786693500),
     "rerun": ("> workspace rerun-s1 · 2026-08-14 08:20 · billing\n> launched rerun-s1 · 2026-08-14 08:20 · by billing-coord "
@@ -135,6 +142,9 @@ ENTRIES = {"sessions": {
 WAITING = {"id": 8, "name": "fresh-s2", "story": "fresh", "tree": "/Users/me/notes", "needs": [], "left": 1,
            "queued": 1786700200.0, "by": "fresh-s1", "continuation": True, "eta": None, "waits": "server",
            "why": "no tmux server 'default' runs: start tmux, and the launch goes to its session 'notes'"}
+# importer's saved session, as handoff keeps it in flowkit/waiting: its effort is one that needs the user's yes.
+SAVED = {"name": "importer-s2", "story": "importer", "workspace": "default", "repo": "/Users/me/shop", "kind": "implementation",
+         "model": "opus", "effort": "max", "why": "the plan is the user's to approve", "by": "importer-s1", "at": 1786183200}
 # The pane late's next session was launched into, as flowkit-tmux writes it into parked.json.
 PARKED = {"pane": "%21", "tab": "late", "index": "1", "story": "late", "line": "Do you trust the files in this folder?",
           "since": 1786700300}
@@ -224,6 +234,15 @@ class BoardCommand(unittest.TestCase):
     def board(self, *args, agents=None, stdin=None):
         return subprocess.run([str(BOARD), *args], input=json.dumps(agents) if stdin is None and agents is not None else stdin,
                               capture_output=True, text=True, env=self.env)
+
+    def save(self, entry):
+        """A saved session that waits for its start: its prompt, and the entry handoff keeps of it."""
+        prompt = self.tmp / "spawned" / f"{entry['name']}.md"
+        for path, text in ((prompt, "Today: the next slice.\n"),
+                           (self.claude / "flowkit" / "waiting" / f"{entry['name']}.json", json.dumps({**entry, "prompt": str(prompt)}))):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        return prompt
 
     def snapshot(self, *args, agents=None):
         out = self.board("snapshot", *args, agents=agents)
@@ -324,6 +343,7 @@ class BoardCommand(unittest.TestCase):
             {**REVIEW_STOP, "session": REVIEW, "continues_at": {"at": 1786703580, "pid": os.getpid(), "stop": 1786700100.5}}))
         (self.claude / "flowkit" / "refused").mkdir()
         (self.claude / "flowkit" / "refused" / f"{FRESH}.json").write_text(json.dumps(FRESH_REFUSAL))
+        self.save(SAVED)
         (self.tmp / ".claude.json").write_text(json.dumps({"oauthAccount": {"accountUuid": "acct-1", "emailAddress": "me@example.com"}}))
         out = self.snapshot("--agents", "-", agents=WORLD_AGENTS)
         self.assertEqual(json.loads((self.claude / "flowkit" / "board-ticks.json").read_text()), TICKS, "the export writes nothing")
@@ -676,6 +696,62 @@ class BoardCommand(unittest.TestCase):
         ticks.unlink()
         out = self.board("untick", KEY)
         self.assertEqual((out.returncode, json.loads(out.stdout), ticks.exists()), (0, {"version": 1, "ticks": {}}, False))
+
+    def test_a_session_s_own_tick_of_a_step_that_holds_a_start_is_refused_while_that_session_waits(self):
+        """Inside a session (CLAUDECODE) `tick` writes nothing and names `flowkit-start done`, and `apply` refuses that change
+        alone; outside one a tick is the user's and starts nothing."""
+        parts = "\n   What happened: a.\n   Why you: b.\n   What to do: c.\n   What to expect: d."
+        story = self.claude / "stories" / "plan.md"
+        story.parent.mkdir(parents=True)
+        story.write_text(f"## plan-s1 · 2026-10-16 10:00\nNext: pending plan-s2\n\nFOR ME\n1. Approve Kim's plan.{parts}\n   Starts: plan-s2\n"
+                         "2. Read the notes.\n3. Push main.\n")
+        held, notes, push = (f"plan|plan-s1|{words}" for words in ("approve kim's plan.", "read the notes.", "push main."))
+        ticks = self.claude / "flowkit" / "board-ticks.json"
+        saved = {"name": "plan-s2", "story": "plan", "at": 1792144800}
+        prompt = self.save(saved)
+
+        def step(key=held):
+            return next(s for st in self.snapshot("--agents", "-", agents=[])["stories"] for s in st["steps"] if s["key"] == key)
+
+        self.assertEqual(step()["starts"], {"name": "plan-s2", "kind": None, "model": None, "effort": None, "confirm": None,
+                                            "savedAt": 1792144800000})
+        self.env["CLAUDECODE"] = "1"
+        out = self.board("tick", notes, held)
+        self.assertEqual((out.returncode, out.stdout, ticks.exists()), (1, "", False), "a step beside it is not ticked either")
+        self.assertRegex(out.stderr, r"\"plan\|plan-s1\|approve kim's plan\.\" holds the start of plan-s2, .* `flowkit-start done <key>` "
+                                     r"starts plan-s2 and ticks the step .*`flowkit-start discard plan-s2 --why <text>` first\)\. Nothing is ticked\n\Z")
+        out = self.board("apply", "-", stdin=json.dumps([{"key": held, "do": what} for what in ("tick", "drop", "sent")] + [
+            {"key": held, "do": "title", "title": "Kim's plan"}, {"key": notes, "do": "tick"}]))
+        self.assertEqual((out.returncode, [(r["do"], r["result"], r["why"]) for r in json.loads(out.stdout)["results"]]),
+                         (0, [("tick", "refused", "starts"), ("drop", "refused", "starts"), ("sent", "refused", "starts"),
+                              ("title", "applied", None), ("tick", "applied", None)]))
+        self.assertEqual((step()["ticked"], step()["starts"]["name"], step(notes)["ticked"]), (False, "plan-s2", True))
+        # what waits no more holds nothing back: its prompt gone, a live session of its name, its start discarded
+        prompt.unlink()
+        self.assertEqual((step()["starts"], self.board("tick", held).returncode, self.board("untick", held).returncode), (None, 0, 0))
+        self.save(saved)
+        live = self.claude / "sessions" / f"{os.getpid()}.json"
+        live.parent.mkdir()
+        live.write_text(json.dumps({"sessionId": "x", "name": "plan-s2", "pid": os.getpid()}))
+        self.assertEqual((self.board("tick", held).returncode, self.board("untick", held).returncode), (0, 0))
+        live.rename(live.with_name(f"{gone()}.json"))
+        self.assertEqual(self.board("tick", held).returncode, 1, "a record whose process has ended is no live session")
+        # a final report's copy without the line, and the key of the section it copies, are the same to-do
+        story.write_text(story.read_text() + f"\n## Final report · 2026-10-16 11:00\nDONE\n- it\n\nFOR ME\n1. Approve Kim's plan.{parts}\n")
+        copy = "plan|Final report|approve kim's plan."
+        self.assertEqual([self.board("tick", key).returncode for key in (copy, held)], [1, 1])
+        self.assertEqual(step(copy)["starts"]["name"], "plan-s2")
+        # the user's own tick passes and starts nothing: the session waits on, no step holds it any more, and a tick
+        # of what is ticked is refused to no one
+        del self.env["CLAUDECODE"]
+        self.assertEqual(self.board("tick", copy).returncode, 0)
+        self.assertEqual((step(copy)["ticked"], step(copy)["starts"], (self.claude / "flowkit" / "waiting" / "plan-s2.json").exists()),
+                         (True, None, True))
+        self.env["CLAUDECODE"] = "1"
+        out = self.board("apply", "-", stdin=json.dumps([{"key": copy, "do": "tick"}, {"key": copy, "do": "sent"}]))
+        self.assertEqual((self.board("tick", copy).returncode, [r["result"] for r in json.loads(out.stdout)["results"]]), (0, ["already", "applied"]))
+        (self.claude / "flowkit" / "waiting" / "plan-s2.json").unlink()
+        self.assertEqual([self.board(verb, copy).returncode for verb in ("untick", "tick")], [0, 0])
 
     def test_a_tick_keeps_the_time_it_was_set_and_an_untick_drops_it(self):
         (self.claude / "stories").mkdir(parents=True)

@@ -21,6 +21,7 @@ import {
   reportTicksOf,
   sectionOf,
   sentOf,
+  startAt,
   stepPartsOf,
   stepsOf,
   tickTimesOf,
@@ -29,12 +30,16 @@ import {
   unaboutNote,
   untickedOf,
 } from '../hooks/model.ts'
+import { liveNames, waitingIn } from './waiting.mjs'
 
 const USAGE = `flowkit-board tick <key>... | untick <key>... | carry | apply -
 
 Sets, or takes off, the tick of each FOR ME step named: a step's \`key\` in \`flowkit-board
 snapshot\`. With \`-\` as the only key they are read from stdin, as a JSON list. A tick keeps the
-time it was set, in epoch milliseconds; an untick drops it. Prints the ticks' file as it is after:
+time it was set, in epoch milliseconds; an untick drops it. A tick starts nothing: from inside a
+Claude Code session one of a step that holds a saved session's start (\`Starts: <session>\`) is
+refused while that session waits: \`flowkit-start done <key>\` starts it and ticks the step. Prints
+the ticks' file as it is after:
 {"version": ${TICKS_VERSION}, "ticks": {"<key>": true}, "at": {"<key>": <ms>}, "carry": {"at": <ms>, "keys": [...]}}.
 carry, once per file: ticks what the newest final report's cut of the steps newly
 shows on a story that showed no open step before it, and keeps those keys in \`carry\`. The Pane
@@ -44,7 +49,8 @@ apply: the changes read from stdin as a JSON list, each {"key": "<key>", "do": "
 parts' with "happened", "why" and "todo" (a line each), and any with "at": <the step's at as the
 check saw it>; or {"do": "about", "story": "<slug>", "text": "<one line>"}, which appends
 \`> about to-do-check · <time> · <text>\` to a story file whose task has no goal (with "replace": true
-whatever goal it has), and {"do": "unabout", "story": "<slug>"}, which takes its goal off. Prints
+whatever goal it has), and {"do": "unabout", "story": "<slug>"}, which takes its goal off. A tick, a
+drop or a sent that \`tick\` would refuse is refused alone, its why "starts". Prints
 {"results": [{"key", "do", "result", "why"}], "file": ...}, an about's result with "story" for "key".`
 
 // What apply can be asked to do; those in TO_STEP to a step the story files list now.
@@ -142,6 +148,17 @@ for (const story of isApply ? (stories ?? []) : []) {
   for (const step of stepsOf(story))
     steps.set(step.key, { at: step.at, text: step.text, isWatch: sectionOf(story, step)?.watch !== undefined, isLabelled: stepPartsOf(step.text) !== null })
 }
+// The saved session a step holds while it waits for its start (handoff's flowkit/waiting), for a call from inside a
+// session: its tick would leave that session with nothing to start it, so it is refused, and `flowkit-start done` starts
+// the session and ticks the step. A tick from outside a session is the user's own, which starts nothing and passes;
+// so do the Pane's and that of `flowkit-start done` itself, which call this with no CLAUDECODE.
+const waiting = process.env.CLAUDECODE && (verb === 'tick' || isApply) ? waitingIn(root) : []
+const live = waiting.length === 0 ? new Set() : liveNames(root)
+const holds = key => {
+  const story = waiting.length === 0 ? undefined : stories?.find(s => s.name === key.split('|')[0])
+  const name = story === undefined ? null : startAt(story, key)
+  return name !== null && !live.has(name) && waiting.some(w => w.name === name && w.story === story.name) ? name : null
+}
 // A part as the file keeps it: one line of at most 200 characters, cut with `…`; null for none.
 const partOf = value => (typeof value === 'string' ? aboutLine(value) : '') || null
 // A title is one line with no control character in it, shorter than its step's text.
@@ -219,6 +236,12 @@ try {
     const renewed = new Set()
     const isTicked = key => next[key] === true && (!stale.has(key) || renewed.has(key))
     for (const key of isCarry || isApply ? [] : keys) {
+      const name = verb === 'tick' && !isTicked(key) ? holds(key) : null
+      if (name !== null) {
+        throw new Error(
+          `${JSON.stringify(key)} holds the start of ${name}, which waits for it, and a tick starts nothing: \`flowkit-start done <key>\` starts ${name} and ticks the step (for a start not wanted, \`flowkit-start discard ${name} --why <text>\` first). Nothing is ticked`,
+        )
+      }
       if (verb === 'tick' && stale.has(key)) renewed.add(key)
       if (verb === 'tick') next[key] = true
       else delete next[key]
@@ -241,6 +264,7 @@ try {
       if (c.do === 'title' && !isTitle(c.title, step.text)) return done('refused', 'title')
       if (c.do === 'parts' && step.isLabelled) return done('refused', 'labelled')
       if (c.do === 'parts' && PARTS.every(p => partOf(c[p]) === null)) return done('refused', 'parts')
+      if (['tick', 'drop', 'sent'].includes(c.do) && !isTicked(c.key) && holds(c.key) !== null) return done('refused', 'starts')
       if (c.do === 'tick' || c.do === 'drop') {
         if (isTicked(c.key)) return done('already')
         if (stale.has(c.key)) renewed.add(c.key)
