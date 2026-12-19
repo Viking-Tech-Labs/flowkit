@@ -970,6 +970,38 @@ export default [
     "continue": ""
   },
   {
+    "case": "a session in no tmux pane: its waiter left it to him at its first try",
+    "now": 1786700000,
+    "pid": 4242,
+    "record": {
+      "session": "s-1",
+      "kind": "server_error",
+      "at": 1786699400,
+      "pid": 4242,
+      "name": "app-s2",
+      "attempts": 0,
+      "resume": false,
+      "state": "unreachable",
+      "typing": null
+    },
+    "waiter": false,
+    "account": null,
+    "limit": {
+      "cause": "error",
+      "error": "server_error",
+      "at": 1786699400000,
+      "state": "unreachable",
+      "reset": null,
+      "continuesAt": null,
+      "continuedAt": null,
+      "tries": 0,
+      "login": null,
+      "claim": null,
+      "waits": true
+    },
+    "continue": ""
+  },
+  {
     "case": "a record of handoff 0.49.0 or older, which says nothing of it, with no waiter",
     "now": 1786700000,
     "pid": 4242,

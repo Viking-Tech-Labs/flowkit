@@ -3364,6 +3364,28 @@ esac
             f.write("{}\n")
         self.assertEqual(self.typed(1.5), "", "the transcript moved")
 
+    def test_retry_leaves_a_session_in_no_tmux_pane_to_the_user_at_its_first_try(self):
+        """Nothing will ever type there: the record says so (`resume` off, which the board gives as `waits`) and the
+        waiter ends, where it looked again every 30 minutes for twelve hours."""
+        for error in ("authentication_failed", "server_error"):
+            self.retry_setup()
+            stub = self.tmp / "bin" / "tmux"
+            stub.write_text(stub.read_text().replace(f"'{self.pid} %7", "'999999 %7"))
+            self.api_error(error)
+            deadline = time.time() + 5
+            while time.time() < deadline and (self.record().get("state") != "unreachable"
+                                              or list((self.tmp / "claude" / "flowkit" / "retry").glob("*.lock"))):
+                time.sleep(0.05)
+            rec = self.record()
+            self.assertEqual((rec.get("state"), rec["resume"], rec.get("handled"), rec["typing"], rec["attempts"]),
+                             ("unreachable", False, None, None, 0), error)
+            self.assertEqual(list((self.tmp / "claude" / "flowkit" / "retry").glob("*.lock")), [], f"{error}: its waiter has ended")
+            self.assertEqual(self.typed(0.3), "", error)
+            log = (self.tmp / "claude" / "flowkit" / "retries.log").read_text().splitlines()
+            self.assertRegex(log[-1], r"^> retry s4 · \d{4}-\d\d-\d\d \d\d:\d\d · not continued: it does not run in a tmux pane; "
+                                      r"it waits for you$")
+            self.handoff("api-ok", stdin=json.dumps({"session_id": self.SID}))
+
     def test_retry_one_waiter_per_session_and_pid(self):
         self.retry_setup()
         lock = self.tmp / "claude" / "flowkit" / "retry" / f"{self.SID}-{self.pid}.lock"
