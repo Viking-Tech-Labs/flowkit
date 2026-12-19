@@ -3351,7 +3351,8 @@ esac
         self.assertIn("send-keys", self.typed(), "set five minutes ahead: the night has begun")
 
     def test_retry_types_nothing_unless_safe(self):
-        for kw in (dict(status="busy"), dict(screen="│ > half a thought\n"), dict(in_mode="1")):
+        for kw in (dict(status="busy"), dict(screen="│ > half a thought\n"), dict(in_mode="1"), dict(screen="no box\n"),
+                   dict(screen=self.box("❯ ", "  ❯ 1. Yes\n    2. No\n  Enter to confirm · Esc to cancel\n"))):
             self.retry_setup(**kw)
             self.api_error("server_error")
             self.assertEqual(self.typed(0.6), "", kw)
@@ -3376,11 +3377,11 @@ esac
 
     @unittest.skipUnless(shutil.which("tmux"), "needs tmux")
     def test_retry_types_into_a_real_pane_but_not_in_copy_mode(self):
-        """A throwaway tmux server whose pane runs `cat`, standing in for the session's process."""
+        """A throwaway tmux server whose pane runs `cat` behind a prompt mark, standing in for the session's process."""
         sock = f"flowkit-retry-{os.getpid()}"
         real = lambda *a: subprocess.run(["tmux", "-L", sock, *a], capture_output=True, text=True)
         self.addCleanup(real, "kill-server")
-        real("-f", "/dev/null", "new-session", "-d", "-x", "200", "-y", "20", "cat")
+        real("-f", "/dev/null", "new-session", "-d", "-x", "200", "-y", "20", "printf '> '; exec cat")
         cat = int(real("list-panes", "-F", "#{pane_pid}").stdout.split()[0])
         for copy_mode in (True, False):
             self.retry_setup()
