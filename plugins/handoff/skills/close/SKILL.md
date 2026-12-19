@@ -147,9 +147,10 @@ other session still uses them, and ends with what is ready for the user to try i
      gate queues what waits for a slot, a device or a busy checkout, or it is a watch's (step 9b).
      The one line is one
      plain sentence, verb first, that keeps the person or the request it is about (`!78`, `PR
-     36`), and holds no path, no command, no reason in brackets and no session's name (but for the yes
-     to one's effort); a step that can wait says so in the middle of that sentence (`Merge !12 once its pipeline is green`, `…,
-     after the release`, `… (optional)`). A step that asks the user to send a person a text says
+     36`), and holds no path, no command, no reason in brackets and no session's name (but for the
+     yes to one's effort); a step that can wait says so in the middle of that sentence (`Merge !12
+     once its pipeline is green`, `…, after the release`, `… (optional)`). A step that asks the user
+     to send a person a text says
      so in its one line, `(message to <Name>)`. A step never sends the user to another section, a
      DONE or "the line above" for what it needs; a list inside a step uses `-`, since a line that
      starts with a number is read as a new step. A step never tells the user to tell, ask, say to or
@@ -367,8 +368,9 @@ other session still uses them, and ends with what is ready for the user to try i
       not the user is away. With no green (red, its date passed, a check that keeps failing) its
       section asks the user whether the session still starts, a step that holds that start, and
       `flowkit-watch drop <name>` discards it.
-    - **Another session's close** is such an event, once nothing else of that session's chain takes
-      the tree: `--check "grep -q '^## <session> · ' ~/.claude/stories/<its story>.md || exit 2"`.
+    - **Another session's close** is such an event:
+      `--check "grep -q '^## <session> · ' ~/.claude/stories/<its story>.md || exit 2"`. Never for a
+      tree that session's own next slice takes: the two would share it.
     Its last line is `watching <name> · …`, ending `· asks from <time>` when `--at` lies ahead:
     step 10 writes `Next: watching <name>`, and DONE gets one line, "<next name> starts on
     <name>: <the event>", with ", from <time>" when the line gave one. A
