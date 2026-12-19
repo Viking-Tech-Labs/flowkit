@@ -39,10 +39,13 @@ KEYS = ["result", "exit", "refused", "text", "kind", "model", "effort", "rung", 
         "repo", "driver", "session", "reporter", "queue", "plan"]
 SPAWN_KEYS = [key for key in KEYS if key not in ("kind", "rung", "confirm")]
 PLACE = ["name", "id", "backend", "place", "rc", "listed", "parked"]
-WAITING = ["name", "story", "workspace", "repo", "prompt", "kind", "model", "effort", "why", "by", "at"]  # an entry of `waiting`
+WAITING = ["name", "story", "workspace", "repo", "prompt", "kind", "model", "effort", "why", "by", "at", "step",
+           "savedAt"]  # an entry of `waiting`
 TMUX = ["server", "session", "runs", "since", "settled", "sessions", "there", "command"]  # the `tmux` of `flowkit-start tmux`
 NEW = ["file", "created", "written", "lines", "target", "folders", "shared", "stories"]  # the `new` of `flowkit-start new`
 DISCARD = ["names", "file", "lines", "entries", "written"]  # the `discard` of `flowkit-start discard`
+PARTS = ("\n   What happened: the slice is saved.\n   Why you: only you can say it.\n   What to do: say it.\n   What to expect: a "
+         "minute.")
 HANDOFF = PLUGIN / "scripts" / "handoff.py"
 
 
@@ -118,6 +121,7 @@ elif args[:1] == ["--bg"]:
         text = re.sub(r"-\d{8}-\d{6}\b", "-20261201-093000", re.sub(r"\b\d\d:\d\d\b", "09:30", text))
         text = re.sub(r"\b\d{4}-\d\d-\d\d\b", "2026-12-01", text)  # a day, as `new`'s comment line has it
         text = re.sub(r'"(at|since)": \d+', r'"\1": 1796110200', text)  # a fixed time, in seconds
+        text = re.sub(r'"savedAt": \d+', '"savedAt": 1796110200000', text)  # and in milliseconds
         self.assertEqual(json.loads(text), json.loads((FIXTURES / name).read_text()), name)
 
     def away(self):
@@ -668,9 +672,8 @@ class New(Case):
         self.assertNotEqual(listed.returncode, 0, "no server was started")
 
 
-class Waiting(Case):
-    """A session a close left for the user to start: listed by `waiting`, started by `next`, ended
-    by `discard`."""
+class Left(Case):
+    """Closes of a story st that leave sessions to start."""
 
     def handoff(self, *args, stdin=""):
         done = subprocess.run([sys.executable, str(HANDOFF), *args], input=stdin, capture_output=True, text=True, env=self.env,
@@ -678,15 +681,17 @@ class Waiting(Case):
         self.assertEqual(done.returncode, 0, done.stderr)
         return done.stdout
 
-    def close(self, by, pending="", rung="--model sonnet --effort high", more="", header=""):
-        """A close of story st, recorded: with `pending`, one that drafted that session's prompt and launched nothing."""
+    def close(self, by, pending="", rung="--model sonnet --effort high", more="", header="", step="Approve the plan."):
+        """A close of story st, recorded: with `pending`, one that drafted that session's prompt and launched nothing, its
+        start behind the FOR ME step `step`."""
         lines = [f"## {by} · 2026-12-01 09:30", f"Session: {SID} · Repo: {self.shop}", "Next: none"]
         if pending:
             path = self.handoff("save-prompt", pending, stdin=f"Repo: {self.shop}   Session: {pending}   Story: st\n"
                                 f"Kind: implementation\n{header}\nToday: the next slice.\n").strip()
             lines[2:] = [f"Next: pending {pending}", f'Prompt: {path} — launch: cd {self.shop} && claude -n {pending} {rung} '
                          f'"$(cat {path})"'.replace("  ", " ")]
-        return self.handoff("record", "st", stdin="\n".join([*lines, *([more] if more else []), "DONE - a slice", ""]))
+        held = [f"FOR ME\n1. {step}{PARTS}\n   Starts: {pending}"] if pending and step else []
+        return self.handoff("record", "st", stdin="\n".join([*lines, *([more] if more else []), "DONE - a slice", *held, ""]))
 
     def waiting(self):
         code, out, err = self.run_it(START, "waiting")
@@ -695,6 +700,21 @@ class Waiting(Case):
 
     def names(self):
         return [entry["name"] for entry in self.waiting()["waiting"]]
+
+    def story(self, slug="st"):
+        return self.tmp / ".claude" / "stories" / f"{slug}.md"
+
+    def runs(self, name, sid=SID):
+        """A session of that name that runs, as Claude Code's own list of live ones has it."""
+        path = self.tmp / ".claude" / "sessions" / f"{os.getpid()}.json"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps({"sessionId": sid, "name": name, "pid": os.getpid()}))
+        return path
+
+
+class Waiting(Left):
+    """A session a close left for the user to start: listed by `waiting`, started by `next`, ended
+    by `discard`."""
 
     def test_a_session_a_close_left_to_start_is_listed_until_a_close_of_its_own_or_its_closer_s_ends_that(self):
         self.assertEqual(self.waiting(), {"folder": str(self.tmp / ".claude" / "flowkit" / "waiting"), "waiting": []})
@@ -728,8 +748,7 @@ class Waiting(Case):
         self.close("st-s2")  # it ran after all, and closed
         self.assertEqual(self.names(), [])
         self.close("st-s1", "st-s2")
-        self.handoff("record", "st", stdin="## Final report · 2026-12-01 10:00\nstopped short\nFOR ME\n1. Start st-s2.\n   What happened: a.\n"
-                     "   Why you: b.\n   What to do: c.\n   What to expect: d.\n")
+        self.handoff("record", "st", stdin=f"## Final report · 2026-12-01 10:00\nstopped short\nFOR ME\n1. Approve the plan.{PARTS}\n")
         self.assertEqual(self.names(), ["st-s2"], "a reporter writes its final report while the session still waits: it ends nothing")
         self.close("st-s1", "st-s2", rung="")
         self.assertEqual([(e["model"], e["effort"]) for e in self.waiting()["waiting"]], [(None, None)],
@@ -821,9 +840,6 @@ class Waiting(Case):
         self.golden("next-queued.json", answer)
         self.assertEqual(self.names(), [], "queued: it starts by itself now")
 
-    def story(self, slug="st"):
-        return self.tmp / ".claude" / "stories" / f"{slug}.md"
-
     def test_discard_ends_a_start_by_its_name_and_its_line_tells_the_board(self):
         self.close("st-s1", "st-s2")
         before = self.story().read_text()
@@ -879,7 +895,7 @@ class Waiting(Case):
             path = self.handoff("save-prompt", name, stdin=f"Repo: {self.shop}   Session: {name}   Story: st\nKind: implementation\n"
                                 f"\nToday: a slice.\n").strip()
             lines.append(f'Prompt: {path} — launch: cd {self.shop} && claude -n {name} --model sonnet --effort high "$(cat {path})"')
-        self.handoff("record", "st", stdin="\n".join([*lines, "DONE - a slice", ""]))
+        self.handoff("record", "st", stdin="\n".join([*lines, "Waits: your word: not this week", "DONE - a slice", ""]))
         self.assertEqual(self.names(), ["st-s2", "st-s3"])
         code, answer, err = self.start("discard", "--story", "st", "--dry-run")
         self.assertEqual((code, answer["result"], answer["name"], answer["discard"]["names"]), (0, "dry-run", None, ["st-s2", "st-s3"]),
@@ -932,6 +948,107 @@ class Waiting(Case):
             code, answer, err = self.start("discard", "--story", "x", "--dry-run")
             self.assertEqual(answer["discard"]["names"] if case["left"] else (code, answer["refused"]),
                              case["left"] or (16, "gone"), case["case"])
+
+
+class Recorded(Left):
+    """What `record` refuses of a close that leaves a session to start (decision 220), with each way out."""
+
+    def refused(self, text):
+        """The refusal of a section of story st, which writes nothing."""
+        before = self.story().read_text() if self.story().exists() else None
+        done = subprocess.run([sys.executable, str(HANDOFF), "record", "st"], input=text, capture_output=True, text=True, env=self.env,
+                              cwd=self.tmp, timeout=120)
+        self.assertEqual((done.returncode, done.stderr[:18]), (1, "nothing recorded: "), (text, done.stderr))
+        self.assertEqual(self.story().read_text() if self.story().exists() else None, before, "a refused record writes nothing")
+        return done.stderr
+
+    def section(self, by, pending="", more="", forme=""):
+        """The text of a close of story st that leaves `pending`, its prompt saved, its FOR ME as given."""
+        lines = [f"## {by} · 2026-12-01 09:50", f"Session: {SID} · Repo: {self.shop}", f"Next: {'pending ' + pending if pending else 'none'}"]
+        if pending:
+            path = self.handoff("save-prompt", pending, stdin=f"Repo: {self.shop}\n\nToday: the next slice.\n").strip()
+            lines.append(f'Prompt: {path} — launch: cd {self.shop} && claude -n {pending} "$(cat {path})"')
+        return "\n".join([*lines, *([more] if more else []), "DONE - a slice", f"FOR ME\n{forme}" if forme else "FOR ME - nothing", ""])
+
+    def tick(self, *keys):
+        path = self.tmp / ".claude" / "flowkit" / "board-ticks.json"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps({"version": 1, "ticks": {key: True for key in keys}, "at": {key: 1796110200000 for key in keys}}))
+
+    def test_a_session_left_to_start_needs_a_to_do_that_holds_it_or_the_user_s_word(self):
+        for more in ("", "Waits: flowkit-spawn exit 6, uncommitted changes", "Waits: your word"):
+            said = self.refused(self.section("st-s1", "st-s2", more, f"1. Approve the plan.{PARTS}"))
+            self.assertIn("`Next: pending st-s2` saves st-s2, and no to-do holds its start.", said)
+            self.assertIn("ends in the line `Starts: st-s2` under What to expect:", said)
+            self.assertIn("flowkit-spawn queues it", said)
+            self.assertIn("`Waits: your word: <what they said>`", said)
+        self.assertEqual(self.names(), [])
+        self.handoff("record", "st", stdin=self.section("st-s1", "st-s2", forme=f"1. Approve the plan.{PARTS}\n   Starts: st-s2"))
+        self.assertEqual(self.names(), ["st-s2"], "a step of this close")
+        self.handoff("record", "st", stdin=self.section("st-s1", "st-s2"))
+        self.assertEqual([(e["name"], e["step"]) for e in self.waiting()["waiting"]], [("st-s2", "st|st-s1|approve the plan.")],
+                         "an open step of an earlier close")
+        self.tick("st|st-s1|approve the plan.")
+        self.assertIsNone(self.waiting()["waiting"][0]["step"], "a ticked step holds none")
+        self.assertIn("no to-do holds its start", self.refused(self.section("st-s1", "st-s2")))
+        self.handoff("record", "st", stdin=self.section("st-s1", "st-s2", "Waits: your word: not before Monday"))
+        self.assertEqual([(e["name"], e["step"], e["why"]) for e in self.waiting()["waiting"]],
+                         [("st-s2", None, "your word: not before Monday")])
+        self.handoff("record", "st", stdin=self.section("st-s4").replace("Next: none", "Next: pending the word of two people"))
+
+    def test_a_step_names_a_session_that_waits_for_it(self):
+        step = f"1. Approve the plan.{PARTS}\n   Starts: st-s2"
+        said = self.refused(self.section("st-s1", forme=step))
+        self.assertIn("FOR ME step 1 of st-s1, 'Approve the plan. What happened:", said)
+        self.assertIn("ends in `Starts: st-s2`, and no session of that name would wait for it: its Done would start nothing. Save the "
+                      "session in this record, `Next: pending st-s2`", said)
+        unsaved = self.section("st-s1", "st-s2", forme=step).replace("spawned/st-s2.md", "spawned/gone.md")
+        self.assertIn("would start nothing", self.refused(unsaved), "a prompt that is not there starts nothing either")
+        self.handoff("record", "st", stdin=self.section("st-s1", "st-s2", forme=step))
+        self.handoff("record", "st", stdin=self.section("st-s3", forme=f"1. Say which day suits.{PARTS}\n   Starts: st-s2"))
+        self.assertEqual(self.waiting()["waiting"][0]["step"], "st|st-s3|say which day suits.", "another session's, of two the newest")
+        said = self.refused(self.section("st-s1", forme=f"1. Say who tests it.{PARTS}\n   Starts: st-s2"))
+        self.assertIn("would start nothing", said, "this record ends the start its session left before")
+
+    def test_a_final_report_keeps_the_to_dos_that_hold_a_start(self):
+        self.close("st-s1", "st-s2")
+        report = "## Final report · 2026-12-01 10:00\nstopped short\n"
+        for forme in ("FOR ME - nothing\n", f"FOR ME\n1. Read the notes.{PARTS}\n"):
+            said = self.refused(report + forme)
+            self.assertIn("the Final report leaves out 'Approve the plan.', of st-s1 · 2026-12-01 09:30, the open to-do that holds the "
+                          "start of st-s2", said)
+            self.assertIn("Copy that step whole, its line, its parts and its `Starts: st-s2`", said)
+        before = self.story().read_text()
+        for step in (f"Approve the plan.{PARTS}\n   Starts: st-s2", f"2. approve  the plan.{PARTS}",
+                     f"Say whether the plan stands.{PARTS}\n   Starts: st-s2"):
+            self.story().write_text(before)
+            self.handoff("record", "st", stdin=f"{report}FOR ME\n1. {step}\n")
+            self.assertIn("st|Final report|", self.waiting()["waiting"][0]["step"], step)
+        self.story().write_text(before)
+        self.tick("st|st-s1|approve the plan.")
+        self.handoff("record", "st", stdin=f"{report}FOR ME - nothing\n")  # a ticked step holds nothing
+        self.story().write_text(before)
+        self.tick()
+        self.assertEqual(self.start("discard", "st-s2")[0], 0)
+        self.handoff("record", "st", stdin=f"{report}FOR ME - nothing\n")  # nor does one whose start was discarded
+
+    def test_no_step_hands_the_user_a_line_that_starts_a_session(self):
+        step = "1. {}\n   What happened: `flowkit-spawn --story st` ended with exit 6.\n   Why you: b.\n   What to do: {}.\n   What to expect: {}."
+        for line in ("`cd /Users/me/shop && claude -r 0a1b2c3d`", "`flowkit-spawn --story st --name st-s2 /Users/me/a.md`",
+                     "`flowkit-start next st-s2`", "`flowkit-watch add --story st --mr https://gitlab.com/g/p/-/merge_requests/12`"):
+            for forme in (step.format("Go on.", f"run {line}", "c"), step.format("Go on.", "look", f"it goes on once you run {line}"),
+                          step.format(f"Run {line}.", "a", "c")):
+                said = self.refused(self.section("st-s1", forme=forme))
+                self.assertIn("FOR ME step 1 of st-s1, ", said)
+                self.assertIn("gives the user a line that starts or resumes a session or adds a watch", said)
+                self.assertIn("end the step with `Starts: <session>`", said)
+        said = self.refused(f"## Final report · 2026-12-01 10:00\nFOR ME\n{step.format('Go on.', 'run `claude -r 0a1b`', 'c')}\n")
+        self.assertIn("FOR ME step 1 of the Final report", said)
+        self.assertIn("Copy the step without that line", said)
+        self.handoff("record", "st", stdin=self.section("st-s1", forme=step.format(
+            "Trust the folder.", "run `cd /Users/me/shop && claude` once and accept the prompt", "c")))
+        watch = "## app!7 · 2026-12-01 09:40\nWatch: red 09:40 · sha 1234567\nNext: none\nDONE - red\nFOR ME - "
+        self.handoff("record", "st", stdin=watch + step.format("Start st-s2.", "run `flowkit-spawn --story st /Users/me/a.md`", "c") + "\n")
 
 
 @unittest.skipUnless(shutil.which("tmux"), "needs tmux")

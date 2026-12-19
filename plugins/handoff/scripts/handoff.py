@@ -4171,7 +4171,7 @@ def record(story):
         fail("nothing recorded: a Final report is headed `## Final report · YYYY-MM-DD HH:MM`, which may end in "
              f"` (asked early)`, and with no other words, not {text.splitlines()[0]!r}")
     unreached = texts_unreached(slug, text) or alone_in_for_me(text) or for_me_again(slug, path, text) or steps_unwhole(text) \
-        or relay_in_for_me(text) or message_unsaved(slug, text)
+        or relay_in_for_me(text) or message_unsaved(slug, text) or launch_in_for_me(text) or starts_unheld(slug, text)
     if unreached:
         fail(f"nothing recorded: {unreached}")
     head = "" if path.exists() else f"# {slug}\n"
@@ -4445,14 +4445,24 @@ def report_ticks(slug, story, ticks, at, unticked):
     return carried, stale
 
 
+def ticked_steps(slug, story, marks):
+    """The keys of a story's steps that count as ticked, the board's ticks given as board_tick_marks has them: a Final
+    report's as report_ticks reads them; none without a file."""
+    if marks is None:
+        return set()
+    carried, stale = report_ticks(slug, story, *marks)
+    return marks[0] - stale | carried
+
+
 STEP_LABELS = ("What happened", "Why you", "What to do", "What to expect")  # a step's four parts, in their order
 
 
 def steps_unwhole(text):
     """Why a FOR ME, of a close, a Final report or a watch's section, cannot be read whole, or None: a step that lacks
     one of its four labels (STEP_LABELS), has no line of its own before them, or has What to expect: anywhere but last,
-    where a board of 0.15.0 or older would read it into its head. A step copied from the section that wrote it keeps
-    its line and its parts; one of the reporter's own is written in the same four parts."""
+    where a board of 0.15.0 or older would read it into its head; and one with `Starts:` anywhere but as its last words,
+    one session's name (STEP_STARTS). A step copied from the section that wrote it keeps its line and its parts; one of
+    the reporter's own is written in the same four parts."""
     close = story_read(text.encode("utf-8", errors="replace"))
     for section in close["sections"] if close else []:
         for n, said in enumerate(section["forMe"], 1):
@@ -4467,6 +4477,100 @@ def steps_unwhole(text):
                         "What happened:, Why you:, What to do: and What to expect:"
                         + (". Copy a step whole from the section that wrote it, its line and its parts; write those a section "
                            "lacks, and a step of your own, in the same four" if section["final"] else ""))
+            if len(STEP_STARTS_WORD.findall(said)) > (1 if STEP_STARTS.search(said) else 0):
+                return (f"FOR ME step {n} of {'the Final report' if section['final'] else section['name']}, {said[:80]!r}, has "
+                        "`Starts:` where no reader takes it for the session the step holds. A step that holds a saved "
+                        "session's start ends in one line more, under What to expect: and indented as it is: `Starts: "
+                        "<session>`, one session's name with nothing after it. Two sessions are two to-dos, each with its own; "
+                        "a sentence that only says Starts: is worded another way")
+    return None
+
+
+# A line that starts or resumes a session, or adds a watch (launch_in_for_me): `claude` with a name, a session to go on
+# with, the background or a prompt read from a file, flowkit's own commands that start one, and `flowkit-watch add`.
+# `claude` alone is none: a folder Claude Code was never started in is trusted with it.
+LAUNCH_STEP = re.compile(
+    r"(?<![\w.-])claude\s[^`;&|\n]*?(?:(?<=\s)(?:-n|--name|-r|--resume|-c|--continue|--bg)(?![\w-])|\$\(cat\s)[^`;&|\n]{0,60}"
+    r"|\bflowkit-spawn\s[^`;&|\n]*?(?:(?<=\s)--(?:story|single|name|repo|coord)\b|\.md\b)"
+    r"|\bflowkit-start\s+(?:next|done|session|coord)\b"
+    rf"|\bflowkit-launch\s+(?:{'|'.join(KINDS)}|coord)\b"
+    r"|\bflowkit-capacity\s+start\b|\bflowkit-watch\s+add\b|(?<![\w/])/handoff:spawn\b")
+
+
+def launch_in_for_me(text):
+    """Why a FOR ME step of a close or a Final report hands the user a line that starts or resumes a session or adds a
+    watch (LAUNCH_STEP, in its one line, its What to do or its What to expect), or None: no to-do is about a session, a
+    saved one starts when the to-do it waits for is marked done. What happened: and Why you: may name such a command. A
+    watch's section is not read."""
+    close = story_read(text.encode("utf-8", errors="replace"))
+    for section in close["sections"] if close else []:
+        for n, said in enumerate([] if section["watch"] else section["forMe"], 1):
+            found = next(filter(None, (LAUNCH_STEP.search(where) for where in (
+                step_head(said), step_part(said, "What to do"), step_part(said, "What to expect")) if where)), None)
+            if found:
+                return (f"FOR ME step {n} of {'the Final report' if section['final'] else section['name']}, {said[:80]!r}, gives "
+                        f"the user a line that starts or resumes a session or adds a watch ({found.group(0).strip()[:80]!r}): they "
+                        "run none. " + ("Copy the step without that line; where it starts a session that `flowkit-start waiting` "
+                                        "lists, end it with the line `Starts: <session>` under What to expect:, and a step that "
+                                        "only starts one, with nothing else for the user to do, goes under OPEN"
+                                        if section["final"] else
+                                        "Write the one thing only the user can do; where a saved session (`Next: pending "
+                                        "<session>` with its `Prompt:` line) waits for that, end the step with `Starts: <session>`, "
+                                        "a line of its own after What to expect:, and it starts when they mark the to-do done. "
+                                        "With nothing for them to do, launch it: flowkit-spawn queues what waits for a slot, a "
+                                        "device or a busy checkout; what a command can check is a watch's, which you add yourself "
+                                        "(flowkit-watch add --check … --on-green <saved prompt>); and a command that waits for "
+                                        "the user's yes is asked for in this session, before it closes"))
+    return None
+
+
+WORD_HELD = re.compile(r"^Waits: your word: \S", re.M)  # a close's line for a start the user held back themselves
+
+
+def starts_unheld(slug, text):
+    """Why a record would leave a saved session that no to-do holds, or a to-do whose Done would start nothing, or None.
+    A close's `Next: pending <session>` needs a step that ends in `Starts: <session>`, in this close or an open one of
+    the story's (held_starts), or the user's own word against the start (WORD_HELD); and a step of a close names a
+    session this record saves (pending_prompts) or one that waits already and that this record does not end (waits). A
+    Final report's list stands for the steps before it, so it keeps each open one that holds a session that waits: the
+    step in its words, or another that ends in that session's name. A watch's section is not read."""
+    close = story_read(text.encode("utf-8", errors="replace"))
+    held = held_starts(slug, story_at(slug))
+    wait = {entry["name"]: entry["by"] for entry in waiting() if entry["story"] == slug}
+    for section in close["sections"] if close else []:
+        own = {}
+        for n, said in enumerate(section["forMe"], 1):
+            found = STEP_STARTS.search(said)
+            if found:
+                own.setdefault(found.group(1), (n, said))
+        if section["watch"]:
+            continue
+        if section["final"]:
+            words = {step_bare(said) for said in section["forMe"]}
+            for name, steps in held.items():
+                if name in wait and name not in own and not words & {step_bare(step["text"]) for step in steps}:
+                    return (f"the Final report leaves out {step_head(steps[0]['text'])!r}, of {steps[0]['section']['name']} · "
+                            f"{steps[0]['section']['at']}, the open to-do that holds the start of {name}: its list stands for the "
+                            f"steps before it, and nothing else starts {name}. Copy that step whole, its line, its parts and its "
+                            f"`Starts: {name}`")
+            continue
+        left = [name for kind, names in section["nexts"] if kind == "pending" for name in names if SAFE.match(name)]
+        for name in left if not WORD_HELD.search(text) else []:
+            if name not in own and name not in held:
+                return (f"`Next: pending {name}` saves {name}, and no to-do holds its start. Write the one thing it waits for that "
+                        f"only the user can do as a FOR ME step that ends in the line `Starts: {name}` under What to expect: (an "
+                        "open step of an earlier close that ends so holds it too): it starts when they mark that done. What waits "
+                        "for a slot, a device or a busy checkout is launched instead, since flowkit-spawn queues it; what a "
+                        "command can check is a watch's (flowkit-watch add --check … --on-green <saved prompt>); and a start the "
+                        "user held back themselves says so: `Waits: your word: <what they said>`")
+        saved = {name for name, *_ in pending_prompts(text)} | {
+            name for name, by in wait.items() if section["name"] not in (name, by)}
+        for name, (n, said) in own.items():
+            if name not in saved:
+                return (f"FOR ME step {n} of {section['name']}, {said[:80]!r}, ends in `Starts: {name}`, and no session of that "
+                        f"name would wait for it: its Done would start nothing. Save the session in this record, `Next: pending "
+                        f"{name}` with the line under it `Prompt: <saved prompt's path> — launch: cd <its folder> && claude -n "
+                        f"{name} …` (handoff.py save-prompt saves the prompt and prints the path), or leave the line out")
     return None
 
 
@@ -4486,18 +4590,16 @@ def for_me_again(slug, path, text):
         story = story_read(path.read_bytes())
     except OSError:
         story = None
-    carried, stale = report_ticks(slug, story, *marks)
-    ticks = marks[0] - stale | carried
-    held = {}
+    ticks, held = ticked_steps(slug, story, marks), {}
     for step in story_steps(slug, story):
         if step["key"] not in ticks:
-            held.setdefault(re.sub(r"^[0-9]+[.)] ", "", step_words(step_head(step["text"]))), step)
+            held.setdefault(step_bare(step["text"]), step)
     for section in close["sections"]:
         if section["final"] or section["watch"]:
             continue
         for said in section["forMe"]:
             words = step_words(step_head(said))
-            earlier = held.get(re.sub(r"^[0-9]+[.)] ", "", words))
+            earlier = held.get(step_bare(said))
             if earlier:
                 return (f"FOR ME asks again {step_head(said)!r}, which the FOR ME of {earlier['section']['name']} · "
                         f"{earlier['section']['at']} still holds, not ticked on the board: leave it out of FOR ME and "
@@ -4539,6 +4641,23 @@ SECTION_HEAD = re.compile(r"^## (.+?) · \d{4}-\d{2}-\d{2} \d{2}:\d{2}\s*$")  # 
 DISCARDED = re.compile(r"^> discarded (\S+)")  # `flowkit-start discard`'s line: a start that waited, ended by hand
 
 
+def pending_prompts(text):
+    """The sessions a record leaves for the user to start, as its `Next: pending <name>` and the `Prompt:` line of each
+    say: (name, prompt, repo, the launch line's options, the saved prompt's header). One whose saved prompt is not there
+    is none: nothing would start it."""
+    names = {name.strip() for line in PENDING.findall(text) for name in re.sub(r"\([^)]*\)", "", line).split(",")}
+    found = []
+    for prompt, repo, name, rest in LAUNCH_LINE.findall(text):
+        if name not in names or not SAFE.match(name):
+            continue
+        prompt, repo = (os.path.expanduser(word.strip().strip("'\"")) for word in (prompt, repo))
+        try:
+            found.append((name, prompt, repo, rest, Path(prompt).read_text(encoding="utf-8", errors="replace").split("\n\n", 1)[0]))
+        except OSError:
+            continue
+    return found
+
+
 def waits(slug, by, text):
     """What a close leaves for the user to start, as data: one file per session under
     backend.WAITING, which `flowkit-start waiting` lists and `flowkit-start next` starts. First the
@@ -4557,17 +4676,9 @@ def waits(slug, by, text):
             old = json.loads(path.read_text())
             if old.get("story") == slug and by in (old.get("name"), old.get("by")):
                 backend.waited(path.stem)
-    names = {name.strip() for line in PENDING.findall(text) for name in re.sub(r"\([^)]*\)", "", line).split(",")}
     why = re.search(r"^Waits: (.+)$", text, re.M)
     left = []
-    for prompt, repo, name, rest in LAUNCH_LINE.findall(text):
-        if name not in names or not SAFE.match(name):
-            continue
-        prompt, repo = (os.path.expanduser(word.strip().strip("'\"")) for word in (prompt, repo))
-        try:
-            head = Path(prompt).read_text(encoding="utf-8", errors="replace").split("\n\n", 1)[0]
-        except OSError:
-            continue  # no saved prompt, nothing to start
+    for name, prompt, repo, rest, head in pending_prompts(text):
         kind = re.search(r"(?:^|\s{2,})Kind:\s*([A-Za-z0-9][A-Za-z0-9._-]*)", head, re.M)
         model, effort = (re.search(rf"(?:^|\s)--{flag} (\S+)", rest) for flag in ("model", "effort"))
         entry = {"name": name, "story": slug, "workspace": backend.workspace(slug, "", backend.spawner(), repo)[0], "repo": repo,
@@ -4957,8 +5068,9 @@ waiting     the sessions that wait for your start: a close drafted the prompt an
             it (`Next: pending <name>` in the story file). {"folder": <where the entries are>,
             "waiting": [{"name", "story", "workspace", "repo", "prompt" (the saved prompt's file),
             "kind", "model", "effort" (null: your own defaults), "why" (why nothing launched it),
-            "by" (the session whose close left it), "at" (when, in seconds)}]}, the oldest first.
-            Exit 0.
+            "by" (the session whose close left it), "at" (when, in seconds), "step" (the key of the
+            open FOR ME step that holds it, which done takes; null without one), "savedAt" (at, in
+            milliseconds)}]}, the oldest first. Exit 0.
 found       the coordinators that run outside a listed workspace (by their role, else by a name
             the capacity gate takes for a coordinator's or a coordination board's) and the live
             tasks and one-offs each launched, read only: {"coordinators": [{"session", "name",
@@ -5334,6 +5446,12 @@ def step_words(text):
 STEP_LABEL = re.compile(rf"(?:^|{JS_S})(What happened|Why you|What to do|What to expect):")  # a step's four parts, the board's LABEL
 
 
+# The session a step holds: its last words, `Starts: <name>`, a line of its own under What to expect:, one session's
+# name and nothing after it, so that prose makes none. STEP_STARTS_WORD is the label wherever it stands.
+STEP_STARTS = re.compile(rf"(?:^|{JS_S})Starts:{JS_S}+([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?)\Z")
+STEP_STARTS_WORD = re.compile(rf"(?:^|{JS_S})Starts:")
+
+
 def step_head(text):
     """A step's head, the board's headOf: the words before its first label (What happened:, Why you:,
     What to do:, What to expect:), wherever it stands in its text; its whole text without one, or with nothing before it."""
@@ -5347,6 +5465,46 @@ def step_part(text, label):
     found = list(STEP_LABEL.finditer(text))
     k = next((k for k, m in enumerate(found) if m.group(1) == label), None)
     return None if k is None else js_trim(text[found[k].end():found[k + 1].start() if k + 1 < len(found) else len(text)]) or None
+
+
+def step_bare(text):
+    """What two sections' steps are one to-do by: the words of the step's head, a leading number aside."""
+    return re.sub(r"^[0-9]+[.)] ", "", step_words(step_head(text)))
+
+
+def step_start(story, step):
+    """The session whose start a step (its `text` and its `section`, as story_steps gives them) holds, or None: the one
+    its own last words name (STEP_STARTS), or for a step a Final report copied without that line, the one the newest
+    section before that report names in a step of the same words (step_bare)."""
+    own = STEP_STARTS.search(step["text"])
+    if own or not step["section"]["final"]:
+        return own and own.group(1)
+    before = next(n for n, section in enumerate(story["sections"]) if section is step["section"])
+    for section in reversed(story["sections"][:before]):
+        for text in section["forMe"]:
+            found = STEP_STARTS.search(text)
+            if found and step_bare(text) == step_bare(step["text"]):
+                return found.group(1)
+    return None
+
+
+def story_at(slug):
+    """A story's file as story_read gives it, None for none."""
+    try:
+        return story_read((STORIES / f"{slug}.md").read_bytes()) if SAFE.match(slug) else None
+    except OSError:
+        return None
+
+
+def held_starts(slug, story):
+    """The open steps that hold a session's start, {session: [its steps, the newest first]}: those of story_steps that
+    are not ticked on the board."""
+    ticks, held = ticked_steps(slug, story, board_tick_marks()), {}
+    for step in story_steps(slug, story):
+        name = step_start(story, step)
+        if name and step["key"] not in ticks:
+            held.setdefault(name, []).append(step)
+    return held
 
 
 def story_steps(slug, story):
@@ -5676,10 +5834,13 @@ def start(argv):
         print(json.dumps(found_answer(say)))
         return 0
     if verb == "waiting" and not args:
-        listed = backend.workspaces(say)
+        listed, found = backend.workspaces(say), waiting()
+        held = {slug: held_starts(slug, story_at(slug)) for slug in {entry["story"] or "" for entry in found}}
         print(json.dumps({"folder": str(backend.WAITING), "waiting": [
             {**entry, "workspace": entry["workspace"] if entry["workspace"] in listed
-             else backend.workspace(entry["story"] or "", "", "", entry["repo"] or "", listed)[0]} for entry in waiting()]}))
+             else backend.workspace(entry["story"] or "", "", "", entry["repo"] or "", listed)[0],
+             "step": next((step["key"] for step in held[entry["story"] or ""].get(entry["name"], [])), None),
+             "savedAt": round(entry["at"] * 1000) if isinstance(entry["at"], (int, float)) else None} for entry in found]}))
         return 0
     if verb == "todo-walk":
         return start_todo_walk(args, say, refuse, out, known)
