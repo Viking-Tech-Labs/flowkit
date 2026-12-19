@@ -1049,7 +1049,8 @@ given is ticked through `flowkit-board tick`.
   needs your yes, is asked for there), and how old its brief is. A queued launch keeps that text until
   it starts.
 
-`flowkit-board tick` on such a step, and `discard`, start nothing. The answer has three more keys:
+`flowkit-board tick` on such a step, and `discard`, start nothing; from inside a session that tick is
+refused while the session waits (board 0.24.0). The answer has three more keys:
 
 ```json
 {"result": "started", "exit": 0, "refused": null, "text": null, "kind": "implementation", "model": "sonnet",
@@ -1573,6 +1574,16 @@ until a release's notes say they stay, and while they do `version` does not coun
 - `askedBy` on every item of `needsYou` (new in board 0.23.0, not yet stable): `{"name", "where"}`,
   the person whose request the chain of the item's session works for, as a step's `askedBy` reads
   the `> asked` lines; `null` otherwise. `handoff`'s reminder puts what a person waits on first by it.
+- `starts` on every FOR ME step (new in board 0.24.0, with `handoff` 0.49.0, not yet stable): the saved
+  session that starts once the step is marked done ([The story file's lines](#the-story-files-lines)),
+  `{"name", "kind", "model", "effort", "confirm": "<model>/<effort>" | null, "savedAt": <ms>}`, or
+  `null`. It is given only while the step is open, `~/.claude/flowkit/waiting/<name>.json` holds that
+  session for that story with its saved prompt there, and no live session has its name; `confirm` is
+  what `--confirm` has to carry, for an effort above `xhigh` alone. The press behind a "Done, Start" is
+  `flowkit-start done <the step's key>` ([above](#flowkit-start-a-start-by-a-program)). And on an item of
+  `needsYou` of kind `next`: `[{"name", "step": <key> | null}]`, one for each session the story's last
+  close left for you to start, with the key of the open step whose `starts` names it. Its `text` is as
+  it was. A step's `parts.expect` leaves the `Starts:` line out.
 - `about` on every story (new in board 0.10.0 and handoff 0.31.0, not yet stable): what the task is
   for, from a `> about` line of its file ([The story file's lines](#the-story-files-lines)): `{"text":
   "<one line>", "at": <epoch ms>, "by": "<the session its launch started, or to-do-check>"}`, the
@@ -1749,6 +1760,11 @@ More verbs, new and not yet stable too (the `board` README has each in full):
   holds that time for its key, since `board` 0.8.0 and older keep the map when they untick) and
   `titles` (`{"<key>": {"title": "<one line>", "at": <epoch ms>}}`), which `apply` writes, and
   `untick` takes a drop off with its tick.
+  New in board 0.24.0, and not yet stable: `tick` from inside a Claude Code session (`CLAUDECODE` is set)
+  refuses a step whose `starts` is not `null`: exit 1, nothing ticked, the line on stderr naming
+  `flowkit-start done`, which starts the session and ticks the step. `apply` refuses such a `tick`, `drop`
+  or `sent` alone (`why` `starts`) and makes the list's other changes. From outside a session both pass
+  and start nothing.
 - `flowkit-board digest`, `check` and `apply` (new in board 0.9.0) are the To Do Check. `digest` prints
   the open FOR ME steps (every step that is not ticked, or those of the keys given) numbered, each with
   what happened since it was written: its story's state and the sections after it, the state of each
