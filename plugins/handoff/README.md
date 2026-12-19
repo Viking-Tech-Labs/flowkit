@@ -616,8 +616,18 @@ idle, its transcript has not moved, the pane is the one its live process runs in
 neither in copy mode nor holding a draft. The continue is its own probe: another error starts the
 next wait, the count kept. A background session is resumed with the line (`handoff.py wake --id`).
 A stop on the output-token limit gets one continue asking for smaller pieces. A `rate_limit` stop
-has a waiter of its own (see "Usage limits"); anything else (an authentication failure, an invalid
-request) is only recorded.
+has a waiter of its own (see "Usage limits"); anything else (an invalid request) is only recorded.
+
+New in 0.50.0, and not yet stable: a stop on the login (`authentication_failed`, "Login reached its
+time limit") gets one try, since the saved login often works again by then: about two minutes after it
+flowkit types the same line, under the same switch and for the same sessions as after a server error,
+and never over a dialog or into a box with no prompt, where it looks again every 30 minutes. A login
+stop after that try (or after Continue Now, `flowkit-session continue`) gets none until a turn of the
+session has ended cleanly: it waits for you. The record says for each API error whether flowkit
+continues it as things are now (`resume`), which the board's `limit` gives as `waits`. A session whose turn
+is over while a background shell of its own still runs (a Monitor: Claude Code's record of its
+process says `shell`) is at rest for every continue flowkit types; before, it was looked at again
+every 30 minutes and typed into only once that shell had ended.
 
 ## Usage limits
 
@@ -2548,6 +2558,13 @@ about a step's. Once it hears that such a request merged it sets each of those l
 `testq set` (logged as `test`), unless the line's gate waits for something after the merge (`after
 the release`, `QA on develop` and the like): a look after the release stays as it is. A request an
 open watch looks at is the watch's, as before, so its lines go `merged` once that watch has ended.
+
+New in 0.50.0, and not yet stable: and about each request a hand-over of the last seven days names
+(`flowkit-session hand`), so that what you handed over reads merged once it has merged: every link in
+the sections of its targets, those under its `> handover` line and the closes further down of the
+sessions it owes, as the board reads them. The pace is a step's. One that has merged, by the forge's
+word or that of a watch that ended, is asked about no more, and neither is a closed one once no
+session of that hand-over is owed a close.
 
 **What reads `Next: watching`.** It is a promise like `started`: the story is not complete until
 the name has its own section. The tmux kit shows the story's tab as `watching` while nothing in it

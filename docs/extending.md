@@ -257,6 +257,12 @@ as a close's like any other, and lists no FOR ME step of a watch's section that 
 section of its name follows, as the board and `handoff.py` do. From `handoff` 0.48.0 a watch that
 slept on its end writes the same section when it wakes, and no step of a watch holds a
 `flowkit-watch add` line: one of 0.47.0 or older may (`; to watch it again: …`).
+New in handoff 0.50.0 and board 0.25.0, and not yet stable: a close may have a title in front of its
+session's name, `## <title> · <session> · <YYYY-MM-DD HH:MM>`. It is that session's close, read by
+its name, where the words after the heading's last ` · ` before the time are a session the file
+names (a `> launched` line, a `> handover` line, a `Next:` line) and the section has a `Next:` line,
+as every close has. Any other heading with a ` · ` in it, a note that ends in a session's name among
+them, is read by all its words, as before. Cases: `plugins/handoff/tests/fixtures/handover-windows.json`.
 
 New in handoff 0.49.0, and not yet stable: a FOR ME step may hold a session's start. Its last words are
 then `Starts: <session>`, a line of its own under `What to expect:` and indented as that one is, with one
@@ -1661,7 +1667,12 @@ until a release's notes say they stay, and while they do `version` does not coun
   holds. Times in epoch milliseconds. A button that continues it runs `flowkit-session continue
   <session>`. Every case, with that command's answer, is one of
   `plugins/handoff/tests/fixtures/limit-records.json`, which the board's tests read too: hold a
-  reader of your own to it.
+  reader of your own to it. New in board 0.25.0 and `handoff` 0.50.0, and not yet stable: `waits`,
+  `true` where nothing continues the stop by itself any more, so that it waits for you: a kind
+  flowkit does not continue, its tries used up (`gave-up`; a login's second stop), `unreachable`, any
+  API error while `autoretry` is off; `false` while a waiter, Claude Code's own wait or a claim has
+  it, and once it went on. A board of 0.24.0 or older gives none: there take `gave-up`, `unreachable`
+  and every API error but `server_error` and `overloaded` as waiting for you.
 - `refused` on every session, in `stories[].sessions` and in `loose` (new in board 0.22.0, not yet
   stable), with `handoff` 0.45.0: the command auto mode refused on which the session ended its turn,
   from its record (`~/.claude/flowkit/refused/<session id>.json`, `handoff`'s README "A command auto
@@ -1714,7 +1725,12 @@ until a release's notes say they stay, and while they do `version` does not coun
   the session it was handed to that read it (`flowkit/handover-replies.jsonl`, written by handoff's
   Stop hook), at most 4,000 characters, cut with `…`, on every hand-over that has one; and a
   hand-over with no target that has a reply is `answered`, listed with the done ones, its `doneAt`
-  the reply's `at`.
+  the reply's `at`. New in board 0.25.0, and not yet stable: `needs` on every target, `{"steps":
+  ["<step key>"], "sessions": ["<session id>"]}`, what holds it at `needs-you`: the open steps that
+  wait for you, by the `key` `flowkit-board tick` takes (the unticked ones of its window, and the step
+  that holds a start its close left to you), and its sessions that ask you something. Both `[]` on a
+  target that is not `needs-you`, and where neither names what waits (a close whose `Next:` is words
+  of its own, a start no open step holds). A board of 0.24.0 or older gives none.
 - `watches` on every session, in `stories[].sessions` and in `loose` (new in board 0.14.0, not yet
   stable), with `handoff` 0.37.0: how many watches (Monitors, crons, wakeups) alone keep busy a
   session whose turn is over, read from `capacity/running.json` and Claude Code's record of its
