@@ -997,7 +997,8 @@ the last line `apply` wrote decides.
   story file, and while it runs the `Next:` lines under its own name join none: it takes a step off on your word;
 - it takes off another chain's only on your word: you typed to that session, or answered its question, in the
   last five minutes, or the change names a hand-over of yours to it, `"handover": "<id>"` (one that another session
-  handed on is not yours). Else it is `refused`, `why` `chain`;
+  handed on is not yours). Else it is `refused`, `why` `chain`. Not yet told apart: a line that another session
+  types into it with `flowkit-session hand` or `type` counts as typed by you, as it does for `handoff`'s question gate;
 - a step that holds a session that waits is refused before all this (`starts`).
 
 Your own drop, from the app or a shell of yours, is refused for none of it. Like the rule for a tick it keeps a
@@ -1179,7 +1180,11 @@ yes`), or of what a section with no DONE says; `null` for none. A review's findi
 
 The cards are those of the sessions a close of the task names (`Session:`) and of those `handoff`'s sessions file has
 under the task, which may have no close yet. Whether one was answered, and when (its `at`), the transcript says; a card
-nobody answered is not there, nor is one whose transcript is gone.
+nobody answered is not there, nor is one whose transcript is gone. Three limits. `handoff` logs a question only while
+handoff.conf names a listener for the answers (`ask_listener`, `docs/ask.md`): without one a task has no cards. It keeps
+a session's entry in its sessions file until another session takes its place, or a day after its process is gone: the
+cards of a session that ended with no close go with the entry. And Claude Code writes an answer into the transcript some
+seconds after it was given: a reader that asks at the answer asks once more about five seconds later.
 
 The lines of the story file keep the file's order, which is the true one: the minute in a heading is
 typed by its session. A question, a card and a tick stand where they happened: a question filed an hour

@@ -1829,7 +1829,8 @@ until a release's notes say they stay, and while they do `version` does not coun
   `thread` on every story: `{"questions", "lastAt", "lastReplyAt"}`, how many questions are filed under
   it, when its thread file last got a line and when the newest reply to one of them came, `0`, `null`
   and `null` without any: ask `flowkit-board thread` again when `lastAt` or `touchedMs` moves. An answered
-  card moves neither: ask again too once a question of one of the task's sessions is answered.
+  card moves neither: ask again too once a question of one of the task's sessions is answered, and once more
+  about five seconds later, since the transcript gets the answer after the export loses the question.
 - `watches` on every session, in `stories[].sessions` and in `loose` (new in board 0.14.0, not yet
   stable), with `handoff` 0.37.0: how many watches (Monitors, crons, wakeups) alone keep busy a
   session whose turn is over, read from `capacity/running.json` and Claude Code's record of its
@@ -1922,7 +1923,8 @@ More verbs, new and not yet stable too (the `board` README has each in full):
 - `flowkit-board thread <story> [--json]` (new in board 0.26.0) prints what happened in one task, in order:
   the requests and launches, each close in one line, each watch's end, the lines told, the FOR ME
   steps as they were written, ticked and dropped, every question about it with its replies, and (`card`, new in
-  0.27.0) what its sessions asked you on a card with your answers. It
+  0.27.0) what its sessions asked you on a card with your answers, while handoff.conf names a listener for the
+  answers (`docs/ask.md`). It
   reads that task's files alone, and of the sessions that asked something the transcripts, and starts nothing,
   so a page may ask often; `token` changes when one of them says something new. `--close <ref>` prints one close whole, `--brief` what a session needs before it answers
   about the task. The `board` README has each field. The answers for a made-up task are
