@@ -2056,11 +2056,10 @@ class Capacity(unittest.TestCase):
 
     def test_a_brief_that_says_no_test_launches_and_queues_as_before(self):
         app, brief = self.rig()
-        pid = self.sleeper()
+        pid, side = self.sleeper(), self.prompt("Needs: phone\nKind: test")
         with contextlib.redirect_stderr(io.StringIO()) as said:
             self.assertEqual(capacity.gate([], str(pid), app, "demo", "demo-rig", brief, [], {})[0], 0)
-            self.assertEqual(capacity.gate([], "4242", app, "side", "side-rig", self.prompt("Needs: phone\nKind: test"), [], {})[0],
-                             capacity.QUEUED)
+            self.assertEqual(capacity.gate([], "4242", app, "side", "side-rig", side, [], {})[0], capacity.QUEUED)
         self.assertEqual(set(self.lease()), {"session", "name", "story", "tree", "taken", "why"})
         (entry,) = capacity.entries()
         self.assertFalse({"purpose", "serves", "handed"} & set(entry))
@@ -2069,7 +2068,7 @@ class Capacity(unittest.TestCase):
         self.assertEqual([(q["purpose"], q["serves"]) for q in data["queue"]], [(None, [])])
         self.assertEqual([line for line in said.getvalue().splitlines() if "For-test" in line],
                          [f"capacity: {p} has no For-test: line in its header: whose test its devices are for is not said"
-                          for p in (brief, brief.replace("p0", "p1"))], "said to a device test's launcher")
+                          for p in (brief, side)], "said to a device test's launcher")
         for header in ("Needs: phone\nKind: implementation", "Needs: none\nKind: test", "Needs: phone\nKind: test\nFor-test: none"):
             with contextlib.redirect_stderr(io.StringIO()) as said:
                 capacity.gate([], "4243", app, "more", "more-s1", self.prompt(header), [], {}, dry=True)
