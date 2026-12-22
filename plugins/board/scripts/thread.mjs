@@ -76,7 +76,8 @@ const ticked = tickedOf(story === undefined ? [] : [story], text(`${root}/flowki
 // A line another tool wrote into the file (docs/extending.md, "The story file's lines"): no close's words.
 const NOTE = /^> [a-z][a-z-]*(?: [a-z]+)? .*· \d{4}-\d{2}-\d{2} \d{2}:\d{2}(?: · |$)|^> launched \S+$/
 const HEADER = /^(Session|Resume|Next|Prompt|Waits|Did|Watch): *(.*)$/
-const BLOCK = /^(?:\*\*)?(DONE|FOR ME|OPEN|LEFT)(?:\*\*)?(?=\s*$|\s*[:—–-]|\s+\()\s*[:—–-]?\s*(.*)$/
+// A block's heading as closes write it: `DONE`, `**DONE:**`, `### DONE`, `DONE (app repo)`; what follows on its line is the block's.
+const BLOCK = /^(?:#{1,6}\s+)?[*_`]*(DONE|FOR ME|OPEN|LEFT)[*_`]*(?=\s*$|\s*[:—–-]|\s+\()(?:\s+\([^)]*\))?\s*[:—–-]?[*_`]*\s*(.*)$/
 const BLOCKS = { DONE: 'done', 'FOR ME': 'forMe', OPEN: 'open', LEFT: 'left' }
 const written = lines => lines.join('\n').replace(/^(?:[ \t]*\n)+/, '').trimEnd() || null
 const partsOf = lines => {
