@@ -4394,7 +4394,8 @@ esac
         fcntl.ioctl(theirs, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
         client = subprocess.Popen(["tmux", "-L", sock, "attach", "-t", "=one:"], stdin=theirs, stdout=theirs, stderr=theirs,
                                   start_new_session=True, env={**self.env, "TERM": "xterm-256color"})
-        self.addCleanup(lambda: (client.kill(), client.wait(), os.close(ours), os.close(theirs)))
+        # its far end first: while that is open, closing the end the thread below reads can wait for the read, which has no end
+        self.addCleanup(lambda: (client.kill(), client.wait(), os.close(theirs), os.close(ours)))
         drain = threading.Thread(target=lambda: all(iter(lambda: self.reads(ours), b"")), daemon=True)
         drain.start()
         shows = lambda: real("list-clients", "-F", "#{client_session} #{window_index} #{pane_id}").stdout.split()
