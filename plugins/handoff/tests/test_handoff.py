@@ -5651,6 +5651,13 @@ esac
         # a session that hands another one work: its words are kept as its own
         code, hid = self.said("hand", "s4", "--about", "st", "from a session", CLAUDECODE="1")
         self.assertEqual((code, self.thread("st")[-1]["by"], json.loads(file.read_text().splitlines()[2])["by"]), (0, "a session", "a session"))
+        # a thread that cannot be written: the hand-over is recorded all the same, and the line says so with its id
+        (story.parent / "shut.md").write_text("# shut\n")
+        (story.parent / "shut.thread.jsonl").mkdir()
+        code, said = self.said("hand", "s4", "--about", "shut", "is it out?")
+        recorded = json.loads(file.read_text().splitlines()[-1])
+        self.assertEqual((code, recorded["text"], recorded["about"]), (5, "is it out?", [{"story": "shut", "step": None}]))
+        self.assertRegex(said, rf"^typed and recorded as {recorded['id']}, not filed: ")
 
     def test_about_files_a_hand_over_with_its_replies_and_the_last_call_wins(self):
         """`about`: a hand-over filed under tasks afterwards, with the replies it has; again, nothing changes; another
