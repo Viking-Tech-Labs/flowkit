@@ -2,6 +2,11 @@
 # flowkit-capacity: this machine's chain slots and named resources (the handoff README, "Capacity").
 #   flowkit-capacity status [--json]
 #   flowkit-capacity take <names> [--session <id>]      all or none, refused while holding others
+#     [--for-test <queue>#<item> | --for-test none]     whose test they are for, once per test
+#   flowkit-capacity ready [<queue>#<item>...]          what this session holds is staged for the user's test
+#     [--minutes 60] [--steps <file>] [--part <words>]
+#   flowkit-capacity testing <queue>#<item>             the user's Start of a test that is ready
+#   flowkit-capacity result <queue>#<item> passed|failed [--words <text>]
 #   flowkit-capacity release [<names>] [--session <id> | --for me]
 #   flowkit-capacity hold <names> --for me [--minutes 60]
 #   flowkit-capacity drain                              launch what the queue holds that can start now

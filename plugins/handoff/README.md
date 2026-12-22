@@ -1109,6 +1109,13 @@ tick runs `handoff.py remind` at most once a minute, which
   between, the new one is tried at once. One pass runs at a time; one prints a line per reporter
   it rang and what carried the push, or `remind: not delivered at <time>, next try <time>`.
 
+New in 0.52.0, and not yet stable: a test that is on the phones. A test-queue line that a session's hold serves
+("Whose test a device is held for") is said when it is staged and waits for your Start, at once and once per staging:
+`<item> is on the phones for you · waits for your Start until 15:04` (an item past 80 characters cut, so that the time
+stays). A second staging, after your result or a new hold, is said again. While the devices are being prepared, and once
+you have started, nothing is said of the line, nor the old way, `<story>: <item> is ready to test on <device>`, once the
+hold is over and you were told or had started. A ready line that no hold serves is said as before.
+
 New in 0.46.0, and not yet stable: a reply ready for a person. A FOR ME step that asks you to send a
 text to a person (`(message to <Name>)`), in a task a person asked for (`flowkit-spawn --asked-by`,
 the board's `askedBy`), open and waiting for nothing (its `later` has no `waits` or `nothing-now`),
@@ -1642,7 +1649,10 @@ read high until the chains started that way reach their next slice.
 | Command | What it does |
 |---|---|
 | `flowkit-capacity status [--json]` | One line for the slots, then one per kind's cap (new in 0.33.0, "A kind's cap"), one per repo limit, the restart hold while it is in effect (when, by whom, and that `restart-hold off` lifts it; new in 0.41.0, after a restart the one that waits for the sessions from before it, with whom it waits for and until when; not in the JSON), chain, resource, queued launch (numbered in the order the drain takes them, with its `id=`; new in 0.34.0, the group of one that is not of the rest after `queue`, `queue watch #1`, `queue first #2`, `queue priority #3`, `queue #4`, and a line of the rest ends with when it joins priority, "Priority, and what passes in the queue") and open watch. |
-| `flowkit-capacity take simulator,backend` | Leases the set to this session, or nothing if any of it is held; refused while the session holds something outside the set (release first: nobody waits for more while holding some), and (new in 0.33.0) when it would make the session's chain one too many of a kind with a `cap`. |
+| `flowkit-capacity take simulator,backend` | Leases the set to this session, or nothing if any of it is held; refused while the session holds something outside the set (release first: nobody waits for more while holding some), and (new in 0.33.0) when it would make the session's chain one too many of a kind with a `cap`. New in 0.52.0, not yet stable: `--for-test <queue>#<item>` says whose test they are for ("Whose test a device is held for" below). |
+| `flowkit-capacity ready [<queue>#<item>…] [--minutes 60] [--steps <file>] [--part <words>]` | New in 0.52.0, not yet stable: the devices this session holds are staged for your test, and wait that long for your Start. See "Whose test a device is held for" below, as for the next two. |
+| `flowkit-capacity testing <queue>#<item>` | New in 0.52.0, not yet stable: your Start of a test that is ready. |
+| `flowkit-capacity result <queue>#<item> passed\|failed [--words <text>]` | New in 0.52.0, not yet stable: your result of a test. |
 | `flowkit-capacity release [names] [--left "<item> <request>"]` | Gives back what this session holds, all of it without names. New in 0.35.0, not yet stable: `--left`, with the names of what it gives back (exit 2 without names), notes on each the build it leaves there (`release phone --left "Login fix https://gitlab.com/g/p/-/merge_requests/93"`), with when and by whom, which `status` and the board's export show until a session's next lease of that resource (`take`, a launch's `Needs:`) or a command a session runs on it without one (an `audit` match); your own hold keeps it. A rig that installs a build on a phone and hands it over to you releases the phone so, and the rest as before. |
 | `flowkit-capacity hold simulator --for me --minutes 60 [--story <story>]` | Your test hold: no slice takes it until the minutes run out or `release --for me`; run it again to renew. Run from a story's session, it records the story ("Slots by weight"); new in 0.35.0, not yet stable: `--story` names the story whose test it is from anywhere (the app, a coordinator), and such a hold counts no slots of its own (below). It says when a resource it holds was stopped while free: the session you tell starts it. |
 | `flowkit-capacity drain` | Launches what the queue holds that can start now (it also runs on its own, see below). |
@@ -1701,6 +1711,58 @@ for `stop_minutes` (20):
   comes while the pass is stopping the resource is told `busy: simulator is being stopped, free for
   20 min since 14:00: ask again in a minute` in place of the stop's holder.
 
+**Whose test a device is held for** (new in 0.52.0, and not yet stable). A test that is built is not yet one you can
+start: a session has to put it on the devices first. A hold says which of your tests it serves, and the session that
+holds the devices says with one command that they are staged for you.
+
+A brief that puts a test on the devices for you names it in its header, a line of its own per test:
+
+```
+Needs: phone, tablet
+Kind: test
+For-test: demo#Login screen
+For-test: demo#Settings toggle, on and off
+```
+
+- A test is `<queue>#<item>`: the name of its test queue (`demo` of `demo.tests.md`), up to the first `#`, and the item as
+  its line has it, to the line's end (cut at a `·`, which parts a line's fields). `For-test: none` says that the session
+  takes the devices for its own check. A brief that says neither is read as before: whom it serves is not known, never
+  "not you". The gate says so on stderr for a `Kind: test` brief that needs a resource of kind `test`, and names an item
+  its queue has no line for, with those that read alike.
+- A session that takes the devices itself says it with `take phone,tablet --for-test "demo#Login screen"`, once per test, or
+  `--for-test none`. Each call adds tests, `none` clears them first, and on names the session holds already nothing is
+  taken. All a session holds serves the same tests.
+- It is read at the gate, whenever the queue's rows are written, and when the launch's turn comes, as the brief reads
+  then. It stays on the queue entry and on the leases (`purpose`: `you` or `none`; `serves`) through a failed try, `start` and
+  the hand-over to the session's name. A chain's next slice says its own; one whose brief is silent and that takes over a
+  device its closer held for a test goes on with the closer's tests and their results, never with a `none`.
+- At the drain a line the launch serves that says `queued` turns `running` with its ready time, as one that `testq set --launch`
+  tied does. A served line that says anything else keeps it: a ready one stays ready while it is put on the devices.
+
+How far a hold is, its `phase`: `preparing` until its session says more, `ready`, `testing`, and none once every test it
+serves has passed.
+
+- `ready`, run by the holder once the devices are staged, sets `readyAt` and, 60 minutes on or as `--minutes` says,
+  `readyUntil`: how long they wait for your Start. `--steps` is the hand-over you test from (a file, kept as its whole path)
+  and `--part` which part of the test is ready. On the devices goes every test it serves but one you passed on this hold and
+  one whose line says `passed`, `merged` or `dropped` or is gone; the lines of the rest turn `ready to test`. It never adds a
+  line. Exit 1 with one line when the session holds nothing, serves no test (the line gives the `take` to run) or has no
+  test left.
+- Said again while it is `ready` or `testing` it is the same sitting: no new time and no new clock. `--steps` and `--part` replace
+  theirs, a test added since goes on the devices, and one named (`ready "demo#Login screen"`) goes on them again, its result
+  gone: the one you failed, once its fix is there.
+- `testing <queue>#<item>` is your Start, which an app calls: the hold that serves the test and is ready turns `testing`, and
+  no clock runs any more. It names the test and never a device: a press that comes after the phone went to the next
+  session is refused (exit 1, with who has it), and marks nobody's test started. Without a test it is the holder's own word.
+- `result <queue>#<item> passed|failed --words "<what you said>"` writes the line, `passed` or `fixing: <words>` (one line, at most 200
+  characters), and keeps the result on the hold, since a watch rewrites the line at every push. It types nothing. Your first
+  result is a Start too. Once every test on the devices has its result the sitting is over: the hold is `preparing` again,
+  and the next `ready` is a new staging.
+
+`until` stays your own hold's: a session's hold has no end, and the time it waits for your Start is no end of it. `status`
+shows it all on the resource's line, `· ready for you until 15:04: Login screen (+1 more) · part: the sign-in`, and on a queued
+launch's `· for you: Login screen`; the reminders push a test that is on the phones ("Reminders" above).
+
 **The gate.** Every story launch through `flowkit-spawn` (`--single` excepted) asks it first,
 after the refusals and before anything is typed:
 
@@ -1720,8 +1782,8 @@ after the refusals and before anything is typed:
   story. A launch into a tree that already holds a counted chain of its story (a review beside the
   next slice) needs no slot either.
 - The prompt's header (the lines before its first blank one) may carry `Needs: simulator, backend`,
-  `Left: 2` (slices left after this one, for ETAs) and `Kind: implementation` (what the chain
-  counts, "Slots by weight" above). What `Needs:` names is taken all or none
+  `Left: 2` (slices left after this one, for ETAs), `Kind: implementation` (what the chain
+  counts, "Slots by weight" above) and `For-test:` lines ("Whose test a device is held for" above). What `Needs:` names is taken all or none
   for the launch, before anything waits; a name no section declares is ignored with one stderr
   line. A continuation's closer hands over what it holds only when every need is free at once;
   otherwise it gives back everything it holds and the launch is queued holding nothing, so two
@@ -2106,13 +2168,14 @@ reads the transcripts and story files only, for a week before the gate ran; save
 pass it as `--against` to the battle test's report.
 
 State lives under `${CLAUDE_CONFIG_DIR:-~/.claude}/capacity/`: `resources/<name>.json` (the
-leases), `launching/<pid>.json` (an in-flight launch, counted while its pid lives), `queue/<id>.json`
+leases; new in 0.52.0, one that says whose test it serves has `purpose`, `serves` and, once staged, `phase`, `readyAt`, `readyUntil`, `steps` and
+`part`), `launching/<pid>.json` (an in-flight launch, counted while its pid lives), `queue/<id>.json`
 (a queued launch: its arguments, prompt, story, tree, needs, left, work, by, queued-at, `waits`
 while what it goes to is not there yet, `over_cap` and `first` once `start` marked it, `priority`
 (`true` or `false`) once `--priority` or the `priority` command set it, its folder deciding while
 it has none, and
 `flight` from the drain that starts it until its session is up, with its pid and since when), `log.jsonl`
-(one line per take, release, free, reclaim, hold, stop, launch, queue, dequeue, requeue, wait, give-up, gone,
+(one line per take, release, free, reclaim, hold, stop, ready, testing, result, launch, queue, dequeue, requeue, wait, give-up, gone,
 start, drop, priority, repoint, over-cap, test, limit, waves, audit, note and watch; `start`, `drop` and
 `priority` with the entry's `id` and who ran them, `by`, `priority` with `on`; `reclaim` when the holder died; `stop`
 is one try of a `stop` command, with the `resource`, `since` (what its free minutes were counted from), `minutes`,
@@ -2141,7 +2204,8 @@ new in 0.33.0, `caps`, one per `cap` line with its `kind`, `cap`, `used` (`null`
 agents` does not answer) and `chains` (the stories counted, `yours` for your test hold), and a
 chain's `kinds`; new in 0.34.0, a queued launch's `group`, the part of the line it waits in when
 the file is written: `watch`, `first`, `priority` or `queue` (the rest), the drain's order; its
-rows stay oldest first; `../board/tests/fixtures/capacity-status.ts` shows its shape). Every change runs under one lock that is
+rows stay oldest first; new in 0.52.0, a resource's `purpose`, `serves` (each test's `queue`, `item`, `readyAt` and `result`), `phase`, `readyAt`,
+`readyUntil`, `steps` and `part`, and a queued launch's `purpose` and `serves`; `../board/tests/fixtures/capacity-status.ts` shows its shape). Every change runs under one lock that is
 tried for 10 seconds and then gone on without, with one stderr line, so a stuck holder never
 stalls the machine. New in 0.20.1: a command reads what is slow to get and needs no lock (every
 story file, the sessions' transcripts' times, what `git` says of a tree) before it asks for the
