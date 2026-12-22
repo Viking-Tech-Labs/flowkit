@@ -5,7 +5,8 @@
                           program is missing, stops no other:
                             - drains the capacity queue (`capacity.py drain`), which also
                               removes a restart hold set before the last boot;
-                            - stops a resource left free for its minutes (`capacity.py idle`);
+                            - stops a resource left free for its minutes, and keeps the clock of
+                              the devices staged for a test of yours (`capacity.py idle`);
                             - keeps what the sessions in a terminal do (`capacity.py running`):
                               which of those `claude agents` calls busy only keep a watch,
                               and, after a restart, which of those that ran did not come back;
@@ -118,17 +119,31 @@ def drain():
         pass
 
 
+def tested(state):
+    """Whether a session holds a device for a test of the user's."""
+    for path in (state / "resources").glob("*.json"):
+        try:
+            if json.loads(path.read_text()).get("purpose") == "you":
+                return True
+        except (OSError, ValueError, AttributeError):
+            pass
+    return False
+
+
 def idle():
     """A resource with a `stop` line in capacity.conf is stopped once it sat free for its minutes
-    (the README's "A free resource is stopped"): while the file has such a line, `capacity.py idle`
-    runs detached at most once a minute, and returns at once itself when no such resource is
-    leased or counting. Without one this costs one file read."""
-    try:
-        if not re.search(r"^\s*stop\s+\S+\s*=", (CONFIG / "capacity.conf").read_text(), re.M):
-            return
-    except OSError:
-        return
+    (the README's "A free resource is stopped"), and devices staged for a test of the user's wait for
+    their Start so long and no longer ("Whose test a device is held for"): while the file has such a
+    line, or a hold serves a test, `capacity.py idle` runs detached at most once a minute, and returns
+    at once itself when there is nothing to look at. Without either this costs one file read and
+    those of the few leases."""
     state = CLAUDE / "capacity"
+    try:
+        stops = re.search(r"^\s*stop\s+\S+\s*=", (CONFIG / "capacity.conf").read_text(), re.M)
+    except OSError:
+        stops = None
+    if not stops and not tested(state):
+        return
     try:
         if time.time() - (state / ".idle").stat().st_mtime < 60:
             return

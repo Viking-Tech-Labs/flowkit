@@ -93,9 +93,12 @@ LEFT = re.compile(r"(?:^|\s{2,})Left:\s*(\d+)", re.M)  # a prompt header's slice
 KIND = re.compile(r"(?:^|\s{2,})Kind:\s*([A-Za-z0-9][A-Za-z0-9._-]*)", re.M)  # a prompt header's kind of work
 FOR_TEST = re.compile(r"(?:^|[ \t]{2,})For-test:[ \t]*(.*?)[ \t]*$", re.M)  # the tests of the user's it serves, one a line, to its end
 TEST_ARG = re.compile(r"([A-Za-z0-9][A-Za-z0-9_-]*)#[ \t]*([^#\s·][^·\r\n]*?)[ \t]*(?:·.*)?")  # <queue>#<item>; `·` parts a line's fields
-STAGING = ("purpose", "serves", "phase", "readyAt", "readyUntil", "steps", "part")  # what a lease says of the tests its holder
-# serves: the same on every lease of one session
+STAGING = ("purpose", "serves", "phase", "readyAt", "readyUntil", "steps", "part", "askedAt", "keptAt", "unheard")  # what a
+# lease says of the tests its holder serves: the same on every lease of one session
 READY_MINUTES = 60  # how long staged devices wait for the user's Start
+ASK_BEFORE = 15 * 60  # how long before that ends they are asked, once; never before the wait's last quarter
+UNHEARD = ("flowkit: no word from the user since {since}. What you staged for their test waits for their Start no longer: go on as your "
+           "brief says; where it says nothing, stop what you started for it and give the devices back (`flowkit-capacity release`).")
 RESULT_MAX = 200  # characters of the user's words a test line's state keeps, and of a part's
 SESSION_LINE = re.compile(r"^Session: ([0-9a-f-]{36})\b", re.M)  # a recorded close names its session
 HEADING = re.compile(r"^## (.+?) · \d{4}-\d\d-\d\d", re.M)  # a close section, or the reporter's final report
@@ -611,7 +614,7 @@ def chains(rows, t=None, ending=(), cfg=None):
     when liveness is unknown. A
     reporter or coordinator does not count, nor a session whose close is recorded unless it is busy
     again (a hand resume), nor one in ending (a close being recorded right now: still busy); a tree whose sessions all sat 2 h with no close is `stalled` and does not
-    count. A live launching/ marker holds its tree and story as `launching`; in a tree and story
+    count, but for one whose devices are with the user (with_user). A live launching/ marker holds its tree and story as `launching`; in a tree and story
     counted already it adds its kind to that chain's kinds, not to its weight. Sessions of one story
     sharing a tree (a review beside the next slice) share its slot; sessions of other stories in the
     same tree (a main checkout several stories read in) are chains of their own. Each chain
@@ -631,6 +634,8 @@ def chains(rows, t=None, ending=(), cfg=None):
     cfg = load_config() if cfg is None else cfg
     members, closed = stories()
     coords = coordinators()
+    held = leases()
+    theirs = {lease["session"] for lease in held.values() if with_user(lease, t)}
     trees = {}
     for row in rows:
         name, sid = row.get("name") or "", row.get("sessionId")
@@ -646,7 +651,7 @@ def chains(rows, t=None, ending=(), cfg=None):
         chain = trees.setdefault((tree, members[name]), {"tree": tree, "repo": main_checkout(tree),
                                                          "story": members[name], "sessions": [], "pid": None})
         chain["sessions"].append({"name": name, "session": sid, "status": row.get("status") or "",
-                                  "stalled": not busy and touched is not None and t - touched > STALL})
+                                  "stalled": not busy and touched is not None and t - touched > STALL and sid not in theirs})
     for chain in trees.values():
         chain["state"] = "stalled" if all(s["stalled"] for s in chain["sessions"]) else "running"
     launching, joins = {}, {}
@@ -660,7 +665,6 @@ def chains(rows, t=None, ending=(), cfg=None):
             trees[key] = {"tree": tree, "repo": main_checkout(tree), "story": key[1],
                           "sessions": [], "state": "launching", "pid": mark["pid"]}
             launching[key] = mark.get("work") or ""
-    held = leases()
     works = {s["name"]: s["work"] for s in starts(events())} if cfg["weights"] else {}
     for chain in trees.values():
         own = [works.get(s["name"], "") for s in chain["sessions"]] or [launching[(chain["tree"], chain["story"])]]
@@ -707,6 +711,7 @@ def state_dir():
 
 _TELL = []  # what a holder of the lock has for the user: said (tell) once the lock is given back
 _GIVEN_UP = []  # the launches a holder of the lock gave up (requeue): told in their stories (give_up) once it is given back
+_LOST = []  # the tests on the devices whose rig went (refresh): said to the user, wherever they are (notice), then too
 
 
 @contextlib.contextmanager
@@ -740,6 +745,8 @@ def lock(wait=None):
             give_up(*_GIVEN_UP.pop(0))
         while _TELL:
             tell(_TELL.pop(0))
+        while _LOST:
+            notice(_LOST.pop(0))
 
 
 def write_json(path, data):
@@ -750,7 +757,7 @@ def write_json(path, data):
 
 
 def log(event, t=None, **fields):
-    """One line in capacity/log.jsonl: take, release, free, reclaim, hold, stop, ready, testing, result."""
+    """One line in capacity/log.jsonl: take, release, free, reclaim, hold, stop, ready, keep, ask, no-start, told, testing, result."""
     state_dir().mkdir(parents=True, exist_ok=True)
     with open(state_dir() / "log.jsonl", "a") as f:
         f.write(json.dumps({"t": round(now() if t is None else t, 3), "event": event, **fields}) + "\n")
@@ -772,7 +779,8 @@ def leases():
 
 def why_free(lease, rows, closed, t):
     """Why a lease is over, or None: a test hold past its minutes; else, only while liveness is known,
-    the holder's close recorded, no pid (reclaimed) or not busy with its transcript untouched 30 min."""
+    the holder's close recorded, no pid (reclaimed) or not busy with its transcript untouched 30 min, which
+    count from the end of a wait for the user's Start, and never while they test."""
     if lease["session"] == ME:
         return "expired" if t >= lease.get("until", 0) else None
     if lease["session"].startswith(LAUNCH):
@@ -785,9 +793,15 @@ def why_free(lease, rows, closed, t):
     if row is None:
         return "dead"
     touched = last_touch(row)
-    if row.get("status") != "busy" and touched is not None and t - touched > IDLE:
+    if row.get("status") != "busy" and touched is not None and lease.get("phase") != "testing" and \
+            t - max(touched, lease.get("readyUntil") or 0, (lease.get("unheard") or {}).get("at") or 0) > IDLE:
         return "idle"
     return None
+
+
+def with_user(lease, t):
+    """Whether what a session holds is the user's for now: staged for their test with its clock running, or tested by them."""
+    return lease.get("phase") == "testing" or (lease.get("readyUntil") or 0) > t
 
 
 def refresh(rows, t):
@@ -795,14 +809,19 @@ def refresh(rows, t):
     dead holder's lease and a dead marker are logged as `reclaim`, the rest as `free`. A queued
     launch in flight whose flowkit-spawn is gone is queued again (requeue). A queued
     launch that status.json lists and the queue no longer holds, with no `dequeue` in the log, left
-    the queue by hand: logged as `gone`, once (the log is read only when one is missing)."""
+    the queue by hand: logged as `gone`, once (the log is read only when one is missing). A session
+    that closed or died with a test of the user's on its devices is said to them (went)."""
     _, closed = stories()
+    lost = {}
     for name, lease in leases().items():
         reason = why_free(lease, rows, closed, t)
         if reason:
             (state_dir() / "resources" / f"{name}.json").unlink(missing_ok=True)
             log("reclaim" if reason == "dead" else "free", t, resource=name, reason=reason,
-                session=lease["session"], holder=lease.get("name", ""), since=lease.get("taken"))
+                session=lease["session"], holder=lease.get("name", ""), since=lease.get("taken"),
+                **({"phase": lease["phase"]} if lease.get("phase") else {}))
+            if lease.get("phase") and reason != "idle":
+                lost[lease["session"]] = lease, "closed" if reason == "closed" else "ended"
     for mark in markers():
         if not mark["alive"]:
             mark["path"].unlink(missing_ok=True)
@@ -822,6 +841,7 @@ def refresh(rows, t):
     for q in missing:
         if q.get("id") not in over:
             log("gone", t, id=q.get("id"), name=q.get("name", ""), story=q.get("story", ""), queued=q.get("queued"))
+    went(lost)
 
 
 def holder(rows, sid):
@@ -937,13 +957,28 @@ def restage(held, sid, own):
 
 def sat(own):
     """own once a sitting is over: no test of it is on the devices any more; its results and its steps stay."""
-    return {**{k: v for k, v in own.items() if k not in ("phase", "readyAt", "readyUntil", "part")},
+    return {**{k: v for k, v in own.items() if k in ("purpose", "steps")},
             "serves": [{k: v for k, v in s.items() if k != "readyAt"} for s in own["serves"]]}
+
+
+def in_test(own):
+    """own once the user has started: no clock runs any more, and nothing asks them."""
+    return {**{k: v for k, v in own.items() if k not in ("readyUntil", "askedAt", "keptAt")}, "phase": "testing"}
 
 
 def to_test(s):
     """Whether a served test is still to be tested by its line: it has one, not passed, merged or dropped."""
     return line_stage(s["queue"], s["item"]) not in (None, "passed", "merged", "dropped")
+
+
+def on_devices(own):
+    """The tests that are on the devices with no result yet."""
+    return [s for s in own["serves"] if s.get("readyAt") and not s.get("result") and to_test(s)]
+
+
+def asks(own):
+    """When the user was asked whether staged devices should wait on, while nothing has answered it: a `keep` since does."""
+    return own.get("askedAt") if (own.get("askedAt") or 0) > (own.get("keptAt") or 0) else None
 
 
 def phase_of(lease):
@@ -954,12 +989,30 @@ def phase_of(lease):
     return lease.get("phase") or ("preparing" if any(s.get("result") != "passed" for s in lease["serves"]) else None)
 
 
+def first_of(tests, most=None):
+    """Tests in a few words: the first one, cut to most characters, and how many more."""
+    first = tests[0]["item"]
+    return (one_line(first, most) if most else first) + (f" (+{len(tests) - 1} more)" if len(tests) > 1 else "")
+
+
+def went(lost):
+    """Under the lock: the sessions that went with a test of the user's on their devices, by id (what a lease of theirs said, how
+    they went), each said to the user once (_LOST), whatever it held. Nothing of a test that another hold or a queued launch
+    serves: its next slice does."""
+    if not lost:
+        return
+    others = [s for x in leases().values() for s in x.get("serves") or []] + [s for e in entries() + entries(True) for s in serving(e)[1]]
+    for lease, how in lost.values():
+        tests = [s for s in on_devices(lease) if not any(same(s, x) for x in others)]
+        if tests:
+            _LOST.append(f"{first_of(tests, 80)} is not on the phones any more: {lease.get('name') or lease['session']} {how}")
+
+
 def for_words(r, said="for you", tests=None):
     """What a line says of whom a queued launch serves: the first test and how many more; "" where that is not said."""
     if r.get("purpose") != "you":
         return " · for its own check" if r.get("purpose") == "none" else ""
-    items = [s["item"] for s in tests or r["serves"]]
-    return f" · {said}: {items[0]}" + (f" (+{len(items) - 1} more)" if len(items) > 1 else "")
+    return f" · {said}: {first_of(tests or r['serves'])}"
 
 
 def serves_words(r):
@@ -1019,7 +1072,7 @@ def ready(rows, sid, tests=(), minutes=None, steps="", part="", t=None, starts=F
         if not sitting:
             own.update({"phase": "ready", "readyAt": t, "readyUntil": t + (minutes or READY_MINUTES) * 60})
         if starts:
-            own = {**{k: v for k, v in own.items() if k != "readyUntil"}, "phase": "testing"}
+            own = in_test(own)
         for s in new:
             if line_stage(s["queue"], s["item"]) not in YOURS:
                 testq_set(s["queue"], s["item"], t, state="ready to test", eta="")
@@ -1031,29 +1084,55 @@ def ready(rows, sid, tests=(), minutes=None, steps="", part="", t=None, starts=F
     return 0, f"{', '.join(mine)}{serves_words(own)}"
 
 
+def ready_for(held, test, phases=("ready",)):
+    """The holds that serve test and are in one of phases, one resource of each session by its id, and what says why where
+    there is none: who has the test and how far it is, so that a press that comes late never lands on another rig's."""
+    serve = {lease["session"]: n for n, lease in held.items() if any(same(test, s) for s in lease.get("serves") or [])}
+    return {sid: n for sid, n in serve.items() if held[n].get("phase") in phases}, f"{test['item']} is not ready for you: " + (
+        "; ".join(f"{n} is held by {held[n].get('name') or sid}{serves_words(held[n])}" for sid, n in serve.items())
+        or "no session holds a device for it")
+
+
 def testing(rows, me, test=None, t=None):
     """`testing <queue>#<item>`, the user's Start: every hold that serves the test and is `ready` turns `testing`, with no
-    clock; (exit code, message), refused with who has the test where none is ready, so that a press that comes late never
-    lands on another rig's. Without a test the holder's own word (me), from `preparing` too."""
+    clock; (exit code, message), refused with who has the test where none is ready (ready_for). Without a test the
+    holder's own word (me), from `preparing` too."""
     t = now() if t is None else t
     if test is None:
         return ready(rows, me.get("sessionId"), t=t, starts=True)
     with lock():
         refresh(rows, t)
         held = leases()
-        serve = {lease["session"]: n for n, lease in held.items() if any(same(test, s) for s in lease.get("serves") or [])}
-        on = {sid: n for sid, n in serve.items() if held[n].get("phase") in ("ready", "testing")}
+        on, why = ready_for(held, test, ("ready", "testing"))
         if not on:
-            return 1, f"{test['item']} is not ready for you: " + ("; ".join(
-                f"{n} is held by {held[n].get('name') or sid}{serves_words(held[n])}" for sid, n in serve.items())
-                or "no session holds a device for it")
+            return 1, why
         for sid, n in on.items():
             own = staged(held, sid)
             if own["phase"] == "ready":
-                own = {**{k: v for k, v in own.items() if k != "readyUntil"}, "phase": "testing"}
+                own = in_test(own)
                 restage(held, sid, own)
                 log("testing", t, session=sid, holder=held[n].get("name", ""), by=runner(me),
                     resources=sorted(x for x, lease in held.items() if lease["session"] == sid), serves=own["serves"], readyAt=own["readyAt"])
+        write_status(rows, t)
+        held = leases()
+    return 0, "; ".join(f"{n}{serves_words(held[n])}" for n in on.values())
+
+
+def keep(rows, me, test, minutes=None, t=None):
+    """`keep <queue>#<item>`, the user's alone: the devices staged for the test wait for their Start for minutes from now on,
+    which answers what they were asked (asks). (exit code, message), refused as `testing` is where none waits."""
+    t, minutes = now() if t is None else t, minutes or READY_MINUTES
+    with lock():
+        refresh(rows, t)
+        held = leases()
+        on, why = ready_for(held, test)
+        if not on:
+            return 1, why
+        for sid, n in on.items():
+            own = {**staged(held, sid), "readyUntil": t + minutes * 60, "keptAt": t}
+            restage(held, sid, own)
+            log("keep", t, session=sid, holder=held[n].get("name", ""), by=runner(me), minutes=minutes, readyAt=own["readyAt"],
+                readyUntil=own["readyUntil"])
         write_status(rows, t)
         held = leases()
     return 0, "; ".join(f"{n}{serves_words(held[n])}" for n in on.values())
@@ -1076,8 +1155,8 @@ def result(rows, test, passed, words, me, t=None):
             own = staged(held, sid)
             own["serves"] = [{**s, "result": "passed" if passed else "failed"} if same(test, s) else s for s in own["serves"]]
             if own.get("phase"):
-                if any(s.get("readyAt") and not s.get("result") and to_test(s) for s in own["serves"]):
-                    own = {**{k: v for k, v in own.items() if k != "readyUntil"}, "phase": "testing"}
+                if on_devices(own):
+                    own = in_test(own)
                 else:
                     own = sat(own)
                     over.append(next(lease.get("name") or sid for lease in held.values() if lease["session"] == sid))
@@ -1090,7 +1169,8 @@ def result(rows, test, passed, words, me, t=None):
 
 def served(rows, t):
     """Every test a hold that still stands serves, for the reminders: (queue, item) -> how far it is (`ready` while it is on
-    the devices and waits for the user's Start, else the hold's phase), since when it is on them, and until when it waits.
+    the devices and waits for the user's Start, else the hold's phase), since when it is on them, until when it waits, and
+    whether they are asked now if it should wait on (asks).
     Of two holds that serve one test the one that is further."""
     serve = [lease for _, lease in sorted(leases().items()) if lease.get("purpose") == "you"]
     closed, out, order = stories()[1] if serve else (), {}, ("ready", "testing", "preparing", None)
@@ -1103,7 +1183,7 @@ def served(rows, t):
                 phase = "preparing"
             key = s["queue"], s["item"]
             if key not in out or order.index(phase) < order.index(out[key][0]):
-                out[key] = phase, s.get("readyAt"), lease.get("readyUntil")
+                out[key] = phase, s.get("readyAt"), lease.get("readyUntil"), bool(asks(lease))
     return out
 
 
@@ -1182,8 +1262,8 @@ def status_data(rows, t):
     as `stop` until its next lease, or until a session runs a command on it without one; one it
     stopped carries it under the user's test hold too. A resource has its label, the kind its
     holder counts as, the build a session left on it and whose tests its holder serves: `purpose`, the
-    tests, and how far they are (phase_of, `readyAt`, `readyUntil`, `steps`, `part`); a queued launch has the first two,
-    as its brief says them now."""
+    tests, and how far they are (phase_of, `readyAt`, `readyUntil`, `askedAt` while that ask stands, `steps`, `part`); a
+    queued launch has the first two, as its brief says them now."""
     cfg = load_config()
     found = chains(rows, t, cfg=cfg)
     used = slots(cfg, found)
@@ -1203,7 +1283,8 @@ def status_data(rows, t):
                           "purpose": lease and lease.get("purpose"), "phase": lease and phase_of(lease),
                           "serves": [{"queue": s["queue"], "item": s["item"], "readyAt": s.get("readyAt"), "result": s.get("result")}
                                      for s in lease and lease.get("serves") or []],
-                          **{k: lease and lease.get(k) for k in ("readyAt", "readyUntil", "steps", "part")}})
+                          **{k: lease and lease.get(k) for k in ("readyAt", "readyUntil", "steps", "part")},
+                          "askedAt": lease and asks(lease)})
     waiting = entries()
     plan = forecast(cfg, found, waiting, [], t) if waiting else {}
     said = {e["id"]: serving(e) for e in waiting}
@@ -1802,6 +1883,7 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
                 wanted.update(e.get("needs", []))
         busy = {n: leased[n] for n in needs if n in leased and not (cont and n in mine)}
         later = sorted(n for n in needs - set(leased) if n in wanted)
+        left_on = {sid: (leased[n], "closed") for n in mine if leased[n].get("phase")} if cont else {}  # went() says what is left on them
         fixes = {n for e in waiting if e.get("watch") for n in e.get("needs", [])}
         put = {n for e in waiting if e.get("first") for n in e.get("needs", [])}  # what `start` put first waits for
         first = sorted(needs & mine & (fixes | put)) if cont else []  # no hand-over past a watch's launch, nor one put first
@@ -1840,12 +1922,14 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
             log("queue", t, id=seq, name=name, story=story, tree=tree, needs=sorted(needs), why=why, by=by,
                 repo=repo_of(tree), left=left, launcher=me.get("name") or "", held=held, eta=start, work=work,
                 chains=holders(found, leased), **({"watch": watch} if watch else {}), **({"waits": waits} if waits else {}))
+            went(left_on)
             write_status(rows, t)
             return QUEUED, f"QUEUED #{position}, ~{clock(shown)} · id={seq} · {why}"
         kind = "continuation" if cont else "watch launch" if watch else "new chain"
         if dry:
             return 0, f"{kind}{', takes ' + ', '.join(sorted(needs)) if needs else ''}"
         reserve(pid, tree, story, name, needs, t, sid if cont else None, work, serves)
+        went(left_on)
         log("launch", t, name=name, story=story, tree=tree, needs=sorted(needs), kind=kind, by=by,
             repo=repo_of(tree), left=left, launcher=me.get("name") or "", held=held, work=work,
             **({"watch": watch} if watch else {}))
@@ -3553,6 +3637,13 @@ def tell(text):
                         "-e", "end run", text], capture_output=True, timeout=30)
 
 
+def notice(text):
+    """What the user has to hear wherever they are, by `handoff.py notice`: on its own, since a push can take minutes."""
+    with contextlib.suppress(OSError):
+        subprocess.Popen([sys.executable, str(Path(__file__).resolve().parent / "handoff.py"), "notice", text], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
 def stop_said(marks):
     """Whether status.json still gives the `stop` of a resource a session has run a command on since:
     the audit stamps that command and writes no status, so the minute pass writes it again."""
@@ -3571,15 +3662,59 @@ def stop_said(marks):
 def idle_pending(cfg):
     """Whether the minute pass has anything to look at: a resource with a `stop` line that is
     leased, was when the pass last looked, or has its clock running; a stamp for a name that has
-    no such line any more; or a `stop` in status.json that stands no more (stop_said)."""
+    no such line any more; a `stop` in status.json that stands no more (stop_said); or a hold for
+    a test of the user's that is not over (phase_of), whose clock and whose holder nothing else looks at."""
     marks = stamps()
     return bool(set(marks) - set(cfg["stops"])) or any(
         (state_dir() / "resources" / f"{n}.json").exists() or marks.get(n, {}).get("state") in ("held", "free")
-        for n in cfg["stops"]) or stop_said(marks)
+        for n in cfg["stops"]) or stop_said(marks) or any(phase_of(lease) for lease in leases().values())
+
+
+def waiting_tests(t):
+    """Under the lock, for the minute pass: each wait for the user's Start. Near its end they are asked, once a staging
+    (`askedAt`): ASK_BEFORE it, or in the last quarter of a shorter one. At its end the sitting is over (sat), and its session
+    is owed a line that says since when they were not heard (`unheard`: since, at, and `told` once typed). Returns a lease of
+    each session that is owed one still."""
+    held = leases()
+    for sid in sorted({lease["session"] for lease in held.values() if lease.get("phase") == "ready"}):
+        own, mine = staged(held, sid), sorted(n for n, lease in held.items() if lease["session"] == sid)
+        since, until = own.get("keptAt") or own["readyAt"], own["readyUntil"]
+        says = {"session": sid, "holder": held[mine[0]].get("name", ""), "resources": mine, "serves": own["serves"],
+                "readyAt": own["readyAt"], "readyUntil": until}
+        if t >= until:
+            log("no-start", t, **says, since=since)
+            restage(held, sid, {**sat(own), "unheard": {"since": since, "at": t}})
+        elif not own.get("askedAt") and t >= until - min(ASK_BEFORE, (until - since) / 4):
+            log("ask", t, **says)
+            restage(held, sid, {**own, "askedAt": t})
+    return list({lease["session"]: lease for lease in leases().values() if lease.get("unheard") and not lease["unheard"].get("told")}.values())
+
+
+def say_unheard(rows, owed, t):
+    """UNHEARD typed into the prompt box of each session waiting_tests returned, as flowkit types any line (handoff.py's
+    send: a session at work reads it once it can), outside the lock. One refused (no pane, a dialog, a draft in its box)
+    is owed still, and the next pass tries again while it holds the devices; each reason is logged once. A line per try."""
+    said = []
+    for lease in owed:
+        sid, unheard = lease["session"], lease["unheard"]
+        row = next((r for r in rows or [] if r.get("sessionId") == sid and r.get("pid")), None)
+        if row is None:
+            continue
+        why = handoff().send(row, UNHEARD.format(since=clock(unheard["since"])))[1]
+        said.append(f"{lease.get('name') or sid}: " + (f"not told that nobody started ({why})" if why else "told that nobody started"))
+        if not why or why != unheard.get("why"):
+            log("told", t, session=sid, holder=lease.get("name", ""), since=unheard["since"], **({"why": why} if why else {}))
+        with lock():
+            held = leases()
+            own = staged(held, sid)
+            if (own.get("unheard") or {}).get("at") == unheard["at"]:  # not given back, nor staged again, meanwhile
+                restage(held, sid, {**own, "unheard": {**unheard, **({"why": why} if why else {"told": t})}})
+    return said
 
 
 def idle(rows, t=None):
-    """The minute pass (`flowkit-capacity idle`, the tmux tick's): a resource with a `stop` line
+    """The minute pass (`flowkit-capacity idle`, the tmux tick's): the clocks of what is staged for the user's tests
+    (waiting_tests, say_unheard), then a resource with a `stop` line
     whose lease ended and that sat free for `stop_minutes` is stopped, once per free spell. The
     pass alone keeps the clock: under a lock it really got (else it leaves this minute out) it
     drops the leases that are over, marks a leased resource `held` (one it stopped stays `stopped`
@@ -3598,6 +3733,7 @@ def idle(rows, t=None):
         if not got:
             return []
         refresh(rows, t)
+        owed = waiting_tests(t)
         held, marks = leases(), stamps()
         wanted = {n for e in entries() for n in e.get("needs", [])}
         for name in set(marks) - set(cfg["stops"]):
@@ -3628,6 +3764,7 @@ def idle(rows, t=None):
                 due.append((name, command, mark, since))
         if rows is not None:
             write_status(rows, t)
+    said += say_unheard(rows, owed, t)
     for name, command, mark, since in due:
         code, seconds, last = run_stop(command)
         tries = mark.get("tries", 0) + 1
@@ -3998,8 +4135,8 @@ def names_arg(values):
 
 
 def test_verb(rows, args):
-    """`ready`, `testing` and `result` as they were called: (exit code, message); 2 for a wrong call, 4 for a holder that
-    `claude agents` does not list."""
+    """`ready`, `testing`, `keep` and `result` as they were called: (exit code, message); 2 for a wrong call, 4 for a holder
+    that `claude agents` does not list."""
     tests = args.tests if args.cmd == "ready" else [args.test] if args.test else []
     stray = [word for word in tests if not test_arg(word)]
     if stray:
@@ -4007,13 +4144,15 @@ def test_verb(rows, args):
     tests = [test_arg(word) for word in tests]
     if args.cmd == "result":
         return result(rows, tests[0], args.result == "passed", args.words, self_session(rows))
+    if args.cmd in ("ready", "keep") and args.minutes is not None and args.minutes < 1:
+        return 2, f"{args.cmd} --minutes takes a whole number, 1 or more"
+    if args.cmd == "keep":
+        return keep(rows, self_session(rows), tests[0], args.minutes)
     if args.cmd == "testing" and tests:
         return testing(rows, self_session(rows), tests[0])
     steps = args.cmd == "ready" and args.steps and os.path.abspath(os.path.expanduser(args.steps))
     if steps and not os.path.isfile(steps):
         return 2, f"ready --steps: no file {steps}"
-    if args.cmd == "ready" and args.minutes is not None and args.minutes < 1:
-        return 2, "ready --minutes takes a whole number, 1 or more"
     sid = args.session or resolve_session(rows)
     if not sid:
         return 4, "this session is not listed by `claude agents`; pass --session <id>"
@@ -4040,6 +4179,9 @@ def main(argv=None):
     p = sub.add_parser("testing", help="the user's Start of a test that is ready: the devices stay with them, no clock runs")
     p.add_argument("test", nargs="?", metavar="QUEUE#ITEM", help="the test they started (default: what this session holds)")
     p.add_argument("--session", help="without a test: the holder's session id (default: this session)")
+    p = sub.add_parser("keep", help="the user's word that devices staged for their test wait on for their Start")
+    p.add_argument("test", metavar="QUEUE#ITEM")
+    p.add_argument("--minutes", type=int, help=f"how long from now (default {READY_MINUTES})")
     p = sub.add_parser("result", help="the user's result of a test: its line and the hold that serves it keep it")
     p.add_argument("test", metavar="QUEUE#ITEM")
     p.add_argument("result", choices=["passed", "failed"])
@@ -4123,7 +4265,8 @@ def main(argv=None):
     p.add_argument("kind", choices=["collision"])
     p.add_argument("text")
     sub.add_parser("audit", help="the PreToolUse hook: log a resource command from a session without the lease")
-    sub.add_parser("idle", help="the minute pass: stop a resource with a `stop` line that sat free for its minutes")
+    sub.add_parser("idle", help="the minute pass: keep the clock of what is staged for the user's test, and stop a resource "
+                   "with a `stop` line that sat free for its minutes")
     sub.add_parser("running", help="the tick's pass: which sessions in a terminal only keep a watch, and which ran "
                    "before the last restart")
     p = sub.add_parser("restore", help="bring back the sessions that ran before the last restart, by capacity.conf's "
@@ -4196,7 +4339,7 @@ def main(argv=None):
         if not queued():
             return 0  # an empty queue costs one directory read: no snapshot, no lock
     if args.cmd == "idle" and not idle_pending(load_config()):
-        return 0  # no `stop` line, or nothing leased and no clock running: no snapshot, no lock
+        return 0  # no test of the user's, and no `stop` line, or nothing leased and no clock running: no snapshot, no lock
     if args.cmd == "restore" and args.worker:
         return restore_worker()
     rows = snapshot()  # before the lock, never under it
@@ -4268,7 +4411,7 @@ def main(argv=None):
         data = status(rows)
         print(json.dumps(data, indent=2) if args.json else "\n".join(status_lines(data, rows)))
         return 0
-    if args.cmd in ("ready", "testing", "result"):
+    if args.cmd in ("ready", "testing", "keep", "result"):
         code, msg = test_verb(rows, args)
         print(msg, file=sys.stderr if code else sys.stdout)
         return code
