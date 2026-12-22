@@ -5,13 +5,14 @@
 // check hands them to one session and reads its answer by number; neither writes anything, but `check --auto`
 // its own file (README "The To Do Check by itself").
 import { execFileSync, spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { createHash, randomBytes } from 'node:crypto'
+import { appendFileSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir, uptime } from 'node:os'
 
 import {
   ASK_FILES,
   ASK_PROMPT,
+  ASK_QUESTION,
   ASK_VERSION,
   CHECKS_VERSION,
   CHECK_ARGS,
@@ -20,20 +21,20 @@ import {
   CHECK_MODEL,
   CHECK_PROMPT,
   CHECK_VERSION,
+  THREAD_FILE,
   answersOf,
   askTextOf,
   buildSnapshot,
-  carryOf,
   checkedPartsOf,
   checksOf,
   digestOf,
-  dropsOf,
+  everyReplyOf,
   exportOf,
   factsOf,
   filedOf,
   freeWatchesOf,
   handedOf,
-  isCarryDue,
+  idOf,
   isKey,
   isStoryFile,
   keptOf,
@@ -42,25 +43,26 @@ import {
   parseStory,
   parseTests,
   pathsOf,
+  questionNote,
   repliesOf,
   restartHoldOf,
   restoreOf,
   rolesOf,
-  sentOf,
-  tickTimesOf,
+  threadOf,
   ticksOf,
   titlesOf,
   untickedOf,
-  reportTicksOf,
   watchesOf,
   windowsOf,
   workspacesOf,
 } from '../hooks/model.ts'
+import { tickedOf } from './ticked.mjs'
 import { waitingIn } from './waiting.mjs'
 
 const USAGE = `flowkit-board snapshot [--agents -]
 flowkit-board digest [<key>... | -] | check [<key>... | -] | check --auto
 flowkit-board ask <key> [--question <text>] [--before <file>]
+flowkit-board thread <story> [--json] [--brief | --close <ref>]
 flowkit-board tick <key>... | untick <key>... | carry | apply -
 flowkit-board version [--json]
 
@@ -72,7 +74,8 @@ hands that to one Claude Code session on Sonnet and prints what it proposes for 
 Both take keys to narrow the steps to, \`-\` for a JSON list on stdin, and write nothing. check --auto
 checks every open step when something changed since its last run, and keeps what it said in its own file.
 ask hands one step, with its story's file from the section that listed it and the files it names, to one
-session and prints its answer; --before names a file of what was asked and answered before.
+session, prints its answer and keeps both in the task's thread; --before names a file of what was asked and
+answered before.
 tick and untick set and take off the tick of a FOR ME step, named by its \`key\` in the snapshot;
 apply makes the changes you keep of a check's, read as a JSON list from stdin.`
 
@@ -146,14 +149,14 @@ const json = raw => (raw === undefined ? undefined : soft(() => JSON.parse(raw))
 
 // The story files, and every test queue, <name>.tests.md, by name: beside a story file it is that
 // story's too. With them, the windows of the hand-overs' targets in every story file, and the texts saved
-// beside a story that has one (handoff's save-text, <story>.<name>.md).
+// beside a story that has one (handoff's save-text, <story>.<name>.md), and each story's thread file.
 const loadStories = () => {
   const dir = `${root}/stories`
   let names
   try {
     names = readdirSync(dir)
   } catch (e) {
-    return { stories: e?.code === 'ENOENT' ? [] : undefined, queues: [], windows: [], outputs: new Map() }
+    return { stories: e?.code === 'ENOENT' ? [] : undefined, queues: [], windows: [], outputs: new Map(), threads: new Map() }
   }
   const queues = names
     .filter(n => n.endsWith(TESTS))
@@ -181,7 +184,8 @@ const loadStories = () => {
     const at = saved === null || saved[2] === 'tests' || !handed.has(saved[1]) ? undefined : soft(() => statSync(`${dir}/${name}`).mtimeMs)
     if (at !== undefined) outputs.set(saved[1], [...(outputs.get(saved[1]) ?? []), { name: saved[2], path: `${dir}/${name}`, at: Math.round(at) }])
   }
-  return { stories, queues, windows, outputs }
+  const threads = new Map(names.filter(n => n.endsWith(THREAD_FILE)).map(n => [n.slice(0, -THREAD_FILE.length), threadOf(text(`${dir}/${n}`))]))
+  return { stories, queues, windows, outputs, threads }
 }
 
 const loadAgents = () => {
@@ -244,7 +248,7 @@ if (isAuto) {
   before = checksOf(text(STORE))
   writeStore({ ...before, checking: { pid: process.pid, at: now } })
 }
-const { stories, queues, windows, outputs } = loadStories()
+const { stories, queues, windows, outputs, threads } = loadStories()
 const agents = loadAgents()
 const stats = new Map()
 for (const a of agents ?? []) {
@@ -297,19 +301,10 @@ for (const a of agents ?? []) {
 const closed = new Set((stories ?? []).flatMap(s => s.closedIds ?? []))
 const restore = restoreOf(running, text(`${root}/capacity/restore.json`), agents, closed, now, booted, isAlive, text(`${root}/capacity/restart-hold-off`))
 const entries = json(text(`${root}/flowkit/sessions.json`))
+const answered = text(`${root}/flowkit/handover-replies.jsonl`)
 const checks = checksOf(text(`${root}/flowkit/board-check.json`))
 const ticks = text(`${root}/flowkit/board-ticks.json`)
-// A file not carried yet is shown as the carry will leave it (`flowkit-board carry`, which the Pane
-// runs): this command writes nothing.
 const marks = ticksOf(ticks)
-const carried = marks !== undefined && stories !== undefined && isCarryDue(ticks) ? carryOf(stories, marks) : []
-// a final report's step copied whole from a section whose listing you ticked is ticked too, and a report's key whose
-// own tick a later listing of its words outdated is not, its time, drop and send with it (reportTicksOf)
-const reported =
-  marks === undefined || stories === undefined
-    ? undefined
-    : reportTicksOf(stories, { ...marks, ...Object.fromEntries(carried.map(key => [key, true])) }, tickTimesOf(ticks), dropsOf(ticks), sentOf(ticks), untickedOf(ticks))
-const own = map => Object.fromEntries(Object.entries(map).filter(([key]) => reported?.stale.includes(key) !== true))
 const beside = {
   workspaces: workspacesOf(text(`${env.XDG_CONFIG_HOME || `${homedir()}/.config`}/flowkit/workspaces.conf`) ?? ''),
   filed: filedOf(entries),
@@ -330,12 +325,9 @@ const beside = {
   parked,
   // the sessions closes left for the user to start (handoff's flowkit/waiting), for the steps that hold one
   waiting: waitingIn(root),
-  ticks: marks === undefined ? undefined : { ...own(marks), ...Object.fromEntries(carried.map(key => [key, true])), ...reported?.ticks },
-  tickedAt: { ...own(tickTimesOf(ticks)), ...reported?.at },
-  drops: { ...own(dropsOf(ticks)), ...reported?.drops },
+  ...tickedOf(stories, ticks),
   titles: titlesOf(ticks),
   parts: checkedPartsOf(ticks),
-  sent: { ...own(sentOf(ticks)), ...reported?.sent },
   unticked: untickedOf(ticks),
   // the To Do Check's automatic run's file, and whether its run under way lives (a process of this boot)
   checks,
@@ -344,7 +336,10 @@ const beside = {
   // what the user handed a session (handoff's `flowkit-session hand`) and where each went
   handed: handedOf(text(`${root}/flowkit/handovers.jsonl`)),
   // and what the session it went to answered, at the end of the turn that read it
-  replies: repliesOf(text(`${root}/flowkit/handover-replies.jsonl`)),
+  replies: repliesOf(answered),
+  everyReply: everyReplyOf(answered),
+  // the questions kept beside each story file
+  threads,
   windows,
   outputs,
   todoWalk: text(`${root}/flowkit/todo-walk.jsonl`),
@@ -486,9 +481,26 @@ const namedFiles = (said, story) => {
   return files
 }
 
-// ask: one session's answer about one step of the snapshot, open or ticked; it writes nothing.
+// What ask asked and was answered, kept as a question about its step: two lines of the story's thread file (threadOf) and
+// the `> question` line of its story file. Its id, null where it could not be written.
+const keepAsked = (story, step, said, run) =>
+  soft(() => {
+    const [id, filed, path] = [randomBytes(4).toString('hex'), Date.now(), `${root}/stories/${story}`]
+    const from = { name: CHECK_MODEL, session: run.id, filed }
+    const question = asking.question?.trim() || ASK_QUESTION
+    const rows = [
+      { kind: 'question', id, at: now, text: question, steps: [idOf(story, step.text)], via: 'ask', by: env.CLAUDECODE ? 'a session' : null, ...from },
+      { kind: 'reply', id, at: filed, text: said, ...from },
+    ]
+    appendFileSync(`${path}${THREAD_FILE}`, rows.map(r => `${JSON.stringify(r)}\n`).join(''))
+    const body = readFileSync(`${path}.md`, 'utf8')
+    appendFileSync(`${path}.md`, `${body === '' || body.endsWith('\n') ? '' : '\n'}${questionNote(id, filed)}\n`)
+    return id
+  }) ?? null
+
+// ask: one session's answer about one step of the snapshot, open or ticked, kept in its task's thread.
 const ask = async () => {
-  const answer = { version: ASK_VERSION, at: now, key: asking.key, answer: null, session: null, error: null, text: null }
+  const answer = { version: ASK_VERSION, at: now, key: asking.key, id: null, answer: null, session: null, error: null, text: null }
   const fail = (word, sentence, more = {}) => ({ out: { ...answer, ...more, error: word, text: sentence }, code: 1, said: sentence })
   if (stories === undefined) return fail('stories', `${root}/stories cannot be read`)
   const card = exported.stories.find(c => c.steps.some(s => s.key === asking.key))
@@ -512,7 +524,8 @@ const ask = async () => {
   )
   if (told.error !== undefined) return fail(...told.error, { session: told.session })
   if (told.result.trim() === '') return fail('answer', 'the session said nothing', { session: told.session })
-  return { out: { ...answer, answer: told.result.trim(), session: told.session }, code: 0 }
+  const said = told.result.trim()
+  return { out: { ...answer, id: keepAsked(card.story, step, said, told.session), answer: said, session: told.session }, code: 0 }
 }
 
 // What the automatic run keeps of how it went: a run that answered replaces the steps, goals and facts, a look that

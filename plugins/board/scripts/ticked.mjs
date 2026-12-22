@@ -1,0 +1,22 @@
+// The ticks as a reader shows them, of the text of flowkit/board-ticks.json and the stories read: what is ticked, when, and
+// which of those ticks are drops or sends. Nothing is written. `ticks` is undefined for a file this version does not read.
+import { carryOf, dropsOf, isCarryDue, reportTicksOf, sentOf, tickTimesOf, ticksOf, untickedOf } from '../hooks/model.ts'
+
+export const tickedOf = (stories, text) => {
+  const marks = ticksOf(text)
+  // A file not carried yet is shown as the carry will leave it (`flowkit-board carry`, which the Pane runs).
+  const carried = marks !== undefined && stories !== undefined && isCarryDue(text) ? Object.fromEntries(carryOf(stories, marks).map(key => [key, true])) : {}
+  // a final report's step copied whole from a section whose listing you ticked is ticked too, and a report's key whose
+  // own tick a later listing of its words outdated is not, its time, drop and send with it (reportTicksOf)
+  const reported =
+    marks === undefined || stories === undefined
+      ? undefined
+      : reportTicksOf(stories, { ...marks, ...carried }, tickTimesOf(text), dropsOf(text), sentOf(text), untickedOf(text))
+  const own = map => Object.fromEntries(Object.entries(map).filter(([key]) => reported?.stale.includes(key) !== true))
+  return {
+    ticks: marks === undefined ? undefined : { ...own(marks), ...carried, ...reported?.ticks },
+    tickedAt: { ...own(tickTimesOf(text)), ...reported?.at },
+    drops: { ...own(dropsOf(text)), ...reported?.drops },
+    sent: { ...own(sentOf(text)), ...reported?.sent },
+  }
+}

@@ -1,0 +1,263 @@
+// flowkit-board thread: one task's events in order, from its story file, its thread file and the ticks (README
+// "`flowkit-board thread`"). Three files are read and nothing is written or started: no session is asked for, no other
+// story is read, so that a page can ask as often as it likes.
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { homedir } from 'node:os'
+
+import {
+  ASKED,
+  LAUNCHED,
+  QUESTION,
+  THREAD_FILE,
+  THREAD_VERSION,
+  aboutLine,
+  creatorOf,
+  digitsOf,
+  headOf,
+  headingOf,
+  idOf,
+  parseStory,
+  stampOf,
+  stepsOf,
+  strip,
+  threadOf,
+  whoOf,
+} from '../hooks/model.ts'
+import { tickedOf } from './ticked.mjs'
+
+const USAGE = `flowkit-board thread <story> [--json] [--brief | --close <ref>]
+
+What happened in one task, in order: the requests and launches its story file names, each session's close,
+each watch's end, the lines told to a session, its FOR ME steps as they were written and ticked, and every
+question asked about it with its replies. A line each; with --json one object.
+--close prints one close (or watch's section) whole, by the \`ref\` its event has.
+--brief prints what a session needs before it answers about the task: its open steps, the last close and
+the last five questions.`
+
+const DID_MAX = 300
+const BRIEF_QUESTIONS = 5
+const args = process.argv.slice(3)
+const flags = { json: false, brief: false, close: undefined }
+let name
+let isWrong = false
+while (args.length > 0) {
+  const word = args.shift()
+  if (word === '--json' || word === '--brief') flags[word.slice(2)] = true
+  else if (word === '--close' && args.length > 0) flags.close = args.shift()
+  else if (name === undefined && /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(word)) name = word
+  else isWrong = true
+}
+if (isWrong || name === undefined || (flags.brief && flags.close !== undefined)) {
+  console.error(USAGE)
+  process.exit(2)
+}
+const fail = why => {
+  console.error(`flowkit-board: ${why}`)
+  process.exit(1)
+}
+
+const root = process.env.CLAUDE_CONFIG_DIR || `${homedir()}/.claude`
+const text = path => {
+  try {
+    return readFileSync(path, 'utf8')
+  } catch {
+    return undefined
+  }
+}
+const body = text(`${root}/stories/${name}.md`)
+if (body === undefined) fail(`no story file named ${name}`)
+const filed = text(`${root}/stories/${name}${THREAD_FILE}`)
+const story = parseStory(name, body, 0, true)
+const ticked = tickedOf(story === undefined ? [] : [story], text(`${root}/flowkit/board-ticks.json`))
+
+// ---- one close: its header, its four blocks and what it says beside them ----
+
+// A line another tool wrote into the file (docs/extending.md, "The story file's lines"): no close's words.
+const NOTE = /^> [a-z][a-z-]*(?: [a-z]+)? .*· \d{4}-\d{2}-\d{2} \d{2}:\d{2}(?: · |$)|^> launched \S+$/
+const HEADER = /^(Session|Resume|Next|Prompt|Waits|Did|Watch): *(.*)$/
+const BLOCK = /^(?:\*\*)?(DONE|FOR ME|OPEN|LEFT)(?:\*\*)?(?=\s*$|\s*[:—–-]|\s+\()\s*[:—–-]?\s*(.*)$/
+const BLOCKS = { DONE: 'done', 'FOR ME': 'forMe', OPEN: 'open', LEFT: 'left' }
+const written = lines => lines.join('\n').replace(/^(?:[ \t]*\n)+/, '').trimEnd() || null
+const partsOf = lines => {
+  const said = {}
+  const blocks = { done: [], forMe: [], open: [], left: [], rest: [] }
+  let at = 'rest'
+  for (const line of lines) {
+    const block = BLOCK.exec(line)
+    const head = HEADER.exec(line)
+    if (block !== null) {
+      at = BLOCKS[block[1]]
+      if (block[2] !== '') blocks[at].push(block[2])
+    } else if (head !== null && (at === 'rest' || head[1] === 'Next')) said[head[1]] ??= strip(head[2])
+    else blocks[at].push(line)
+  }
+  return { said, ...Object.fromEntries(Object.entries(blocks).map(([k, v]) => [k, written(v)])) }
+}
+// What a close did in one line: its `Did:` line, else the first item of its DONE that is not the state line a story's
+// close opens with ("code left … · safe to close this session: yes").
+const STATE = /\bsafe to close\b|^(?:story\b[^:]*:\s*)?code left\b/i
+const ITEM = /^\s{0,3}(?:[-*•]|\d+[.)])\s+(.*)$/
+const didOf = ({ said, done }) => {
+  const items = []
+  for (const line of (done ?? '').split('\n')) {
+    const item = ITEM.exec(line)?.[1]
+    if (item !== undefined || items.length === 0) items.push(item ?? line)
+    else items[items.length - 1] += ` ${line}`
+  }
+  const did = said.Did || items.find(i => i.trim() !== '' && !STATE.test(i.replace(/\*\*/g, '')))
+  return did === undefined ? null : aboutLine(did.replace(/\*\*/g, ''), DID_MAX) || null
+}
+
+// ---- the events, in the file's order ----
+
+const timeOf = (y, mo, d, h, mi) => (y === undefined ? null : new Date(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi)).getTime())
+const TOLD = /^> told (\S+) · (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) · (.*)$/
+const thread = threadOf(filed)
+const questions = new Map(thread.questions.map(q => [q.id, q]))
+const events = []
+const closes = new Map()
+// each step's words by its id, and the steps a section that is no final report wrote before
+const steps = new Map()
+const refs = new Map()
+let sections = 0
+let cur
+for (const line of body.split('\n')) {
+  const head = headingOf(line)
+  if (head !== null || line.startsWith('## ')) {
+    cur = undefined
+    if (head === null || / — findings$/.test(head[1])) continue
+    const section = story.sections[sections++]
+    const n = (refs.get(line) ?? 0) + 1
+    refs.set(line, n)
+    const ref = digitsOf(line) + (n === 1 ? '' : `-${n}`)
+    const own = [...new Map(section.forMe.map(t => [idOf(name, t), t]))].filter(([id]) => !section.isFinal || !steps.has(id))
+    const next = section.nexts.map(({ kind, names, text: words }) => ({ kind, names, text: words }))
+    const event =
+      section.watch === undefined
+        ? { kind: 'close', at: section.at, ref, name: section.name, session: null, resume: null, final: section.isFinal, early: section.isEarly === true, did: null, next, wrote: own.map(([id]) => id) }
+        : { kind: 'watch', at: section.at, ref, name: section.name, what: section.watch.what, url: section.watch.url, next, wrote: own.map(([id]) => id) }
+    cur = []
+    closes.set(ref, { event, lines: cur })
+    events.push(event)
+    for (const [id, words] of own) {
+      steps.set(id, headOf(words))
+      events.push({ kind: 'step', at: section.at, what: 'written', id, text: headOf(words), ref })
+    }
+    continue
+  }
+  const begun = LAUNCHED.exec(line)
+  const asked = ASKED.exec(line)
+  const told = TOLD.exec(line)
+  const question = QUESTION.exec(line)
+  if (begun !== null) events.push({ kind: 'launched', at: timeOf(...begun.slice(2)), name: begun[1], by: creatorOf(line) ?? null })
+  else if (asked !== null) events.push({ kind: 'asked', at: timeOf(...asked.slice(2, 7)), launch: asked[1], ...whoOf(asked[7]) })
+  else if (told !== null) events.push({ kind: 'told', at: timeOf(...told.slice(2, 7)), name: told[1], text: told[7] })
+  // where its question stands (below); a line whose question was filed elsewhere since is none
+  else if (question !== null) questions.has(question[1]) && events.push({ kind: 'place', at: questions.get(question[1]).at, id: question[1] })
+  else if (!NOTE.test(line)) cur?.push(line)
+}
+for (const { event, lines } of closes.values()) {
+  if (event.kind !== 'close') continue
+  const parts = partsOf(lines)
+  event.session = /^[0-9A-Za-z-]+/.exec(parts.said.Session ?? '')?.[0] ?? null
+  event.resume = parts.said.Resume || null
+  event.did = didOf(parts)
+}
+
+// A question and a tick stand where they happened, not where they were written down: at most as low as a question's line in
+// the file (the end, without one), a tick below the line that wrote its step, and between the two where the fewest
+// lines contradict its time, those above it later and those below it earlier, the upper of two such places. The file's
+// own lines keep the file's order, which is the true one: a heading's minute is typed by its session, and some are hours off.
+const ticks = Object.entries(ticked.ticks === undefined ? {} : ticked.tickedAt).flatMap(([key, at]) => {
+  const id = key.startsWith(`${name}|`) ? idOf(name, key.split('|').slice(2).join('|')) : undefined
+  return steps.has(id) ? [{ kind: 'step', at, what: ticked.drops[key] === true ? 'dropped' : 'ticked', id, text: steps.get(id), ref: null }] : []
+})
+const once = [...new Map(ticks.map(t => [`${t.id} ${t.at}`, t])).values()]
+for (const event of [...thread.questions.map(q => ({ kind: 'question', ...q })), ...once].sort((a, b) => a.at - b.at)) {
+  const { kind, id, at } = event
+  const place = kind === 'question' ? events.findLastIndex(e => e.kind === 'place' && e.id === id) : -1
+  const floor = kind === 'question' ? 0 : events.findIndex(e => e.kind === 'step' && e.id === id) + 1
+  let n = place < 0 ? events.length : place
+  let [against, least] = [0, 0]
+  for (let i = n; i > floor; i -= 1) {
+    const above = events[i - 1].at
+    if (above === null) continue
+    against += above > at ? -1 : 1
+    if (against <= least) [n, least] = [i - 1, against]
+  }
+  events.splice(n, 0, event)
+}
+const shown = events
+  .filter(e => e.kind !== 'place')
+  .map(e => (e.kind === 'question' ? (({ kind, at, id, text: words, steps: ids, name: to, session, via, by, replies }) => ({ kind, at, id, text: words, steps: ids, name: to, session, via, by, replies }))(e) : e))
+
+// ---- what is printed ----
+
+const mine = map => Object.entries(map ?? {}).filter(([key]) => key.startsWith(`${name}|`))
+const token = createHash('sha1')
+  .update(JSON.stringify([body, filed ?? null, mine(ticked.ticks), mine(ticked.tickedAt), mine(ticked.drops)]))
+  .digest('hex')
+  .slice(0, 16)
+const top = { version: THREAD_VERSION, story: name, token }
+const minute = at => (at === null ? '                ' : stampOf(at))
+const under = (words, by = '    ') => words.split('\n').map(l => (l === '' ? l : `${by}${l}`)).join('\n')
+const asker = q => `${q.by ?? 'you'} asked ${q.name ?? 'a session'}${q.steps.length === 0 ? '' : ` about ${q.steps.map(id => `#${id}`).join(', ')}`} (${q.id})`
+const lineOf = e => {
+  if (e.kind === 'launched') return `launched ${e.name}${e.by === null ? '' : ` · by ${e.by.name ?? (e.by.kind === 'you' ? 'you' : 'a session')}`}`
+  if (e.kind === 'asked') return `asked for by ${e.name}${e.where === null ? '' : `, ${e.where}`} · ${e.launch}`
+  if (e.kind === 'told') return `told ${e.name}: ${e.text}`
+  if (e.kind === 'step') return `${e.what === 'written' ? 'to do' : e.what} #${e.id}: ${e.text}`
+  if (e.kind === 'watch') return `watch ${e.name}: ${e.what} [${e.ref}]`
+  if (e.kind === 'close') return `${e.final ? 'final report' : `closed ${e.name}`} [${e.ref}]${e.did === null ? '' : `: ${e.did}`}${e.next.map(n => ` · Next: ${n.text}`).join('')}`
+  return [`${asker(e)}:`, under(e.text), ...e.replies.map(r => `  ${minute(r.at)} ${r.name ?? 'reply'}:\n${under(r.text)}`)].join('\n')
+}
+const print = (object, words) => console.log(flags.json ? JSON.stringify(object) : words)
+
+if (flags.close !== undefined) {
+  const found = closes.get(flags.close)
+  if (found === undefined) fail(`no close ${flags.close} in ${name}`)
+  const { said, ...blocks } = partsOf(found.lines)
+  const session = /^[0-9A-Za-z-]+/.exec(said.Session ?? '')?.[0] ?? null
+  let folders = []
+  try {
+    folders = session === null ? [] : readdirSync(`${root}/projects`)
+  } catch {
+    // no transcripts here: none is its
+  }
+  const close = {
+    ...found.event,
+    repo: /· Repo: (.*)$/.exec(said.Session ?? '')?.[1]?.trim() || null,
+    ...blocks,
+    hasTranscript: folders.some(f => existsSync(`${root}/projects/${f}/${session}.jsonl`)),
+  }
+  const block = (word, words) => (words === null ? [] : ['', word, words])
+  print(
+    { ...top, close },
+    [`${minute(close.at)} ${lineOf(close)}`, ...(close.resume ? [`Resume: ${close.resume}`] : []), ...(close.rest === null ? [] : ['', close.rest]),
+      ...block('DONE', close.done), ...block('FOR ME', close.forMe), ...block('OPEN', close.open), ...block('LEFT', close.left)].join('\n'),
+  )
+} else if (flags.brief) {
+  const open = (story === undefined ? [] : stepsOf(story)).filter(s => ticked.ticks?.[s.key] !== true)
+  const brief = {
+    ...top,
+    about: story?.about?.text ?? null,
+    steps: open.map(s => ({ id: idOf(name, s.text), key: s.key, text: headOf(s.text), from: s.from, at: s.at })),
+    close: shown.findLast(e => e.kind === 'close') ?? null,
+    questions: shown.filter(e => e.kind === 'question').slice(-BRIEF_QUESTIONS),
+  }
+  print(
+    brief,
+    [
+      `${name}${brief.about === null ? '' : `: ${brief.about}`}`,
+      '',
+      `Open to-dos: ${brief.steps.length === 0 ? 'none' : brief.steps.length}`,
+      ...brief.steps.map(s => `- #${s.id} ${s.text} (${s.from}, ${minute(s.at)})\n  key: ${s.key}`),
+      '',
+      `Last close: ${brief.close === null ? 'none' : `${minute(brief.close.at)} ${lineOf(brief.close)}`}`,
+      '',
+      `Questions about it: ${brief.questions.length === 0 ? 'none' : `the last ${brief.questions.length}`}`,
+      ...brief.questions.map(q => `${minute(q.at)} ${lineOf(q)}${q.replies.length === 0 ? '\n  no reply yet' : ''}`),
+    ].join('\n'),
+  )
+} else print({ ...top, events: shown }, shown.map(e => `${minute(e.at)} ${lineOf(e)}`).join('\n'))

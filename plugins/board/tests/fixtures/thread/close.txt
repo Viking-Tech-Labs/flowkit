@@ -1,0 +1,25 @@
+2026-12-01 09:40 closed returns-plan [a0e5036912]: Planned the returns page in three slices and asked you to settle how long a return stays open. · Next: pending returns-s1
+Resume: cd /Users/me/shop && claude -r 22222222-3333-4444-5555-666666666666
+
+DONE
+- Story: code left: all three slices · shipped: nothing · safe to close this session: yes
+- shop: branch `returns`, the plan in `docs/returns.md`, committed yes, pushed no
+
+FOR ME
+1. Settle how many days a return stays open.
+   What happened: the plan needs the number for the page and for the job that closes old returns.
+   Why you: it is a promise to customers.
+   What to do: read `docs/returns.md`, then say the number of days.
+   What to expect: two minutes; the first slice starts.
+   Starts: returns-s1
+2. Send Dana the draft of the page (message to Dana)
+   What happened: returns-plan drew the page.
+   Why you: Dana is a person.
+   What to do: send ~/.claude/stories/returns.draft.md
+   What to expect: a yes, or two remarks.
+
+OPEN
+- the first slice waits for the number of days
+
+LEFT
+- three slices

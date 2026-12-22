@@ -23,7 +23,8 @@ export default [
         "key": "st|s1|read the notes. 4. four spaces in.",
         "text": "Read the notes. 4. Four spaces in."
       }
-    ]
+    ],
+    "ids": ["4b64acecd9", "567ec689e4", "1e2141818c", "b4cafdf261"]
   },
   {
     "case": "a heading in bold, a step's bold taken out; bullets of either kind; a step that is only bold is none",
@@ -37,7 +38,8 @@ export default [
         "key": "st|s1|restart the app.",
         "text": "Restart the app."
       }
-    ]
+    ],
+    "ids": ["aea41e1c00", "704e5613b6"]
   },
   {
     "case": "a first step on the heading's own line, after a colon, a dash or a long dash",
@@ -59,7 +61,8 @@ export default [
         "key": "st|s1|push the tags.",
         "text": "Push the tags."
       }
-    ]
+    ],
+    "ids": ["9ed19a4609", "61664abcad", "95825afb19", "e2bb3a36de"]
   },
   {
     "case": "a line that is only a marker is no step; one with a sentence after its stop is",
@@ -69,7 +72,8 @@ export default [
         "key": "st|s1|nothing now. at the gate: your word.",
         "text": "Nothing now. At the gate: your word."
       }
-    ]
+    ],
+    "ids": ["cf1d5055ee"]
   },
   {
     "case": "DONE, OPEN, LEFT, a Next: line and another heading end the block; a blank line or a note in it does not",
@@ -95,7 +99,8 @@ export default [
         "key": "st|s1|fifth.",
         "text": "Fifth."
       }
-    ]
+    ],
+    "ids": ["d53b7e2515", "07a17a1b3f", "6796a951d2", "57c94992d9", "2e036ded93"]
   },
   {
     "case": "a step listed again stands once, under its newest section; its key is in lower case with its spaces squeezed, and a section's name loses its trailing (…)",
@@ -109,7 +114,8 @@ export default [
         "key": "st|s1|run the migration.",
         "text": "Run the migration."
       }
-    ]
+    ],
+    "ids": ["666c10b034", "1e2141818c"]
   },
   {
     "case": "the cut: the newest Final report and every section after it",
@@ -123,7 +129,8 @@ export default [
         "key": "st|Final report|kept by the report.",
         "text": "Kept by the report."
       }
-    ]
+    ],
+    "ids": ["4496b61b6b", "db281fd068"]
   },
   {
     "case": "a review's findings are no section, and their lines belong to none",
@@ -133,7 +140,8 @@ export default [
         "key": "st|s1|merge it.",
         "text": "Merge it."
       }
-    ]
+    ],
+    "ids": ["b5a6826cc8"]
   },
   {
     "case": "a watch's section: the step on the heading's line keeps its number",
@@ -143,7 +151,8 @@ export default [
         "key": "st|st-watch|1. the pipeline is red: https://gitlab.com/g/p/-/merge_requests/12",
         "text": "1. the pipeline is red: https://gitlab.com/g/p/-/merge_requests/12"
       }
-    ]
+    ],
+    "ids": ["cdc1cb4464"]
   },
   {
     "case": "a line ends at a line feed alone: a carriage return or a line separator in a line, or at its end, makes it no item",
@@ -153,7 +162,8 @@ export default [
         "key": "st|s2|merge it.",
         "text": "Merge it."
       }
-    ]
+    ],
+    "ids": ["b5a6826cc8"]
   },
   {
     "case": "JavaScript's spaces, not Python's: a no-break space and a byte-order mark are spaces, a next-line character is none",
@@ -171,12 +181,14 @@ export default [
         "key": "st|s1|read the\u0085log.",
         "text": "Read the\u0085log."
       }
-    ]
+    ],
+    "ids": ["cabfa1b312", "8086836808", "b3bb330ff0"]
   },
   {
     "case": "a story with no section has no step",
     "story": "# st\nChain end: a branch per idea\n> launched st-s1 · 2026-12-07 10:00 · by you\n",
-    "steps": []
+    "steps": [],
+    "ids": []
   },
   {
     "case": "a step in three parts: its key is its head's, the words before its first label wherever that stands, so a step listed again with its parts reworded stands once, under its newest section; a `> asked` line is no line of a step",
@@ -190,7 +202,8 @@ export default [
         "key": "st|s1|run the migration.",
         "text": "Run the migration. What to do: run it once."
       }
-    ]
+    ],
+    "ids": ["9435c78f6a", "1e2141818c"]
   },
   {
     "case": "a step with nothing before its first label is keyed by its whole text, so two such steps of one section stand apart",
@@ -204,7 +217,8 @@ export default [
         "key": "st|s1|what happened: d. what to do: e.",
         "text": "What happened: d. What to do: e."
       }
-    ]
+    ],
+    "ids": ["6aed4f93d3", "9348018994"]
   },
   {
     "case": "a step in four parts: a reader takes What to expect: as a label as it takes the other three, in any order (a writer puts it last), and a step that has only it is keyed by its whole text",
@@ -218,7 +232,8 @@ export default [
         "key": "st|s2|what to expect: nothing before it.",
         "text": "What to expect: nothing before it."
       }
-    ]
+    ],
+    "ids": ["d4025cb565", "44980829c7"]
   },
   {
     "case": "a Final report asked early, its words after its time, is a final report: its list is the cut",
@@ -228,7 +243,8 @@ export default [
         "key": "st|Final report|merge !12.",
         "text": "Merge !12."
       }
-    ]
+    ],
+    "ids": ["50f041a94d"]
   },
   {
     "case": "a Final report asked early, its words before the ` · `, is a final report too; a section after it stays in the cut",
@@ -242,7 +258,8 @@ export default [
         "key": "st|Final report|merge !12.",
         "text": "Merge !12."
       }
-    ]
+    ],
+    "ids": ["e7d4464b9f", "50f041a94d"]
   },
   {
     "case": "a Final report's step copied whole counts as ticked when the section that wrote it has it ticked; a step whose words changed does not",
@@ -270,7 +287,8 @@ export default [
         "key": "st|Final report|approve the pricing table with this year's prices.",
         "text": "Approve the pricing table with this year's prices."
       }
-    ]
+    ],
+    "ids": ["d4025cb565", "1c7bd02c69"]
   },
   {
     "case": "the newest section before the report decides: words a later close listed again and left open are a new step; an untick of the report's key after the tick ends it, one before it does not",
@@ -308,7 +326,8 @@ export default [
         "key": "st|Final report|read the notes.",
         "text": "Read the notes."
       }
-    ]
+    ],
+    "ids": ["e2bb3a36de", "1e2141818c", "abf8b441ab"]
   },
   {
     "case": "every final report's step of the same words has one key: its own tick counts only while no section that is no final report lists the words from the tick's minute on; a close that asks again shows in the next report, ticked there only as that close's tick",
@@ -348,7 +367,8 @@ export default [
         "key": "st|Final report|read the notes.",
         "text": "Read the notes."
       }
-    ]
+    ],
+    "ids": ["e2bb3a36de", "1e2141818c", "abf8b441ab"]
   },
   {
     "case": "a watch's section that a later watch's section of its name follows lists no step: that later one is the watch added again, which took over what the end left; a watch's section of another name keeps its own, and so does each close of a session that closed twice",
@@ -366,7 +386,8 @@ export default [
         "key": "st|lib!9|1. pipeline red: https://gitlab.com/g/p/-/merge_requests/9",
         "text": "1. pipeline red: https://gitlab.com/g/p/-/merge_requests/9"
       }
-    ]
+    ],
+    "ids": ["850342510f", "bb1006aa1a", "a95e2bfccc"]
   },
   {
     "case": "record reads a close's steps as a final report's (182): a word on a merge, a look on a device and a message to a person whose saved text What to do names, each in its four parts, are recorded",
@@ -385,6 +406,7 @@ export default [
         "text": "Send Sam the copy question (message to Sam). What happened: the copy stopped at the plural keys. Why you: she answers you, not a session. What to do: paste `/Users/me/.claude/stories/st.sam.md` to her, then press Sent on her row. What to expect: a minute; once she answers, the copy slice takes her keys."
       }
     ],
+    "ids": ["86ebcf2e91", "d9294c15f6", "d4025cb565"],
     "record": null
   },
   {
@@ -400,6 +422,7 @@ export default [
         "text": "Tap through the new screen on the phone."
       }
     ],
+    "ids": ["86ebcf2e91", "d9294c15f6"],
     "record": "FOR ME step 2 of s1, 'Tap through the new screen on the phone.', lacks What happened:, Why you:, What to do:, What to expect:."
   },
   {
@@ -411,6 +434,7 @@ export default [
         "text": "Say whether to merge and release PR 41. What happened: PR 41 is green and ready. Why you: a merge and a release are your word. What to do: tell a session `merge and release https://github.com/o/r/pull/41`. What to expect: ten minutes; the release session merges, releases and installs it."
       }
     ],
+    "ids": ["d96fe90339"],
     "record": "FOR ME step 1 of s1, 'Say whether to merge and release PR 41. What happened: PR 41 is green and ready.', tells the user to tell a session something ('tell a session')."
   },
   {
@@ -422,6 +446,7 @@ export default [
         "text": "Approve the read-only query on the staging copy. What happened: the permission check refused the read. Why you: a read of a copy of production needs your word. What to do: run `cd /Users/me/shop && claude -r 0a1b2c3d-0000-4000-8000-00000000000d` and say \"run the query\". What to expect: a minute; the session reads the table and goes on."
       }
     ],
+    "ids": ["2ea568e3b4"],
     "record": "FOR ME step 1 of s1, 'Approve the read-only query on the staging copy. What happened: the permission c', tells the user to tell a session something ('say \"run the query\"')."
   },
   {
@@ -433,6 +458,7 @@ export default [
         "text": "Start the copy slice. What happened: s1 saved the copy slice's prompt. Why you: nothing launched it. What to do: paste `flowkit-spawn --story st --name st-s3 /Users/me/.claude/spawned/st-s3.md` into the coordinator's pane. What to expect: a minute; st-s3 starts in the story's tab."
       }
     ],
+    "ids": ["37fe124457"],
     "record": "FOR ME step 1 of s1, \"Start the copy slice. What happened: s1 saved the copy slice's prompt. Why you: \", tells the user to tell a session something (\"paste `flowkit-spawn --story st --name st-s3 /Users/me/.claude/spawned/st-s3.md` into the coordinator's pane\")."
   },
   {
@@ -444,6 +470,7 @@ export default [
         "text": "Get !206 rebased again. What happened: main moved under !206. Why you: the coordinator waits on it. What to do: pass `rebase !206 onto main` to any shop session. What to expect: a few minutes."
       }
     ],
+    "ids": ["952d937f89"],
     "record": "FOR ME step 1 of s1, 'Get !206 rebased again. What happened: main moved under !206. Why you: the coord', tells the user to tell a session something ('pass `rebase !206 onto main` to any shop session')."
   },
   {
@@ -455,6 +482,7 @@ export default [
         "text": "Send Sam the copy question (message to Sam). What happened: the copy stopped at the plural keys. Why you: she answers you, not a session. What to do: paste the question to her, then press Sent on her row. What to expect: a minute; once she answers, the copy slice takes her keys."
       }
     ],
+    "ids": ["d4025cb565"],
     "record": "FOR ME step 1 of s1, 'Send Sam the copy question (message to Sam). What happened: the copy stopped at ', asks for a message to Sam and names no saved text under What to do."
   },
   {
@@ -474,6 +502,7 @@ export default [
         "text": "Say which layout stays. What happened: s1 saved the next slice. Why you: only you can tap the device. What to do: tap through the screen. What to expect: a minute; the next slice starts. Starts:  st_v2.b"
       }
     ],
+    "ids": ["09140221ab", "e7d4464b9f", "70ad77af9b"],
     "starts": [
       "st-s2",
       null,
@@ -510,6 +539,7 @@ export default [
         "text": "Push the tags. Starts: st-s4"
       }
     ],
+    "ids": ["81c893891f", "d0494dadfe", "95dca4f409", "abf8b441ab", "6cdba6a228", "fb6ed2d932"],
     "starts": [
       null,
       null,
@@ -536,6 +566,7 @@ export default [
         "text": "Tap the new screen. What happened: s1 saved the next slice. Why you: only you can tap the device. What to do: tap through the screen. What to expect: a minute; the next slice starts."
       }
     ],
+    "ids": ["0b801aaf62", "09140221ab", "e8030f7f4d"],
     "starts": [
       null,
       "st-s4",
@@ -551,6 +582,7 @@ export default [
         "text": "1. Decide whether st-s2 still starts: the check is red. What happened: s1 saved the next slice. Why you: only you can tap the device. What to do: tap through the screen. What to expect: a minute; the next slice starts. Starts: st-s2"
       }
     ],
+    "ids": ["8f98a30ced"],
     "starts": [
       "st-s2"
     ],
@@ -565,6 +597,7 @@ export default [
         "text": "Approve the plan. What happened: s1 saved the next slice. Why you: it is your call. What to do: say yes. Starts: st-s2 What to expect: a minute."
       }
     ],
+    "ids": ["09140221ab"],
     "starts": [
       null
     ],
@@ -579,6 +612,7 @@ export default [
         "text": "Approve the plan. What happened: s1 saved the next slice. Why you: only you can tap the device. What to do: tap through the screen. What to expect: a minute; the next slice starts. Starts: st-s2 Starts: st-s3"
       }
     ],
+    "ids": ["09140221ab"],
     "starts": [
       "st-s3"
     ],
@@ -597,10 +631,34 @@ export default [
         "text": "Start the copy slice. What happened: s1 saved the next slice. Why you: only you can tap the device. What to do: run `cd /Users/me/shop && claude -n st-s3 --model opus \"$(cat /Users/me/.claude/spawned/st-s3.md)\"` What to expect: a minute; the next slice starts."
       }
     ],
+    "ids": ["c01ec59afa", "37fe124457"],
     "starts": [
       "st-s2",
       null
     ],
     "record": "FOR ME step 2 of s1, 'Start the copy slice. What happened: s1 saved the next slice. Why you: only you ', gives the user a line that starts or resumes a session or adds a watch ('claude -n st-s3"
+  },
+  {
+    "case": "a step's id is made of its story and its words alone: a Final report's copy, its number and its parts aside, and the same words in another case listed again after it are one step; other words are another",
+    "story": "## s1 · 2026-12-07 10:00\nNext: none\n\nFOR ME\n1. Approve the importer's plan.\n   What happened: s1 wrote the plan.\n2. Büro öffnen (optional)\n\n## Final report · 2026-12-07 11:00\nNext: none\n\nFOR ME\n1. 2. Approve the importer's plan.\n   What happened: s1 wrote it down.\n2. Büro öffnen (optional)\n\n## s2 · 2026-12-07 12:00\nNext: none\n\nFOR ME\n1. APPROVE the  importer's plan.\n2. Approve the exporter's plan.\n",
+    "steps": [
+      {
+        "key": "st|s2|approve the importer's plan.",
+        "text": "APPROVE the  importer's plan."
+      },
+      {
+        "key": "st|s2|approve the exporter's plan.",
+        "text": "Approve the exporter's plan."
+      },
+      {
+        "key": "st|Final report|2. approve the importer's plan.",
+        "text": "2. Approve the importer's plan. What happened: s1 wrote it down."
+      },
+      {
+        "key": "st|Final report|büro öffnen (optional)",
+        "text": "Büro öffnen (optional)"
+      }
+    ],
+    "ids": ["44e77c5349", "1ba3faac57", "44e77c5349", "82579aeab8"]
   }
 ]

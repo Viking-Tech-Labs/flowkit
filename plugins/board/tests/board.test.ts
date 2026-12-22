@@ -23,6 +23,7 @@ import {
   CHECK_PROMPT,
   aboutLine,
   aboutOf,
+  everyReplyOf,
   answersOf,
   buildSnapshot,
   carryOf,
@@ -36,6 +37,7 @@ import {
   filesOf,
   formeLines,
   handedOf,
+  idOf,
   isCarryDue,
   isShown,
   isStoryFile,
@@ -54,7 +56,9 @@ import {
   messageOf,
   headOf,
   pruneTicks,
+  questionNote,
   repliesOf,
+  threadOf,
   restartHoldOf,
   freeWatchesOf,
   restoreLine,
@@ -690,7 +694,7 @@ test('the export for scripts names each card\'s sessions, the section of its new
   expect(out.stories.map(s => s.story)).toEqual(snap().cards.map(c => c.story))
   const needy = out.stories.find(s => s.story === 'needy')
   expect(Object.keys(needy ?? {}).sort()).toEqual(
-    ['about', 'aboutProposed', 'asks', 'closes', 'creator', 'forMeFrom', 'links', 'markedPriority', 'members', 'next', 'sessions', 'state', 'steps', 'story', 'tests', 'touchedMs', 'why', 'workspace'].sort(),
+    ['about', 'aboutProposed', 'asks', 'closes', 'creator', 'forMeFrom', 'links', 'markedPriority', 'members', 'next', 'sessions', 'state', 'steps', 'story', 'tests', 'thread', 'touchedMs', 'why', 'workspace'].sort(),
   )
   expect(needy).toMatchObject({ state: 'needs-you', why: 'n-s2 waits (permission prompt)', closes: 1, forMeFrom: null })
   expect(needy?.members).toEqual(['needy-report', 'n-s1', 'n-s2'])
@@ -989,6 +993,7 @@ test('the FOR ME steps of a story and their keys are what handoff reads in it', 
   for (const { case: what, story, steps, ...more } of forMeCases) {
     const parsed = parseStory('st', story, 0)
     expect([what, parsed === undefined ? [] : stepsOf(parsed).map(({ key, text }) => ({ key, text }))]).toEqual([what, steps])
+    expect([what, steps.map(s => idOf('st', s.text))]).toEqual([what, more.ids])
     // the session each step holds, as handoff's step_start reads it; no part of a step has the line
     if ('starts' in more && parsed !== undefined) {
       const starts = more.starts as (string | null)[]
@@ -1153,8 +1158,55 @@ test('a hand-over line is no part of a section and takes no link; its window run
   ])
   expect(windowsOf('h', '# h\n## h-s1 · 2026-12-01 09:00\nNext: none\n', 0)).toEqual([])
   expect(handedOf('{"id":"0123abcd","at":1,"session":"s","name":"","text":"go"}\n{"id":"0123ABCD","at":1,"text":"x"}\n{"id":"4567cdef","at":1.5,"text":"x"}\nnot json\nnull\n')).toEqual([
-    { id: '0123abcd', at: 1, session: 's', name: null, workspace: null, text: 'go' },
+    { id: '0123abcd', at: 1, session: 's', name: null, workspace: null, text: 'go', about: [] },
   ])
+  // the tasks and steps it was filed under, an entry of another shape passed over
+  const about = [{ story: 'h', step: '0123456789' }, { story: 'b', step: null }, { step: 'x' }, 'h', null, { story: 'c' }]
+  expect(handedOf(JSON.stringify({ id: '0123abcd', at: 1, text: 'go', about }))[0]?.about).toEqual([
+    { story: 'h', step: '0123456789' },
+    { story: 'b', step: null },
+    { story: 'c', step: null },
+  ])
+})
+
+test("a story's thread is its questions as last filed, each with every reply by its time", () => {
+  const line = (kind: string, id: string, at: number, more: Record<string, unknown> = {}) => JSON.stringify({ kind, id, at, text: `${kind} ${id} ${at}`, name: 'coord', session: 'c0', filed: at + 5, ...more })
+  const thread = threadOf(
+    [
+      line('question', 'aaaaaaa1', 100, { steps: ['0123456789'], via: 'hand', by: null }),
+      line('reply', 'aaaaaaa1', 300),
+      line('question', 'aaaaaaa2', 50, { steps: [], via: 'ask', by: 'x-s1', name: 'sonnet', session: null }),
+      line('reply', 'aaaaaaa1', 200, { name: null }),
+      line('reply', 'aaaaaaa1', 300), // copied in again
+      line('question', 'aaaaaaa3', 400, { steps: [] }),
+      line('reply', 'aaaaaaa3', 900),
+      line('unfiled', 'aaaaaaa3', 0, { at: undefined, text: undefined, filed: 1000 }),
+      line('question', 'aaaaaaa1', 100, { steps: [], via: 'hand', by: null }),
+      line('reply', 'aaaaaaa9', 500), // of no question
+      '{"kind": "question"}',
+      'not json',
+      '',
+    ].join('\n'),
+  )
+  const reply = (at: number, name: string | null = 'coord') => ({ at, text: `reply aaaaaaa1 ${at}`, name, session: 'c0' })
+  expect(thread).toEqual({
+    questions: [
+      { id: 'aaaaaaa2', at: 50, text: 'question aaaaaaa2 50', name: 'sonnet', session: null, steps: [], via: 'ask', by: 'x-s1', replies: [] },
+      { id: 'aaaaaaa1', at: 100, text: 'question aaaaaaa1 100', name: 'coord', session: 'c0', steps: [], via: 'hand', by: null, replies: [reply(200, null), reply(300)] },
+    ],
+    lastAt: 1000, // the file's newest line, whatever it is
+    lastReplyAt: 300, // of a question filed here now
+  })
+  expect(threadOf(undefined)).toEqual({ questions: [], lastAt: null, lastReplyAt: null })
+  const all = stories()
+  const shown = exportOf(all, snap(), { threads: new Map([['chain', thread]]) }).stories
+  expect([shown.find(s => s.story === 'chain')?.thread, shown.find(s => s.story !== 'chain')?.thread]).toEqual([
+    { questions: 2, lastAt: 1000, lastReplyAt: 300 },
+    { questions: 0, lastAt: null, lastReplyAt: null },
+  ])
+  // the line it leaves in the story file is no part of a section, and no step of it
+  const story = parseStory('h', `# h\n## h-s1 · 2026-12-01 09:00\nNext: none\nFOR ME\n1. Merge it.\n${questionNote('0123abcd', NOW)}\n   Once green.\n`, 0)
+  expect(story?.sections.map(s => [s.name, s.forMe])).toEqual([['h-s1', ['Merge it. Once green.']]])
 })
 
 test('a close with a title in front of its session\'s name is that session\'s, and a hand-over\'s window holds it, as handoff reads them', () => {
@@ -1223,7 +1275,9 @@ test('each target\'s state is worked out from its window, and a hand-over with n
     targets: [
       { story: 'queued', at: NOW - 5 * HOUR, how: 'launch', name: 'queued-s1', askedBy: null, state: 'queued', queuePlace: 2, eta: 1786700200000, requests: [], outputs: [], closedAt: null, needs: { steps: [], sessions: [] } },
     ],
+    about: [],
     reply: null,
+    replies: [],
   })
   // entry 34: a reply makes a hand-over with no launch answered, listed with the done ones; one with a launch keeps its state
   const replies = repliesOf(
@@ -1240,6 +1294,18 @@ test('each target\'s state is worked out from its window, and a hand-over with n
     ['bbbbbbb1', 'answered', NOW - HOUR, 'Nothing to start: !5 merged.'],
   ])
   expect([answered[0]?.state, answered[0]?.reply?.text.length, answered[0]?.reply?.text.endsWith('…')]).toEqual(['queued', 4000, true])
+  // every reply of it, by its time, with all its turn said where the line has that; the one above stays the turn's last text
+  const lines = [
+    { id: 'bbbbbbb1', at: NOW, text: 'And !6 too.' },
+    { id: 'bbbbbbb1', at: NOW - HOUR, text: '!5 merged.', whole: 'Looking.\n\n!5 merged.' },
+    { id: 'aaaaaaa1', at: NOW, text: 'x', whole: 'y'.repeat(4100) },
+  ].map(r => JSON.stringify(r)).join('\n')
+  const every = handedExport({ replies: repliesOf(lines), everyReply: everyReplyOf(lines) })
+  expect(every.find(h => h.id === 'bbbbbbb1')).toMatchObject({
+    reply: { text: 'And !6 too.', at: NOW },
+    replies: [{ text: 'Looking.\n\n!5 merged.', at: NOW - HOUR }, { text: 'And !6 too.', at: NOW }],
+  })
+  expect(every.find(h => h.id === 'aaaaaaa1')?.replies.map(r => [r.text.length, r.text.endsWith('…')])).toEqual([[4000, true]])
   expect(out.find(h => h.id === 'aaaaaaa6')?.targets[0]?.requests.map(r => [r.url, r.state])).toEqual([[`${MRS}/6`, 'unknown']])
   expect(out.find(h => h.id === 'aaaaaaa7')?.targets[0]?.requests.map(r => [r.url, r.state, r.seenBy])).toEqual([[`${MRS}/7`, 'merged', 'app!7']])
   expect(out.find(h => h.id === 'aaaaaab1')?.targets[0]).toMatchObject({ how: 'into', name: null, closedAt: null })
@@ -2374,7 +2440,7 @@ test('the ticks file is read by its version, and a step of the export says wheth
   const steps = (ticks?: Record<string, true>, tickedAt?: Record<string, number>) =>
     exportOf(stories(), snap(), { ticks, tickedAt }).stories.find(s => s.story === 'chain')?.steps ?? []
   const [first, second] = steps()
-  expect(Object.keys(first ?? {})).toEqual(['key', 'text', 'from', 'at', 'requests', 'asksOnly', 'watch', 'later', 'askedBy', 'message', 'parts', 'origin', 'checked', 'starts'])
+  expect(Object.keys(first ?? {})).toEqual(['key', 'text', 'from', 'at', 'id', 'requests', 'asksOnly', 'watch', 'later', 'askedBy', 'message', 'parts', 'origin', 'checked', 'starts'])
   expect(steps({ [second?.key ?? '']: true, 'gone|s|x': true }).map(s => [s.key === second?.key, 'ticked' in s && s.ticked])).toEqual([
     [false, false],
     [true, true],

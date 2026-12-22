@@ -2,6 +2,7 @@
 # flowkit-board snapshot [--agents -]: the board's stories as JSON, for scripts (README "Commands").
 # flowkit-board digest | check [<key>... | -]: the open FOR ME steps numbered, and one session's answer.
 # flowkit-board check --auto: the To Do Check by itself; flowkit-board ask <key>: one session's answer about one step.
+# flowkit-board thread <story> [--json] [--brief | --close <ref>]: one task's events and the questions asked about it.
 # flowkit-board tick <key>... | untick <key>... | carry | apply -: the FOR ME ticks, in their file.
 # flowkit-board version [--json]: the plugin's version, and the runtime found for the rest.
 # The board's model is TypeScript, so all but `version` need bun, or a Node that runs it as it is
@@ -20,18 +21,20 @@ if [ "$1" = version ] && { [ $# -eq 1 ] || { [ $# -eq 2 ] && [ "$2" = --json ]; 
   snapshot=$(sed -n 's/^export const EXPORT_VERSION = \([0-9][0-9]*\)$/\1/p' "$here/hooks/model.ts" | head -n 1)
   ticks=$(sed -n 's/^export const TICKS_VERSION = \([0-9][0-9]*\)$/\1/p' "$here/hooks/model.ts" | head -n 1)
   check=$(sed -n 's/^export const CHECK_VERSION = \([0-9][0-9]*\)$/\1/p' "$here/hooks/model.ts" | head -n 1)
+  thread=$(sed -n 's/^export const THREAD_VERSION = \([0-9][0-9]*\)$/\1/p' "$here/hooks/model.ts" | head -n 1)
   if [ $# -eq 2 ]; then
     quoted() { if [ -n "$1" ]; then printf '"%s"' "$1"; else printf null; fi; }
-    printf '{"board": %s, "snapshot": {"version": %s}, "ticks": {"version": %s}, "check": {"version": %s}, "runtime": %s, "needs": "%s"}\n' \
-      "$(quoted "$board")" "${snapshot:-null}" "${ticks:-null}" "${check:-null}" "$(quoted "$runtime")" "$needs"
+    printf '{"board": %s, "snapshot": {"version": %s}, "ticks": {"version": %s}, "check": {"version": %s}, "thread": {"version": %s}, "runtime": %s, "needs": "%s"}\n' \
+      "$(quoted "$board")" "${snapshot:-null}" "${ticks:-null}" "${check:-null}" "${thread:-null}" "$(quoted "$runtime")" "$needs"
   else
-    printf 'board: %s\nsnapshot version: %s\nticks version: %s\ncheck version: %s\nruntime: %s\n' \
-      "${board:-unknown}" "${snapshot:-unknown}" "${ticks:-unknown}" "${check:-unknown}" "${runtime:-none (needs $needs)}"
+    printf 'board: %s\nsnapshot version: %s\nticks version: %s\ncheck version: %s\nthread version: %s\nruntime: %s\n' \
+      "${board:-unknown}" "${snapshot:-unknown}" "${ticks:-unknown}" "${check:-unknown}" "${thread:-unknown}" "${runtime:-none (needs $needs)}"
   fi
   exit 0
 fi
 case "$1" in
   tick | untick | carry | apply) script=ticks.mjs ;;
+  thread) script=thread.mjs ;;
   *) script=snapshot.mjs ;;
 esac
 case "$runtime" in
