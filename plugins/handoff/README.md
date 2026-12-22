@@ -1782,7 +1782,8 @@ yours, with a `stop` line in `capacity.conf` or without:
   brief says what it does then; the line says to give the devices back where the brief does not. A Start before the end stops
   the ask and the end.
 - Idleness frees no device that waits for you or that you test on: its 30 minutes count from the end of the wait, so that the
-  session can take down what it staged, and not at all while you test. Nor is such a session's pane closed by its last reply or
+  session can take down what it staged, not at all while you test, and from your last result, which its session has yet to
+  hear of. Nor is such a session's pane closed by its last reply or
   with its story ("The tmux kit"), and its chain is not `stalled`.
 - A session that closes or dies with your test on its devices loses them as ever, and you are told once, whatever it held:
   `Login screen (+1 more) is not on the phones any more: demo-rig ended`, the way a reminder goes out where one would now
@@ -2204,7 +2205,7 @@ pass it as `--against` to the battle test's report.
 
 State lives under `${CLAUDE_CONFIG_DIR:-~/.claude}/capacity/`: `resources/<name>.json` (the
 leases; new in 0.52.0, one that says whose test it serves has `purpose`, `serves` and, once staged, `phase`, `readyAt`, `readyUntil`, `steps` and
-`part`, `askedAt` and `keptAt` once you were asked and kept them, and after a wait with no Start `unheard`: `since` when, `at` its end, and
+`part`, `askedAt` and `keptAt` once you were asked and kept them, `overAt` once your last result ended a sitting, and after a wait with no Start `unheard`: `since` when, `at` its end, and
 `told` once its session was or `why` not yet), `launching/<pid>.json` (an in-flight launch, counted while its pid lives), `queue/<id>.json`
 (a queued launch: its arguments, prompt, story, tree, needs, left, work, by, queued-at, `waits`
 while what it goes to is not there yet, `over_cap` and `first` once `start` marked it, `priority`

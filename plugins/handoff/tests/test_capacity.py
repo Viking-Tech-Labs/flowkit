@@ -2267,7 +2267,8 @@ class Capacity(unittest.TestCase):
         r = given(self.LOGIN, "failed", at=180)
         self.assertEqual(r.stdout, f"{self.LOGIN} · fixing · every test on demo-rig's devices has its result\n")
         self.assertEqual(self.says(), {"purpose": "you", "steps": "/s.md", "serves": [
-            {"queue": "demo", "item": self.GUEST, "result": "passed"}, {"queue": "demo", "item": self.LOGIN, "result": "failed"}]})
+            {"queue": "demo", "item": self.GUEST, "result": "passed"}, {"queue": "demo", "item": self.LOGIN, "result": "failed"}],
+            "overAt": self.T + 180})
         self.assertEqual(capacity.phase_of(self.lease()), "preparing", "the failed one will be staged again")
         # a second staging: a new time, and nothing of the one that passed, whatever its line says since
         capacity.testq_set("demo", self.GUEST, self.T + 200, state="ready to test")
@@ -2352,6 +2353,22 @@ class Capacity(unittest.TestCase):
         r = kept(f"demo#{self.GUEST}", at=960)
         self.assertEqual((r.returncode, r.stderr), (1, f"{self.GUEST} is not ready for you: tablet is held by demo-rig · you are testing: {self.GUEST}\n"))
         self.assertNotIn("readyUntil", self.says(), "no clock for one who has started")
+
+    def test_a_rig_keeps_its_devices_half_an_hour_after_the_users_last_result(self):
+        """A rig that was quiet all through a test has not heard of the result that ended it: its half hour of idleness
+        counts from then, and a new staging counts its own."""
+        self.rig()
+        rows, M, test = self.staging(self.GUEST), 60, {"queue": "demo", "item": self.GUEST}
+        free = lambda at: capacity.status(rows, t=self.T + at) and not self.held()
+        self.assertEqual(capacity.testing(rows, {}, test, t=self.T + M)[0], 0)
+        self.assertEqual(capacity.result(rows, test, False, "the button is dead", {}, t=self.T + 40 * M)[0], 0)
+        self.assertEqual(self.says(), {"purpose": "you", "serves": [{**test, "result": "failed"}], "overAt": self.T + 40 * M})
+        self.assertEqual((free(40 * M + 5), free(70 * M), free(70 * M + 1)), (False, False, True))
+        self.assertEqual(self.log_events()[-1]["reason"], "idle")
+        rows = self.staging(self.GUEST)
+        capacity.result(rows, test, True, "", {}, t=self.T + 40 * M)
+        self.assertEqual(capacity.ready(rows, self.RIG, [test], t=self.T + 41 * M)[0], 0)
+        self.assertNotIn("overAt", self.says(), "a new sitting")
 
     def test_idleness_frees_no_device_that_waits_for_the_user_or_that_they_test_on(self):
         """An idle holder with an untouched transcript loses its devices after half an hour, as ever; not while its test waits
