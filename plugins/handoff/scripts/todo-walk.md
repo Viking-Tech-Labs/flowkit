@@ -36,8 +36,10 @@ answers Done, Doing it now, Later and Drop, your verdict's first and marked (Rec
 
 **Their answers**, applied as each comes, so what they answered stays done when they stop. Done:
 `flowkit-board apply -` with `[{"key": "<key>", "do": "tick", "at": <the step's at>}]` on stdin (a
-quoted heredoc, which takes any key whole). Drop: the same with `"do": "drop"`; a watch's line is
-ticked instead, since `apply` refuses its drop. An answer `gone` means the step was listed again
+quoted heredoc, which takes any key whole). Drop: the same with `"do": "drop"` and `"why": "<why it is
+out of date, one line>"`, which `apply` asks of a session and shows with your name; a watch's line is
+ticked instead, since `apply` refuses its drop. `refused` with `why` `chain` means that their answer
+is more than five minutes old: ask once more. An answer `gone` means the step was listed again
 meanwhile: say so and leave it. Doing it now: give its What to do once more, wait for their word,
 then do as for Done. Later: leave it open.
 
