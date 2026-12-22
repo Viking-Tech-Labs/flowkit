@@ -159,8 +159,9 @@ for (const line of body.split('\n')) {
   if (begun !== null) events.push({ kind: 'launched', at: timeOf(...begun.slice(2)), name: begun[1], by: creatorOf(line) ?? null })
   else if (asked !== null) events.push({ kind: 'asked', at: timeOf(...asked.slice(2, 7)), launch: asked[1], ...whoOf(asked[7]) })
   else if (told !== null) events.push({ kind: 'told', at: timeOf(...told.slice(2, 7)), name: told[1], text: told[7] })
-  // where its question stands (below); a line whose question was filed elsewhere since is none
-  else if (question !== null) questions.has(question[1]) && events.push({ kind: 'place', at: questions.get(question[1]).at, id: question[1] })
+  // where its question stands (below), and no event: it has no time, so that it says nothing about where another one
+  // stands; a line whose question was filed elsewhere since is none
+  else if (question !== null) questions.has(question[1]) && events.push({ kind: 'place', at: null, id: question[1] })
   else if (!NOTE.test(line)) cur?.push(line)
 }
 for (const { event, lines } of closes.values()) {
