@@ -309,7 +309,8 @@ last minute.
 
 The tick's lock and what it keeps are `~/.claude/flowkit/tick.lock` and `tick.json`, and the hooks
 keep each session's state (the context steps it was told, when you last typed to it) in
-`~/.claude/flowkit/context/<session id>.json`, dropped 30 days after its last prompt. Before
+`~/.claude/flowkit/context/<session id>.json`, dropped 30 days after its last prompt; `board` reads
+from it when you last typed (`typed`, seconds), for a step that session drops. Before
 0.14.0 all of these were in the temp folder, which a timer and a terminal do not always share.
 What an older version left there is ignored, except that a session started before the update is
 still read from there until it is resumed. A tmux.conf the kit wrote before 0.14.0 runs
@@ -807,6 +808,7 @@ flowkit-session key <session> --hex <bytes>     one key by a terminal's bytes fo
 flowkit-session turns <session> --after <ms> [--json] [--earlier]
                                                 its turns since a time; --earlier: those of the
                                                 sessions of its name before it too
+                                                (last and turns: an ended session's id too, new in 0.52.0)
 flowkit-session claim <session> --by <name> [--for <minutes>] [--wait <seconds>]
 flowkit-session release <session> --by <name>
 flowkit-session continue <session>              types its continue now, after a usage limit or an
@@ -970,7 +972,8 @@ of text, how each turn ended and its reply, every one with its time, read from i
 `docs/extending.md` has the keys; `tests/fixtures/turns/` a transcript and what `turns` prints for
 it. With `--earlier` (new in 0.30.0) the sessions that went by the same name before it come too, oldest first, each
 with its turns since that time (`earlier` in the JSON): a coordinator started anew at noon still
-has its morning.
+has its morning. New in 0.52.0, and not yet stable: `turns` and `last` answer for a session that has ended too, by
+its id, from its transcript, with the same JSON; `--after 0` is its whole history.
 
 [`docs/extending.md`](../../docs/extending.md) lists every place where something of yours meets
 flowkit (the flag files, the launch hold, the story file's lines, the sessions file, these
