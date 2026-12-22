@@ -93,7 +93,7 @@ LEFT = re.compile(r"(?:^|\s{2,})Left:\s*(\d+)", re.M)  # a prompt header's slice
 KIND = re.compile(r"(?:^|\s{2,})Kind:\s*([A-Za-z0-9][A-Za-z0-9._-]*)", re.M)  # a prompt header's kind of work
 FOR_TEST = re.compile(r"(?:^|[ \t]{2,})For-test:[ \t]*(.*?)[ \t]*$", re.M)  # the tests of the user's it serves, one a line, to its end
 TEST_ARG = re.compile(r"([A-Za-z0-9][A-Za-z0-9_-]*)#[ \t]*([^#\s·][^·\r\n]*?)[ \t]*(?:·.*)?")  # <queue>#<item>; `·` parts a line's fields
-STAGING = ("purpose", "serves", "phase", "readyAt", "readyUntil", "steps", "part", "askedAt", "keptAt", "unheard")  # what a
+STAGING = ("purpose", "serves", "phase", "readyAt", "readyUntil", "steps", "part", "askedAt", "keptAt", "unheard", "overAt")  # what a
 # lease says of the tests its holder serves: the same on every lease of one session
 READY_MINUTES = 60  # how long staged devices wait for the user's Start
 ASK_BEFORE = 15 * 60  # how long before that ends they are asked, once; never before the wait's last quarter
@@ -780,7 +780,7 @@ def leases():
 def why_free(lease, rows, closed, t):
     """Why a lease is over, or None: a test hold past its minutes; else, only while liveness is known,
     the holder's close recorded, no pid (reclaimed) or not busy with its transcript untouched 30 min, which
-    count from the end of a wait for the user's Start, and never while they test."""
+    count from the end of a wait for the user's Start and from their last result, and never while they test."""
     if lease["session"] == ME:
         return "expired" if t >= lease.get("until", 0) else None
     if lease["session"].startswith(LAUNCH):
@@ -794,7 +794,7 @@ def why_free(lease, rows, closed, t):
         return "dead"
     touched = last_touch(row)
     if row.get("status") != "busy" and touched is not None and lease.get("phase") != "testing" and \
-            t - max(touched, lease.get("readyUntil") or 0, (lease.get("unheard") or {}).get("at") or 0) > IDLE:
+            t - max(touched, lease.get("readyUntil") or 0, (lease.get("unheard") or {}).get("at") or 0, lease.get("overAt") or 0) > IDLE:
         return "idle"
     return None
 
@@ -1158,7 +1158,7 @@ def result(rows, test, passed, words, me, t=None):
                 if on_devices(own):
                     own = in_test(own)
                 else:
-                    own = sat(own)
+                    own = {**sat(own), "overAt": t}  # its session has not heard of it yet: idleness counts from now (why_free)
                     over.append(next(lease.get("name") or sid for lease in held.values() if lease["session"] == sid))
             restage(held, sid, own)
         log("result", t, story=test["queue"], item=test["item"], result="passed" if passed else "failed", by=runner(me))
