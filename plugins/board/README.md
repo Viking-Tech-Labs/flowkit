@@ -75,6 +75,9 @@ line to run in a shell of your own. The start is noted as made by the session th
   reads every `*.tests.md`, one with no story file beside it too.
 - `~/.claude/capacity/status.json`, when it exists: the [`handoff`](../handoff/README.md) capacity
   gate's snapshot, for the CAPACITY block and the open watches (below).
+- `~/.claude/capacity/resources/<name>.json` and `~/.claude/capacity/queue/<id>.json` (new in 0.27.0, not yet stable), for the
+  export alone: whose tests a held resource or a queued launch is for, where `status.json` does not say it, as one that a session
+  running since before `handoff` 0.52.0 has written does not.
 - `~/.claude/capacity/running.json` and `~/.claude/capacity/restore.json`, when they exist (new in
   0.14.0): `handoff`'s tick pass and `flowkit-capacity restore` (0.37.0) write them; with them
   Claude Code's own record of each busy session's process, `~/.claude/sessions/<pid>.json`, never a
@@ -157,7 +160,9 @@ or whose start lies before the file was written, is left out), each resource wit
 shown as stalled. The board computes nothing: the file is written by `capacity.py` on every take,
 release, launch and drain, and a file older than five minutes adds `as of HH:MM`. A `status.json`
 of another version prints only that. Without the file there is no block.
-`tests/fixtures/capacity-status.ts` is the shape both sides test against.
+`tests/fixtures/capacity-status.ts` is the shape both sides test against. Whose tests a resource is held for, and how far they
+are (new in 0.27.0, not yet stable), is in the export alone, `capacity.resources` and `capacity.queue` ("What a To Do page reads"
+below), not in this block.
 
 ## Watches
 
@@ -578,7 +583,7 @@ record, no `status.json`, no sessions) is not listed, and the others still are.
 **What a To Do page reads** (new in 0.13.0, not yet stable, with `handoff`'s test-queue stages, device
 notes and marks of the same release). Every field here is added to an object described above; a
 reader that does not know one reads the rest as before. `tests/fixtures/todo.json` holds one of
-each, with the lines of the files that make them and the commands run on them: the plugin's tests
+each (`held.json` the holds of 0.27.0), with the lines of the files that make them and the commands run on them: the plugin's tests
 build that world through `handoff`'s `capacity.py` and this board, and assert that the export, cut
 to the keys the file shows, is the file.
 
@@ -607,6 +612,25 @@ A resource (`capacity.resources`) has three more, and `stop` is given under your
 | `kind` | the kind its `kind <name> = <kind>` line makes its holder count as (`test`), else `null`. The devices of a To Do page are the resources of kind `test` that have a label: a `kind` line is a weight, so a local stack of kind `test` with no label is no device, and a simulator needs a `label` line to be one |
 | `left` | the build a session left on it: `{text, at, by}` from `flowkit-capacity release <names> --left "<item> <request>"`, `text` as given, `at` when, `by` the releasing session's name; `null` otherwise. A session's next lease of it (`take`, a launch's `Needs:`) clears it, and so does a command a session runs on it without a lease (an `audit` match); your own hold does not, since you test what is there |
 | `stop` | as above, and also while you hold it: a resource stopped while it sat free stays `stopped` under your hold, so the session you tell still starts it, until a session runs a command on it. Started by your own hands, it still says `stopped` |
+
+New in 0.27.0, with `handoff` 0.52.0, and not yet stable: whose tests a resource is held for, and how far they are (`handoff`'s
+"Whose test a device is held for"). Every device of one session says the same. `until` is the end of a test hold of your own
+alone: a session's hold has none.
+
+| Field | Holds |
+|---|---|
+| `purpose` | `you` (it serves tests of yours), `none` (its holder's own check), or `null`: free, held by you, or by a session that did not say |
+| `serves` | the tests: `queue` and `item` name a test-queue line, `readyAt` since when this test is on the devices (`null` while it is not), `result` `passed`, `failed` or `null`; `[]` where none is said |
+| `phase` | `preparing`, `ready` (it waits for your Start), `testing`, or `null`: nobody's test, nothing said, or every test passed |
+| `readyAt`, `readyUntil` | when they were staged for you, one value per staging (ring once for each), and, while `phase` is `ready` alone, until when they wait |
+| `askedAt` | when you were asked whether they should wait on, about 15 minutes before that: show the ask while it stands; `null` before, once `keep` or your Start answered it, and once the wait is over |
+| `steps`, `part` | the whole path of the hand-over to test from and which part is ready, each `null` where not said |
+
+A queued launch (`capacity.queue`) has `purpose` and `serves` (`queue` and `item` alone) as well. Take a word you do not know as
+`null`. A `status.json` that an older `flowkit-capacity` wrote, as a session that runs since before the update does at each command,
+has none of it: the board then reads the lease's and the queue entry's own file. A test-queue line's `readyAt` (above) is another
+time: since when it is built. `tests/fixtures/held.json` has one hold of each state, a queued launch that serves two tests and the
+answers of the commands an app calls, built as `todo.json` is.
 
 A step has four more:
 

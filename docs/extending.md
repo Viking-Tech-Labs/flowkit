@@ -1677,6 +1677,20 @@ until a release's notes say they stay, and while they do `version` does not coun
   minute pass stopped (its `stop` line), `{"state": "stopped" | "failed", "at": <ms>, "code":
   <words, or null>}`, until a lease or a session's command on it; else null. It is what flowkit did,
   not a look at the device.
+- `purpose`, `serves`, `phase`, `readyAt`, `readyUntil`, `askedAt`, `steps` and `part` on each of `capacity.resources`, and
+  `purpose` and `serves` on each of `capacity.queue` (new in board 0.27.0 with `handoff` 0.52.0, not yet stable): whose tests a
+  session's devices are held for and how far they are. The `board` README ("What a To Do page reads") has each;
+  `plugins/board/tests/fixtures/held.json` has one hold of each state and what the commands below answer. `phase` `ready` is a
+  test to do now: ring once per `readyAt`, show `readyUntil` as the time it waits until, and ask again while `askedAt` is set. A
+  test line's own `readyAt` is older and another thing: since when it is built.
+- What an app runs for a test on the devices (new in `handoff` 0.52.0, not yet stable), `<queue>#<item>` one argument. Each
+  prints a line on stdout with exit 0, else one on stderr: exit 1 the state does not allow it now (the line says who has the test
+  and how far it is), 2 a wrong call, which an older `handoff` answers to a command it does not know as well.
+  `flowkit-capacity testing <queue>#<item>` is the user's Start: exit 0 also when they have started already, 1 where the test is not
+  `ready`. `flowkit-capacity keep <queue>#<item> [--minutes 60]`: the devices wait that long from now; 1 unless `ready`.
+  `flowkit-capacity result <queue>#<item> passed|failed [--words <text>]`: the test's line and the hold that serves it keep the
+  result; 1 where the queue has no such line. None of them types into a session: tell the holder yourself
+  (`flowkit-session hand`).
 - `source`, `askedAt` and `askError` on every request of a step and on a watch's `request` (new in
   board 0.10.0, not yet stable), with `handoff` 0.31.0, whose watch poller asks GitLab or GitHub,
   about every ten minutes, about each request whose URL an open FOR ME step writes out and no open
