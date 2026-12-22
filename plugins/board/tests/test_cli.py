@@ -484,6 +484,27 @@ class BoardCommand(unittest.TestCase):
             out = self.board("thread", *wrong)
             self.assertEqual((out.returncode, out.stdout, out.stderr.split("\n")[0]), (2, "", "flowkit-board thread <story> [--json] [--brief | --close <ref>]"), wrong)
 
+    def test_the_line_of_a_question_filed_late_moves_no_other_event(self):
+        """Three questions filed at 17:00, their `> question` lines at the file's end, and a tick of 15:00: such a line says
+        where its own question may stand and nothing of another event, so the tick and the question of 15:30 stand above the
+        close of 16:00."""
+        at = lambda hour, minute=0: 1796083200000 + (hour * 60 + minute) * 60000  # 2026-12-01, UTC
+        stories, key = self.claude / "stories", "late|late-s1|merge it."
+        stories.mkdir(parents=True, exist_ok=True)
+        (stories / "late.md").write_text(
+            "# late\n> launched late-s1 · 2026-12-01 09:00\n## late-s1 · 2026-12-01 11:00\nNext: none\nFOR ME\n1. Merge it.\n"
+            "## late-s2 · 2026-12-01 16:00\nNext: none\n" + "".join(f"> question aaaaaaa{n} · 2026-12-01 17:00\n" for n in (1, 2, 3)))
+        (stories / "late.thread.jsonl").write_text("".join(
+            json.dumps({"kind": "question", "id": f"aaaaaaa{n}", "at": asked, "text": "When?", "steps": [], "filed": at(17)}) + "\n"
+            for n, asked in ((1, at(10)), (2, at(10, 5)), (3, at(15, 30)))))
+        (self.claude / "flowkit").mkdir(parents=True, exist_ok=True)
+        (self.claude / "flowkit" / "board-ticks.json").write_text(json.dumps(
+            {"version": 1, "ticks": {key: True}, "at": {key: at(15)}, "carry": {"at": 0, "keys": []}}))
+        events = json.loads(self.board("thread", "late", "--json").stdout)["events"]
+        self.assertEqual([(e["kind"], e.get("what") or e.get("id") or e["name"]) for e in events], [
+            ("launched", "late-s1"), ("question", "aaaaaaa1"), ("question", "aaaaaaa2"), ("close", "late-s1"), ("step", "written"),
+            ("step", "ticked"), ("question", "aaaaaaa3"), ("close", "late-s2")])
+
     def test_the_steps_fixture_is_what_an_export_of_its_lines_gives(self):
         """tests/fixtures/steps.json's world (four parts, a final report asked early that copies steps whole, a step
         ticked under the key of the close that wrote it, a walkthrough) gives the export the fixture shows."""
