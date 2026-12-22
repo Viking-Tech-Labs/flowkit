@@ -1873,8 +1873,9 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
             else:
                 why = room
         mine = {n for n, lease in leased.items() if sid and lease["session"] == sid}
-        # a next slice that takes over a device its closer held for a test of the user's goes on with that test
-        before = next((leased[n]["serves"] for n in sorted(needs & mine) if leased[n].get("purpose") == "you"), []) if cont else []
+        # a next slice that takes over a device its closer held for a test of the user's goes on with that test; its
+        # repository's checkout, which every slice takes, is no device
+        before = next((leased[n]["serves"] for n in sorted(needs & mine - {one}) if leased[n].get("purpose") == "you"), []) if cont else []
         before = [{k: v for k, v in test.items() if k != "readyAt"} for test in before]
         handed = bool(before) and not purpose
         serves = whom("you", before) if handed else whom(purpose, carried(tests, before))

@@ -2143,6 +2143,14 @@ class Capacity(unittest.TestCase):
         self.assertEqual(capacity.serving(entry), ("you", kept["serves"]), "its brief is silent still")
         Path(entry["prompt"]).write_text(f"Needs: phone, tablet\nFor-test: demo#{self.LOGIN}\n")
         self.assertEqual(capacity.serving(entry), ("you", [login]))
+        # the repository's one checkout, which every slice takes, is no device: with it alone no test goes on
+        self.conf.write_text(self.conf.read_text() + "checkouts = 1\n")
+        shutil.rmtree(self.claude / "capacity")
+        self.assertEqual(capacity.take(rows, self.RIG, {"app-checkout", "phone"}, for_test=[f"demo#{self.LOGIN}"])[0], 0)
+        self.assertEqual(self.says("app-checkout"), self.says(), "all it holds says the same")
+        with contextlib.redirect_stderr(io.StringIO()):
+            code, _ = capacity.gate(rows, str(self.sleeper()), app, "demo", "demo-s3", self.prompt("Needs: none\nKind: docs"), [], me)
+        self.assertEqual((code, self.says("app-checkout"), self.says()["serves"]), (0, {}, [login]))
 
     def test_take_for_test_says_whom_a_sessions_devices_serve(self):
         app, _ = self.rig()

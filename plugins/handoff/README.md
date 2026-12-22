@@ -1741,7 +1741,8 @@ For-test: demo#Settings toggle, on and off
 - It is read at the gate, whenever the queue's rows are written, and when the launch's turn comes, as the brief reads
   then. It stays on the queue entry and on the leases (`purpose`: `you` or `none`; `serves`) through a failed try, `start` and
   the hand-over to the session's name. A chain's next slice says its own; one whose brief is silent and that takes over a
-  device its closer held for a test goes on with the closer's tests and their results, never with a `none`.
+  device its closer held for a test goes on with the closer's tests and their results, never with a `none`. The repository's
+  one checkout (`checkouts = 1`), which every slice takes, is no device: with it alone no test goes on.
 - At the drain a line the launch serves that says `queued` turns `running` with its ready time, as one that `testq set --launch`
   tied does. A served line that says anything else keeps it: a ready one stays ready while it is put on the devices.
 
