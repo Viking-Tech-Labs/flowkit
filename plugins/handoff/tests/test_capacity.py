@@ -2354,6 +2354,24 @@ class Capacity(unittest.TestCase):
         self.assertEqual((r.returncode, r.stderr), (1, f"{self.GUEST} is not ready for you: tablet is held by demo-rig · you are testing: {self.GUEST}\n"))
         self.assertNotIn("readyUntil", self.says(), "no clock for one who has started")
 
+    def test_a_press_for_a_test_that_is_not_on_the_devices_moves_no_sitting(self):
+        """A test the hold serves and has not staged (added since, or left out of this sitting) is not ready: a Start and a
+        `keep` of it are refused, and a result of it is kept and starts nothing."""
+        self.rig()
+        rows = self.staging(self.GUEST)
+        self.agents(rows)
+        self.assertEqual(capacity.take(rows, self.RIG, {"phone"}, for_test=[f"demo#{self.LOGIN}"], t=self.T)[0], 0)
+        why = f"{self.LOGIN} is not ready for you: phone is held by demo-rig · ready for you until {capacity.clock(self.T + 3600)}: {self.GUEST}\n"
+        for verb in ("testing", "keep"):
+            r = self.cli(verb, f"demo#{self.LOGIN}", at=self.T + 60)
+            self.assertEqual((r.returncode, r.stderr), (1, why), verb)
+        self.assertEqual(self.cli("result", f"demo#{self.LOGIN}", "failed", at=self.T + 90).returncode, 0)
+        own = self.says()
+        self.assertEqual((own["phase"], own["readyUntil"], own["serves"][1]),
+                         ("ready", self.T + 3600, {"queue": "demo", "item": self.LOGIN, "result": "failed"}), "the staged one waits on")
+        self.assertEqual(self.cli("testing", f"demo#{self.GUEST}", at=self.T + 120).returncode, 0)
+        self.assertEqual(self.says()["phase"], "testing")
+
     def test_a_rig_keeps_its_devices_half_an_hour_after_the_users_last_result(self):
         """A rig that was quiet all through a test has not heard of the result that ended it: its half hour of idleness
         counts from then, and a new staging counts its own."""

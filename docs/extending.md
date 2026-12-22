@@ -1687,7 +1687,7 @@ until a release's notes say they stay, and while they do `version` does not coun
   prints a line on stdout with exit 0, else one on stderr: exit 1 the state does not allow it now (the line says who has the test
   and how far it is), 2 a wrong call, which an older `handoff` answers to a command it does not know as well.
   `flowkit-capacity testing <queue>#<item>` is the user's Start: exit 0 also when they have started already, 1 where the test is not
-  `ready`. `flowkit-capacity keep <queue>#<item> [--minutes 60]`: the devices wait that long from now; 1 unless `ready`.
+  `ready` (not on the devices of a hold that waits for them). `flowkit-capacity keep <queue>#<item> [--minutes 60]`: the devices wait that long from now; 1 unless `ready`.
   `flowkit-capacity result <queue>#<item> passed|failed [--words <text>]`: the test's line and the hold that serves it keep the
   result; 1 where the queue has no such line. None of them types into a session: tell the holder yourself
   (`flowkit-session hand`).

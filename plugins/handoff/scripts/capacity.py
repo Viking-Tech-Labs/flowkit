@@ -976,6 +976,11 @@ def on_devices(own):
     return [s for s in own["serves"] if s.get("readyAt") and not s.get("result") and to_test(s)]
 
 
+def has_on(own, test):
+    """Whether test is on the devices in own's sitting, with a result or without."""
+    return any(same(test, s) and s.get("readyAt") for s in own.get("serves") or [])
+
+
 def asks(own):
     """When the user was asked whether staged devices should wait on, while nothing has answered it: a `keep` since does."""
     return own.get("askedAt") if (own.get("askedAt") or 0) > (own.get("keptAt") or 0) else None
@@ -1085,10 +1090,11 @@ def ready(rows, sid, tests=(), minutes=None, steps="", part="", t=None, starts=F
 
 
 def ready_for(held, test, phases=("ready",)):
-    """The holds that serve test and are in one of phases, one resource of each session by its id, and what says why where
-    there is none: who has the test and how far it is, so that a press that comes late never lands on another rig's."""
+    """The holds that have test on their devices (has_on) and are in one of phases, one resource of each session by its id, and
+    what says why where there is none: who has the test and how far it is, so that a press that comes late never lands on
+    another rig's, nor on a later sitting of the same one that the test is not part of."""
     serve = {lease["session"]: n for n, lease in held.items() if any(same(test, s) for s in lease.get("serves") or [])}
-    return {sid: n for sid, n in serve.items() if held[n].get("phase") in phases}, f"{test['item']} is not ready for you: " + (
+    return {sid: n for sid, n in serve.items() if held[n].get("phase") in phases and has_on(held[n], test)}, f"{test['item']} is not ready for you: " + (
         "; ".join(f"{n} is held by {held[n].get('name') or sid}{serves_words(held[n])}" for sid, n in serve.items())
         or "no session holds a device for it")
 
@@ -1141,8 +1147,9 @@ def keep(rows, me, test, minutes=None, t=None):
 def result(rows, test, passed, words, me, t=None):
     """`result <queue>#<item> passed|failed`, the user's: the test's line says `passed`, or `fixing` with their words, and
     the holds that serve the test keep the result, which outlives the line's words (a watch rewrites them at every push).
-    Their first result is a Start; once every test on the devices has one, or a line with none left, the sitting is
-    over (sat). Types nothing. (exit code, message), refused for a queue with no such line."""
+    Their first result of a test that is on the devices is a Start; once every test on them has one, or a line with none
+    left, the sitting is over (sat), and says when (`overAt`). Types nothing. (exit code, message), refused for a queue with
+    no such line."""
     t = now() if t is None else t
     with lock():
         refresh(rows, t)
@@ -1154,7 +1161,7 @@ def result(rows, test, passed, words, me, t=None):
         for sid in sorted({lease["session"] for lease in held.values() if any(same(test, s) for s in lease.get("serves") or [])}):
             own = staged(held, sid)
             own["serves"] = [{**s, "result": "passed" if passed else "failed"} if same(test, s) else s for s in own["serves"]]
-            if own.get("phase"):
+            if own.get("phase") and has_on(own, test):
                 if on_devices(own):
                     own = in_test(own)
                 else:
