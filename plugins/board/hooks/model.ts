@@ -712,9 +712,11 @@ export const chainsOf = (story: Story | undefined): Chain[] =>
 
 // The chain a session is of in a story: itself, and every session and watch that the sections' `Next:` lines join to it,
 // forwards and backwards. Who launched whom joins nothing: a coordinator that started three chains would make them one.
-export const chainOf = (story: Story, session: string): ReadonlySet<string> => {
+// `apart`: the names of the sessions that are no chain's (a coordinator's), whose own sections join nothing either: one
+// notes there what it started and what it watches.
+export const chainOf = (story: Story, session: string, apart: ReadonlySet<string> = new Set()): ReadonlySet<string> => {
   const chain = new Set([session])
-  const joined = story.sections.filter(s => !s.isFinal).map(s => [s.name, ...namesOf(s)])
+  const joined = story.sections.filter(s => !s.isFinal && !apart.has(s.name)).map(s => [s.name, ...namesOf(s)])
   for (let size = 0; size !== chain.size; ) {
     size = chain.size
     for (const names of joined) if (names.some(n => chain.has(n))) for (const n of names) chain.add(n)

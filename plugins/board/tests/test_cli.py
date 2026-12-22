@@ -1848,6 +1848,22 @@ class ToDoCheck(unittest.TestCase):
         for wrong in ({"why": 7}, {"by": ["x"]}, {"handover": "a1"}, {"handover": 7}):
             self.assertEqual(self.board("apply", "-", stdin=json.dumps([{"key": label, "do": "drop", **wrong}])).returncode, 2, wrong)
 
+    def test_a_coordinator_is_of_no_chain_and_what_it_notes_under_its_own_name_joins_none(self):
+        """A session that flowkit's sessions file gives a role notes in a task's file what it started and what it watches:
+        those `Next:` lines join no chains, and its own drop takes the user's word, whatever it noted."""
+        story, live, _, drop, _ = self.dropping()
+        coord, send, label = "0c0c0c0c-0000-4000-8000-000000000001", "shop|other-s1|send sam the text.", "shop|shop-s1|pick the label."
+        story.write_text(story.read_text() + "\n## shop-coord · 2026-12-01 12:30\nNext: started shop-s1\nNext: started other-s1\n")
+        marks = self.claude / "flowkit" / "context" / f"{coord}.json"
+        marks.parent.mkdir(parents=True)
+        (self.claude / "flowkit" / "sessions.json").write_text(json.dumps({"sessions": {coord: {"role": "coordinator", "story": "", "pid": 1}}, "places": {}}))
+        (self.claude / "sessions" / "1.json").write_text(json.dumps({"sessionId": coord, "name": "shop-coord", "pid": 1}))
+        self.assertEqual(drop(send, why="Sam knows."), ("refused", "chain"), "the coordinator started both chains: they stay two")
+        live.write_text(json.dumps({"sessionId": coord, "name": "shop-coord", "pid": os.getpid()}))
+        self.assertEqual(drop(label, why="The letter says it."), ("refused", "chain"), "a coordinator is of no chain")
+        marks.write_text(json.dumps({"prompted": True, "typed": time.time() - 1}))
+        self.assertEqual(drop(label, why="You said that the letter says it."), ("applied", None))
+
     def test_who_dropped_a_step_and_why_goes_with_the_drop_and_stands_in_a_report_s_copy_and_the_thread(self):
         story, _, _, drop, step = self.dropping()
         label, ticks = "shop|shop-s1|pick the label.", self.claude / "flowkit" / "board-ticks.json"

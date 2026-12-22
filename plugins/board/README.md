@@ -71,7 +71,8 @@ line to run in a shell of your own. The start is noted as made by the session th
   `~/.claude/projects/*/<session id>.jsonl`; which sessions those are, the story file's `Session:` lines and
   `~/.claude/flowkit/sessions.json` say.
 - For a drop from inside a session alone (new in 0.27.0): `~/.claude/sessions/<pid>.json` of the processes above
-  the command (`ps`), `handoff`'s `~/.claude/flowkit/context/<session id>.json` and `~/.claude/flowkit/handovers.jsonl`.
+  the command (`ps`), `handoff`'s `~/.claude/flowkit/context/<session id>.json` and `~/.claude/flowkit/handovers.jsonl`,
+  and, for who is a coordinator, `~/.claude/flowkit/sessions.json` and every `~/.claude/sessions/*.json`.
 - `claude agents --json --all`: interactive sessions by `status`, background ones by `state`.
   Called only while the board is open.
 - `~/.claude/session-stats/<session id>.json`, for the context and cost figures. The `handoff`
@@ -992,6 +993,8 @@ the last line `apply` wrote decides.
 - it takes off its own chain's steps: those first written, or listed now, by a session or a watch that the
   story's `Next:` lines join to it, forwards and backwards. Who launched whom joins nothing. A step of the
   final report's own words is no chain's;
+- a session that `handoff`'s sessions file gives a role (a coordinator) is of no chain, whatever it noted in the
+  story file, and while it runs the `Next:` lines under its own name join none: it takes a step off on your word;
 - it takes off another chain's only on your word: you typed to that session, or answered its question, in the
   last five minutes, or the change names a hand-over of yours to it, `"handover": "<id>"` (one that another session
   handed on is not yours). Else it is `refused`, `why` `chain`;
