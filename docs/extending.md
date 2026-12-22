@@ -1786,7 +1786,9 @@ until a release's notes say they stay, and while they do `version` does not coun
   the `key`. `about` on every hand-over: the tasks and steps it was filed under as a question,
   `[{"story", "step"}]`, `step` a step's `id` or `null` for the task as a whole, `[]` for none; and
   `replies`, every reply to it, `[{"text", "at"}]` by `at`, each with everything its turn said, at most
-  4,000 characters (the thread has it whole): `reply` stays the last text of the turn that read it.
+  4,000 characters (the thread has it whole): `reply` stays the last text of the turn that read it,
+  and a line another session added with `flowkit-session reply` is `reply` only until the session
+  that was asked has one of its own.
   `thread` on every story: `{"questions", "lastAt", "lastReplyAt"}`, how many questions are filed under
   it, when its thread file last got a line and when the newest reply to one of them came, `0`, `null`
   and `null` without any: ask `flowkit-board thread` again when `lastAt` or `touchedMs` moves.

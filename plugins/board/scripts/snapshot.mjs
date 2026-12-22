@@ -302,6 +302,7 @@ const closed = new Set((stories ?? []).flatMap(s => s.closedIds ?? []))
 const restore = restoreOf(running, text(`${root}/capacity/restore.json`), agents, closed, now, booted, isAlive, text(`${root}/capacity/restart-hold-off`))
 const entries = json(text(`${root}/flowkit/sessions.json`))
 const answered = text(`${root}/flowkit/handover-replies.jsonl`)
+const handed = handedOf(text(`${root}/flowkit/handovers.jsonl`))
 const checks = checksOf(text(`${root}/flowkit/board-check.json`))
 const ticks = text(`${root}/flowkit/board-ticks.json`)
 const marks = ticksOf(ticks)
@@ -334,9 +335,9 @@ const beside = {
   isChecking: isRunning(checks?.checking),
   queues,
   // what the user handed a session (handoff's `flowkit-session hand`) and where each went
-  handed: handedOf(text(`${root}/flowkit/handovers.jsonl`)),
+  handed,
   // and what the session it went to answered, at the end of the turn that read it
-  replies: repliesOf(answered),
+  replies: repliesOf(answered, new Map(handed.map(h => [h.id, h.session]))),
   everyReply: everyReplyOf(answered),
   // the questions kept beside each story file
   threads,

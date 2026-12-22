@@ -469,27 +469,34 @@ export const handedOf = (text: string | undefined): Handed[] =>
   })
 // handoff's flowkit/handover-replies.jsonl (entry 34): each hand-over's reply, the last text of the session's turn
 // that read it, by its id: `text` (at most REPLY_MAX characters, cut with `…`) and `at` (epoch milliseconds). The
-// first line of an id counts; a line of another shape is passed over. everyReplyOf: all of an id's, by `at`, each with
-// everything its turn said (the line's `whole`, where that is more), cut the same.
+// first line of an id counts, and with `to` (each hand-over's session, by its id) the first of that session before another's:
+// `flowkit-session reply` lets any session add a line. A line of another shape is passed over. everyReplyOf: all of an
+// id's, by `at`, each with everything its turn said (the line's `whole`, where that is more), cut the same.
 const REPLY_MAX = 4000
 export type Reply = { text: string; at: number }
 const cutReply = (said: string): string => {
   const chars = [...said]
   return chars.length <= REPLY_MAX ? said : `${chars.slice(0, REPLY_MAX - 1).join('').trimEnd()}…`
 }
-const replyLines = (text: string | undefined): { id: string; at: number; text: string; whole: string }[] =>
+const replyLines = (text: string | undefined): { id: string; at: number; text: string; whole: string; session: string | null }[] =>
   (text ?? '').split('\n').flatMap(line => {
     try {
-      const { id, at, text: said, whole } = objOf(JSON.parse(line))
+      const { id, at, text: said, whole, session } = objOf(JSON.parse(line))
       if (typeof id !== 'string' || typeof at !== 'number' || !Number.isInteger(at) || typeof said !== 'string' || said.trim() === '') return []
-      return [{ id, at, text: said, whole: lineOr(whole) ?? said }]
+      return [{ id, at, text: said, whole: lineOr(whole) ?? said, session: lineOr(session) }]
     } catch {
       return []
     }
   })
-export const repliesOf = (text: string | undefined): Map<string, Reply> => {
+export const repliesOf = (text: string | undefined, to?: ReadonlyMap<string, string | null>): Map<string, Reply> => {
   const found = new Map<string, Reply>()
-  for (const r of replyLines(text)) if (!found.has(r.id)) found.set(r.id, { text: cutReply(r.text), at: r.at })
+  const own = new Set<string>()
+  for (const r of replyLines(text)) {
+    const isOwn = r.session !== null && to?.get(r.id) === r.session
+    if (found.has(r.id) && (!isOwn || own.has(r.id))) continue
+    found.set(r.id, { text: cutReply(r.text), at: r.at })
+    if (isOwn) own.add(r.id)
+  }
   return found
 }
 export const everyReplyOf = (text: string | undefined): Map<string, Reply[]> => {
