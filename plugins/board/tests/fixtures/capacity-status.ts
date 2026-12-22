@@ -81,7 +81,8 @@ export default {
       "readyAt": null,
       "readyUntil": null,
       "steps": null,
-      "part": null
+      "part": null,
+      "askedAt": null
     },
     {
       "name": "simulator",
@@ -114,7 +115,8 @@ export default {
       "readyAt": 1786699700.0,
       "readyUntil": 1786703300.0,
       "steps": "/Users/me/.claude/stories/demo.ready-to-test.md",
-      "part": "part 1: the sign-in"
+      "part": "part 1: the sign-in",
+      "askedAt": null
     },
     {
       "name": "backend",
@@ -142,7 +144,8 @@ export default {
       "readyAt": null,
       "readyUntil": null,
       "steps": null,
-      "part": null
+      "part": null,
+      "askedAt": null
     }
   ],
   "queue": [

@@ -123,6 +123,9 @@ saved prompts and story files. The skills call this with plain arguments; nothin
                                                  oldest idle reporter, else notify=, else a macOS
                                                  notification; --dry-run says what it would say now and
                                                  why it would stay silent, sends nothing, keeps no state
+  handoff.py notice <text>                       capacity.py's: one thing the user has to hear wherever
+                                                 they are, once: as a reminder goes out where one would
+                                                 now, else a macOS notification
   handoff.py todo-check [--dry-run]              the tick's, with todo_check=on: while the user is at the
                                                  computer and no launch or restart hold stands, the board's
                                                  `flowkit-board check --auto`, waited for; --dry-run says
@@ -249,7 +252,7 @@ WRAPPERS = ("<task-notification", "Another Claude session sent a message", "<cro
             "[Cross-session") + LOCAL  # prompts nobody typed: a task's notice, another session's message
 FLOWKIT_LINE = re.compile(r"Your last turn (?:stopped on the usage limit|ended on an API error|hit the output token limit)"
                           r"|away(?: since .+?)?: I am off\.|report now$|closed [\w.!#@+-]+$|last call: |reminder: |/remote-control$"
-                          r"|wake: ")  # lines flowkit types, coordinate's wake of a stopped worker among them
+                          r"|wake: |flowkit: ")  # lines flowkit types, coordinate's wake of a stopped worker among them
 MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 RESETS = re.compile(r"resets (?:at )?(?:(?P<mon>[A-Za-z]{3}) (?P<day>\d{1,2}),? (?:at )?)?(?P<h>\d{1,2})(?::(?P<m>\d\d))?"
                     r"(?: ?(?P<ap>[ap]m))?(?: \((?P<tz>[^)\s]+)\))?", re.I)
@@ -4163,10 +4166,11 @@ def remind_found(now):
     an item turning ready for a device test) and a reply ready for a person (a step `(message to …)` of
     a chain a person asked for, open and waiting for nothing), keyed by its story and words so that a
     close that lists it again says nothing new, and a test that is on the phones and waits for the user's
-    Start (capacity.served), keyed by when it was staged, so a second staging is said again. A line that a
+    Start (capacity.served), keyed by when it was staged, so a second staging is said again; once the user is
+    asked whether it should wait on, that is said in its place, under a key of its own. A line that a
     hold serves is said no other way: its own key comes with None for at once, a key that is neither said
     nor forgotten, and in the text's place what makes it count as said, so it is not said once the
-    hold ends: the staging's key, or True once the user has started. The rest (a session waiting on a prompt, named with the
+    hold ends: the staging's key (so too for that one, the ask's), or True once the user has started. The rest (a session waiting on a prompt, named with the
     person its chain works for, an item ready to test) is for the digest alone."""
     found, stale = [], ()
     try:
@@ -4208,11 +4212,15 @@ def remind_found(now):
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import capacity  # the test queue's reader and its one rule about a gate, and whose tests the holds serve
     served, staged = capacity.served(rows, now), []
-    for (queue, item), (phase, at, until) in served.items():
+    for (queue, item), (phase, at, until, asking) in served.items():
         key = f"test:{queue}:{item}"
         if phase == "ready":
             short = item if len(item) <= REMIND_ITEM else item[:REMIND_ITEM - 1].rstrip() + "…"
-            staged.append((f"{key}:{int(at)}", True, f"{short} is on the phones for you · waits for your Start until {capacity.clock(until)}"))
+            if asking:
+                staged.append((f"ask:{queue}:{item}:{int(at)}", True, f"{short} still waits on the phones for your Start · given up at {capacity.clock(until)}"))
+                found.append((f"{key}:{int(at)}", None, staged[-1][0]))
+            else:
+                staged.append((f"{key}:{int(at)}", True, f"{short} is on the phones for you · waits for your Start until {capacity.clock(until)}"))
         found.append((key, None, staged[-1][0] if phase == "ready" else phase == "testing"))
     for path in sorted(STORIES.glob("*.tests.md")):
         story = path.name[:-len(".tests.md")]
@@ -4417,6 +4425,21 @@ def remind_dry():
     heading, lines, _ = remind_pass(found, stale, remind_state(), now)
     print(f"remind: silent, {'; '.join(quiet)}" if quiet else "remind: not silent")
     print("\n".join([f"{heading}:"] + [f"- {x}" for x in lines]) if lines else "nothing to say")
+
+
+def notice(text):
+    """What capacity.py has for the user that waits for nobody and is said once, wherever they are: by the road of a
+    reminder where one would go out now (remind_quiet), one delivery at a time, else as a macOS notification."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import capacity
+    now = time.time()
+    if remind_quiet(now):
+        capacity.tell(text)
+        return
+    REMIND.parent.mkdir(parents=True, exist_ok=True)
+    with REMIND.with_suffix(".lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        remind_deliver(remind_push("flowkit", [text]), remind_file("flowkit", [text], now))
 
 
 def record(story):
@@ -7274,6 +7297,8 @@ def main(argv):
             pass
     elif cmd == "remind" and args in ([], ["--dry-run"]):
         (remind_dry if args else remind)()
+    elif cmd == "notice" and len(args) == 1:
+        notice(*args)
     elif cmd == "handover-reply" and len(args) == 1 and SAFE.match(args[0]):
         try:
             handover_reply(args[0])

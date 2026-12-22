@@ -125,6 +125,22 @@ class Jobs(Tick):
             self.tk.tick()
             self.assertEqual(popen.call_count, 2)
 
+    def test_the_tick_runs_the_minute_pass_while_a_session_holds_a_device_for_a_test_of_the_users(self):
+        """With no stop line, or no capacity.conf at all: nothing else keeps the clock of what waits for them."""
+        held = self.tmp / "capacity" / "resources"
+        held.mkdir(parents=True)
+        with mock.patch.object(self.tk.subprocess, "Popen") as popen:
+            for lease in ({"session": "s1"}, {"session": "s1", "purpose": "none"}, []):
+                (held / "phone.json").write_text(json.dumps(lease))
+                self.tk.tick()
+            (held / "tablet.json").write_text("{")  # a file that does not read
+            self.tk.tick()
+            self.assertEqual(popen.call_count, 0)
+            (held / "phone.json").write_text(json.dumps({"session": "s1", "purpose": "you", "serves": []}))
+            self.tk.tick()
+            self.tk.tick()
+            self.assertEqual([call[0][0][1:] for call in popen.call_args_list], [[str(PLUGIN / "scripts" / "capacity.py"), "idle"]])
+
     def test_the_installed_copy_works_through_the_installed_plugin(self):
         """The copy in ~/.local/bin is no plugin (the resolver the kit puts in ~/.local/scripts
         notwithstanding): a job starts the script of the newest handoff in installed_plugins.json

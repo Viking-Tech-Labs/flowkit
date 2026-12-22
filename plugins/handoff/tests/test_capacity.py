@@ -100,6 +100,10 @@ class Capacity(unittest.TestCase):
         self.claude = self.tmp / "claude"
         (self.claude / "stories").mkdir(parents=True)
         (self.tmp / "bin").mkdir()
+        # a notice of macOS is kept in the file `told`: none from a test reaches the person
+        stub = self.tmp / "bin" / "osascript"
+        stub.write_text(f"#!/bin/sh\nfor a; do last=$a; done\necho \"$last\" >> {self.tmp / 'told'}\n")
+        stub.chmod(0o755)
         self.env = {"CLAUDE_CONFIG_DIR": str(self.claude), "XDG_CONFIG_HOME": str(self.tmp / "xdg"),
                     "PATH": f"{self.tmp / 'bin'}:{os.environ['PATH']}", "FLOWKIT_CAPACITY_AGENTS_TIMEOUT": "3"}
         patch = mock.patch.dict(os.environ, self.env)
@@ -530,9 +534,6 @@ class Capacity(unittest.TestCase):
     def test_a_failing_stop_is_tried_five_times_then_told(self):
         app, out = self.stops(f"echo no >> {self.tmp / 'stopped'}; echo still booted; exit 3")
         told = self.tmp / "told"
-        stub = self.tmp / "bin" / "osascript"
-        stub.write_text(f"#!/bin/sh\nfor a; do last=$a; done\necho \"$last\" >> {told}\n")
-        stub.chmod(0o755)
         a = "a" * 8 + "-7777-7777-7777-" + "7" * 12
         rows = [self.row("demo-s1", a, app)]
         self.agents(rows)
@@ -2194,7 +2195,7 @@ class Capacity(unittest.TestCase):
                          "no line is added for the one with none")
         data = json.loads((self.claude / "capacity" / "status.json").read_text())
         row = data["resources"][0]
-        self.assertEqual({k: row[k] for k in (*capacity.STAGING, "until", "why")},
+        self.assertEqual({k: row[k] for k in (*own, "until", "why")},
                          {**own, "serves": [{**s, "readyAt": s.get("readyAt"), "result": None} for s in own["serves"]], "until": None, "why": "take"},
                          "the time it waits until is no end of the hold")
         self.assertIn(f"(take) · ready for you until {until}: {self.GUEST} (+1 more) · part: part 1: the sign-in", self.line_of(data))
@@ -2288,6 +2289,324 @@ class Capacity(unittest.TestCase):
         # a test no hold serves: the line alone
         capacity.release(rows, self.RIG)
         self.assertEqual((given(self.GUEST, "failed").returncode, self.lines()[1]), (0, "fixing"))
+
+    # how long staged devices wait for the user: keep, the ask, the end; what idleness, a close and a death do meanwhile
+
+    OTHER = "e" * 8 + "-1111-1111-1111-" + "1" * 12
+
+    def staging(self, *tests, names=("phone",), at=0, quiet=0, status="idle"):
+        """demo-rig's row, its transcript untouched for quiet seconds before `at`; it holds names for tests, staged where there are any."""
+        row = self.row("demo-rig", self.RIG, self.tmp / "app", status)
+        self.quiet(row, self.T + at - quiet)
+        self.assertEqual(capacity.take([row], self.RIG, set(names), for_test=[f"demo#{x}" for x in tests], t=self.T + at)[0], 0)
+        if tests:
+            self.assertEqual(capacity.ready([row], self.RIG, t=self.T + at)[0], 0)
+        return [row]
+
+    def quiet(self, row, at):
+        """The session's transcript was last written at `at`."""
+        transcript = self.claude / "projects" / "-x" / f"{row['sessionId']}.jsonl"
+        transcript.parent.mkdir(parents=True, exist_ok=True)
+        transcript.write_text("{}\n")
+        os.utime(transcript, (at, at))
+
+    def typed(self, *answers):
+        """capacity's handoff.py with a `send` that answers so, one answer a call, the last for every later one: what it was given."""
+        sent, answers = [], list(answers or ("",))
+        fake = mock.Mock(send=lambda row, line: sent.append((row["name"], line)) or (None, answers.pop(0) if len(answers) > 1 else answers[0]))
+        patch = mock.patch.object(capacity, "handoff", return_value=fake)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return sent
+
+    def notices(self):
+        """What a `notice` said, in this process."""
+        said = []
+        patch = mock.patch.object(capacity, "notice", side_effect=said.append)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return said
+
+    def test_keep_moves_the_end_of_the_wait_and_only_while_it_waits(self):
+        self.rig()
+        rows = self.staging(self.GUEST, names=("phone", "tablet"))
+        self.agents(rows)
+        kept = lambda *args, at=0: self.cli("keep", *args, at=self.T + at)
+        r = kept(f"demo#{self.GUEST}", at=600)
+        self.assertEqual((r.returncode, r.stderr, r.stdout), (0, "", f"tablet · ready for you until {capacity.clock(self.T + 4200)}: {self.GUEST}\n"))
+        self.assertEqual({k: v for k, v in self.says("tablet").items() if k not in ("purpose", "serves", "phase")},
+                         {"readyAt": self.T, "readyUntil": self.T + 4200, "keptAt": self.T + 600}, "no new staging: its time stays")
+        data = json.loads((self.claude / "capacity" / "status.json").read_text())
+        self.assertEqual([(x["readyAt"], x["readyUntil"], x["until"]) for x in data["resources"]], [(self.T, self.T + 4200, None)] * 2)
+        event = self.log_events()[-1]
+        self.assertEqual((event["event"], event["by"], event["minutes"], event["readyUntil"]), ("keep", "you", 60, self.T + 4200))
+        self.assertEqual(kept(f"demo#{self.GUEST}", "--minutes", "90", at=700).returncode, 0)
+        self.assertEqual(self.says()["readyUntil"], self.T + 700 + 90 * 60)
+        # a rig that says `ready` again moves nothing
+        self.assertEqual(capacity.ready(rows, self.RIG, minutes=5, t=self.T + 800)[0], 0)
+        self.assertEqual(self.says()["readyUntil"], self.T + 700 + 90 * 60)
+        self.assertEqual((kept("Login").returncode, kept(f"demo#{self.GUEST}", "--minutes", "0").returncode, kept().returncode), (2, 2, 2))
+        r = kept(f"demo#{self.LOGIN}")
+        self.assertEqual((r.returncode, r.stderr), (1, f"{self.LOGIN} is not ready for you: no session holds a device for it\n"))
+        self.assertEqual(self.cli("testing", f"demo#{self.GUEST}", at=self.T + 900).returncode, 0)
+        r = kept(f"demo#{self.GUEST}", at=960)
+        self.assertEqual((r.returncode, r.stderr), (1, f"{self.GUEST} is not ready for you: tablet is held by demo-rig · you are testing: {self.GUEST}\n"))
+        self.assertNotIn("readyUntil", self.says(), "no clock for one who has started")
+
+    def test_idleness_frees_no_device_that_waits_for_the_user_or_that_they_test_on(self):
+        """An idle holder with an untouched transcript loses its devices after half an hour, as ever; not while its test waits
+        for their Start, which that half hour then follows, and never while they test. A close and a death free them all."""
+        self.rig()
+        said, M = self.notices(), 60
+        free = lambda rows, at: capacity.status(rows, t=self.T + at) and not self.held()
+
+        def case(stage):
+            shutil.rmtree(self.claude / "capacity", True)
+            rows = self.staging(*([self.GUEST] if stage != "none" else []))
+            if stage == "preparing":
+                capacity.release(rows, self.RIG)
+                capacity.take(rows, self.RIG, {"phone"}, for_test=[f"demo#{self.GUEST}"], t=self.T)
+            if stage == "testing":
+                capacity.testing(rows, {}, {"queue": "demo", "item": self.GUEST}, t=self.T + 60)
+            return rows
+        for stage in ("none", "preparing"):
+            rows = case(stage)
+            self.assertEqual((free(rows, 30 * M), free(rows, 30 * M + 1)), (False, True), stage)
+        rows = case("ready")
+        self.assertEqual((free(rows, 60 * M - 1), self.says()["phase"]), (False, "ready"))
+        self.assertEqual((free(rows, 90 * M), free(rows, 90 * M + 1)), (False, True), "with no pass to end it, half an hour after its end")
+        rows = case("testing")
+        self.assertFalse(free(rows, 26 * 60 * M), "a day: they test as long as they like")
+        self.assertEqual([e["event"] for e in self.log_events()], ["take", "ready", "testing"])
+        self.assertEqual(said, [], "nobody went")
+        # and its chain counts all that time: `stalled` is a rig that waits for nobody
+        self.assertEqual([(c["story"], c["state"]) for c in capacity.chains(rows, self.T + 26 * 60 * M)], [("demo", "running")])
+        capacity.release(rows, self.RIG)
+        self.assertEqual([(c["story"], c["state"]) for c in capacity.chains(rows, self.T + 26 * 60 * M)], [("demo", "stalled")])
+        # the holder's close, and its death, free what it holds, whatever is on it
+        for stage in ("ready", "testing"):
+            case(stage)
+            self.assertTrue(free([], 5 * M), stage)
+            rows = case(stage)
+            with mock.patch.object(capacity, "stories", return_value=({}, {self.RIG})):
+                self.assertTrue(free(rows, 5 * M), stage)
+
+    def test_the_minute_pass_looks_at_a_test_of_the_users_with_no_stop_line_at_all(self):
+        """Nothing else looks at such a hold: a rig that died, or an hour that ended, would stand until somebody ran a command."""
+        self.rig()
+        cfg, pending = capacity.load_config(), lambda: capacity.idle_pending(capacity.load_config())
+        self.assertEqual(cfg["stops"], {})
+        rows = self.staging(self.GUEST)
+        self.agents(rows)
+        phases = [(capacity.phase_of(self.lease()), pending())]
+        for verb in (("testing", f"demo#{self.GUEST}"), ("result", f"demo#{self.GUEST}", "failed"), ("ready", f"demo#{self.GUEST}", "--session", self.RIG),
+                     ("result", f"demo#{self.GUEST}", "passed")):
+            self.assertEqual(self.cli(*verb, at=self.T + 60).returncode, 0, verb)
+            phases.append((capacity.phase_of(self.lease()), pending()))
+        self.assertEqual(phases, [("ready", True), ("testing", True), ("preparing", True), ("ready", True), (None, False)])
+        for words in ((), ("none",)):  # nobody's test: as before
+            capacity.release(rows, self.RIG)
+            capacity.take(rows, self.RIG, {"phone"}, for_test=words, t=self.T)
+            self.assertFalse(pending(), words)
+        capacity.release(rows, self.RIG)
+        rows = self.staging(self.LOGIN, at=600)
+        self.agents([])  # the rig died
+        self.assertEqual((self.cli("idle", at=self.T + 700).returncode, self.held()), (0, {}))
+        self.assertEqual([r["phase"] for r in json.loads((self.claude / "capacity" / "status.json").read_text())["resources"]], [None, None])
+
+    def test_the_user_is_asked_once_and_a_start_stops_the_clock(self):
+        """Asked 15 minutes before the end, once a staging, whatever is kept since; a Start before the ask or after it ends both."""
+        self.rig()
+        sent, M = self.typed(), 60
+        asked = lambda: (self.says().get("askedAt"), json.loads((self.claude / "capacity" / "status.json").read_text())["resources"][0]["askedAt"])
+        start = lambda at: capacity.testing(rows, {}, {"queue": "demo", "item": self.GUEST}, t=self.T + at)[0]
+        rows = self.staging(self.GUEST)
+        capacity.idle(rows, self.T + 45 * M - 1)
+        self.assertEqual(asked(), (None, None))
+        for minute in (45, 46):
+            capacity.idle(rows, self.T + minute * M)
+            self.assertEqual(asked(), (self.T + 45 * M,) * 2, "once: its time stays")
+        self.assertEqual(capacity.keep(rows, {}, {"queue": "demo", "item": self.GUEST}, t=self.T + 50 * M)[0], 0)
+        for minute in (50, 95, 109):
+            capacity.idle(rows, self.T + minute * M)
+            self.assertEqual(asked(), (self.T + 45 * M, None), "answered, and not asked of this staging again")
+        self.assertEqual((start(109 * M + 59), asked()), (0, (None, None)))
+        for minute in (110, 1000):
+            capacity.idle(rows, self.T + minute * M)
+        self.assertEqual((self.says()["phase"], self.says()["readyAt"], sent), ("testing", self.T, []), "they started: nothing ends")
+        self.assertEqual([e["event"] for e in self.log_events()], ["take", "ready", "ask", "keep", "testing"])
+        # a Start before the ask: neither comes
+        capacity.release(rows, self.RIG)
+        rows = self.staging(self.GUEST, at=0)
+        self.assertEqual(start(44 * M), 0)
+        for minute in (45, 60, 61):
+            capacity.idle(rows, self.T + minute * M)
+        self.assertEqual((self.says()["phase"], asked(), sent), ("testing", (None, None), []))
+        # a short wait is asked about in its last quarter; one kept before the ask, before its new end
+        for minutes, kept, due in ((20, None, 15), (200, None, 185), (60, 30, 75)):
+            capacity.release(rows, self.RIG)
+            rows = self.staging(self.GUEST)
+            capacity.release(rows, self.RIG)
+            capacity.take(rows, self.RIG, {"phone"}, for_test=[f"demo#{self.GUEST}"], t=self.T)
+            capacity.ready(rows, self.RIG, minutes=minutes, t=self.T)
+            if kept:
+                capacity.keep(rows, {}, {"queue": "demo", "item": self.GUEST}, t=self.T + kept * M)
+            capacity.idle(rows, self.T + due * M - 1)
+            self.assertEqual(asked()[0], None, minutes)
+            capacity.idle(rows, self.T + due * M)
+            self.assertEqual(asked()[0], self.T + due * M, minutes)
+
+    def test_with_no_start_the_wait_ends_and_the_rig_is_told_until_the_line_lands(self):
+        self.rig()
+        M, hm = 60, lambda minute: capacity.clock(self.T + minute * 60)
+        sent = self.typed("draft", "draft", "dialog", "")
+        rows = self.staging(self.GUEST, self.LOGIN, names=("phone", "tablet"))
+        self.assertEqual(capacity.idle(rows, self.T + 60 * M - 1), [])
+        self.assertEqual(self.says()["phase"], "ready")
+        # the end: no test is on the devices any more, whether or not the line lands
+        self.assertEqual(capacity.idle(rows, self.T + 60 * M), ["demo-rig: not told that nobody started (draft)"])
+        own = {"purpose": "you", "serves": [{"queue": "demo", "item": x} for x in (self.GUEST, self.LOGIN)],
+               "unheard": {"since": self.T, "at": self.T + 60 * M, "why": "draft"}}
+        self.assertEqual((self.says(), self.says("tablet")), (own, own))
+        row = json.loads((self.claude / "capacity" / "status.json").read_text())["resources"][0]
+        self.assertEqual({k: row[k] for k in ("phase", "readyAt", "readyUntil", "askedAt", "until")},
+                         {"phase": "preparing", "readyAt": None, "readyUntil": None, "askedAt": None, "until": None})
+        self.assertEqual(self.lines(), ["ready to test: build 5"] * 2, "the lines say what is built, as before")
+        r = capacity.testing(rows, {}, {"queue": "demo", "item": self.GUEST}, t=self.T + 60 * M + 5)
+        self.assertEqual(r[0], 1, "a press that comes after it")
+        self.assertEqual(capacity.idle(rows, self.T + 61 * M), ["demo-rig: not told that nobody started (draft)"])
+        self.assertEqual(capacity.idle(rows, self.T + 62 * M), ["demo-rig: not told that nobody started (dialog)"])
+        self.assertEqual(capacity.idle(rows, self.T + 63 * M), ["demo-rig: told that nobody started"])
+        self.assertEqual(capacity.idle(rows, self.T + 64 * M), [], "once it landed, no more")
+        line = capacity.UNHEARD.format(since=hm(0))
+        self.assertTrue(line.startswith(f"flowkit: no word from the user since {hm(0)}. "), line)
+        self.assertEqual(sent, [("demo-rig", line)] * 4)
+        self.assertEqual([(e["event"], e.get("since"), e.get("why")) for e in self.log_events()[3:]], [
+            ("ask", None, None), ("no-start", self.T, None), ("told", self.T, "draft"), ("told", self.T, "dialog"), ("told", self.T, None)],
+            "a refusal once for each reason")
+        # idle since it said ready: its half hour counts from the end, so it can take down what it staged
+        self.assertEqual((capacity.status(rows, t=self.T + 90 * M) and self.held(), capacity.status(rows, t=self.T + 90 * M + 1) and self.held()),
+                         ({"phone": self.RIG, "tablet": self.RIG}, {}))
+        # with a keep, since then; a rig that stages again before the line lands is told nothing
+        sent.clear()
+        rows = self.staging(self.GUEST)
+        capacity.keep(rows, {}, {"queue": "demo", "item": self.GUEST}, t=self.T + 40 * M)
+        capacity.idle(rows, self.T + 100 * M)
+        self.assertEqual(sent, [("demo-rig", capacity.UNHEARD.format(since=hm(40)))])
+        capacity.release(rows, self.RIG)
+        rows, sent = self.staging(self.GUEST), self.typed("draft")
+        capacity.idle(rows, self.T + 60 * M)
+        self.assertEqual(capacity.ready(rows, self.RIG, t=self.T + 61 * M)[0], 0)
+        self.assertEqual((self.says()["phase"], self.says()["readyAt"], "unheard" in self.says()), ("ready", self.T + 61 * M, False))
+        capacity.idle(rows, self.T + 62 * M)
+        self.assertEqual(len(sent), 1)
+        # `claude agents` unknown: the clock runs on, and the line waits for the pass that knows the session
+        capacity.idle(None, self.T + 121 * M)
+        self.assertEqual((self.says()["unheard"], len(sent)), ({"since": self.T + 61 * M, "at": self.T + 121 * M}, 1))
+        capacity.idle(rows, self.T + 122 * M)
+        self.assertEqual(len(sent), 2)
+
+    def test_the_line_goes_into_the_rigs_own_prompt_box(self):
+        """Through the pass itself, handoff.py and a tmux of the test's own: refused while a draft stands in the box, typed
+        once it is free, a turn that runs or not."""
+        self.rig()
+        rows = self.staging(self.GUEST, status="busy")
+        self.agents(rows)
+        keys, screen = self.tmp / "keys", self.tmp / "screen"
+        stub = self.tmp / "bin" / "tmux"
+        stub.write_text(f"#!/bin/sh\ncase \"$1\" in\nlist-panes) echo '4242 %7 0';;\ncapture-pane) cat {screen};;\n"
+                        f"send-keys) printf '%s\\n' \"$@\" >> {keys};;\nesac\n")
+        stub.chmod(0o755)
+        screen.write_text("│ > half typed\n")
+        r = self.cli("idle", at=self.T + 3600)
+        self.assertEqual((r.returncode, r.stdout, r.stderr, keys.exists()), (0, "demo-rig: not told that nobody started (draft)\n", "", False))
+        screen.write_text("✳ Waiting… (esc to interrupt)\n│ > \n  esc to interrupt\n")
+        r = self.cli("idle", at=self.T + 3660)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "demo-rig: told that nobody started\n", ""))
+        self.assertIn(capacity.UNHEARD.format(since=capacity.clock(self.T)), keys.read_text().splitlines())
+
+    def test_a_rig_that_went_with_a_test_on_its_devices_is_said_once(self):
+        """The test and the session, however many devices and tests; nothing of a hold with nothing on it."""
+        self.rig()
+        said, close = self.notices(), lambda: mock.patch.object(capacity, "stories", return_value=({}, {self.RIG}))
+        self.staging(self.GUEST, self.LOGIN, names=("phone", "tablet"))
+        capacity.status([], t=self.T + 60)
+        self.assertEqual((said, self.held()), ([f"{self.GUEST} (+1 more) is not on the phones any more: demo-rig ended"], {}))
+        capacity.status([], t=self.T + 120)
+        self.assertEqual(len(said), 1)
+        self.assertEqual([(e["event"], e["resource"], e["phase"]) for e in self.log_events()[-2:]],
+                         [("reclaim", "phone", "ready"), ("reclaim", "tablet", "ready")])
+        said.clear()
+        rows = self.staging(self.GUEST, self.LOGIN)
+        capacity.result(rows, {"queue": "demo", "item": self.GUEST}, True, "", {}, t=self.T + 60)
+        with close():
+            capacity.status(rows, t=self.T + 90)
+        self.assertEqual(said, [f"{self.LOGIN} is not on the phones any more: demo-rig closed"], "the one they had not finished")
+        said.clear()
+        capacity.testq_set("demo", self.GUEST, self.T, state="ready to test")
+        rows = self.staging(self.GUEST)
+        capacity.result(rows, {"queue": "demo", "item": self.GUEST}, False, "", {}, t=self.T + 60)
+        capacity.status([], t=self.T + 90)  # every test had its result
+        rows = self.staging(self.GUEST)
+        self.typed()
+        capacity.idle(rows, self.T + 3600)
+        capacity.status([], t=self.T + 3700)  # its wait was over
+        rows = self.staging(self.GUEST)
+        capacity.release(rows, self.RIG, t=self.T + 60)  # it gave them back
+        for words in ([], ["none"], [f"demo#{self.GUEST}"]):  # never staged
+            capacity.take(rows, self.RIG, {"phone"}, for_test=words, t=self.T)
+            capacity.status([], t=self.T + 90)
+        self.assertEqual((said, self.held()), ([], {}))
+        # the words: a long item is cut, so that what became of it is read
+        long = "Settings, " * 20 + "end"
+        capacity.testq_set("demo", long, self.T, state="building")
+        self.staging(long)
+        capacity.status([], t=self.T + 60)
+        self.assertRegex(said[0], r"^Settings, .{60,70}… is not on the phones any more: demo-rig ended$")
+
+    def test_a_test_that_goes_on_in_the_chains_next_slice_is_not_said(self):
+        """Launched at once or queued, with one device or all; said where the next slice does not serve the test."""
+        app, _ = self.rig()
+        self.conf.write_text(self.conf.read_text().replace("slots = 1", "slots = 9"))
+        said, me = self.notices(), {"sessionId": self.RIG, "name": "demo-rig", "cwd": str(app)}
+
+        def closes(*header, needs="phone", busy=False):
+            shutil.rmtree(self.claude / "capacity", True)
+            said.clear()
+            rows = self.staging(self.GUEST, names=("phone",) if busy else ("phone", "tablet"))
+            if busy:  # another session has a device the next slice needs: it is queued, and the closer gives back all it holds
+                rows.append(self.row("side-s1", self.OTHER, app))
+                self.assertEqual(capacity.take(rows, self.OTHER, {"tablet"}, t=self.T)[0], 0)
+            with contextlib.redirect_stderr(io.StringIO()):
+                code, _ = capacity.gate(rows, str(self.sleeper()), app, "demo", "demo-s2",
+                                        self.prompt("\n".join([f"Needs: {needs}", *header])), [], me, t=self.T + 60)
+            at_the_gate = list(said)
+            with mock.patch.object(capacity, "stories", return_value=({}, {self.RIG})):  # the close is recorded
+                capacity.status(rows, t=self.T + 90)
+            return code, at_the_gate, said
+        gone = [f"{self.GUEST} is not on the phones any more: demo-rig closed"]
+        self.assertEqual(closes(), (0, [], []), "a silent brief goes on with the closer's test; the tablet goes free")
+        self.assertEqual(closes(f"For-test: demo#{self.GUEST}"), (0, [], []))
+        self.assertEqual(closes(needs="phone, tablet", busy=True), (capacity.QUEUED, [], []), "queued: it has the test")
+        self.assertEqual(closes("For-test: none", needs="phone, tablet"), (0, gone, gone), "once, at the gate that took them over")
+        self.assertEqual(closes(f"For-test: demo#{self.LOGIN}", needs="phone, tablet", busy=True), (capacity.QUEUED, gone, gone))
+        self.assertEqual(closes(needs="none"), (0, [], gone), "it takes nothing over: said once the close frees them")
+
+    def test_a_notice_is_given_by_a_process_of_its_own_once_the_lock_is_free(self):
+        self.rig()
+        self.staging(self.GUEST)
+        self.agents([])
+        self.assertEqual(self.cli("status", at=self.T + 60).returncode, 0)
+        told, deadline = self.tmp / "told", time.time() + 60
+        while not (told.exists() and told.read_text()):
+            self.assertLess(time.time(), deadline, "the notice of a rig that died")
+            time.sleep(0.05)
+        self.assertEqual(told.read_text(), f"{self.GUEST} is not on the phones any more: demo-rig ended\n")
+        free = []
+        self.staging(self.GUEST)
+        with mock.patch.object(capacity, "notice", side_effect=lambda text: free.append(self.lock_free())):
+            capacity.status([], t=self.T + 60)
+        self.assertEqual(free, [True])
 
     def test_the_drain_moves_a_served_line_that_waits_for_its_launch_and_no_other(self):
         """`For-test:` ties a line to a launch as `testq set --launch` does: `queued` turns running; a ready one stays ready."""

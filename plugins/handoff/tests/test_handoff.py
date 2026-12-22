@@ -2890,7 +2890,8 @@ esac
                        "away: I am off. Answer the question", "report now", "closed demo-s2", "closed app!12#2",
                        "last call: the user goes away at 23:15. Ask now anything you need from them",
                        "reminder: from flowkit's tick, not the user. Send the user one push notification now",
-                       "wake: S2 merged: rebase onto main and carry on"):
+                       "wake: S2 merged: rebase onto main and carry on",
+                       "flowkit: no word from the user since 14:50. What you staged for their test waits for their Start no longer"):
             self.context(10, prompt)
             self.assertTrue(denied(), prompt)
         self.context(10, "go with 2, and keep the old name")
@@ -6578,6 +6579,77 @@ esac
             self.agents([])
             self.assertIsNone(look(T + 700), "a rig that is gone serves nothing, and the line was said")
             self.assertIn("test:demo:Guest", once())
+
+    def test_remind_asks_once_before_a_staging_is_given_up_and_says_nothing_after(self):
+        """The ask stands in for what was said when the test was staged; a `keep` answers it, and rings nothing again."""
+        T, M = float(int(time.time())), 60
+        self.env["XDG_CONFIG_HOME"] = str(self.tmp)
+        self.handoff("conf", "remind", "on")
+        self.idle(3600)
+        (self.tmp / "flowkit" / "capacity.conf").write_text(f"[{self.tmp}]\nresource phone = a device test\n")
+        stories = self.tmp / "claude" / "stories"
+        stories.mkdir()
+        (stories / "demo.tests.md").write_text("Login · !1 · iPhone 15 · building\nGuest · !2 · iPhone 15 · building\n")
+        self.agents([{"name": "demo-rig", "sessionId": "s-rig", "status": "idle", "pid": os.getpid(), "kind": "interactive",
+                      "cwd": str(self.tmp)}])
+
+        def rig(minute, *args):
+            r = subprocess.run(["python3", str(PLUGIN / "scripts" / "capacity.py"), *args], capture_output=True, text=True,
+                               env={**self.env, "FLOWKIT_CAPACITY_NOW": str(T + minute * M)})
+            self.assertEqual((r.returncode, r.stderr), (0, ""), args)
+        at = lambda minute: time.strftime("%H:%M", time.localtime(T + minute * M))
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            loader = importlib.machinery.SourceFileLoader("flowkit_handoff_asked", str(HANDOFF))
+            handoff = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+            loader.exec_module(handoff)
+
+            def look(minute):
+                found, stale = handoff.remind_found(T + minute * M)
+                _, lines, state = handoff.remind_pass(found, stale, handoff.remind_state(), T + minute * M)
+                handoff.remind_mark(state)
+                return lines
+            ask = lambda item, end: f"{item} still waits on the phones for your Start · given up at {at(end)}"
+            rig(0, "take", "phone", "--for-test", "demo#Login", "--session", "s-rig")
+            rig(0, "ready", "--session", "s-rig")
+            self.assertEqual(look(1), [f"Login is on the phones for you · waits for your Start until {at(60)}"])
+            rig(45, "idle")
+            self.assertEqual((look(46), look(47)), ([ask("Login", 60)], []), "once")
+            rig(50, "keep", "demo#Login")
+            self.assertEqual((look(51), look(108)), ([], []), "answered: the staging was said before")
+            rig(110, "idle")
+            self.assertEqual(look(111), [], "given up: nothing more, nor the old way")
+            rig(112, "result", "demo#Login", "passed")
+            # nobody was told when it was staged, as they sat at the computer: the ask alone, one line for the test
+            rig(120, "take", "phone", "--for-test", "none", "--for-test", "demo#Guest", "--session", "s-rig")
+            rig(120, "ready", "--session", "s-rig")
+            rig(165, "idle")
+            self.assertEqual(look(166), [ask("Guest", 180)])
+            look(167)
+            rig(168, "keep", "demo#Guest")
+            self.assertEqual(look(169), [], "its staging counts as said")
+            rig(170, "testing", "demo#Guest")
+            self.assertEqual((look(171), [k for k in handoff.remind_state()["once"] if "Guest" in k]), ([], ["test:demo:Guest"]))
+
+    def test_a_notice_goes_out_once_as_a_reminder_would_now_or_on_the_macs_screen(self):
+        self.env["XDG_CONFIG_HOME"] = str(self.tmp)
+        self.agents([])
+        phone, mac = self.tmp / "phone", self.tmp / "mac"
+        stub = self.tmp / "bin" / "osascript"
+        stub.write_text(f"#!/bin/sh\nfor a; do last=$a; done\necho \"$last\" >> {mac}\n")
+        stub.chmod(0o755)
+        self.handoff("conf", "notify", f"cat >> {phone}; echo >> {phone}")
+        told = lambda: tuple(p.read_text().splitlines() if p.exists() else [] for p in (phone, mac))
+        text = "Login is not on the phones any more: demo-rig ended"
+        self.idle(3600)
+        self.handoff("notice", text)
+        self.assertEqual(told(), ([], [text]), "no reminders: on the screen")
+        self.handoff("conf", "remind", "on")
+        self.handoff("notice", text)
+        self.assertEqual(told(), ([f"flowkit: {text}"], [text]), "away from the computer: where a reminder goes")
+        self.assertIn(f"- {text}\n", (self.tmp / "claude" / "flowkit" / "remind-latest.md").read_text())
+        self.idle(5)
+        self.handoff("notice", text)
+        self.assertEqual(told(), ([f"flowkit: {text}"], [text] * 2), "at the computer: on its screen")
 
     def push_answer(self, sid, answer, at):
         """What a PushNotification call made at epoch `at` and its answer leave in a transcript."""
