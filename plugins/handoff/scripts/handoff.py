@@ -261,6 +261,7 @@ REMIND_DIR = CLAUDE / "flowkit" / "remind"  # each reminder's text as <stamp>.md
 REMIND_QUIET = 70  # seconds a rung reporter waits before its push: Claude Code skips one sent within a minute of a typed line
 REMIND_WAIT = 150  # seconds a rung reporter has to show its push in its transcript before the next one is rung
 REMIND_RETRY = 10  # minutes before a reminder that nothing carried is tried again
+REMIND_ITEM = 80  # characters of a test's item in the reminder that it is on the phones, whose end, until when, a push keeps
 REMIND_BOARD = 60  # seconds a pass waits for the board's export, which says what a person waits on
 REMIND_KILL = 5  # seconds a board stopped then has to end before it is killed
 REMIND_RING = ("reminder: from flowkit's tick, not the user. Claude Code skips a push for a minute after a line is typed "
@@ -4161,7 +4162,11 @@ def remind_found(now):
     pushes cannot see (a pane parked at a start-up prompt, a usage-limit stop flowkit cannot continue,
     an item turning ready for a device test) and a reply ready for a person (a step `(message to …)` of
     a chain a person asked for, open and waiting for nothing), keyed by its story and words so that a
-    close that lists it again says nothing new. The rest (a session waiting on a prompt, named with the
+    close that lists it again says nothing new, and a test that is on the phones and waits for the user's
+    Start (capacity.served), keyed by when it was staged, so a second staging is said again. A line that a
+    hold serves is said no other way: its own key comes with None for at once, a key that is neither said
+    nor forgotten, and in the text's place what makes it count as said, so it is not said once the
+    hold ends: the staging's key, or True once the user has started. The rest (a session waiting on a prompt, named with the
     person its chain works for, an item ready to test) is for the digest alone."""
     found, stale = [], ()
     try:
@@ -4193,23 +4198,31 @@ def remind_found(now):
     try:
         rows = backend.agents()
     except (OSError, subprocess.TimeoutExpired, ValueError):
-        rows = []
-    for row in rows if isinstance(rows, list) else []:
-        if isinstance(row, dict) and row.get("status") == "waiting":
+        rows = None
+    rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else None
+    for row in rows or []:
+        if row.get("status") == "waiting":
             what, who = row.get("waitingFor") or "a prompt", people.get(row.get("sessionId"))
             (first if who else found).append((f"waiting:{row.get('sessionId') or row.get('name')}:{what}", False,
                                               (f"{who} waits: " if who else "") + f"{row.get('name') or '?'} waits on {what}"))
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import capacity  # the test queue's reader and its one rule about a gate
+    import capacity  # the test queue's reader and its one rule about a gate, and whose tests the holds serve
+    served, staged = capacity.served(rows, now), []
+    for (queue, item), (phase, at, until) in served.items():
+        key = f"test:{queue}:{item}"
+        if phase == "ready":
+            short = item if len(item) <= REMIND_ITEM else item[:REMIND_ITEM - 1].rstrip() + "…"
+            staged.append((f"{key}:{int(at)}", True, f"{short} is on the phones for you · waits for your Start until {capacity.clock(until)}"))
+        found.append((key, None, staged[-1][0] if phase == "ready" else phase == "testing"))
     for path in sorted(STORIES.glob("*.tests.md")):
         story = path.name[:-len(".tests.md")]
         for line in capacity.read_tests(story)[1]:
             gate = capacity.gate_of(line)
-            if capacity.is_yours(line):
+            if capacity.is_yours(line) and (story, line[0]) not in served:
                 found.append((f"test:{story}:{line[0]}", bool(capacity.DEVICE.search(gate)),
                               f"{story}: {line[0]} is ready to test" + (f" on {line[2]}" if line[2] else "")
                               + (f" · Gate: {gate}" if gate else "")))
-    return first + found, stale
+    return first + staged + found, stale
 
 
 def remind_state():
@@ -4233,10 +4246,12 @@ def remind_pass(found, stale, said, now):
     Every REMIND_EVERY minutes the digest, everything found, unless it is the set the last look
     of that kind saw. Else what is said at once and no reminder has said yet. The state is what
     to keep once the lines are said: a key that is gone is forgotten, so an item that turns ready
-    again is said again, except one of the prefixes `stale` holds (remind_found)."""
+    again is said again, except one of the prefixes `stale` holds and a served line's own (remind_found)."""
+    quiet = {key: after for key, at_once, after in found if at_once is None}
+    found = [item for item in found if item[1] is not None]
     keys = {key for key, _, _ in found}
     once = said.get("once") if isinstance(said.get("once"), dict) else {}
-    once = {k: v for k, v in once.items() if k in keys or k.startswith(stale)}
+    once = {k: v for k, v in once.items() if k in keys or k in quiet or k.startswith(stale)}
     digest = said.get("digest") if isinstance(said.get("digest"), dict) else {}
     heading, lines = "Needs you now", [text for key, at_once, text in found if at_once and key not in once]
     if now - (digest.get("at") or 0) >= REMIND_EVERY * 60:
@@ -4244,6 +4259,7 @@ def remind_pass(found, stale, said, now):
             heading, lines = "Waiting on you", [text for _, _, text in found]
         digest = {"at": now, "keys": sorted(keys)}
     once.update({key: now for key, at_once, _ in found if at_once and key not in once})
+    once.update({key: now for key, after in quiet.items() if (after is True or after in once) and key not in once})
     return heading, lines, {"once": once, "digest": digest}
 
 

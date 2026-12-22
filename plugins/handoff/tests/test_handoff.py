@@ -6514,6 +6514,71 @@ esac
             "remind: not silent", "Waiting on you:", "- Dana waits: your reply is ready (copy)",
             "- Dana waits: copy-s1 waits on permission prompt"])
 
+    def test_remind_says_a_test_on_the_phones_once_a_staging_and_nothing_else_of_its_line(self):
+        """A line a session's hold serves is said when it is staged for the user's Start, at once, once per staging, for
+        both devices together; not while it is prepared or tested, and not the old way once the hold is over."""
+        T, H = float(int(time.time())), 3600
+        self.env["XDG_CONFIG_HOME"] = str(self.tmp)
+        self.handoff("conf", "remind", "on")
+        self.idle(H)
+        (self.tmp / "flowkit" / "capacity.conf").write_text(f"[{self.tmp}]\nresource phone = a device test\nresource tablet = a device test\n")
+        stories = self.tmp / "claude" / "stories"
+        stories.mkdir()
+        long = ("Settings, every toggle of them: " + "on and off, " * 8).strip()
+        (stories / "demo.tests.md").write_text(
+            "Login · !1 · iPhone 15 · ready to test ·  · Gate: device test\n"
+            f"Guest · !2 · iPhone 15 · building ·  · Gate: device test\n{long} · !3 · iPhone 15 · building\n")
+        self.agents([{"name": "demo-rig", "sessionId": "s-rig", "status": "idle", "pid": os.getpid(), "kind": "interactive",
+                      "cwd": str(self.tmp)}])
+
+        def rigs(at, *args):
+            r = subprocess.run(["python3", str(PLUGIN / "scripts" / "capacity.py"), *args], capture_output=True, text=True,
+                               env={**self.env, "FLOWKIT_CAPACITY_NOW": str(at)})
+            self.assertEqual((r.returncode, r.stderr), (0, ""), args)
+        holds = lambda at, *args: rigs(at, *args, "--session", "s-rig")
+        until = lambda at: time.strftime("%H:%M", time.localtime(at + H))
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            loader = importlib.machinery.SourceFileLoader("flowkit_handoff_staged", str(HANDOFF))
+            handoff = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+            loader.exec_module(handoff)
+
+            def look(now):
+                found, stale = handoff.remind_found(now)
+                heading, lines, state = handoff.remind_pass(found, stale, handoff.remind_state(), now)
+                handoff.remind_mark(state)
+                return (heading, lines) if lines else None
+            once = lambda: set(handoff.remind_state()["once"])
+            on = lambda item, at: f"{item} is on the phones for you · waits for your Start until {until(at)}"
+            self.assertEqual(look(T), ("Waiting on you", ["demo: Login is ready to test on iPhone 15 · Gate: device test"]),
+                             "nothing serves it: as ever")
+            holds(T + 30, "take", "phone", "tablet", "--for-test", "demo#Login")
+            self.assertIsNone(look(T + 60), "being prepared: nothing yet")
+            holds(T + 90, "ready")
+            self.assertEqual(look(T + 120), ("Needs you now", [on("Login", T + 90)]))
+            self.assertIsNone(look(T + 180), "once")
+            self.assertEqual(once(), {"test:demo:Login", f"test:demo:Login:{int(T + 90)}"})
+            rigs(T + 200, "testing", "demo#Login")
+            self.assertIsNone(look(T + 240), "they have started, their hands on the phones: nothing")
+            self.assertEqual(once(), {"test:demo:Login"}, "the staging is forgotten")
+            rigs(T + 260, "result", "demo#Login", "failed")
+            holds(T + 300, "ready")
+            self.assertEqual(look(T + 360), ("Needs you now", [on("Login", T + 300)]), "a second staging is said again")
+            holds(T + 400, "release")
+            self.assertIsNone(look(T + 420), "the hold is over: they were told of the line before")
+            # one never said the old way, its rig gone after the user's Start: not said the old way then either
+            holds(T + 500, "take", "phone", "--for-test", "demo#Guest", "--for-test", f"demo#{long}")
+            holds(T + 510, "ready")
+            heading, lines = look(T + 540)
+            self.assertEqual((heading, lines), ("Needs you now", [on("Guest", T + 510), on(long[:79].rstrip() + "…", T + 510)]))
+            push = handoff.remind_push(heading, lines[1:] * 2)
+            self.assertLessEqual(len(push), 195)
+            self.assertIn(f"until {until(T + 510)} (+1 more", push, "until when is never cut")
+            rigs(T + 600, "testing", "demo#Guest")
+            self.assertIsNone(look(T + 620))
+            self.agents([])
+            self.assertIsNone(look(T + 700), "a rig that is gone serves nothing, and the line was said")
+            self.assertIn("test:demo:Guest", once())
+
     def push_answer(self, sid, answer, at):
         """What a PushNotification call made at epoch `at` and its answer leave in a transcript."""
         when = lambda t: datetime.fromtimestamp(t, timezone.utc).isoformat().replace("+00:00", "Z")
