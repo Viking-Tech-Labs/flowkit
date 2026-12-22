@@ -3724,11 +3724,11 @@ def session_cmd(argv):
                 try:
                     with handover_lock():
                         handover_put(handed)
+                        place = hid
                         if about:
                             thread_file(handed, about)
-                    place = hid
-                except OSError as e:
-                    why = f"typed, not recorded: {e}"
+                except OSError as e:  # recorded and not filed: `about <id>` files it, a second `hand` would ask twice
+                    why = f"typed and recorded as {hid}, not filed: {e}" if place == hid else f"typed, not recorded: {e}"
         else:
             place, why = send(row, words[-1], how)
     except (OSError, subprocess.SubprocessError) as e:
