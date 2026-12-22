@@ -505,6 +505,20 @@ class BoardCommand(unittest.TestCase):
             ("launched", "late-s1"), ("question", "aaaaaaa1"), ("question", "aaaaaaa2"), ("close", "late-s1"), ("step", "written"),
             ("step", "ticked"), ("question", "aaaaaaa3"), ("close", "late-s2")])
 
+    def test_a_close_s_one_line_is_read_under_each_way_a_block_is_headed(self):
+        """`**DONE:**`, `DONE (app repo)` and `### DONE` head a block as `DONE` does: the close's one line is its first item,
+        and the words on a heading's own line are its block's."""
+        stories = self.claude / "stories"
+        stories.mkdir(parents=True, exist_ok=True)
+        heads = ("DONE", "**DONE**", "**DONE:**", "DONE (app repo)", "### DONE", "DONE:")
+        (stories / "heads.md").write_text("# heads\n" + "".join(
+            f"## heads-s{n} · 2026-12-01 1{n}:00\nNext: none\n{head}\n- The export takes a date range.\n**OPEN:** nothing\n"
+            for n, head in enumerate(heads)))
+        events = json.loads(self.board("thread", "heads", "--json").stdout)["events"]
+        self.assertEqual([e["did"] for e in events], ["The export takes a date range."] * len(heads))
+        close = json.loads(self.board("thread", "heads", "--json", "--close", events[2]["ref"]).stdout)["close"]
+        self.assertEqual((close["done"], close["open"]), ("- The export takes a date range.", "nothing"))
+
     def test_the_steps_fixture_is_what_an_export_of_its_lines_gives(self):
         """tests/fixtures/steps.json's world (four parts, a final report asked early that copies steps whole, a step
         ticked under the key of the close that wrote it, a walkthrough) gives the export the fixture shows."""
