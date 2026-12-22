@@ -103,6 +103,9 @@
 #                          A queued launch counts as the line reads when its turn comes
 #   Needs: <name>, …       the resources it takes, all or none, before anything waits
 #   Left: <n>              the slices left after this one, for the queue's ETAs
+#   For-test: <queue>#<item>   a test of the user's that its devices are for, one line per test, the item
+#                          to the line's end; or `none`: for its own check. A queued launch serves what the
+#                          lines say when its turn comes
 #
 # Exit: 2 bad arguments · 3 no tmux to launch in (prints the command to run by hand) ·
 #       4 a session of that name runs, or another launch is starting it · 5 --pane is busy, or

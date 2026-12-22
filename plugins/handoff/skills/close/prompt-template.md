@@ -8,7 +8,9 @@ a local backend), which `flowkit-spawn` takes for it before the launch; `Left:` 
 of the plan remain after this one. `Kind:` is one word for the slice's kind of work, which
 `capacity.conf` may give a weight (`weight implementation = 2`), so the gate knows what the chain
 counts: with a ladder plugged in, the ladder's kind for the slice (step 6); a word of that file's
-own where one fits the slice better (`test` for a slice that is a device test). All three stay
+own where one fits the slice better (`test` for a slice that is a device test). `For-test:`, one
+line per test, names a test of the user's that the slice puts on a device for them, by its test
+queue and item (`For-test: <queue>#<item>`), or `none` for a device test of its own. All four stay
 in the header, before its first blank line. The `Refused:` line hands on a command auto mode
 refused and this session went on without (step 2), whole: the next session asks for it itself,
 since no brief is the user's yes to it.
@@ -20,6 +22,7 @@ Repo: <absolute path>   Session: <next session's name>[   Story: <slug>][   Repo
 [Needs: <resource>, <resource>]
 [Left: <slices after this one>]
 Kind: <the slice's kind of work, one word>
+[For-test: <queue>#<item, to the line's end>]
 
 Read first, ONLY these sections: <doc → section>, <doc → section>. Don't read the
 whole files; don't re-derive what the docs already carry.
