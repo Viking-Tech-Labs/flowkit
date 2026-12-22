@@ -51,7 +51,11 @@ DONE
 - Tests green.
 
 FOR ME
-Nothing.
+1. Say whether a late return is refused.
+   What happened: the page takes a return after the last day too.
+   Why you: it is a promise to customers.
+   What to do: say yes or no.
+   What to expect: one minute; the page says it.
 
 OPEN
 - nothing

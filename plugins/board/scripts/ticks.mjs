@@ -12,11 +12,13 @@ import {
   aboutNote,
   aboutOf,
   carryOf,
+  chainOf,
   checkedPartsOf,
   dropsOf,
   isCarryDue,
   isKey,
   isStoryFile,
+  originOf,
   parseStory,
   reportTicksOf,
   sectionOf,
@@ -30,6 +32,7 @@ import {
   unaboutNote,
   untickedOf,
 } from '../hooks/model.ts'
+import { callerIn, hasWord } from './caller.mjs'
 import { liveNames, waitingIn } from './waiting.mjs'
 
 const USAGE = `flowkit-board tick <key>... | untick <key>... | carry | apply -
@@ -46,17 +49,22 @@ shows on a story that showed no open step before it, and keeps those keys in \`c
 runs it; a file a tick creates is born carried.
 apply: the changes read from stdin as a JSON list, each {"key": "<key>", "do": "tick" | "drop" |
 "title" | "untick" | "untitle" | "parts" | "unparts" | "sent" | "keep"}, a title's with "title": "<one line>",
-parts' with "happened", "why" and "todo" (a line each), and any with "at": <the step's at as the
-check saw it>; or {"do": "about", "story": "<slug>", "text": "<one line>"}, which appends
+parts' with "happened", "why" and "todo" (a line each), a drop's with "why": "<one line>" and "by": "<who>", and
+any with "at": <the step's at as the check saw it>; or {"do": "about", "story": "<slug>", "text": "<one line>"}, which appends
 \`> about to-do-check · <time> · <text>\` to a story file whose task has no goal (with "replace": true
 whatever goal it has), and {"do": "unabout", "story": "<slug>"}, which takes its goal off. A tick, a
-drop or a sent that \`tick\` would refuse is refused alone, its why "starts". Prints
+drop or a sent that \`tick\` would refuse is refused alone, its why "starts". From inside a Claude Code
+session a drop needs its "why", is that session's, and takes off its own chain's steps alone (its why
+"chain"), another's only within five minutes of a line of the user's to it or with "handover": "<the id of
+one of theirs to it>". Prints
 {"results": [{"key", "do", "result", "why"}], "file": ...}, an about's result with "story" for "key".`
 
 // What apply can be asked to do; those in TO_STEP to a step the story files list now.
 const CHANGES = new Set(['tick', 'drop', 'title', 'untick', 'untitle', 'parts', 'unparts', 'sent', 'keep'])
 const TO_STEP = new Set(['tick', 'drop', 'title', 'parts', 'sent', 'keep'])
 const PARTS = ['happened', 'why', 'todo']
+const HANDOVER = /^[0-9a-f]{8}$/
+const isLineOrNone = v => v === undefined || v === null || typeof v === 'string'
 // The story an `about` names: its file's name without .md, as isStoryFile takes one.
 const STORY = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
 
@@ -87,7 +95,8 @@ const isChange = c =>
     : isKey(c.key) &&
       CHANGES.has(c.do) &&
       (c.do !== 'title' || typeof c.title === 'string') &&
-      (c.do !== 'parts' || PARTS.every(p => c[p] === undefined || c[p] === null || typeof c[p] === 'string')) &&
+      (c.do !== 'parts' || PARTS.every(p => isLineOrNone(c[p]))) &&
+      (c.do !== 'drop' || (isLineOrNone(c.why) && isLineOrNone(c.by) && (c.handover == null || (typeof c.handover === 'string' && HANDOVER.test(c.handover))))) &&
       (c.at === undefined || Number.isFinite(c.at)))
 const changes = isApply ? keys : []
 if (isApply ? !Array.isArray(changes) || changes.length === 0 || !changes.every(isChange) : !isCarry && ((verb !== 'tick' && verb !== 'untick') || !Array.isArray(keys) || keys.length === 0 || !keys.every(isKey))) {
@@ -159,7 +168,16 @@ const holds = key => {
   const name = story === undefined ? null : startAt(story, key)
   return name !== null && !live.has(name) && waiting.some(w => w.name === name && w.story === story.name) ? name : null
 }
-// A part as the file keeps it: one line of at most 200 characters, cut with `…`; null for none.
+// The session that drops a step here (undefined for the user's own call, which is refused none), and whether it may: a
+// step that its own chain first wrote or lists now, else one the user's word is with.
+const dropper = process.env.CLAUDECODE && changes.some(c => c.do === 'drop') ? (callerIn(root) ?? { id: null, name: null }) : undefined
+const mayDrop = (c, ticks) => {
+  const story = stories.find(s => s.name === c.key.split('|')[0])
+  const step = stepsOf(story).find(s => s.key === c.key)
+  const chain = dropper.name === null ? new Set() : chainOf(story, dropper.name)
+  return chain.has(step.from) || chain.has(originOf(story, step, ticks).name) || (dropper.id !== null && hasWord(root, dropper.id, c.handover))
+}
+// A part, or a drop's reason, as the file keeps it: one line of at most 200 characters, cut with `…`; null for none.
 const partOf = value => (typeof value === 'string' ? aboutLine(value) : '') || null
 // A title is one line with no control character in it, shorter than its step's text.
 const isTitle = (title, text) => {
@@ -250,7 +268,7 @@ try {
     // unticked here and ticked after is ticked anew: its time is this call's, and a drop marks that tick.
     const titles = isApply ? { ...titlesOf(text) } : {}
     const parts = isApply ? { ...checkedPartsOf(text) } : {}
-    const dropped = new Set()
+    const dropped = new Map()
     const unticked = new Set()
     const sending = new Set()
     const keeping = new Set()
@@ -265,11 +283,16 @@ try {
       if (c.do === 'parts' && step.isLabelled) return done('refused', 'labelled')
       if (c.do === 'parts' && PARTS.every(p => partOf(c[p]) === null)) return done('refused', 'parts')
       if (['tick', 'drop', 'sent'].includes(c.do) && !isTicked(c.key) && holds(c.key) !== null) return done('refused', 'starts')
+      if (c.do === 'drop' && dropper !== undefined && !isTicked(c.key)) {
+        if (!mayDrop(c, ticks)) return done('refused', 'chain')
+        if (partOf(c.why) === null) return done('refused', 'why')
+      }
       if (c.do === 'tick' || c.do === 'drop') {
         if (isTicked(c.key)) return done('already')
         if (stale.has(c.key)) renewed.add(c.key)
         next[c.key] = true
-        if (c.do === 'drop') dropped.add(c.key)
+        const by = dropper === undefined ? partOf(c.by) : (dropper.name ?? 'a session')
+        if (c.do === 'drop') dropped.set(c.key, { by, why: partOf(c.why), ...(c.handover == null ? {} : { handover: c.handover }) })
       } else if (c.do === 'untick') {
         if (next[c.key] !== true && (reported?.ticks[c.key] !== true || unticked.has(c.key))) return done('already')
         delete next[c.key]
@@ -319,8 +342,13 @@ try {
     const kept = before.drops !== null && typeof before.drops === 'object' && !Array.isArray(before.drops) ? before.drops : {}
     const drops = {}
     for (const [key, ms] of Object.entries(kept)) if (next[key] === true && Number.isFinite(ms) && at[key] === ms) drops[key] = ms
-    for (const key of dropped) drops[key] = at[key]
+    for (const key of dropped.keys()) drops[key] = at[key]
     const hasDrops = Object.hasOwn(before, 'drops') || Object.keys(drops).length > 0
+    // Who dropped it and why, where either was said, with the time of its drop: it goes when the drop does.
+    const dropNotes = {}
+    for (const [key, note] of Object.entries(before.dropNotes ?? {})) if (drops[key] !== undefined && note?.at === drops[key] && !dropped.has(key)) dropNotes[key] = note
+    for (const [key, note] of dropped) if (note.by !== null || note.why !== null) dropNotes[key] = { at: at[key], ...note }
+    const hasDropNotes = Object.hasOwn(before, 'dropNotes') || Object.keys(dropNotes).length > 0
     const hasTitles = isApply && (Object.hasOwn(before, 'titles') || Object.keys(titles).length > 0)
     const hasParts = isApply && (Object.hasOwn(before, 'parts') || Object.keys(parts).length > 0)
     // A send noted is kept while its key is ticked: an untick takes it with the tick.
@@ -337,6 +365,7 @@ try {
       Object.keys(next).length !== Object.keys(ticks).length ||
       (isTimed && JSON.stringify(at) !== JSON.stringify(before.at)) ||
       (hasDrops && JSON.stringify(drops) !== JSON.stringify(before.drops)) ||
+      (hasDropNotes && JSON.stringify(dropNotes) !== JSON.stringify(before.dropNotes)) ||
       (hasSent && JSON.stringify(sent) !== JSON.stringify(before.sent)) ||
       (verb === 'untick' && keys.some(key => ticks[key] !== true && reported?.ticks[key] === true)) ||
       results.some(r => r.result === 'applied' && r.do !== 'about' && r.do !== 'unabout')
@@ -350,6 +379,7 @@ try {
       ticks: next,
       ...(isTimed ? { at } : {}),
       ...(hasDrops ? { drops } : {}),
+      ...(hasDropNotes ? { dropNotes } : {}),
       ...(hasTitles ? { titles } : {}),
       ...(hasParts ? { parts } : {}),
       ...(hasSent ? { sent } : {}),

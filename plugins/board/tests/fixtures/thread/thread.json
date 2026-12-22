@@ -1,7 +1,7 @@
 {
   "version": 1,
   "story": "returns",
-  "token": "b8af67f97d7625a9",
+  "token": "a45f5c0d87c182af",
   "events": [
     {
       "kind": "asked",
@@ -147,7 +147,17 @@
           "text": "watching shop!12 (https://gitlab.com/g/p/-/merge_requests/12)"
         }
       ],
-      "wrote": []
+      "wrote": [
+        "ad11f0ad4b"
+      ]
+    },
+    {
+      "kind": "step",
+      "at": 1796083200000,
+      "what": "written",
+      "id": "ad11f0ad4b",
+      "text": "Say whether a late return is refused.",
+      "ref": "c94c14e58e"
     },
     {
       "kind": "question",
@@ -183,6 +193,16 @@
         "name": "returns-s1",
         "session": "33333333-4444-5555-6666-777777777777"
       }
+    },
+    {
+      "kind": "step",
+      "at": 1796134200000,
+      "what": "dropped",
+      "id": "ad11f0ad4b",
+      "text": "Say whether a late return is refused.",
+      "ref": null,
+      "by": "returns-s2",
+      "why": "The number of days settles it: the page offers no return after the last day."
     },
     {
       "kind": "told",
@@ -272,7 +292,9 @@
       "what": "dropped",
       "id": "67c7a7f51f",
       "text": "Merge shop!12.",
-      "ref": null
+      "ref": null,
+      "by": null,
+      "why": null
     },
     {
       "kind": "close",
