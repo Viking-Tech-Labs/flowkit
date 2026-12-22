@@ -1,5 +1,6 @@
 {"contract": 1, "at": 1796116800.412, "how": "app", "session_id": "22222222-3333-4444-5555-666666666666", "agent_id": null, "tool_use_id": "toolu_01ReturnsLate", "nonce": "nslate"}
 {"contract": 1, "at": 1796116860.2, "how": "dismissed", "session_id": "22222222-3333-4444-5555-666666666666", "agent_id": null, "tool_use_id": "toolu_01ReturnsLeft", "nonce": "nsleft"}
+{"contract": 1, "at": 1796116920.3, "how": "terminated", "session_id": "22222222-3333-4444-5555-666666666666", "agent_id": null, "tool_use_id": "toolu_01ReturnsWentOn", "nonce": "wenton"}
 {"contract": 1, "at": 1796127000.1, "how": "app", "session_id": "33333333-4444-5555-6666-777777777777", "agent_id": null, "tool_use_id": "toolu_01ItsTranscriptIsGone", "nonce": "isgone"}
 {"contract": 1, "at": 1796130000.0, "how": "app", "session_id": "66666666-7777-8888-9999-000000000000", "agent_id": null, "tool_use_id": "toolu_01OfAnotherTask", "nonce": "ertask"}
 {"contract": 1, "at": 1796135400.7, "how": "moved-on", "session_id": "55555555-6666-7777-8888-999999999999", "agent_id": null, "tool_use_id": "toolu_01ReturnsPhones", "nonce": "phones"}
