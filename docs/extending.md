@@ -1887,7 +1887,7 @@ More verbs, new and not yet stable too (the `board` README has each in full):
   (`{"<key>": {"at", "by", "why"}}`, `at` the time of the drop it is of, which it counts for alone), and an `untick`
   takes them off. A drop from inside a session needs a `why` (else `refused`, `why` `why`), has that session's name
   as `by`, and takes off only the steps of its own chain, the sessions and watches the story's `Next:` lines
-  join; another's (else `refused`, `why` `chain`) within five minutes of a line of yours to that session, or with
+  join (a coordinator is of none); another's (else `refused`, `why` `chain`) within five minutes of a line of yours to that session, or with
   `"handover": "<id>"`, a hand-over of yours to it. Your own drop is refused for none of this (the board README,
   "A session's drop").
 - `flowkit-board digest`, `check` and `apply` (new in board 0.9.0) are the To Do Check. `digest` prints

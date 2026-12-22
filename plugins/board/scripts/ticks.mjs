@@ -32,7 +32,7 @@ import {
   unaboutNote,
   untickedOf,
 } from '../hooks/model.ts'
-import { callerIn, hasWord } from './caller.mjs'
+import { callerIn, coordinatorsIn, hasWord } from './caller.mjs'
 import { liveNames, waitingIn } from './waiting.mjs'
 
 const USAGE = `flowkit-board tick <key>... | untick <key>... | carry | apply -
@@ -169,12 +169,13 @@ const holds = key => {
   return name !== null && !live.has(name) && waiting.some(w => w.name === name && w.story === story.name) ? name : null
 }
 // The session that drops a step here (undefined for the user's own call, which is refused none), and whether it may: a
-// step that its own chain first wrote or lists now, else one the user's word is with.
+// step that its own chain first wrote or lists now, else one the user's word is with. A coordinator is of no chain.
 const dropper = process.env.CLAUDECODE && changes.some(c => c.do === 'drop') ? (callerIn(root) ?? { id: null, name: null }) : undefined
+const apart = dropper === undefined ? undefined : coordinatorsIn(root)
 const mayDrop = (c, ticks) => {
   const story = stories.find(s => s.name === c.key.split('|')[0])
   const step = stepsOf(story).find(s => s.key === c.key)
-  const chain = dropper.name === null ? new Set() : chainOf(story, dropper.name)
+  const chain = dropper.name === null || apart.ids.has(dropper.id) ? new Set() : chainOf(story, dropper.name, apart.names)
   return chain.has(step.from) || chain.has(originOf(story, step, ticks).name) || (dropper.id !== null && hasWord(root, dropper.id, c.handover))
 }
 // A part, or a drop's reason, as the file keeps it: one line of at most 200 characters, cut with `…`; null for none.

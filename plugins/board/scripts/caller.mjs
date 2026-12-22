@@ -1,7 +1,9 @@
 // The Claude Code session that runs a `flowkit-board` command, and whether the user's word is with it, for a drop a session
 // makes (README "A session's drop"). Nothing is written.
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
+
+import { rolesOf } from '../hooks/model.ts'
 
 // How long a line of the user's to a session counts as their word: handoff's handoff.py (PRESENT).
 const PRESENT_MS = 5 * 60_000
@@ -28,6 +30,18 @@ export const callerIn = root => {
     pid = above.get(pid)
   }
   return undefined
+}
+
+// The sessions that are no chain's: those flowkit's sessions file gives a role (a coordinator), by their ids, and the
+// names of those that run now, by Claude Code's record of each.
+export const coordinatorsIn = root => {
+  const ids = rolesOf(json(`${root}/flowkit/sessions.json`))
+  const names = new Set()
+  for (const file of ids.size === 0 ? [] : (soft(() => readdirSync(`${root}/sessions`)) ?? [])) {
+    const info = json(`${root}/sessions/${file}`)
+    if (ids.has(info?.sessionId) && info.name) names.add(info.name)
+  }
+  return { ids, names }
 }
 
 // Whether the user wrote to the session, or answered its question, in the last five minutes (`typed` in handoff's mark of
