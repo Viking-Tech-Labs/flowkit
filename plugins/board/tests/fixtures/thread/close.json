@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "story": "returns",
+  "token": "5628d5fb8c7617c1",
+  "close": {
+    "kind": "close",
+    "at": 1796118000000,
+    "ref": "a0e5036912",
+    "name": "returns-plan",
+    "session": "22222222-3333-4444-5555-666666666666",
+    "resume": "cd /Users/me/shop && claude -r 22222222-3333-4444-5555-666666666666",
+    "final": false,
+    "early": false,
+    "did": "Planned the returns page in three slices and asked you to settle how long a return stays open.",
+    "next": [
+      {
+        "kind": "pending",
+        "names": [
+          "returns-s1"
+        ],
+        "text": "pending returns-s1"
+      }
+    ],
+    "wrote": [
+      "1e54b97835",
+      "04200e8b0a"
+    ],
+    "repo": "/Users/me/shop",
+    "done": "- Story: code left: all three slices · shipped: nothing · safe to close this session: yes\n- shop: branch `returns`, the plan in `docs/returns.md`, committed yes, pushed no",
+    "forMe": "1. Settle how many days a return stays open.\n   What happened: the plan needs the number for the page and for the job that closes old returns.\n   Why you: it is a promise to customers.\n   What to do: read `docs/returns.md`, then say the number of days.\n   What to expect: two minutes; the first slice starts.\n   Starts: returns-s1\n2. Send Dana the draft of the page (message to Dana)\n   What happened: returns-plan drew the page.\n   Why you: Dana is a person.\n   What to do: send ~/.claude/stories/returns.draft.md\n   What to expect: a yes, or two remarks.",
+    "open": "- the first slice waits for the number of days",
+    "left": "- three slices",
+    "rest": null,
+    "hasTranscript": true
+  }
+}

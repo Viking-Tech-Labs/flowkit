@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "ticks": {
+    "returns|returns-plan|settle how many days a return stays open.": true,
+    "returns|shop!12|merge shop!12.": true,
+    "returns|returns-s0|a step no section holds.": true
+  },
+  "at": {
+    "returns|returns-plan|settle how many days a return stays open.": 1796124570000,
+    "returns|shop!12|merge shop!12.": 1796137800000,
+    "returns|returns-s0|a step no section holds.": 1796126400000
+  },
+  "drops": {
+    "returns|shop!12|merge shop!12.": 1796137800000
+  },
+  "carry": {
+    "at": 0,
+    "keys": []
+  }
+}

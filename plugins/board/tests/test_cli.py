@@ -21,7 +21,7 @@ BOARD = Path(__file__).resolve().parent.parent / "bin" / "flowkit-board"
 STORY = "## a-s1 · 2026-10-16 10:00\nNext: started a-s2\n\nFOR ME\n1. Push main.\n"
 KEY = "a|a-s1|push main."  # that step's key
 STEP_AT = 1792144800000  # and its close's time, read in UTC
-MARKS = {"requests": [], "asksOnly": None, "watch": None, "later": [], "askedBy": None, "message": None,
+MARKS = {"id": "dfebea8765", "requests": [], "asksOnly": None, "watch": None, "later": [], "askedBy": None, "message": None,
          "parts": None, "origin": {"name": "a-s1", "at": STEP_AT, "kind": "session"},
          "checked": None, "starts": None}  # what the board reads in it: nothing, but the close it came from
 AGENTS = [{"kind": "interactive", "status": "busy", "name": "a-s2", "sessionId": "x1", "cwd": "/w/app"}]
@@ -178,6 +178,8 @@ TODO_AT = 1786713600
 # What a To Do page reads of a task and of the To Do Check by itself: the same, built by this board alone.
 CHECKED = FIXTURES / "checked.json"
 STEPS = FIXTURES / "steps.json"
+# A made-up task and what `flowkit-board thread` says of it, in JSON and in words; its times are in UTC.
+THREAD = FIXTURES / "thread"
 CAPACITY = Path(__file__).resolve().parents[2] / "handoff" / "scripts" / "capacity.py"
 # Retry records and the limit the export gives each: the board's copy, and handoff's own.
 LIMIT_RECORDS = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "limit-records.json"
@@ -321,7 +323,12 @@ class BoardCommand(unittest.TestCase):
         (self.claude / "flowkit" / "handovers.jsonl").write_text("".join(json.dumps(  # an hour ago: a hand-over shows for 7 days
             {"id": hid, "at": int(time.time() * 1000) - 3600000 + n * 60000, "session": "66666666-5555-5555-5555-555555555555",
              "name": "billing-coord", "workspace": "billing", "text": said}) + "\n" for n, (hid, said) in enumerate(
-                (("0a0b0c0d", "Bill by usage, from the meter"), ("1a2b3c4d", "Which tenant goes first?")))))
+                (("0a0b0c0d", "Bill by usage, from the meter"), ("1a2b3c4d", "Which tenant goes first?")))).replace(
+                    '"text": "Which', '"about": [{"story": "demo", "step": null}], "text": "Which'))
+        # the second, a question about demo, is kept beside its story file too
+        (self.claude / "stories" / "demo.thread.jsonl").write_text("".join(json.dumps(row) + "\n" for row in (
+            {"kind": "question", "id": "1a2b3c4d", "at": AT - 3540000, "text": "Which tenant goes first?", "steps": [], "filed": AT - 3539000},
+            {"kind": "reply", "id": "1a2b3c4d", "at": AT - 3400000, "text": "Acme first: its contract renews on the 1st.", "filed": AT - 3399000})))
         # what billing-coord answered each: the second with no launch, so it reads answered (entry 34)
         (self.claude / "flowkit" / "handover-replies.jsonl").write_text("".join(json.dumps(
             {"id": hid, "at": AT - at, "session": "66666666-5555-5555-5555-555555555555", "text": said}) + "\n" for hid, at, said in (
@@ -420,6 +427,62 @@ class BoardCommand(unittest.TestCase):
         """tests/fixtures/checked.json's world, its files laid down in their order and its commands run on them, gives
         an export that, cut to the keys the fixture shows, is the fixture."""
         self.assert_world(CHECKED)
+
+    def thread_world(self):
+        """tests/fixtures/thread/, a made-up task: its story file, its thread file and the ticks, laid down as they stand."""
+        for name, folder in (("returns.md", "stories"), ("returns.thread.jsonl", "stories"), ("board-ticks.json", "flowkit")):
+            (self.claude / folder).mkdir(parents=True, exist_ok=True)
+            shutil.copy(THREAD / name, self.claude / folder / name)
+        folder = self.claude / "projects" / "-Users-me-shop"
+        folder.mkdir(parents=True)
+        (folder / "22222222-3333-4444-5555-666666666666.jsonl").write_text("{}\n")
+
+    def test_the_thread_of_a_task_is_the_fixtures(self):
+        """`flowkit-board thread`: the golden answers of a made-up task, the ones an app is built against: its events, one
+        close whole, and what a session needs before it answers. Nothing is started and nothing written."""
+        self.thread_world()
+        self.stub(f'touch "{self.tmp}/started"')
+        before = {p: p.read_bytes() for p in self.claude.rglob("*") if p.is_file()}
+        plan = json.loads(self.board("thread", "returns", "--json").stdout)["events"][2]["ref"]
+        for name, args in (("thread.json", ["--json"]), ("close.json", ["--json", "--close", plan]), ("brief.json", ["--brief", "--json"]),
+                           ("thread.txt", []), ("close.txt", ["--close", plan]), ("brief.txt", ["--brief"])):
+            out = self.board("thread", "returns", *args)
+            self.assertEqual((out.returncode, out.stderr), (0, ""), name)
+            said = json.dumps(json.loads(out.stdout), indent=2, ensure_ascii=False) + "\n" if name.endswith(".json") else out.stdout
+            if os.environ.get("FLOWKIT_RENEW_FIXTURES"):
+                (THREAD / name).write_text(said, encoding="utf-8")
+            self.assertEqual(said, (THREAD / name).read_text(encoding="utf-8"), name)
+        self.assertEqual({p: p.read_bytes() for p in self.claude.rglob("*") if p.is_file()}, before, "it writes nothing")
+        self.assertFalse((self.tmp / "started").exists(), "and starts nothing")
+
+    def test_the_thread_s_token_changes_with_each_of_its_files_and_a_wrong_call_says_so(self):
+        self.thread_world()
+        token = lambda: json.loads(self.board("thread", "returns", "--json").stdout)["token"]
+        seen = [token()]
+        self.assertEqual(token(), seen[0], "the same files, the same token")
+        ticks = self.claude / "flowkit" / "board-ticks.json"
+        file = json.loads(ticks.read_text())
+        ticks.write_text(json.dumps({**file, "ticks": {**file["ticks"], "other|o-s1|a step.": True}}))
+        self.assertEqual(token(), seen[0], "another task's tick is none of its own")
+        for name, line in (("returns.md", "> told returns-s2 · 2026-12-02 10:00 · go on\n"), ("returns.thread.jsonl", '{"kind": "unfiled", "id": "a1a1a1a1", "filed": 1}\n')):
+            with (self.claude / "stories" / name).open("a", encoding="utf-8") as f:
+                f.write(line)
+            seen.append(token())
+        self.board("tick", "returns|Final report|try a return on your phone (optional)")
+        seen.append(token())
+        self.assertEqual(len(set(seen)), 4, seen)
+        # a task with a story file and nothing else, one that a launch started alone, and none
+        (self.claude / "stories" / "new.md").write_text("# new\n> launched new-s1 · 2026-12-01 09:00\n> launched new-s2\n")
+        self.assertEqual([(e["name"], e["at"], e["by"]) for e in json.loads(self.board("thread", "new", "--json").stdout)["events"]],
+                         [("new-s1", 1796115600000, None), ("new-s2", None, None)])
+        (self.claude / "stories" / "note.md").write_text("a draft\n")
+        self.assertEqual(json.loads(self.board("thread", "note", "--json").stdout)["events"], [])
+        for args, why in ((["none"], "no story file named none"), (["returns", "--close", "0123456789"], "no close 0123456789 in returns")):
+            out = self.board("thread", *args, "--json")
+            self.assertEqual((out.returncode, out.stdout, out.stderr), (1, "", f"flowkit-board: {why}\n"))
+        for wrong in ([], ["../a"], ["a.b"], ["returns", "more"], ["returns", "--jsn"], ["returns", "--close"], ["returns", "--brief", "--close", "x"]):
+            out = self.board("thread", *wrong)
+            self.assertEqual((out.returncode, out.stdout, out.stderr.split("\n")[0]), (2, "", "flowkit-board thread <story> [--json] [--brief | --close <ref>]"), wrong)
 
     def test_the_steps_fixture_is_what_an_export_of_its_lines_gives(self):
         """tests/fixtures/steps.json's world (four parts, a final report asked early that copies steps whole, a step
@@ -1464,7 +1527,8 @@ class ToDoCheck(unittest.TestCase):
         (self.tmp / "said.md").write_text("Q: Who is Sam?\nA: The designer.\n" + "x" * 30_000 + "\nQ: Is it ready?\nA: Yes.\n")
         self.fake(self.said("**Send it.** shop-fix-1 is still at work.\n"))
         out = self.run_json("ask", key, "--question", "Is it sent?", "--before", str(self.tmp / "said.md"))
-        self.assertEqual(out, {"version": 1, "at": out["at"], "key": key, "answer": "**Send it.** shop-fix-1 is still at work.",
+        self.assertRegex(out["id"], r"^[0-9a-f]{8}$")
+        self.assertEqual(out, {"version": 1, "at": out["at"], "key": key, "id": out["id"], "answer": "**Send it.** shop-fix-1 is still at work.",
                                "session": {"model": "sonnet", "effort": "high", "id": "c0ffee", "costUsd": 0.03, "ms": 4200},
                                "error": None, "text": None})
         args = (self.tmp / "args").read_text().split("\0")[:-1]
@@ -1483,13 +1547,25 @@ class ToDoCheck(unittest.TestCase):
         before = read.split("Asked and answered about it before:\n<<<\n", 1)[1].split("\n>>>", 1)[0]
         self.assertTrue(before.startswith("[its first") and before.endswith("Q: Is it ready?\nA: Yes.") and "Who is Sam" not in before, before[:80])
         self.assertTrue(read.endswith("\nQuestion: Is it sent?\n"))
+        # what was asked and answered is a question of its task, about that step, from then on
+        rows = [json.loads(line) for line in (stories / "shop.thread.jsonl").read_text().splitlines()]
+        step = next(s["id"] for st in self.snapshot("--agents", "-", agents=[])["stories"] for s in st["steps"] if s["key"] == key)
+        who = {"id": out["id"], "name": "sonnet", "session": "c0ffee"}
+        self.assertEqual([{k: v for k, v in r.items() if k != "filed"} for r in rows], [
+            {"kind": "question", **who, "at": out["at"], "text": "Is it sent?", "steps": [step], "via": "ask", "by": None},
+            {"kind": "reply", **who, "at": rows[0]["filed"], "text": "**Send it.** shop-fix-1 is still at work."}])
+        self.assertRegex(shop.read_text(), rf"is done\.\n> question {out['id']} · \d{{4}}-\d\d-\d\d \d\d:\d\d\n$")
+        (question,) = [e for e in self.run_json("thread", "shop", "--json")["events"] if e["kind"] == "question"]
+        self.assertEqual((question["steps"], question["replies"][0]["text"]), ([step], "**Send it.** shop-fix-1 is still at work."))
         # a ticked step too, and the question by default
         self.run_json("ask", BY_HAND)
         read = (self.tmp / "read").read_text()
         self.assertIn("It is ticked on the To do list.", read)
         self.assertTrue(read.endswith("\nQuestion: What is this step about, and what should I do about it?\n"))
         self.assertNotIn("Asked and answered about it before", read)
-        # no such step: no session
+        # no such step: no session, and nothing is kept
+        kept = {p.name: p.read_bytes() for p in stories.iterdir()}
+        self.addCleanup(lambda: self.assertEqual({p.name: p.read_bytes() for p in stories.iterdir()}, kept, "an ask that failed is kept nowhere"))
         (self.tmp / "args").unlink()
         out = self.run_json("ask", "shop|shop-s9|no such step.", code=1)
         self.assertEqual((out["error"], out["session"], out["answer"], bool(out["text"])), ("gone", None, None, True))
@@ -1741,8 +1817,8 @@ class BoardVersion(unittest.TestCase):
         code, out, err = self.board("version", "--json")
         self.assertEqual((code, err), (0, ""))
         said = json.loads(out)
-        self.assertEqual(sorted(said), ["board", "check", "needs", "runtime", "snapshot", "ticks"])
-        self.assertEqual((said["snapshot"], said["ticks"], said["check"], said["needs"]), ({"version": 1}, {"version": 1}, {"version": 1}, self.NEEDS))
+        self.assertEqual(sorted(said), ["board", "check", "needs", "runtime", "snapshot", "thread", "ticks"])
+        self.assertEqual((said["snapshot"], said["ticks"], said["check"], said["thread"], said["needs"]), (*[{"version": 1}] * 4, self.NEEDS))
         self.assertRegex(said["board"], r"^\d+\.\d+\.\d+$")
         return said["runtime"]
 
@@ -1750,7 +1826,7 @@ class BoardVersion(unittest.TestCase):
         self.assertIsNone(self.version())
         code, out, err = self.board("version")
         self.assertEqual((code, err), (0, ""))
-        self.assertRegex(out, rf"^board: \d+\.\d+\.\d+\nsnapshot version: 1\nticks version: 1\ncheck version: 1\nruntime: none \(needs {self.NEEDS}\)\n$")
+        self.assertRegex(out, rf"^board: \d+\.\d+\.\d+\nsnapshot version: 1\nticks version: 1\ncheck version: 1\nthread version: 1\nruntime: none \(needs {self.NEEDS}\)\n$")
         for verb in (["snapshot"], ["tick", "a|b|c"], ["version", "--jsn"], []):
             self.assertEqual(self.board(*verb), (127, "", f"flowkit-board: needs {self.NEEDS}, on PATH\n"))
 

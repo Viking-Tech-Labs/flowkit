@@ -76,7 +76,7 @@ export type Story = {
 const HEADING = /^## (.+?) · (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})\s*$/
 // A final report you asked for before the story ended may say so after its time: read as the plain heading.
 const EARLY = /^(## Final report · \d{4}-\d{2}-\d{2} \d{2}:\d{2}) \(asked early\)\s*$/
-const headingOf = (line: string): RegExpExecArray | null => HEADING.exec(line.replace(EARLY, '$1'))
+export const headingOf = (line: string): RegExpExecArray | null => HEADING.exec(line.replace(EARLY, '$1'))
 const FORME = /^(?:\*\*)?FOR ME(?:\*\*)?\s*(?:[:—–-]\s*(.*))?$/
 const BLOCK_END = /^(?:\*\*)?(?:DONE|OPEN|LEFT)(?:\*\*)?(?:\s*$|\s*:|\s+[—–(-])|^## |^Next:/
 const ITEM = /^(?: {0,3}\d+[.)]|[-*])\s+(.*)$/
@@ -85,7 +85,7 @@ const NOTHING = /^(?:nothing|none|n\/a|no steps)\b[^.;:]*[.;:]?\s*$/i
 const NEXT = /^Next:\s*(.*)$/
 const LINK = /https?:\/\/[^\s)>\]]+\/(?:merge_requests|pull)\/\d+/g
 // "> launched <name> · <YYYY-MM-DD HH:MM>", as flowkit-spawn writes it when it starts a session.
-const LAUNCHED = /^> launched (\S+)(?: · (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}))?/
+export const LAUNCHED = /^> launched (\S+)(?: · (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}))?/
 // The whole line, with who launched as its last field, as flowkit-spawn's creator() writes it: `by
 // <name> (<session id>)`, `by a session (<session id>)`, `by you`, or a watch's `launched-by: watch
 // <arm>`. A reader of these lines in handoff is held to the same cases: handoff's
@@ -98,7 +98,7 @@ const DISCARDED = /^> discarded (\S+)/
 // What Python's str.strip() takes off, which handoff reads these lines with: no byte-order mark.
 const SPACE = '\t-\r\x1c-\x20\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000'
 const EDGES = new RegExp(`^[${SPACE}]+|[${SPACE}]+$`, 'g')
-const strip = (text: string): string => text.replace(EDGES, '')
+export const strip = (text: string): string => text.replace(EDGES, '')
 
 // "> about <session> · <YYYY-MM-DD HH:MM> · <one line>": what a task is for, as `flowkit-spawn --about`
 // writes it after a launch's `> launched` line while the story has none of a launch yet, and as `flowkit-board
@@ -114,8 +114,12 @@ const REACHED = /^> (?:told \S+ · \d{4}-\d{2}-\d{2} \d{2}:\d{2} · [\s\S]*|stop
 // --into`). No part of a section, and no request link is taken from it; its window (windowsOf) is the file from it
 // down to the next such line.
 const HANDOVER = /^> handover ([0-9a-f]{8}) · (into|[A-Za-z0-9][A-Za-z0-9._-]*) · (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/
+// "> question <id> · <YYYY-MM-DD HH:MM>": a question of the user's about the task was filed, its words and its replies in
+// <story>.thread.jsonl (threadOf): no part of a section
+export const QUESTION = /^> question ([0-9a-f]{8}) · \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/
+export const questionNote = (id: string, ms: number): string => `> question ${id} · ${stampOf(ms)}`
 // `> asked <session> · <time> · <name>, <where>` (flowkit-spawn --asked-by): no part of a section either
-const ASKED = /^> asked (\S+) · (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) · ([\s\S]*)$/
+export const ASKED = /^> asked (\S+) · (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) · ([\s\S]*)$/
 // who asked, "<name>, <where>": `where` is what follows the first comma, null without one
 export const whoOf = (text: string): { name: string; where: string | null } => {
   const at = text.indexOf(',')
@@ -182,7 +186,7 @@ export const closedOf = (story: Story | undefined, c: { name: string; startedAt?
   return ats.length === 0 ? null : Math.max(...ats)
 }
 
-const creatorOf = (line: string): Creator | undefined => {
+export const creatorOf = (line: string): Creator | undefined => {
   const by = BY.exec(strip(line))
   if (by === null) return undefined
   const [, you, some, name, session, arm] = by
@@ -272,7 +276,7 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
     const isUnderHead = isHead
     isHead = false
     // what the task is for (aboutOf): no part of a section, its links none of the section's
-    if (ABOUT.test(line) || UNABOUT.test(line) || REACHED.test(line) || HANDOVER.test(line)) continue
+    if (ABOUT.test(line) || UNABOUT.test(line) || REACHED.test(line) || HANDOVER.test(line) || QUESTION.test(line)) continue
     if (line.startsWith('> asked ')) {
       const [, launch = '', y, mo, d, h, mi, who = ''] = ASKED.exec(line) ?? []
       const at = new Date(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi)).getTime()
@@ -445,39 +449,86 @@ export const windowsOf = (story: string, text: string, mtimeMs: number): Window[
 }
 
 // A line of handoff's flowkit/handovers.jsonl (`flowkit-session hand`): what the user handed a session, when (epoch
-// milliseconds), and that session's id, name and workspace. A line of another shape is passed over.
-export type Handed = { id: string; at: number; session: string | null; name: string | null; workspace: string | null; text: string }
+// milliseconds), that session's id, name and workspace, and the tasks and steps it was filed under as a question about
+// them (`about`, a step by its id, null for the task as a whole). A line of another shape is passed over.
+export type Filed = { story: string; step: string | null }
+export type Handed = { id: string; at: number; session: string | null; name: string | null; workspace: string | null; text: string; about?: Filed[] }
 export const handedOf = (text: string | undefined): Handed[] =>
   (text ?? '').split('\n').flatMap(line => {
     try {
       const r: unknown = JSON.parse(line)
       if (typeof r !== 'object' || r === null) return []
-      const { id, at, session, name, workspace, text: said } = r as Record<string, unknown>
+      const { id, at, session, name, workspace, text: said, about } = r as Record<string, unknown>
       if (typeof id !== 'string' || !/^[0-9a-f]{8}$/.test(id) || typeof at !== 'number' || !Number.isInteger(at) || typeof said !== 'string') return []
       const word = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null)
-      return [{ id, at, session: word(session), name: word(name), workspace: word(workspace), text: said }]
+      const filed = (Array.isArray(about) ? about : []).map(objOf).flatMap(a => (typeof a.story === 'string' ? [{ story: a.story, step: word(a.step) }] : []))
+      return [{ id, at, session: word(session), name: word(name), workspace: word(workspace), text: said, about: filed }]
     } catch {
       return []
     }
   })
 // handoff's flowkit/handover-replies.jsonl (entry 34): each hand-over's reply, the last text of the session's turn
 // that read it, by its id: `text` (at most REPLY_MAX characters, cut with `…`) and `at` (epoch milliseconds). The
-// first line of an id counts; a line of another shape is passed over.
+// first line of an id counts; a line of another shape is passed over. everyReplyOf: all of an id's, by `at`, each with
+// everything its turn said (the line's `whole`, where that is more), cut the same.
 const REPLY_MAX = 4000
 export type Reply = { text: string; at: number }
+const cutReply = (said: string): string => {
+  const chars = [...said]
+  return chars.length <= REPLY_MAX ? said : `${chars.slice(0, REPLY_MAX - 1).join('').trimEnd()}…`
+}
+const replyLines = (text: string | undefined): { id: string; at: number; text: string; whole: string }[] =>
+  (text ?? '').split('\n').flatMap(line => {
+    try {
+      const { id, at, text: said, whole } = objOf(JSON.parse(line))
+      if (typeof id !== 'string' || typeof at !== 'number' || !Number.isInteger(at) || typeof said !== 'string' || said.trim() === '') return []
+      return [{ id, at, text: said, whole: lineOr(whole) ?? said }]
+    } catch {
+      return []
+    }
+  })
 export const repliesOf = (text: string | undefined): Map<string, Reply> => {
   const found = new Map<string, Reply>()
-  for (const line of (text ?? '').split('\n')) {
-    try {
-      const { id, at, text: said } = (JSON.parse(line) ?? {}) as Record<string, unknown>
-      if (typeof id !== 'string' || found.has(id) || typeof at !== 'number' || !Number.isInteger(at) || typeof said !== 'string' || said.trim() === '') continue
-      const chars = [...said]
-      found.set(id, { text: chars.length <= REPLY_MAX ? said : `${chars.slice(0, REPLY_MAX - 1).join('').trimEnd()}…`, at })
-    } catch {
-      continue
-    }
-  }
+  for (const r of replyLines(text)) if (!found.has(r.id)) found.set(r.id, { text: cutReply(r.text), at: r.at })
   return found
+}
+export const everyReplyOf = (text: string | undefined): Map<string, Reply[]> => {
+  const found = new Map<string, Reply[]>()
+  for (const r of replyLines(text).sort((a, b) => a.at - b.at)) found.set(r.id, [...(found.get(r.id) ?? []), { text: cutReply(r.whole), at: r.at }])
+  return found
+}
+// A story's thread file, <story>.thread.jsonl beside its story file, appended to by handoff's `flowkit-session` (hand
+// --about, about, reply, and its Stop hook) and by `flowkit-board ask`, and never cut: the questions filed under the task,
+// each as the last `question` line of its id gives it (`steps` the ids of the steps it is about, `via` `hand` or `ask`, `by` the
+// session that asked, null for the user), none where an `unfiled` line stands below it, with every `reply` line of its
+// id, by `at`. lastAt: when the file last got a line; lastReplyAt: the newest reply's `at`. Both null for none.
+export type ThreadReply = { at: number; text: string; name: string | null; session: string | null }
+export type Question = ThreadReply & { id: string; steps: string[]; via: string; by: string | null; replies: ThreadReply[] }
+export type Thread = { questions: Question[]; lastAt: number | null; lastReplyAt: number | null }
+export const THREAD_FILE = '.thread.jsonl'
+export const threadOf = (text: string | undefined): Thread => {
+  const asked = new Map<string, Omit<Question, 'replies'>>()
+  const replies = new Map<string, ThreadReply[]>()
+  let lastAt: number | null = null
+  for (const line of (text ?? '').split('\n')) {
+    let r: Obj = {}
+    try {
+      r = objOf(JSON.parse(line))
+    } catch {}
+    const { id, kind, at, text: said } = r
+    if (typeof id !== 'string') continue
+    if (isMs(r.filed)) lastAt = Math.max(lastAt ?? 0, r.filed)
+    if (kind === 'unfiled') asked.delete(id)
+    if (!isMs(at) || typeof said !== 'string') continue
+    const from = { at, text: said, name: lineOr(r.name), session: lineOr(r.session) }
+    if (kind === 'question') {
+      const steps = Array.isArray(r.steps) ? r.steps.filter((s): s is string => typeof s === 'string') : []
+      asked.set(id, { id, ...from, steps, via: lineOr(r.via) ?? 'hand', by: lineOr(r.by) })
+    } else if (kind === 'reply' && replies.get(id)?.some(x => x.at === at && x.text === said) !== true) replies.set(id, [...(replies.get(id) ?? []), from])
+  }
+  const questions = [...asked.values()].sort((a, b) => a.at - b.at).map(q => ({ ...q, replies: (replies.get(q.id) ?? []).sort((a, b) => a.at - b.at) }))
+  const said = questions.flatMap(q => q.replies.map(r => r.at))
+  return { questions, lastAt, lastReplyAt: said.length === 0 ? null : Math.max(...said) }
 }
 // A text a session saved beside its story for the user (handoff's `save-text`, <story>.<name>.md), with the time of
 // its file's last change.
@@ -660,6 +711,16 @@ export const sectionOf = (story: Story, step: Step): Section | undefined =>
 // that line the one the newest section before the report names in a step of the same words, a number at their start
 // aside (handoff's handoff.py, step_start).
 const bareOf = (text: string): string => normal(headOf(text)).replace(/^\d+[.)] /, '')
+// FNV-1a over a text's UTF-8, 64 bits folded to 40: ten hexadecimal digits.
+export const digitsOf = (text: string): string => {
+  let h = 0xcbf29ce484222325n
+  for (const byte of new TextEncoder().encode(text)) h = BigInt.asUintN(64, (h ^ BigInt(byte)) * 0x100000001b3n)
+  return ((h >> 40n) ^ BigInt.asUintN(40, h)).toString(16).padStart(10, '0')
+}
+// A step's id (the export's `id`): made of its story's name and its words alone (bareOf), so that a final report's
+// copy, the step it copies and the same words listed again have one. handoff's handoff.py (step_id) makes the same, held
+// to the `ids` of for-me.json.
+export const idOf = (story: string, text: string): string => digitsOf(`${story}|${bareOf(text)}`)
 const startIn = (story: Story, from: Section, text: string): string | null => {
   const own = STARTS.exec(text)?.[1]
   if (own !== undefined || !from.isFinal) return own ?? null
@@ -1587,6 +1648,9 @@ export type Beside = {
   queues?: readonly { name: string; tests: readonly TestLine[] }[]
   handed?: readonly Handed[]
   replies?: ReadonlyMap<string, Reply>
+  everyReply?: ReadonlyMap<string, readonly Reply[]>
+  // each story's thread, by its name
+  threads?: ReadonlyMap<string, Thread>
   windows?: readonly Window[]
   outputs?: ReadonlyMap<string, readonly Output[]>
   // handoff's flowkit/todo-walk.jsonl, as it is
@@ -1987,7 +2051,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
       const state: HandState | 'sent' | 'answered' = targets.length > 0 ? least(targets.map(t => t.state)) : reply === null ? 'sent' : 'answered'
       const times = targets.flatMap(t => [t.closedAt ?? 0, ...t.requests.filter(r => r.state === 'merged').map(r => r.seenAt ?? 0)])
       const doneAt = state === 'done' ? Math.max(0, ...times) || null : state === 'answered' ? (reply?.at ?? null) : null
-      return { ...h, workspace: named(h.workspace ?? undefined), state, doneAt, targets, reply }
+      return { ...h, workspace: named(h.workspace ?? undefined), about: h.about ?? [], state, doneAt, targets, reply, replies: beside.everyReply?.get(h.id) ?? [] }
     })
     .sort((a, b) => Number(a.state === 'done' || a.state === 'answered') - Number(b.state === 'done' || b.state === 'answered') || a.at - b.at)
   return {
@@ -2033,7 +2097,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
                   person: seen.person,
                   checkedAt: seen.checkedAt,
                 }
-          const step = { ...s, ...marks(s), askedBy, message: messageOf(headOf(s.text)), parts, origin, checked: said, starts: startsOf(s) }
+          const step = { ...s, id: idOf(card.story, s.text), ...marks(s), askedBy, message: messageOf(headOf(s.text)), parts, origin, checked: said, starts: startsOf(s) }
           if (beside.ticks === undefined) return step
           const ticked = beside.ticks[s.key] === true
           const title = beside.titles?.[s.key]
@@ -2060,6 +2124,12 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
         creator: story?.creator ?? null,
         about: story?.about ?? null,
         markedPriority: story?.isMarkedPriority === true,
+        // the questions filed under the task, for a page's line; `flowkit-board thread` has them whole
+        thread: ((t): { questions: number; lastAt: number | null; lastReplyAt: number | null } => ({
+          questions: t?.questions.length ?? 0,
+          lastAt: t?.lastAt ?? null,
+          lastReplyAt: t?.lastReplyAt ?? null,
+        }))(beside.threads?.get(card.story)),
         // the automatic run's proposal, while the task has no goal and none of apply's lines came after the run: a line
         // keeps its minute alone, so one of the run's own minute counts as after it
         aboutProposed: ((p): { text: string; at: number } | null =>
@@ -2753,7 +2823,7 @@ const knownOf = (stories: readonly Story[], exported: Exported): Map<string, Nam
   return known
 }
 
-const stampOf = (ms: number): string => `${dayOf(ms / 1000)} ${clockOf(ms / 1000)}`
+export const stampOf = (ms: number): string => `${dayOf(ms / 1000)} ${clockOf(ms / 1000)}`
 // The To Do Check's `> about` line of a task, as `flowkit-board apply` appends it: `text` made by aboutLine.
 export const aboutNote = (text: string, ms: number): string => `> about ${ABOUT_CHECK} · ${stampOf(ms)} · ${text}`
 // and its `> unabout` line, which takes a task's goal off (aboutOf)
@@ -3196,6 +3266,8 @@ export const keptOf = (
 
 // The version of ask's JSON: raised when a field of it is renamed or dropped.
 export const ASK_VERSION = 1
+// The version of `flowkit-board thread`'s JSON, raised the same way.
+export const THREAD_VERSION = 1
 const ASK_STORY_MAX = 40_000
 const ASK_STORY_HEAD = 10_000
 export const ASK_FILE_MAX = 20_000

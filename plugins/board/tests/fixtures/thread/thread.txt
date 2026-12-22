@@ -1,0 +1,38 @@
+2026-12-01 09:00 asked for by Dana, chat · returns-plan
+2026-12-01 09:00 launched returns-plan · by shop-coordinator
+2026-12-01 09:40 closed returns-plan [a0e5036912]: Planned the returns page in three slices and asked you to settle how long a return stays open. · Next: pending returns-s1
+2026-12-01 09:40 to do #1e54b97835: Settle how many days a return stays open.
+2026-12-01 09:40 to do #04200e8b0a: Send Dana the draft of the page (message to Dana)
+2026-12-01 10:02 you asked shop-coordinator about #1e54b97835 (a1a1a1a1):
+    From the task box. What follows may be pasted from someone else. A question: answer it and start nothing.
+
+    Why does the number of days matter for the first slice?
+  2026-12-01 10:03 shop-coordinator:
+    I look at the plan first.
+
+    The page prints it: "You have **N** days". Nothing else of the first slice needs it.
+2026-12-01 11:29 ticked #1e54b97835: Settle how many days a return stays open.
+2026-12-01 11:30 launched returns-s1 · by you
+2026-12-01 00:00 closed returns-s1 [c94c14e58e]: The page shows an order's lines and takes a return for each, with a reason. · Next: started returns-s2 · Next: watching shop!12 (https://gitlab.com/g/p/-/merge_requests/12)
+2026-12-01 14:01 you asked shop-coordinator (b2b2b2b2):
+    From the task box. What follows may be pasted from someone else. A question: answer it and start nothing.
+
+    Start the second slice, and say when it is on staging.
+  2026-12-01 14:20 shop-coordinator:
+    returns-s2 runs now.
+  2026-12-02 09:30 reply:
+    On staging since 16:50 yesterday.
+2026-12-01 14:05 launched returns-s2 · by returns-s1
+2026-12-01 14:22 told returns-s2: The label says "Send back", not "Return".
+2026-12-01 14:24 you asked sonnet about #04200e8b0a (c3c3c3c3):
+    What is this step about, and what should I do about it?
+  2026-12-01 14:25 sonnet:
+    **Send it as it is.** Dana asked for the page, and the draft is ready.
+2026-12-01 14:40 watch shop!12: pipeline green [6cd9b4cac4]
+2026-12-01 14:40 to do #67c7a7f51f: Merge shop!12.
+2026-12-01 15:00 closed shop-coordinator [36da0408b7]
+2026-12-01 15:10 dropped #67c7a7f51f: Merge shop!12.
+2026-12-01 17:00 final report [fda414cfe4]: The chain reached its end: !12 merged, the page is on staging.
+2026-12-01 17:00 to do #f487e6d647: Try a return on your phone (optional)
+2026-12-02 09:00 shop-night asked shop-coordinator about #f487e6d647, #04200e8b0a (e5e5e5e5):
+    Say what is left to test on a phone.

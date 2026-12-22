@@ -64,6 +64,11 @@
         "by": "to-do-check"
       },
       "markedPriority": false,
+      "thread": {
+        "questions": 0,
+        "lastAt": null,
+        "lastReplyAt": null
+      },
       "aboutProposed": null,
       "asks": []
     },
@@ -88,6 +93,11 @@
       "creator": null,
       "about": null,
       "markedPriority": false,
+      "thread": {
+        "questions": 0,
+        "lastAt": null,
+        "lastReplyAt": null
+      },
       "aboutProposed": null,
       "asks": []
     },
@@ -104,6 +114,7 @@
           "text": "Start held-s2 when you choose.",
           "from": "held-s1",
           "at": 1786269600000,
+          "id": "07a905b8ee",
           "requests": [],
           "asksOnly": null,
           "watch": null,
@@ -139,6 +150,11 @@
       "creator": null,
       "about": null,
       "markedPriority": false,
+      "thread": {
+        "questions": 0,
+        "lastAt": null,
+        "lastReplyAt": null
+      },
       "aboutProposed": null,
       "asks": []
     },
@@ -155,6 +171,7 @@
           "text": "Approve the importer's plan. What happened: the plan is written and reviewed; the first slice's prompt is saved. Why you: the plan sets the file format, which is yours to decide. What to do: read `/Users/me/shop/docs/importer.md`, then mark this done. What to expect: ten minutes of reading; importer-s2 starts once this is marked done. Starts: importer-s2",
           "from": "importer-s1",
           "at": 1786183200000,
+          "id": "5a5b9c6128",
           "requests": [],
           "asksOnly": null,
           "watch": null,
@@ -204,6 +221,11 @@
       "creator": null,
       "about": null,
       "markedPriority": false,
+      "thread": {
+        "questions": 0,
+        "lastAt": null,
+        "lastReplyAt": null
+      },
       "aboutProposed": null,
       "asks": []
     },
@@ -253,6 +275,11 @@
       },
       "about": null,
       "markedPriority": false,
+      "thread": {
+        "questions": 0,
+        "lastAt": null,
+        "lastReplyAt": null
+      },
       "aboutProposed": null,
       "asks": []
     },
@@ -269,6 +296,7 @@
           "text": "Merge https://gitlab.com/g/p/-/merge_requests/12 once it is green.",
           "from": "demo-s1",
           "at": 1786615200000,
+          "id": "1c921a0135",
           "requests": [
             {
               "ref": "https://gitlab.com/g/p/-/merge_requests/12",
@@ -310,6 +338,7 @@
           "text": "Say which of the two names stays.",
           "from": "demo-s1",
           "at": 1786615200000,
+          "id": "9ab61418f4",
           "requests": [],
           "asksOnly": null,
           "watch": null,
@@ -501,6 +530,11 @@
         "by": "demo-s1"
       },
       "markedPriority": true,
+      "thread": {
+        "questions": 1,
+        "lastAt": 1786697001000,
+        "lastReplyAt": 1786697000000
+      },
       "aboutProposed": null,
       "asks": []
     },
@@ -529,6 +563,11 @@
       },
       "about": null,
       "markedPriority": false,
+      "thread": {
+        "questions": 0,
+        "lastAt": null,
+        "lastReplyAt": null
+      },
       "aboutProposed": null,
       "asks": []
     },
@@ -557,6 +596,11 @@
       },
       "about": null,
       "markedPriority": false,
+      "thread": {
+        "questions": 0,
+        "lastAt": null,
+        "lastReplyAt": null
+      },
       "aboutProposed": null,
       "asks": []
     },
@@ -585,6 +629,11 @@
       },
       "about": null,
       "markedPriority": false,
+      "thread": {
+        "questions": 0,
+        "lastAt": null,
+        "lastReplyAt": null
+      },
       "aboutProposed": null,
       "asks": []
     },
@@ -609,6 +658,11 @@
       "creator": null,
       "about": null,
       "markedPriority": false,
+      "thread": {
+        "questions": 0,
+        "lastAt": null,
+        "lastReplyAt": null
+      },
       "aboutProposed": null,
       "asks": []
     },
@@ -625,6 +679,7 @@
           "text": "Tell the team.",
           "from": "Final report",
           "at": 1786611600000,
+          "id": "257fb99732",
           "requests": [],
           "asksOnly": null,
           "watch": null,
@@ -660,6 +715,11 @@
       "creator": null,
       "about": null,
       "markedPriority": false,
+      "thread": {
+        "questions": 0,
+        "lastAt": null,
+        "lastReplyAt": null
+      },
       "aboutProposed": null,
       "asks": []
     },
@@ -676,6 +736,7 @@
           "text": "Merge the fix.",
           "from": "rw-fix-1",
           "at": 1786528800000,
+          "id": "4fbc61abbc",
           "requests": [],
           "asksOnly": null,
           "watch": null,
@@ -702,6 +763,7 @@
           "text": "Tell the team.",
           "from": "Final report",
           "at": 1786525200000,
+          "id": "affdfa4c91",
           "requests": [],
           "asksOnly": null,
           "watch": null,
@@ -737,6 +799,11 @@
       "creator": null,
       "about": null,
       "markedPriority": false,
+      "thread": {
+        "questions": 0,
+        "lastAt": null,
+        "lastReplyAt": null
+      },
       "aboutProposed": null,
       "asks": []
     }
@@ -1025,6 +1092,7 @@
       "name": "billing-coord",
       "workspace": "billing",
       "text": "Bill by usage, from the meter",
+      "about": [],
       "state": "working",
       "doneAt": null,
       "targets": [
@@ -1049,7 +1117,13 @@
       "reply": {
         "text": "Started **demo-s2** on it: it bills from the meter's readings.",
         "at": 1786696900000
-      }
+      },
+      "replies": [
+        {
+          "text": "Started **demo-s2** on it: it bills from the meter's readings.",
+          "at": 1786696900000
+        }
+      ]
     },
     {
       "id": "1a2b3c4d",
@@ -1058,13 +1132,25 @@
       "name": "billing-coord",
       "workspace": "billing",
       "text": "Which tenant goes first?",
+      "about": [
+        {
+          "story": "demo",
+          "step": null
+        }
+      ],
       "state": "answered",
       "doneAt": 1786697000000,
       "targets": [],
       "reply": {
         "text": "Acme first: its contract renews on the 1st.",
         "at": 1786697000000
-      }
+      },
+      "replies": [
+        {
+          "text": "Acme first: its contract renews on the 1st.",
+          "at": 1786697000000
+        }
+      ]
     }
   ],
   "watches": [
