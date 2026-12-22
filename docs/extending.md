@@ -468,6 +468,7 @@ last text, at most 4,000 characters, and `whole`, where that is more) and in eac
 the Stop hook adds none to a hand-over its session has replied to by then.
 
 `<session>` is a session id, a name as `claude agents` lists it, or a process id (digits alone).
+New in handoff 0.52.0, and not yet stable: `last` and `turns` take the id of a session that has ended too.
 A hook gets the first as `session_id` on its standard input and the last as `$CLAUDE_PID`.
 
 **`locate`** prints `key: value` lines, or one JSON object with `--json`:
@@ -728,6 +729,12 @@ megabyte is read first, and further back, 64 MB at most, while the first prompt 
 older than T: a turn whose prompt lies further back is given from there, its `id`, `from` and
 `text` `null`. `turns` is `[]` for a session with no transcript. Exit 0 either way, 2 without
 `--after` in digits, 3 without a session.
+
+New in 0.52.0: the id of a session that has ended gives the same, from its transcript: `turns <id> --after 0
+--json` is its whole history (of a transcript longer than 64 MB, the end), a turn its end cut off `stopped`. By
+its id alone, such as a close or a card in `flowkit-board thread` has it (`session`): a name finds only what
+runs, since names repeat, and exits 3, as an id with no transcript does. `last` answers for such an id too. About half
+a second, and a second or so for a transcript of tens of megabytes.
 
 `--earlier` (new in 0.30.0, not yet stable) adds a coordinator's day across a restart: the turns
 since the same time of the sessions that went by the same name before this one (a transcript is
@@ -1821,7 +1828,8 @@ until a release's notes say they stay, and while they do `version` does not coun
   that was asked has one of its own.
   `thread` on every story: `{"questions", "lastAt", "lastReplyAt"}`, how many questions are filed under
   it, when its thread file last got a line and when the newest reply to one of them came, `0`, `null`
-  and `null` without any: ask `flowkit-board thread` again when `lastAt` or `touchedMs` moves.
+  and `null` without any: ask `flowkit-board thread` again when `lastAt` or `touchedMs` moves. An answered
+  card moves neither: ask again too once a question of one of the task's sessions is answered.
 - `watches` on every session, in `stories[].sessions` and in `loose` (new in board 0.14.0, not yet
   stable), with `handoff` 0.37.0: how many watches (Monitors, crons, wakeups) alone keep busy a
   session whose turn is over, read from `capacity/running.json` and Claude Code's record of its
@@ -1846,6 +1854,9 @@ until a release's notes say they stay, and while they do `version` does not coun
   `ticked` and like it only when the ticks' file is one the board reads: whether its tick is a drop
   (taken off the list as outdated, not done; it is ticked too), the short title `flowkit-board apply`
   keeps over its text (the text stays as it is), else null, and when that title was set, else null.
+  New in board 0.27.0, not yet stable: `drop`, who dropped it and why, `{"at", "by", "why"}`, `null` for a step that is
+  not dropped: `at` its `tickedAt`, `by` the session that did, `null` for you, `why` its line, `null` where nothing was
+  said. `dropped` stays the boolean it is.
 
 One whole export is `plugins/board/tests/fixtures/snapshot.json`, which the board's tests assert:
 build your reader's tests from it.
@@ -1872,6 +1883,13 @@ More verbs, new and not yet stable too (the `board` README has each in full):
   `flowkit-start done`, which starts the session and ticks the step. `apply` refuses such a `tick`, `drop`
   or `sent` alone (`why` `starts`) and makes the list's other changes. From outside a session both pass
   and start nothing.
+  New in board 0.27.0, and not yet stable: `apply`'s `drop` takes `why` and `by`, kept beside `drops` in `dropNotes`
+  (`{"<key>": {"at", "by", "why"}}`, `at` the time of the drop it is of, which it counts for alone), and an `untick`
+  takes them off. A drop from inside a session needs a `why` (else `refused`, `why` `why`), has that session's name
+  as `by`, and takes off only the steps of its own chain, the sessions and watches the story's `Next:` lines
+  join; another's (else `refused`, `why` `chain`) within five minutes of a line of yours to that session, or with
+  `"handover": "<id>"`, a hand-over of yours to it. Your own drop is refused for none of this (the board README,
+  "A session's drop").
 - `flowkit-board digest`, `check` and `apply` (new in board 0.9.0) are the To Do Check. `digest` prints
   the open FOR ME steps (every step that is not ticked, or those of the keys given) numbered, each with
   what happened since it was written: its story's state and the sections after it, the state of each
@@ -1903,9 +1921,10 @@ More verbs, new and not yet stable too (the `board` README has each in full):
   "`flowkit-board digest`, `check` and `apply`").
 - `flowkit-board thread <story> [--json]` (new in board 0.26.0) prints what happened in one task, in order:
   the requests and launches, each close in one line, each watch's end, the lines told, the FOR ME
-  steps as they were written, ticked and dropped, and every question about it with its replies. It
-  reads that task's files alone and starts nothing, so a page may ask often; `token` changes when one
-  of them does. `--close <ref>` prints one close whole, `--brief` what a session needs before it answers
+  steps as they were written, ticked and dropped, every question about it with its replies, and (`card`, new in
+  0.27.0) what its sessions asked you on a card with your answers. It
+  reads that task's files alone, and of the sessions that asked something the transcripts, and starts nothing,
+  so a page may ask often; `token` changes when one of them says something new. `--close <ref>` prints one close whole, `--brief` what a session needs before it answers
   about the task. The `board` README has each field. The answers for a made-up task are
   `plugins/board/tests/fixtures/thread/`, which the board's tests hold the command to: build your
   reader's tests from them.

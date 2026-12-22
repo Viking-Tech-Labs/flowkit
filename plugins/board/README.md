@@ -66,6 +66,12 @@ line to run in a shell of your own. The start is noted as made by the session th
   `<story>.reply.md`) is never read as a story, even when it quotes a close (new in 0.7.0).
 - `~/.claude/stories/<story>.thread.jsonl`: the questions asked about the task and their replies, for the
   export and `flowkit-board thread` (new in 0.26.0).
+- For `flowkit-board thread` alone (new in 0.27.0): `~/.claude/flowkit/ask/answers.jsonl`, `handoff`'s log of the
+  questions that ended (`docs/ask.md`), and of the task's sessions that are in it the transcripts,
+  `~/.claude/projects/*/<session id>.jsonl`; which sessions those are, the story file's `Session:` lines and
+  `~/.claude/flowkit/sessions.json` say.
+- For a drop from inside a session alone (new in 0.27.0): `~/.claude/sessions/<pid>.json` of the processes above
+  the command (`ps`), `handoff`'s `~/.claude/flowkit/context/<session id>.json` and `~/.claude/flowkit/handovers.jsonl`.
 - `claude agents --json --all`: interactive sessions by `status`, background ones by `state`.
   Called only while the board is open.
 - `~/.claude/session-stats/<session id>.json`, for the context and cost figures. The `handoff`
@@ -345,7 +351,9 @@ step says (new in 0.9.0, and not yet stable) what `flowkit-board apply` ("The To
 kept of it: `dropped`, true when its tick is a drop, the step taken off the list as outdated rather
 than done (it is `ticked` too, so a reader that knows only `ticked` hides it as before); `title`, a
 short line kept over its text, else `null`: the text stays as it is, for a reader to show a click
-away; and `titledAt`, when that title was set, else `null`.
+away; and `titledAt`, when that title was set, else `null`. New in 0.27.0, and not yet stable: `drop`, who dropped
+it and why, `{"at", "by", "why"}`, `null` for a step that is not dropped: `at` is its `tickedAt`, `by` the session that
+dropped it, `null` for you, and `why` the line given with it, `null` for none. `dropped` stays as it was.
 
 A session: `id`, `name`, `state` (`working`, `needs-you`, `idle` or `ended`), `isReporter`, and,
 left out when not known, `detail` (what it waits for, or how it ended), `ctx` (context used,
@@ -799,6 +807,11 @@ key") has no tick in `ticks`; an untick of its key is noted here all the same (`
 `applied`), and the step is open. The To Do Check's automatic run proposes no `done` or `outdated` for a step noted there after
 its `at` ("The To Do Check by itself").
 
+New in 0.27.0, and not yet stable: `dropNotes` holds who dropped a step and why, where either was said:
+`{"dropNotes": {"<key>": {"at": <ms>, "by": "<session>" | null, "why": "<one line>" | null}}}`, and `handover` where the
+drop named one. A note counts while its drop does and has its time, as `at` holds it; it goes with the drop. A final
+report's copy of a dropped step has the note of the step it copies.
+
 **The carry** (new in 0.6.0, and not yet stable). The cut ("What a card says") shows the list
 of a story's newest final report where the board showed every close's steps before, when a section
 came after that report: items nobody could tick before. Once per file, `flowkit-board carry` ticks
@@ -951,7 +964,7 @@ the same order: `key`, `do`, `result` and `why`:
 | `applied` | made |
 | `already` | nothing to make: ticked already (a drop is a tick), not ticked, the same title, no title |
 | `gone` | the step as the check saw it is not there now, so nothing is made: no step has that key (a close after the check listed it again under its own name, or reworded it, a final report cut the list, its story's file is gone), or, `why` `again`, a newer section lists it under the same name, its `at` not the one given |
-| `refused` | not made; `why` says why: `watch`, a drop of a watch's line (tick it); `title`, a title that is empty, more than one line, holds a control character, or is no shorter than the step's text; new in 0.24.0, `starts`, a `tick`, a `drop` or a `sent` from inside a Claude Code session of a step that is not ticked and holds a session that waits, as `tick` refuses it (above): `flowkit-start done <key>` starts the session and ticks the step, and a start not wanted is ended first, `flowkit-start discard <session> --why <text>`. The list's other changes are made |
+| `refused` | not made; `why` says why: `watch`, a drop of a watch's line (tick it); `title`, a title that is empty, more than one line, holds a control character, or is no shorter than the step's text; new in 0.24.0, `starts`, a `tick`, a `drop` or a `sent` from inside a Claude Code session of a step that is not ticked and holds a session that waits, as `tick` refuses it (above): `flowkit-start done <key>` starts the session and ticks the step, and a start not wanted is ended first, `flowkit-start discard <session> --why <text>`; new in 0.27.0, `chain` and `why`, a session's `drop` ("A session's drop", below). The list's other changes are made |
 
 New in 0.10.0, and not yet stable: `{"do": "about", "story": "<slug>", "text": "<one line>"}`, the
 check's `abouts` as they are. Under the same lock it appends `> about to-do-check · <YYYY-MM-DD
@@ -969,6 +982,23 @@ the goal's text is the same. `{"do": "unabout", "story": "<slug>"}` takes the go
 it appends `> unabout to-do-check · <YYYY-MM-DD HH:MM>` while the story has a goal, `already`
 when it has none, and `gone` and `refused` `story` as above. A launch's line stays in the file;
 the last line `apply` wrote decides.
+
+**A session's drop** (new in 0.27.0, and not yet stable). A `drop` may carry `"why": "<one line>"` and `"by": "<name>"`
+(each made one line of at most 200 characters), which the snapshot gives in `drop` and the thread with the drop, and
+`untick` puts the step back. From inside a Claude Code session (`CLAUDECODE` is set):
+
+- `why` is required: without one the drop is `refused`, `why` `why`;
+- `by` is that session, found among the processes above the command, whatever the change says;
+- it takes off its own chain's steps: those first written, or listed now, by a session or a watch that the
+  story's `Next:` lines join to it, forwards and backwards. Who launched whom joins nothing. A step of the
+  final report's own words is no chain's;
+- it takes off another chain's only on your word: you typed to that session, or answered its question, in the
+  last five minutes, or the change names a hand-over of yours to it, `"handover": "<id>"` (one that another session
+  handed on is not yours). Else it is `refused`, `why` `chain`;
+- a step that holds a session that waits is refused before all this (`starts`).
+
+Your own drop, from the app or a shell of yours, is refused for none of it. Like the rule for a tick it keeps a
+session from a slip, no more: a call without that variable is taken for yours.
 
 New in 0.15.0, and not yet stable: `{"key": "<key>", "do": "keep", "at": <its at>}`, a To Do page's "not
 done" on a step the automatic run calls `done` or `outdated`: nothing is ticked, and the step is
@@ -1120,10 +1150,11 @@ flowkit-board thread <story> --brief              # what a session needs before 
 ```
 
 It reads the story file, its thread file (`<story>.thread.jsonl`, `docs/extending.md`, "A task's
-thread") and the ticks' file, no other story and no session, and starts and writes nothing. Exit 1
+thread"), the ticks' file and, new in 0.27.0, what its sessions asked you ("What it reads"); it reads no other story
+and asks no session, and starts and writes nothing. Exit 1
 with a line on stderr for a task with no story file and for a `ref` it does not hold, 2 for a wrong
 call. `--json` prints `version` (`1`), `story`, `token` (it changes when the story file, the thread
-file or a tick of the task does) and `events`. Each event has `kind` and `at`, epoch
+file, a tick of the task or the answered cards of its sessions do) and `events`. Each event has `kind` and `at`, epoch
 milliseconds, `null` for a `> launched` line without a time. Pass over a `kind`, and a step's `what`,
 that you do not know: later releases add some.
 
@@ -1135,15 +1166,20 @@ that you do not know: later releases add some.
 | `close` | a session's section, or a final report: `ref`, `name`, `session` (its id), `resume` (the command of its `Resume:` line), `final`, `early` (a final report asked early), `did`, `next` (`[{kind, names, text}]`, one for each `Next:` line) and `wrote` (the `id`s of the steps it wrote; of a final report those it did not copy) |
 | `watch` | a watch's section: `ref`, `name`, `what` (`pipeline green`), `url`, `next`, `wrote` |
 | `told` | a `> told` line: `name`, `text` |
-| `step` | a FOR ME step: `what` (`written`, `ticked` or `dropped`), `id`, `text` (its one line) and `ref` (the section that wrote it; `null` for a tick). A tick whose time is not known is not there |
+| `card` | new in 0.27.0: what a session asked you on one card, once you answered: `id` (its call, the `id` of that step in `flowkit-session turns`), `name` and `session` (who asked), `via` (`app` or `terminal`) and `questions`, `[{header, question, answer, notes}]`: `answer` what you picked, several joined by `, `, or typed in its place, `null` for one you left; `notes` what you wrote beside a pick, else `null` |
+| `step` | a FOR ME step: `what` (`written`, `ticked` or `dropped`), `id`, `text` (its one line) and `ref` (the section that wrote it; `null` for a tick). A `dropped` one also has `by` and `why`, as the snapshot's `drop` (new in 0.27.0). A tick whose time is not known is not there |
 
 `did` is what a close did in one line of at most 300 characters: its `Did:` line, else the first item
 of its DONE that is neither the state line a close opens with (`code left … · safe to close this
 session: yes`) nor, where another follows, one that says what became of a branch (`committed yes, pushed
 yes`), or of what a section with no DONE says; `null` for none. A review's findings are no event, nor are the lines other tools write.
 
+The cards are those of the sessions a close of the task names (`Session:`) and of those `handoff`'s sessions file has
+under the task, which may have no close yet. Whether one was answered, the transcript says; a card nobody answered is
+not there, nor is one whose transcript is gone.
+
 The lines of the story file keep the file's order, which is the true one: the minute in a heading is
-typed by its session. A question and a tick stand where they happened: a question filed an hour
+typed by its session. A question, a card and a tick stand where they happened: a question filed an hour
 after it was asked stands above what happened in that hour.
 
 `--close` prints `close` in place of `events`: the event with `repo`, `done`, `forMe`, `open` and `left` (each
