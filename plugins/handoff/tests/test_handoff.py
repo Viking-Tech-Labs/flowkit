@@ -330,6 +330,7 @@ class Handoff(unittest.TestCase):
             story = handoff.story_read(case["story"].encode("utf-8"))
             steps = handoff.story_steps("st", story)
             self.assertEqual([{"key": step["key"], "text": step["text"]} for step in steps], case["steps"], case["case"])
+            self.assertEqual([handoff.step_id("st", step["text"]) for step in steps], case["ids"], case["case"])
             if "ticks" in case:  # a Final report's step ticked under the key of the section that wrote it, or no longer as its own (report_ticks)
                 handoff.BOARD_TICKS = self.tmp / "board-ticks.json"
                 handoff.BOARD_TICKS.write_text(json.dumps(case["ticks"]))
@@ -3820,11 +3821,11 @@ esac
         with mock.patch.dict(os.environ, self.env, clear=True):
             self.assertEqual(self.module().backend.spawner(), "studio")
 
-    def reach(self, *args):
-        return subprocess.run([str(SESSION_BIN), *args], capture_output=True, text=True, env=self.env)
+    def reach(self, *args, stdin=None, **env):
+        return subprocess.run([str(SESSION_BIN), *args], capture_output=True, text=True, input=stdin, env={**self.env, **env})
 
-    def said(self, *args):
-        out = self.reach(*args)
+    def said(self, *args, **env):
+        out = self.reach(*args, **env)
         return out.returncode, out.stdout.strip() or out.stderr.strip()
 
     def test_session_commands_in_a_tmux_pane(self):
@@ -5582,8 +5583,10 @@ esac
         deadline = time.time() + 10
         while time.time() < deadline and not replies.exists():
             time.sleep(0.1)
-        first = {"id": "0123abcd", "at": (at + 11) * 1000, "session": sid, "text": "**Done.** !12 merged.\n\nNothing else waits."}
-        self.assertEqual([json.loads(line) for line in replies.read_text().splitlines()], [first], "its last message, both of its rows")
+        last = "**Done.** !12 merged.\n\nNothing else waits."
+        first = {"id": "0123abcd", "at": (at + 11) * 1000, "session": sid, "name": "coord", "text": last, "whole": f"Checking first.\n\n{last}"}
+        self.assertEqual([json.loads(line) for line in replies.read_text().splitlines()], [first],
+                         "its last message, both of its rows, and beside it all the turn said")
         self.handoff("handover-reply", sid)
         self.assertEqual(len(replies.read_text().splitlines()), 1, "one reply a hand-over")
         # a line queued while it worked is read in that turn; a long reply is cut
@@ -5595,6 +5598,7 @@ esac
         self.handoff("handover-reply", sid)
         second = json.loads(replies.read_text().splitlines()[1])
         self.assertEqual((second["id"], second["at"], len(second["text"]), second["text"][-1]), ("4567cdef", (at + 30) * 1000, 4000, "…"))
+        self.assertEqual(second["whole"], "x" * 4100, "whole beside the cut")
         # a turn that read one and said nothing gives it no reply: the text of the turn before is not its, nor a line
         # Claude Code wrote itself
         with path.open("a") as f:
@@ -5606,6 +5610,141 @@ esac
                 f.write(json.dumps(r) + "\n")
         self.handoff("handover-reply", sid)
         self.assertEqual(len(replies.read_text().splitlines()), 2, "a turn with no text of its own")
+
+    def thread(self, slug):
+        """The lines of a story's thread file, without the time each was written, which is now."""
+        path = self.tmp / "claude" / "stories" / f"{slug}.thread.jsonl"
+        rows = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+        for row in rows:
+            self.assertLess(abs(row.pop("filed") / 1000 - time.time()), 30)
+        return rows
+
+    def test_hand_about_a_task_keeps_the_question_beside_its_story(self):
+        """`hand --about`: typed as given, then the question in `<story>.thread.jsonl` and one `> question` line in the story
+        file, for each story; a story with no file refuses it with nothing typed, a step nobody knows refuses nothing; a
+        `hand` without it leaves no file."""
+        file = self.tmp / "claude" / "flowkit" / "handovers.jsonl"
+        self.retry_setup(story="st")
+        story, other = (self.tmp / "claude" / "stories" / f"{n}.md" for n in ("st", "other"))
+        story.parent.mkdir(exist_ok=True)
+        story.write_text("# st\n")
+        other.write_text("# other\n> launched other-s1 · 2026-12-07 10:00 · by you")
+        code, hid = self.said("hand", "s4", "--about", "st#0123456789", "--about", "other", "--about", "st#abcdef0123", "--", "--is it tested?")
+        self.assertEqual(code, 0, hid)
+        self.assertIn(f"-l -- --is it tested? [hand-over {hid}] ;", self.calls.read_text(), "nothing of the tasks is typed")
+        row = json.loads(file.read_text())
+        self.assertEqual(row["about"], [{"story": "st", "step": "0123456789"}, {"story": "other", "step": None}, {"story": "st", "step": "abcdef0123"}])
+        question = {"kind": "question", "id": hid, "at": row["at"], "text": "--is it tested?", "steps": ["0123456789", "abcdef0123"],
+                    "name": "s4", "session": self.SID, "via": "hand", "by": None}
+        self.assertEqual((self.thread("st"), self.thread("other")), ([question], [{**question, "steps": []}]))
+        self.assertRegex(story.read_text(), rf"\n> question {hid} · \d{{4}}-\d\d-\d\d \d\d:\d\d\n$")
+        self.assertRegex(other.read_text(), rf"by you\n> question {hid} · [\d :-]+\n$", "a line of its own")
+        self.assertEqual(story.read_text().count("> question "), 1, "once, however many of its steps")
+        typed = self.calls.read_text()
+        self.assertEqual(self.said("hand", "s4", "--about", "nope", "x"), (5, "no story file named nope"))
+        for wrong in (("--about", "st#12", "x"), ("--about", "../st", "x"), ("--about", "x"), ("--into", "st", "--about", "st")):
+            self.assertEqual(self.reach("hand", *(() if wrong[0] == "--into" else ("s4",)), *wrong).returncode, 2, wrong)
+        self.assertEqual((self.calls.read_text(), len(file.read_text().splitlines())), (typed, 1), "refused: nothing typed, nothing written")
+        self.assertEqual(self.said("hand", "s4", "plain")[0], 0)
+        self.assertEqual((set(json.loads(file.read_text().splitlines()[1])), len(self.thread("st"))),
+                         ({"id", "at", "session", "name", "workspace", "text"}, 1))
+        # a session that hands another one work: its words are kept as its own
+        code, hid = self.said("hand", "s4", "--about", "st", "from a session", CLAUDECODE="1")
+        self.assertEqual((code, self.thread("st")[-1]["by"], json.loads(file.read_text().splitlines()[2])["by"]), (0, "a session", "a session"))
+
+    def test_about_files_a_hand_over_with_its_replies_and_the_last_call_wins(self):
+        """`about`: a hand-over filed under tasks afterwards, with the replies it has; again, nothing changes; another
+        list takes it out of the first's thread; `-` files it under none; one whose line has left the file is found in
+        the thread that keeps it. A task or a step nobody has changes nothing."""
+        flowkit, stories = self.tmp / "claude" / "flowkit", self.tmp / "claude" / "stories"
+        for d in (flowkit, stories):
+            d.mkdir(parents=True, exist_ok=True)
+        step = "1. Merge !12.\n   What happened: it is green.\n   Why you: your word.\n   What to do: merge it.\n   What to expect: a minute."
+        for slug in ("st", "other"):
+            (stories / f"{slug}.md").write_text(f"# {slug}\n\n## {slug}-s1 · 2026-12-07 10:00\nNext: none\n\nFOR ME\n{step}\n")
+        at = int(time.time() * 1000) - 60000
+        hand = {"id": "0123abcd", "at": at, "session": "x", "name": "coord", "workspace": "default", "text": "Is !12 tested?"}
+        hands, replies = flowkit / "handovers.jsonl", flowkit / "handover-replies.jsonl"
+        hands.write_text(json.dumps({**hand, "id": "4567cdef"}) + "\n" + json.dumps(hand) + "\n")
+        replies.write_text(json.dumps({"id": "0123abcd", "at": at + 9, "session": "x", "text": "Yes.", "whole": "Looking.\n\nYes."}) + "\n")
+        loader = importlib.machinery.SourceFileLoader("flowkit_handoff", str(HANDOFF))
+        handoff = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(handoff)
+        ids = {slug: handoff.step_id(slug, "Merge !12.") for slug in ("st", "other")}
+        self.assertNotEqual(ids["st"], ids["other"], "of its story")
+        self.assertEqual(self.said("about", "0123abcd", f"st#{ids['st']}"), (0, "0123abcd"))
+        question = {"kind": "question", "id": "0123abcd", "at": at, "text": "Is !12 tested?", "steps": [ids["st"]], "name": "coord",
+                    "session": "x", "via": "hand", "by": None}
+        reply = {"kind": "reply", "id": "0123abcd", "at": at + 9, "text": "Looking.\n\nYes.", "name": "coord", "session": "x"}
+        self.assertEqual(self.thread("st"), [question, reply])
+        filed = lambda: [json.loads(line).get("about") for line in hands.read_text().splitlines()]
+        self.assertEqual(filed(), [None, [{"story": "st", "step": ids["st"]}]])
+        before = {p: p.read_bytes() for p in (*stories.iterdir(), hands)}
+        self.assertEqual(self.said("about", "0123abcd", f"st#{ids['st']}"), (0, "0123abcd"))
+        for wrong, why in ((("st#0123456789",), "no step 0123456789 in st"), (("other", "nope"), "no story file named nope"),
+                           ((f"st#{ids['other']}",), f"no step {ids['other']} in st")):
+            self.assertEqual(self.said("about", "0123abcd", *wrong), (5, why))
+        self.assertEqual(self.said("about", "89abcdef", "st"), (5, "no hand-over 89abcdef is recorded"))
+        for wrong in ((), ("0123abcd",), ("0123ABCD", "st"), ("0123abcd", "st", "-"), ("0123abcd", "st#1"), ("0123abcd", "--none")):
+            self.assertEqual(self.reach("about", *wrong).returncode, 2, wrong)
+        self.assertEqual({p: p.read_bytes() for p in before}, before, "the same list again, and a refused one, change nothing")
+        self.assertEqual(self.said("about", "0123abcd", "other", "st"), (0, "0123abcd"))
+        self.assertEqual(self.thread("st")[2:], [{**question, "steps": []}], "the task as a whole now; its reply is there")
+        self.assertEqual(self.thread("other"), [{**question, "steps": []}, reply])
+        self.assertEqual(self.said("about", "0123abcd", "other"), (0, "0123abcd"))
+        self.assertEqual(self.thread("st")[3:], [{"kind": "unfiled", "id": "0123abcd"}])
+        self.assertEqual(self.said("about", "0123abcd", "-"), (0, "0123abcd"))
+        self.assertEqual((filed(), self.thread("other")[2:]), ([None, None], [{"kind": "unfiled", "id": "0123abcd"}]))
+        self.assertEqual(self.said("about", "0123abcd", "st"), (0, "0123abcd"))
+        self.assertEqual(self.thread("st")[4:], [{**question, "steps": []}])
+        self.assertEqual((stories / "st.md").read_text().count("> question 0123abcd · "), 1, "one line in the story file, however often")
+        hands.unlink()  # its line has left the file, as 8 days on, and its replies' too
+        replies.unlink()
+        self.assertEqual(self.said("about", "0123abcd", f"other#{ids['other']}"), (0, "0123abcd"))
+        self.assertEqual((self.thread("other")[3:], self.thread("st")[5:]),
+                         ([{**question, "steps": [ids["other"]]}], [{"kind": "unfiled", "id": "0123abcd"}]))
+
+    def test_reply_adds_to_what_a_hand_over_has(self):
+        """`reply`: a line of handover-replies.jsonl and one in each thread the hand-over is filed in, whole; the Stop hook
+        then adds none for a turn that gave one, and gives each hand-over a turn read what came after it was read."""
+        sid = "bc2afe65-0000-0000-0000-000000000000"
+        at = int(time.time()) - 600
+        flowkit, stories = self.tmp / "claude" / "flowkit", self.tmp / "claude" / "stories"
+        for d in (flowkit, stories):
+            d.mkdir(parents=True, exist_ok=True)
+        (stories / "st.md").write_text("# st\n")
+        hands, replies = flowkit / "handovers.jsonl", flowkit / "handover-replies.jsonl"
+        hands.write_text("".join(json.dumps({"id": hid, "at": (at + n) * 1000, "session": sid, "name": "coord", "workspace": "default",
+                                             "text": hid}) + "\n" for n, hid in enumerate(("0123abcd", "4567cdef", "89abcdef"))))
+        for hid in ("0123abcd", "4567cdef"):
+            self.assertEqual(self.said("about", hid, "st"), (0, hid))
+        path = self.tmp / "claude" / "projects" / "p" / f"{sid}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        stamp = lambda t: datetime.fromtimestamp(t, timezone.utc).isoformat().replace("+00:00", "Z")
+        said = lambda t, mid, text: {"type": "assistant", "timestamp": stamp(t), "message": {"id": mid, "content": [{"type": "text", "text": text}]}}
+        path.write_text("".join(json.dumps(r) + "\n" for r in (
+            {"type": "user", "timestamp": stamp(at + 5), "message": {"content": "One [hand-over 0123abcd]"}},
+            said(at + 6, "m1", "Of the first."),
+            {"type": "attachment", "timestamp": stamp(at + 7), "attachment": {"type": "queued_command", "prompt": "Two [hand-over 4567cdef]\nThree [hand-over 89abcdef]"}},
+            said(at + 8, "m2", "Of the others."), said(at + 9, "m3", "All done."))))
+        out = self.reach("reply", "89abcdef", "-", stdin="  Of the third:\n" + "y" * 4100 + "\n")
+        self.assertEqual((out.returncode, out.stdout), (0, "89abcdef\n"), out.stderr)
+        self.handoff("handover-reply", sid)
+        rows = {r["id"]: r for r in map(json.loads, replies.read_text().splitlines())}
+        self.assertEqual({hid: (r["text"][:20], r.get("whole", "")[:40]) for hid, r in rows.items()}, {
+            "0123abcd": ("All done.", "Of the first.\n\nOf the others.\n\nAll done."[:40]), "4567cdef": ("All done.", "Of the others.\n\nAll done."),
+            "89abcdef": ("Of the third:\nyyyyyy", "Of the third:\n" + "y" * 26)})
+        self.assertEqual((len(rows["89abcdef"]["text"]), len(rows["89abcdef"]["whole"])), (4000, 4114), "cut for the board, whole beside it")
+        kept = [(r["id"], r["text"]) for r in self.thread("st") if r["kind"] == "reply"]
+        self.assertEqual(sorted(kept), [("0123abcd", "Of the first.\n\nOf the others.\n\nAll done."), ("4567cdef", "Of the others.\n\nAll done.")])
+        self.assertEqual(self.said("reply", "0123abcd", "Later: it is."), (0, "0123abcd"))
+        self.assertEqual({k: v for k, v in self.thread("st")[-1].items() if k != "at"},
+                         {"kind": "reply", "id": "0123abcd", "text": "Later: it is.", "name": None, "session": None}, "from outside any session")
+        hands.unlink()
+        self.assertEqual(self.said("reply", "0123abcd", "And later still."), (0, "0123abcd"), "filed: its thread has it for good")
+        self.assertEqual(self.said("reply", "89abcdef", "x"), (5, "no hand-over 89abcdef is recorded"))
+        for wrong in ((), ("0123abcd",), ("0123abcd", " "), ("0123abcd", "a", "b"), ("x", "a")):
+            self.assertEqual(self.reach("reply", *wrong).returncode, 2, wrong)
 
     def test_hand_into_a_running_task_writes_its_line(self):
         """`hand --into`: `> handover <id> · into · <time>` in the story's file, the id named, else the calling session's

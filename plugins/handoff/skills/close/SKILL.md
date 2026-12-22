@@ -386,13 +386,17 @@ other session still uses them, and ends with what is ready for the user to try i
     ## <this session's name> · <date "+%Y-%m-%d %H:%M">
     Session: ${CLAUDE_SESSION_ID} · Repo: <path>
     Resume: cd <path> && claude -r ${CLAUDE_SESSION_ID}
+    Did: <one sentence>
     Next: started <name> | queued <name> | pending <name> | watching <name> (<link>) | none
     [Prompt: <saved path> — launch: <launch line>]
     [Waits: <why nothing launched it, one line>]
     <the DONE / FOR ME / OPEN / LEFT of step 7, verbatim>
     ```
-    This session's name is the `Session:` of its prompt; with none, `<repo>-<branch>`. `Next` says
-    what follows:
+    This session's name is the `Session:` of its prompt; with none, `<repo>-<branch>`. `Did` is what
+    this session did for the task, in one plain sentence for someone who comes back to it after a
+    week: what changed for them, with no branch, commit or path (`The returns page takes a return for
+    each line of an order, with a reason.`). The task's page shows it as the close's one line. `Next`
+    says what follows:
     - `started <name>` when a session was launched;
     - `queued <name>` when the launch was queued (exit 11): it starts by itself;
     - `pending <name>` when step 5 drafted a prompt, nothing launched it and no watch of step 9b
