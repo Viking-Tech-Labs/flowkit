@@ -257,6 +257,14 @@ for (const a of agents ?? []) {
 }
 const status = json(text(`${root}/capacity/status.json`))
 const watches = (status !== undefined && soft(() => watchesOf(status))) || []
+// Whose tests a hold or a queued launch is for stands in its own file too, for a status.json an older flowkit-capacity wrote: a
+// session that runs since before an update keeps the command it started with.
+const held = new Map()
+for (const [folder, key] of [['resources', 'name'], ['queue', 'id']]) {
+  for (const row of Array.isArray(status?.[folder]) ? status[folder] : []) {
+    if (row?.serves === undefined && /^[\w.-]+$/.test(row?.[key])) held.set(`${folder}/${row[key]}`, json(text(`${root}/capacity/${folder}/${row[key]}.json`)))
+  }
+}
 const parked = parkedOf(text(`${root}/flowkit/parked.json`) ?? '', now)
 // The answer channel's pending records (docs/ask.md): one whose hook is gone is stale.
 const pending = `${root}/flowkit/ask/pending`
@@ -310,6 +318,7 @@ const beside = {
   workspaces: workspacesOf(text(`${env.XDG_CONFIG_HOME || `${homedir()}/.config`}/flowkit/workspaces.conf`) ?? ''),
   filed: filedOf(entries),
   status,
+  held,
   // what the watch poller last heard from the forge of the requests no watch looks at (handoff's watch.py)
   forge: json(text(`${root}/flowkit/requests.json`)),
   retries,

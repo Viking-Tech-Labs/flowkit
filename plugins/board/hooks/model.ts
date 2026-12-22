@@ -1,4 +1,4 @@
-import type { CapacityStatus, Card, CardState, Chip, Parked, Restore, RestoreRun, Snapshot, Step, TestLine, Watch } from '../types'
+import type { CapacityStatus, Card, CardState, Chip, Parked, Restore, RestoreRun, Served, Snapshot, Step, TestLine, Watch } from '../types'
 
 export const DAY = 86_400_000
 // A session promised by a close has this long to come up (trust prompt, start-up) before the
@@ -1632,6 +1632,8 @@ export type Beside = {
   workspaces?: readonly string[]
   filed?: ReadonlyMap<string, string>
   status?: unknown
+  // the leases and queue entries (`resources/<name>`, `queue/<id>`) of the rows of status.json that say of no test whom they serve
+  held?: ReadonlyMap<string, unknown>
   forge?: unknown
   retries?: ReadonlyMap<string, Retry>
   refusals?: ReadonlyMap<string, Refusal>
@@ -1784,7 +1786,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
   const listed = beside.workspaces ?? [DEFAULT_WORKSPACE]
   const named = (name: string | undefined): string => (name !== undefined && listed.includes(name) ? name : DEFAULT_WORKSPACE)
   const home = (story: string): string => named(stories?.find(s => s.name === story)?.workspace)
-  const gate = gateOf(beside.status)
+  const gate = gateOf(beside.status, beside.held)
   const limit = (id: string): SessionLimit | null => {
     const r = beside.retries?.get(id)
     return r === undefined ? null : limitOf(r.record, r.pid, snap.at, r.isWaiterAlive, r.account)
@@ -2577,7 +2579,30 @@ export const watchesOf = (status: CapacityStatus): Watch[] => (status.version ==
 // status.json under the export's own names, every time in epoch milliseconds like the export's
 // others. Of a file of another version, or of a shape this reader does not know, neither key.
 const msOf = (seconds: number | null): number | null => (typeof seconds === 'number' ? Math.round(seconds * 1000) : null)
-const gateRows = (status: CapacityStatus) => ({
+// Whom a hold or a queued launch serves: its row's own words, else those of its file, which stand where an older
+// flowkit-capacity wrote status.json; a lease counts while the row's holder has it still.
+const ownWords = (row: Served, file: unknown, holder?: string | null): Served => {
+  const own = (file ?? {}) as Served & { session?: string }
+  return row.serves !== undefined ? row : holder === undefined || (holder !== null && own.session === holder) ? own : {}
+}
+const testsOf = (held: Served) =>
+  (Array.isArray(held.serves) ? held.serves : []).filter(s => typeof s?.queue === 'string' && typeof s.item === 'string')
+// How far a hold's tests are, as capacity.py's phase_of and asks have it: a lease leaves `preparing` to be worked out, and an ask that
+// a `keep` answered.
+const phaseOf = (held: Served): string | null =>
+  held.purpose !== 'you' ? null : (held.phase ?? (testsOf(held).some(s => s.result !== 'passed') ? 'preparing' : null))
+const whomOf = (held: Served) => ({ purpose: held.purpose ?? null, serves: testsOf(held).map(s => ({ queue: s.queue, item: s.item })) })
+const servedOf = (held: Served) => ({
+  purpose: held.purpose ?? null,
+  serves: testsOf(held).map(s => ({ queue: s.queue, item: s.item, readyAt: msOf(s.readyAt ?? null), result: s.result ?? null })),
+  phase: phaseOf(held),
+  readyAt: msOf(held.readyAt ?? null),
+  readyUntil: msOf(held.readyUntil ?? null),
+  askedAt: (held.askedAt ?? 0) > (held.keptAt ?? 0) ? msOf(held.askedAt ?? null) : null,
+  steps: held.steps ?? null,
+  part: held.part ?? null,
+})
+const gateRows = (status: CapacityStatus, files: ReadonlyMap<string, unknown>) => ({
   watches: status.watches.map(w => ({
     name: w.name,
     story: w.story,
@@ -2610,6 +2635,7 @@ const gateRows = (status: CapacityStatus) => ({
       eta: msOf(q.eta),
       waits: q.waits ?? null,
       group: groupOf(q),
+      ...whomOf(ownWords(q, files.get(`queue/${q.id}`))),
     })),
     resources: status.resources.map(r => ({
       name: r.name,
@@ -2623,14 +2649,15 @@ const gateRows = (status: CapacityStatus) => ({
       label: r.label ?? null,
       kind: r.kind ?? null,
       left: r.left == null ? null : { text: r.left.text, at: msOf(r.left.at), by: r.left.by },
+      ...servedOf(ownWords(r, files.get(`resources/${r.name}`), r.session)),
     })),
     stalled: status.chains.flatMap(c => c.sessions.filter(s => s.stalled).map(s => s.name)),
   },
 })
-export const gateOf = (file: unknown): Partial<ReturnType<typeof gateRows>> => {
+export const gateOf = (file: unknown, files: ReadonlyMap<string, unknown> = new Map()): Partial<ReturnType<typeof gateRows>> => {
   try {
     const status = file as CapacityStatus
-    return status.version === STATUS_VERSION ? gateRows(status) : {}
+    return status.version === STATUS_VERSION ? gateRows(status, files) : {}
   } catch {
     return {}
   }

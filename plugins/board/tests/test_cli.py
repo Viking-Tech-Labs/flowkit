@@ -175,6 +175,9 @@ REQUEST_URLS = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixt
 # handoff's capacity.py (README "What a To Do page reads"); its export is taken at 13:20 of its day, in UTC.
 TODO = FIXTURES / "todo.json"
 TODO_AT = 1786713600
+# Whose tests the devices serve, one hold of each state, and what the verbs an app calls answer: built the same way.
+HELD = FIXTURES / "held.json"
+SAID = ("purpose", "serves", "phase", "readyAt", "readyUntil", "askedAt", "steps", "part")  # what a status.json says of it since handoff 0.52.0
 # What a To Do page reads of a task and of the To Do Check by itself: the same, built by this board alone.
 CHECKED = FIXTURES / "checked.json"
 STEPS = FIXTURES / "steps.json"
@@ -422,6 +425,52 @@ class BoardCommand(unittest.TestCase):
             TODO.write_text(json.dumps({"about": todo["about"], "lines": lines, **got}, indent=2, ensure_ascii=False) + "\n",
                             encoding="utf-8")
         self.assertEqual(got, shown)
+
+    @unittest.skipUnless(CAPACITY.is_file(), "the handoff plugin is not beside this one")
+    def test_the_held_fixture_is_what_its_lines_give_whichever_flowkit_capacity_wrote_status_json(self):
+        """tests/fixtures/held.json's world, built through handoff's capacity.py: the verbs answer as it says, and the export has
+        its holds and its queued launch; also after a session that runs since before 0.52.0 has written status.json again."""
+        held = json.loads(HELD.read_text(encoding="utf-8"))
+        lines, here = held["lines"], lambda text: text.replace("/Users/me/.claude", str(self.claude))
+        conf = self.tmp / ".config" / "flowkit" / "capacity.conf"
+        for path, text in [(conf, lines["capacity.conf"])] + [(self.claude / name, text) for name, text in lines.items()
+                                                             if "/" in name]:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("\n".join(text) + "\n", encoding="utf-8")
+        self.stub(f"cat <<'EOF'\n{chr(10).join(lines['claude agents --json --all'])}\nEOF")
+        answers = []
+        for command in lines["commands"][:-1]:
+            now, words = command.split(" ")[1].split("=")[1], shlex.split(here(command))[2:]
+            out = subprocess.run([sys.executable, str(CAPACITY), *words[1:]], capture_output=True, text=True,
+                                 env={**self.env, "FLOWKIT_CAPACITY_NOW": now})
+            if words[1] in ("testing", "keep", "result"):
+                answers.append({"command": " ".join(command.split(" ")[2:]), "exit": out.returncode, "stdout": out.stdout, "stderr": out.stderr})
+            else:
+                self.assertEqual((out.returncode, out.stderr), (0, ""), command)
+
+        def shown():
+            said = json.loads(json.dumps(self.snapshot(agents=[])["capacity"], ensure_ascii=False).replace(str(self.claude), "/Users/me/.claude"))
+            return {"queue": [{k: q[k] for k in ("id", "name", "purpose", "serves")} for q in said["queue"]],
+                    "resources": [{k: r[k] for k in ("name", "label", "session", "holder", "until", *SAID)} for r in said["resources"]]}
+        got = shown()
+        if os.environ.get("FLOWKIT_RENEW_FIXTURES"):
+            held = {**held, "answers": answers, "capacity": got}
+            HELD.write_text(json.dumps(held, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        self.assertEqual((answers, got), (held["answers"], held["capacity"]))
+        path = self.claude / "capacity" / "status.json"
+        status = json.loads(path.read_text(encoding="utf-8"))
+        older = {**status, **{rows: [{k: v for k, v in row.items() if k not in SAID} for row in status[rows]] for rows in ("resources", "queue")}}
+        path.write_text(json.dumps(older), encoding="utf-8")
+        self.assertEqual(shown(), got, "from the leases and the queue's entry")
+        # a lease its holder has given to the next session since says nothing of that status.json's row
+        lease = self.claude / "capacity" / "resources" / "iphone.json"
+        lease.write_text(json.dumps({**json.loads(lease.read_text(encoding="utf-8")), "session": "another"}), encoding="utf-8")
+        (self.claude / "capacity" / "resources" / "pixel.json").write_text("{", encoding="utf-8")
+        (self.claude / "capacity" / "queue" / "8.json").unlink()
+        said = shown()
+        self.assertEqual([(r["name"], r["purpose"], r["serves"], r["phase"]) for r in said["resources"] if r["name"] in ("iphone", "pixel")],
+                         [("iphone", None, [], None), ("pixel", None, [], None)])
+        self.assertEqual([(q["purpose"], q["serves"]) for q in said["queue"]], [(None, [])])
 
     def test_the_checked_fixture_is_what_an_export_of_its_lines_gives(self):
         """tests/fixtures/checked.json's world, its files laid down in their order and its commands run on them, gives
