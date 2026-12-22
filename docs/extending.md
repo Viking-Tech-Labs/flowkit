@@ -465,7 +465,7 @@ again changes nothing, and exit 5 names an id, a task or a step nobody has. Its 
 hand-over said from there on, which the Stop hook keeps in `handover-replies.jsonl` (`text`, the turn's
 last text, at most 4,000 characters, and `whole`, where that is more) and in each thread, whole; `reply <id>
 -` adds one from its standard input, a later one or one for each hand-over where a turn read several, and
-the Stop hook adds none to a hand-over that has one by then.
+the Stop hook adds none to a hand-over its session has replied to by then.
 
 `<session>` is a session id, a name as `claude agents` lists it, or a process id (digits alone).
 A hook gets the first as `session_id` on its standard input and the last as `$CLAUDE_PID`.

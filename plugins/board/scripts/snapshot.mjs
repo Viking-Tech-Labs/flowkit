@@ -492,9 +492,12 @@ const keepAsked = (story, step, said, run) =>
       { kind: 'question', id, at: now, text: question, steps: [idOf(story, step.text)], via: 'ask', by: env.CLAUDECODE ? 'a session' : null, ...from },
       { kind: 'reply', id, at: filed, text: said, ...from },
     ]
-    appendFileSync(`${path}${THREAD_FILE}`, rows.map(r => `${JSON.stringify(r)}\n`).join(''))
-    const body = readFileSync(`${path}.md`, 'utf8')
-    appendFileSync(`${path}.md`, `${body === '' || body.endsWith('\n') ? '' : '\n'}${questionNote(id, filed)}\n`)
+    const append = (file, lines) => {
+      const body = text(file) ?? ''
+      appendFileSync(file, `${body === '' || body.endsWith('\n') ? '' : '\n'}${lines.join('\n')}\n`)
+    }
+    append(`${path}${THREAD_FILE}`, rows.map(r => JSON.stringify(r)))
+    append(`${path}.md`, [questionNote(id, filed)])
     return id
   }) ?? null
 
