@@ -5703,6 +5703,11 @@ esac
         self.assertEqual(self.said("about", "0123abcd", f"other#{ids['other']}"), (0, "0123abcd"))
         self.assertEqual((self.thread("other")[3:], self.thread("st")[5:]),
                          ([{**question, "steps": [ids["other"]]}], [{"kind": "unfiled", "id": "0123abcd"}]))
+        # filed under none since, its line gone: the threads that held it still say what it was, and what was replied
+        (stories / "third.md").write_text("# third\n")
+        self.assertEqual(self.said("about", "0123abcd", "-"), (0, "0123abcd"))
+        self.assertEqual(self.said("about", "0123abcd", "third"), (0, "0123abcd"))
+        self.assertEqual(self.thread("third"), [{**question, "steps": []}, reply])
 
     def test_reply_adds_to_what_a_hand_over_has(self):
         """`reply`: a line of handover-replies.jsonl and one in each thread the hand-over is filed in, whole; the Stop hook
