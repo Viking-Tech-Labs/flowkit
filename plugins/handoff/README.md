@@ -1757,17 +1757,18 @@ serves has passed.
 - Said again while it is `ready` or `testing` it is the same sitting: no new time and no new clock. `--steps` and `--part` replace
   theirs, a test added since goes on the devices, and one named (`ready "demo#Login screen"`) goes on them again, its result
   gone: the one you failed, once its fix is there.
-- `testing <queue>#<item>` is your Start, which an app calls: the hold that serves the test and is ready turns `testing`, and
-  no clock runs any more. It names the test and never a device: a press that comes after the phone went to the next
-  session is refused (exit 1, with who has it), and marks nobody's test started. Without a test it is the holder's own word.
+- `testing <queue>#<item>` is your Start, which an app calls: the hold that has the test on its devices and is ready turns
+  `testing`, and no clock runs any more. It names the test and never a device: a press that comes after the phone went to
+  the next session, or for a test the hold serves and has not staged, is refused (exit 1, with who has it), and marks
+  nobody's test started. Without a test it is the holder's own word.
 - `result <queue>#<item> passed|failed --words "<what you said>"` writes the line, `passed` or `fixing: <words>` (one line, at most 200
   characters), and keeps the result on the hold, since a watch rewrites the line at every push. It types nothing. Your first
-  result is a Start too. Once every test on the devices has its result the sitting is over: the hold is `preparing` again,
-  and the next `ready` is a new staging.
+  result of a test that is on the devices is a Start too. Once every test on them has its result the sitting is over: the
+  hold is `preparing` again, and the next `ready` is a new staging.
 
 - `keep <queue>#<item>` is your word that they should wait on, which an app calls: they wait for your Start 60 minutes from
   now, or as `--minutes` says. It is yours alone (a session that says `ready` again moves no clock), and only while they wait:
-  exit 1, with who has the test and how far it is, once you have started or where nothing is staged.
+  exit 1, with who has the test and how far it is, once you have started or where the test is not staged.
 
 How long they wait is kept by the minute pass, `flowkit-capacity idle`, which the tick starts while a hold serves a test of
 yours, with a `stop` line in `capacity.conf` or without:
