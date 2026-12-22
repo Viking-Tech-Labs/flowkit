@@ -876,19 +876,44 @@ test('the export carries the open watches and the capacity of status.json, each 
   const older = STATUS.watches.slice(0, 1).map(({ starts, at, says, deadline, ...w }) => w)
   expect(exportOf(stories(), snap(), { status: { ...STATUS, watches: older } }).watches).toEqual([out.watches?.[0]])
   const queued = { tree: '/Users/me/lib', by: 'coordinator' }
+  // whose tests a hold and a queued launch serve, and how far they are: nobody's here but the simulator's and the first launch's
+  const nobodys = { purpose: null, serves: [], phase: null, readyAt: null, readyUntil: null, askedAt: null, steps: null, part: null }
   expect(out.capacity).toEqual({
     at: 1786700000000,
     slots: 3,
     used: 2,
     queue: [
       // who asked for it, kept until it starts
-      { ...queued, id: 7, name: 'next-s1', story: 'next', needs: ['simulator'], why: 'slots 2/3', queuedAt: 1786700100000, eta: 1786703100000, waits: null, group: 'queue', askedBy: { name: 'Dana', where: 'Slack' } },
+      { ...queued, id: 7, name: 'next-s1', story: 'next', needs: ['simulator'], why: 'slots 2/3', queuedAt: 1786700100000, eta: 1786703100000, waits: null, group: 'queue', askedBy: { name: 'Dana', where: 'Slack' }, purpose: 'you', serves: first.serves },
       // a launch that waits for a tmux server: its why is the sentence to show
-      { ...queued, id: 8, name: 'w-s1', story: 'w', needs: [], why, queuedAt: 1786700200000, eta: null, waits: 'server', group: 'queue', askedBy: null },
+      { ...queued, id: 8, name: 'w-s1', story: 'w', needs: [], why, queuedAt: 1786700200000, eta: null, waits: 'server', group: 'queue', askedBy: null, purpose: 'you', serves: first.serves },
     ],
     resources: [
-      { name: 'emulator', session: 'me', holder: 'me', story: '', why: 'test hold', since: 1786700000000, until: 1786701800000, stop: null, label: null, kind: null, left: null },
-      { name: 'simulator', session: 'aaaaaaaa-5555-5555-5555-555555555555', holder: 'demo-s2', story: 'demo', why: 'take', since: 1786700000000, until: null, stop: null, label: null, kind: null, left: null },
+      { name: 'emulator', session: 'me', holder: 'me', story: '', why: 'test hold', since: 1786700000000, until: 1786701800000, stop: null, label: null, kind: null, left: null, ...nobodys },
+      {
+        name: 'simulator',
+        session: 'aaaaaaaa-5555-5555-5555-555555555555',
+        holder: 'demo-s2',
+        story: 'demo',
+        why: 'take',
+        since: 1786700000000,
+        until: null,
+        stop: null,
+        label: null,
+        kind: null,
+        left: null,
+        purpose: 'you',
+        serves: [
+          { queue: 'demo', item: 'Login screen', readyAt: 1786699700000, result: null },
+          { queue: 'demo', item: 'Settings toggle', readyAt: null, result: 'passed' },
+        ],
+        phase: 'ready',
+        readyAt: 1786699700000,
+        readyUntil: 1786703300000,
+        askedAt: null,
+        steps: '/Users/me/.claude/stories/demo.ready-to-test.md',
+        part: 'part 1: the sign-in',
+      },
       // free, stopped by the minute pass at that time, and the build a session left on it
       {
         name: 'backend',
@@ -902,11 +927,21 @@ test('the export carries the open watches and the capacity of status.json, each 
         label: null,
         kind: null,
         left: { text: 's1 seed !3', at: 1786698900000, by: 'demo-s1' },
+        ...nobodys,
       },
     ],
     stalled: [],
     restartHold: null,
   })
+  // a status.json an older flowkit-capacity wrote says nothing of it: read from the lease (tests/fixtures/held.json has each state),
+  // where `preparing`, an ask a `keep` answered and a list of another shape are worked out as capacity.py does
+  const { purpose, serves, phase, readyAt, readyUntil, askedAt, steps, part, ...bare } = STATUS.resources[1] as CapacityStatus['resources'][number]
+  const lease = (says: Record<string, unknown>) =>
+    exportOf(stories(), snap(), { status: { ...STATUS, resources: [bare] }, held: new Map([['resources/simulator', { session: bare.session, purpose: 'you', serves, ...says }]]) })
+      .capacity?.resources[0]
+  expect([lease({})?.phase, lease({ phase: 'ready' })?.phase, lease({ serves: serves?.slice(1) })?.phase]).toEqual(['preparing', 'ready', null])
+  expect([lease({ askedAt: 1786702400 }), lease({ askedAt: 1786702400, keptAt: 1786702500 })].map(r => r?.askedAt)).toEqual([1786702400000, null])
+  expect([lease({ serves: 'Login screen' }), lease({ serves: [null, { queue: 'demo' }] }), lease({ session: 'another' })].map(r => r?.serves)).toEqual([[], [], []])
   expect(exportOf(stories(), snap(), { status: STATUS, restartHold: { at: 1786700000000, by: 'you' } }).capacity?.restartHold).toEqual({
     at: 1786700000000,
     by: 'you',

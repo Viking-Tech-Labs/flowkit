@@ -47,6 +47,20 @@ export type Card = {
 }
 
 // capacity/status.json, as handoff's capacity.py writes it (version 3); the board only reads it.
+// What a hold, or a queued launch, says of the tests of yours it is for, as handoff's capacity.py keeps it on the lease and on
+// the queue entry (STAGING there); times in epoch seconds.
+export type Served = {
+  purpose?: string | null
+  serves?: { queue: string; item: string; readyAt?: number | null; result?: string | null }[]
+  phase?: string | null
+  readyAt?: number | null
+  readyUntil?: number | null
+  askedAt?: number | null
+  keptAt?: number | null
+  steps?: string | null
+  part?: string | null
+}
+
 export type CapacityStatus = {
   version: number
   at: number
@@ -57,7 +71,7 @@ export type CapacityStatus = {
   // answer); a status.json of handoff 0.32.0 or older has none
   caps?: { kind: string; cap: number; used: number | null; chains: string[] }[]
   chains: { story: string; sessions: { name: string; stalled: boolean }[] }[]
-  resources: {
+  resources: ({
     name: string
     session: string | null
     holder: string | null
@@ -71,8 +85,10 @@ export type CapacityStatus = {
     label?: string | null
     kind?: string | null
     left?: { text: string; at: number; by: string } | null
-  }[]
-  queue: {
+    // whose tests its holder serves, and how far they are: a status.json of handoff 0.51.0 or older has none, nor has one that an
+    // older flowkit-capacity wrote since, in a session that runs since before the update
+  } & Served)[]
+  queue: ({
     id: number
     name: string
     story: string
@@ -90,7 +106,8 @@ export type CapacityStatus = {
     // the part of the line it waits in, in the drain's order: watch, first, priority or queue (the rest);
     // a status.json of handoff 0.33.0 or older has none
     group?: string
-  }[]
+    // whose tests it serves: as on a resource
+  } & Pick<Served, 'purpose' | 'serves'>)[]
   watches: Watch[]
 }
 

@@ -1,0 +1,284 @@
+{
+  "about": "Whose tests the devices serve (the README's \"What a To Do page reads\"): `capacity.resources` and `capacity.queue` of one export, cut to the keys that say it, with one hold of each state (being prepared, ready and asked about, tested, every test passed, for a session's own check, nothing said, free) and a queued launch that serves two tests; `answers`, what the verbs an app calls say of these holds, in order: exit code, stdout, stderr. Every name is made up; times are epoch milliseconds, clock times in UTC. `lines` are the files that make them, by their place under the config folder (capacity.conf under ~/.config/flowkit), what `claude agents` lists, and the commands run on them in order, the export last.",
+  "lines": {
+    "stories/demo.tests.md": [
+      "Login form · !90 · iPhone 15 · building ·  · Gate: device test",
+      "Guest checkout · !91 · iPad · building ·  · Gate: device test",
+      "Settings toggle · !92 · iPad · building ·  · Gate: device test",
+      "Order history · !93 · Pixel 8 · building ·  · Gate: device test",
+      "Dark mode · !94 · Galaxy S24 · building ·  · Gate: device test",
+      "Push messages · !95 · iPhone 15 · building ·  · Gate: device test",
+      "Offline cart · !96 · iPhone 15 · building ·  · Gate: device test"
+    ],
+    "stories/demo.ready-to-test.md": [
+      "# Guest checkout and the settings toggle",
+      "",
+      "1. Open the cart signed out."
+    ],
+    "capacity.conf": [
+      "slots = 9",
+      "[/Users/me/app]",
+      "resource iphone = a device test (iPhone 15)",
+      "resource ipad = a device test (iPad)",
+      "resource pixel = a device test (Pixel 8)",
+      "resource galaxy = a device test (Galaxy S24)",
+      "resource watch = a device test (Watch 9)",
+      "resource emulator = a device test (Android Emulator)",
+      "resource simulator = a device test (iOS Simulator)"
+    ],
+    "capacity/queue/8.json": [
+      "{\"name\": \"push-rig\", \"story\": \"demo\", \"tree\": \"/Users/me/app\", \"prompt\": \"/Users/me/push-rig.md\", \"argv\": [], \"needs\": [\"iphone\"], \"left\": 0, \"continuation\": false, \"queued\": 1786713000, \"by\": \"coordinator\", \"over_cap\": false, \"launcher\": \"demo-coord\", \"why\": \"busy: iphone is held by login-rig since 13:00\", \"eta\": 1786717800, \"work\": \"test\", \"purpose\": \"you\", \"serves\": [{\"queue\": \"demo\", \"item\": \"Push messages\"}, {\"queue\": \"demo\", \"item\": \"Offline cart\"}]}"
+    ],
+    "claude agents --json --all": [
+      "[{\"id\": \"aaaaaaaa\", \"sessionId\": \"aaaaaaaa-4444-5555-6666-777777777777\", \"name\": \"login-rig\", \"cwd\": \"/Users/me/app\", \"kind\": \"interactive\", \"status\": \"busy\", \"pid\": 4400, \"startedAt\": 1786711800000}, {\"id\": \"bbbbbbbb\", \"sessionId\": \"bbbbbbbb-4444-5555-6666-777777777777\", \"name\": \"guest-rig\", \"cwd\": \"/Users/me/app\", \"kind\": \"interactive\", \"status\": \"busy\", \"pid\": 4401, \"startedAt\": 1786711800000}, {\"id\": \"cccccccc\", \"sessionId\": \"cccccccc-4444-5555-6666-777777777777\", \"name\": \"orders-rig\", \"cwd\": \"/Users/me/app\", \"kind\": \"interactive\", \"status\": \"busy\", \"pid\": 4402, \"startedAt\": 1786711800000}, {\"id\": \"dddddddd\", \"sessionId\": \"dddddddd-4444-5555-6666-777777777777\", \"name\": \"dark-rig\", \"cwd\": \"/Users/me/app\", \"kind\": \"interactive\", \"status\": \"busy\", \"pid\": 4403, \"startedAt\": 1786711800000}, {\"id\": \"eeeeeeee\", \"sessionId\": \"eeeeeeee-4444-5555-6666-777777777777\", \"name\": \"own-check\", \"cwd\": \"/Users/me/app\", \"kind\": \"interactive\", \"status\": \"busy\", \"pid\": 4404, \"startedAt\": 1786711800000}, {\"id\": \"ffffffff\", \"sessionId\": \"ffffffff-4444-5555-6666-777777777777\", \"name\": \"demo-s4\", \"cwd\": \"/Users/me/app\", \"kind\": \"interactive\", \"status\": \"busy\", \"pid\": 4405, \"startedAt\": 1786711800000}]"
+    ],
+    "commands": [
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786712400 flowkit-capacity take iphone --session aaaaaaaa-4444-5555-6666-777777777777 --for-test 'demo#Login form'",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786712460 flowkit-capacity take ipad --session bbbbbbbb-4444-5555-6666-777777777777 --for-test 'demo#Guest checkout' --for-test 'demo#Settings toggle'",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786712520 flowkit-capacity take pixel --session cccccccc-4444-5555-6666-777777777777 --for-test 'demo#Order history'",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786712580 flowkit-capacity take galaxy --session dddddddd-4444-5555-6666-777777777777 --for-test 'demo#Dark mode'",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786712640 flowkit-capacity take watch --session eeeeeeee-4444-5555-6666-777777777777 --for-test 'none'",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786712700 flowkit-capacity take emulator --session ffffffff-4444-5555-6666-777777777777",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786713000 flowkit-capacity ready --session bbbbbbbb-4444-5555-6666-777777777777 --steps /Users/me/.claude/stories/demo.ready-to-test.md --part 'part 1: signed out'",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786713120 flowkit-capacity ready --session cccccccc-4444-5555-6666-777777777777",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786713240 flowkit-capacity ready --session dddddddd-4444-5555-6666-777777777777",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786713600 flowkit-capacity testing 'demo#Order history'",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786713660 flowkit-capacity testing 'demo#Order history'",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786713720 flowkit-capacity testing 'demo#Login form'",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786713780 flowkit-capacity testing 'demo#Push messages'",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786713840 flowkit-capacity testing 'Order history'",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786713900 flowkit-capacity keep 'demo#Dark mode' --minutes 90",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786713960 flowkit-capacity keep 'demo#Order history'",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786714200 flowkit-capacity result 'demo#Dark mode' passed",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786714260 flowkit-capacity result 'demo#Settings toggle' failed --words 'the switch\njumps back'",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786714320 flowkit-capacity result 'demo#Settings togle' passed",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786714380 flowkit-capacity release ipad --session bbbbbbbb-4444-5555-6666-777777777777",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786714440 flowkit-capacity take ipad --session bbbbbbbb-4444-5555-6666-777777777777 --for-test 'demo#Guest checkout' --for-test 'demo#Settings toggle'",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786714500 flowkit-capacity ready --session bbbbbbbb-4444-5555-6666-777777777777 --steps /Users/me/.claude/stories/demo.ready-to-test.md --part 'part 1: signed out'",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786717200 flowkit-capacity idle",
+      "TZ=UTC flowkit-board snapshot"
+    ]
+  },
+  "answers": [
+    {
+      "command": "flowkit-capacity testing 'demo#Order history'",
+      "exit": 0,
+      "stdout": "pixel · you are testing: Order history\n",
+      "stderr": ""
+    },
+    {
+      "command": "flowkit-capacity testing 'demo#Order history'",
+      "exit": 0,
+      "stdout": "pixel · you are testing: Order history\n",
+      "stderr": ""
+    },
+    {
+      "command": "flowkit-capacity testing 'demo#Login form'",
+      "exit": 1,
+      "stdout": "",
+      "stderr": "Login form is not ready for you: iphone is held by login-rig · being prepared for you: Login form\n"
+    },
+    {
+      "command": "flowkit-capacity testing 'demo#Push messages'",
+      "exit": 1,
+      "stdout": "",
+      "stderr": "Push messages is not ready for you: no session holds a device for it\n"
+    },
+    {
+      "command": "flowkit-capacity testing 'Order history'",
+      "exit": 2,
+      "stdout": "",
+      "stderr": "testing takes <queue>#<item>: Order history\n"
+    },
+    {
+      "command": "flowkit-capacity keep 'demo#Dark mode' --minutes 90",
+      "exit": 0,
+      "stdout": "galaxy · ready for you until 14:55: Dark mode\n",
+      "stderr": ""
+    },
+    {
+      "command": "flowkit-capacity keep 'demo#Order history'",
+      "exit": 1,
+      "stdout": "",
+      "stderr": "Order history is not ready for you: pixel is held by orders-rig · you are testing: Order history\n"
+    },
+    {
+      "command": "flowkit-capacity result 'demo#Dark mode' passed",
+      "exit": 0,
+      "stdout": "Dark mode · passed · every test on dark-rig's devices has its result\n",
+      "stderr": ""
+    },
+    {
+      "command": "flowkit-capacity result 'demo#Settings toggle' failed --words 'the switch\njumps back'",
+      "exit": 0,
+      "stdout": "Settings toggle · fixing: the switch jumps back\n",
+      "stderr": ""
+    },
+    {
+      "command": "flowkit-capacity result 'demo#Settings togle' passed",
+      "exit": 1,
+      "stdout": "",
+      "stderr": "demo.tests.md has no line `Settings togle`; it has `Settings toggle`\n"
+    }
+  ],
+  "capacity": {
+    "queue": [
+      {
+        "id": 8,
+        "name": "push-rig",
+        "purpose": "you",
+        "serves": [
+          {
+            "queue": "demo",
+            "item": "Push messages"
+          },
+          {
+            "queue": "demo",
+            "item": "Offline cart"
+          }
+        ]
+      }
+    ],
+    "resources": [
+      {
+        "name": "emulator",
+        "label": "Android Emulator",
+        "session": "ffffffff-4444-5555-6666-777777777777",
+        "holder": "demo-s4",
+        "until": null,
+        "purpose": null,
+        "serves": [],
+        "phase": null,
+        "readyAt": null,
+        "readyUntil": null,
+        "askedAt": null,
+        "steps": null,
+        "part": null
+      },
+      {
+        "name": "galaxy",
+        "label": "Galaxy S24",
+        "session": "dddddddd-4444-5555-6666-777777777777",
+        "holder": "dark-rig",
+        "until": null,
+        "purpose": "you",
+        "serves": [
+          {
+            "queue": "demo",
+            "item": "Dark mode",
+            "readyAt": null,
+            "result": "passed"
+          }
+        ],
+        "phase": null,
+        "readyAt": null,
+        "readyUntil": null,
+        "askedAt": null,
+        "steps": null,
+        "part": null
+      },
+      {
+        "name": "ipad",
+        "label": "iPad",
+        "session": "bbbbbbbb-4444-5555-6666-777777777777",
+        "holder": "guest-rig",
+        "until": null,
+        "purpose": "you",
+        "serves": [
+          {
+            "queue": "demo",
+            "item": "Guest checkout",
+            "readyAt": 1786714500000,
+            "result": null
+          },
+          {
+            "queue": "demo",
+            "item": "Settings toggle",
+            "readyAt": 1786714500000,
+            "result": null
+          }
+        ],
+        "phase": "ready",
+        "readyAt": 1786714500000,
+        "readyUntil": 1786718100000,
+        "askedAt": 1786717200000,
+        "steps": "/Users/me/.claude/stories/demo.ready-to-test.md",
+        "part": "part 1: signed out"
+      },
+      {
+        "name": "iphone",
+        "label": "iPhone 15",
+        "session": "aaaaaaaa-4444-5555-6666-777777777777",
+        "holder": "login-rig",
+        "until": null,
+        "purpose": "you",
+        "serves": [
+          {
+            "queue": "demo",
+            "item": "Login form",
+            "readyAt": null,
+            "result": null
+          }
+        ],
+        "phase": "preparing",
+        "readyAt": null,
+        "readyUntil": null,
+        "askedAt": null,
+        "steps": null,
+        "part": null
+      },
+      {
+        "name": "pixel",
+        "label": "Pixel 8",
+        "session": "cccccccc-4444-5555-6666-777777777777",
+        "holder": "orders-rig",
+        "until": null,
+        "purpose": "you",
+        "serves": [
+          {
+            "queue": "demo",
+            "item": "Order history",
+            "readyAt": 1786713120000,
+            "result": null
+          }
+        ],
+        "phase": "testing",
+        "readyAt": 1786713120000,
+        "readyUntil": null,
+        "askedAt": null,
+        "steps": null,
+        "part": null
+      },
+      {
+        "name": "simulator",
+        "label": "iOS Simulator",
+        "session": null,
+        "holder": null,
+        "until": null,
+        "purpose": null,
+        "serves": [],
+        "phase": null,
+        "readyAt": null,
+        "readyUntil": null,
+        "askedAt": null,
+        "steps": null,
+        "part": null
+      },
+      {
+        "name": "watch",
+        "label": "Watch 9",
+        "session": "eeeeeeee-4444-5555-6666-777777777777",
+        "holder": "own-check",
+        "until": null,
+        "purpose": "none",
+        "serves": [],
+        "phase": null,
+        "readyAt": null,
+        "readyUntil": null,
+        "askedAt": null,
+        "steps": null,
+        "part": null
+      }
+    ]
+  }
+}

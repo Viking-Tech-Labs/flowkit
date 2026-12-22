@@ -1257,6 +1257,13 @@
         "eta": 1786703100000,
         "waits": null,
         "group": "queue",
+        "purpose": "you",
+        "serves": [
+          {
+            "queue": "next",
+            "item": "Guest checkout"
+          }
+        ],
         "askedBy": {
           "name": "Dana",
           "where": "Slack"
@@ -1274,6 +1281,8 @@
         "eta": null,
         "waits": "server",
         "group": "queue",
+        "purpose": null,
+        "serves": [],
         "askedBy": null
       }
     ],
@@ -1289,7 +1298,15 @@
         "stop": null,
         "label": null,
         "kind": null,
-        "left": null
+        "left": null,
+        "purpose": null,
+        "serves": [],
+        "phase": null,
+        "readyAt": null,
+        "readyUntil": null,
+        "askedAt": null,
+        "steps": null,
+        "part": null
       },
       {
         "name": "simulator",
@@ -1302,7 +1319,28 @@
         "stop": null,
         "label": null,
         "kind": null,
-        "left": null
+        "left": null,
+        "purpose": "you",
+        "serves": [
+          {
+            "queue": "demo",
+            "item": "Login screen",
+            "readyAt": 1786699700000,
+            "result": null
+          },
+          {
+            "queue": "demo",
+            "item": "Settings toggle",
+            "readyAt": null,
+            "result": "passed"
+          }
+        ],
+        "phase": "ready",
+        "readyAt": 1786699700000,
+        "readyUntil": 1786703300000,
+        "askedAt": null,
+        "steps": "/Users/me/.claude/stories/demo.ready-to-test.md",
+        "part": "part 1: the sign-in"
       },
       {
         "name": "backend",
@@ -1323,7 +1361,15 @@
           "text": "s1 seed !3",
           "at": 1786698900000,
           "by": "demo-s1"
-        }
+        },
+        "purpose": null,
+        "serves": [],
+        "phase": null,
+        "readyAt": null,
+        "readyUntil": null,
+        "askedAt": null,
+        "steps": null,
+        "part": null
       }
     ],
     "stalled": [],
