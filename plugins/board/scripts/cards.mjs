@@ -20,12 +20,13 @@ const lineAt = (data, at) => {
   return { line: data.toString('utf8', data.lastIndexOf(10, at) + 1, end < 0 ? data.length : end), end: end < 0 ? data.length : end }
 }
 // What a call got, from its result's row at or below `from`: only the rows that name the call are parsed, since a
-// transcript can be a hundred megabytes.
+// transcript can be a hundred megabytes. A result that holds no answer (the question went on unanswered) is none.
 const resultOf = (data, id, from) => {
   for (let at = data.indexOf(id, from); at >= 0; ) {
     const { line, end } = lineAt(data, at)
     const row = line.includes('"toolUseResult"') ? json(line) : undefined
-    if (row?.type === 'user' && isObject(row.toolUseResult?.answers) && row.message?.content?.some?.(b => b?.tool_use_id === id)) return { got: row.toolUseResult, end }
+    const answers = row?.type === 'user' ? row.toolUseResult?.answers : undefined
+    if (isObject(answers) && Object.keys(answers).length > 0 && row.message?.content?.some?.(b => b?.tool_use_id === id)) return { got: row.toolUseResult, end }
     at = data.indexOf(id, end)
   }
   return undefined
