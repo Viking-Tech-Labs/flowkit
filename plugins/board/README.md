@@ -1178,8 +1178,8 @@ session: yes`) nor, where another follows, one that says what became of a branch
 yes`), or of what a section with no DONE says; `null` for none. A review's findings are no event, nor are the lines other tools write.
 
 The cards are those of the sessions a close of the task names (`Session:`) and of those `handoff`'s sessions file has
-under the task, which may have no close yet. Whether one was answered, the transcript says; a card nobody answered is
-not there, nor is one whose transcript is gone.
+under the task, which may have no close yet. Whether one was answered, and when (its `at`), the transcript says; a card
+nobody answered is not there, nor is one whose transcript is gone.
 
 The lines of the story file keep the file's order, which is the true one: the minute in a heading is
 typed by its session. A question, a card and a tick stand where they happened: a question filed an hour
