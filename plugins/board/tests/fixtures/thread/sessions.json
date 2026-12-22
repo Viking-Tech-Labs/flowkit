@@ -1,0 +1,23 @@
+{
+  "sessions": {
+    "55555555-6666-7777-8888-999999999999": {
+      "backend": "tmux",
+      "place": "%7",
+      "story": "returns",
+      "adhoc": false,
+      "pid": 4242,
+      "at": 1796133900,
+      "workspace": "default"
+    },
+    "66666666-7777-8888-9999-000000000000": {
+      "backend": "tmux",
+      "place": "%8",
+      "story": "refunds",
+      "adhoc": false,
+      "pid": 4243,
+      "at": 1796133900,
+      "workspace": "default"
+    }
+  },
+  "places": {}
+}
