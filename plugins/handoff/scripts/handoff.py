@@ -2161,7 +2161,7 @@ SESSION = """flowkit-session: a Claude Code session from outside it, for a hook 
   flowkit-session reply <hand-over id> -
 
 <session> is a session id, a name as `claude agents` lists it, or a process id (digits alone).
-`read`, `watch`, `type`, `key` and `pick` take `--place <id>` in its place: a place of the driver handoff.conf
+`last` and `turns` take the id of a session that has ended too. `read`, `watch`, `type`, `key` and `pick` take `--place <id>` in its place: a place of the driver handoff.conf
 names (a tmux pane's id, an outside driver's own), as `locate` printed it, a session in it or not.
 `flowkit-session <command> --help` says what each prints. Every command exits
 
@@ -2315,7 +2315,8 @@ The last text the session wrote, from its transcript: its last run of text with 
 between, of which the last 8000 characters are kept, from the start of a line. Prints the text, and
 nothing for a session that has written none; --json prints one object, `session` (its id) and
 `text` (null then). The transcript's last megabyte is read first, and further back only while that
-holds no text. Exit 0 either way; 3 without a session.
+holds no text. The id of a session that has ended answers as well, from its transcript; its name does
+not, since names repeat. Exit 0 either way; 3 without a session.
 """,
     "turns": """flowkit-session turns <session> --after <ms> [--json] [--earlier]
 
@@ -2324,8 +2325,9 @@ prompt, read from its transcript: its prompt, each tool step in one line, its ru
 its reply once the turn ended, each with its time. Prints a line each (`HH:MM you: <text>`,
 `HH:MM · <step>`, `HH:MM <text>`, `HH:MM <how it ended>`); --json prints one object, `session`,
 `after` and `turns`, docs/extending.md has its keys. Nothing (`turns` []) for a session with no
-transcript or no line since <ms>. Exit 0 either way; 2 without --after in digits; 3 without a
-session.
+transcript or no line since <ms>. The id of a session that has ended answers as well, from its
+transcript (--after 0: its whole history, or the last 64 MB of a longer one), a turn its end cut off
+as `stopped`; its name does not, since names repeat. Exit 0 either way; 2 without --after in digits; 3 without a session.
 
 --earlier adds the turns since <ms> of the sessions that went by the same name before this one
 (a coordinator started anew the same day), oldest first, each that has any: in the JSON
@@ -2536,6 +2538,13 @@ def session_named(word):
         rows = [a for a in listed if a.get("sessionId") == word] or [a for a in listed if a.get("name") == word]
         found = [max(rows, key=lambda a: a.get("startedAt") or 0)] if rows else []
     return found
+
+
+def session_ended(sid):
+    """The session of an id that session_named knows no more, for `last` and `turns`, which read its transcript alone:
+    its row, with the name the transcript gives it and no process, in a list; [] without a transcript."""
+    path = next(CLAUDE.glob(f"projects/*/{sid}.jsonl"), None) if SAFE.match(sid) else None
+    return [{"sessionId": sid, "name": transcript_named(path)[0], "pid": None}] if path else []
 
 
 def session_box(at, found):
@@ -3603,7 +3612,7 @@ def session_cmd(argv):
         if placed:
             row, found = None, at.place(opts["--place"])
         else:
-            rows = session_named(words[0])
+            rows = session_named(words[0]) or (session_ended(words[0]) if verb in ("last", "turns") else [])
             if len(rows) != 1:
                 print(f"flowkit-session: {'no session answers' if not rows else f'{len(rows)} sessions answer'} to "
                       f"{words[0]!r}" + "".join(f"\n  {r.get('sessionId')}  pid {r.get('pid') or '-'}  {r.get('name') or '-'}"
