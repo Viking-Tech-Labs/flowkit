@@ -2817,20 +2817,20 @@ def thread_rows(slug):
     return rows
 
 
-def thread_question(slug, hid):
+def thread_question(slug, hid, gone=False):
     """A hand-over's question as a story's thread holds it: the last `question` line of its id, None where there is none
-    or an `unfiled` line stands below it."""
-    mine = [r for r in thread_rows(slug) if r.get("id") == hid and r.get("kind") in ("question", "unfiled")]
+    or, without `gone`, an `unfiled` line stands below it."""
+    mine = [r for r in thread_rows(slug) if r.get("id") == hid and r.get("kind") in ("question",) + ("unfiled",) * (not gone)]
     return mine[-1] if mine and mine[-1]["kind"] == "question" else None
 
 
-def thread_filed(hid):
+def thread_filed(hid, gone=False):
     """The stories a hand-over is filed under now, {slug: its question}: what their thread files say, which stays when
-    its line has left handovers.jsonl."""
+    its line has left handovers.jsonl. With `gone`, those it was filed under before too: a thread is never cut."""
     found = {}
     for path in STORIES.glob(f"*{THREAD}"):
         with contextlib.suppress(OSError):
-            question = thread_question(path.name[:-len(THREAD)], hid) if hid.encode() in path.read_bytes() else None
+            question = thread_question(path.name[:-len(THREAD)], hid, gone) if hid.encode() in path.read_bytes() else None
             found.update({path.name[:-len(THREAD)]: question} if question else {})
     return found
 
@@ -2884,7 +2884,7 @@ def reply_rows(row):
                 text = r.get("whole") or r["text"]
                 name = r["name"] if "name" in r else row.get("name") if r.get("session") == row.get("session") else None
                 found[r["at"], text] = {"kind": "reply", "id": hid, "at": r["at"], "text": text, "name": name, "session": r.get("session")}
-    for slug in thread_filed(hid):
+    for slug in thread_filed(hid, True):
         for r in thread_rows(slug):
             if r.get("kind") == "reply" and r.get("id") == hid and "at" in r and "text" in r:
                 found.setdefault((r["at"], r["text"]), {k: r.get(k) for k in ("kind", "id", "at", "text", "name", "session")})
@@ -2914,9 +2914,10 @@ def storyless(about):
 
 def handover_about(hid, about):
     """`flowkit-session about`: a hand-over filed under the tasks and steps of `about` and no other, with the replies it
-    has. (exit code, line)."""
+    has. One whose line has left handovers.jsonl is what a thread says of it, one it is filed under no more too. (exit code,
+    line)."""
     with handover_lock():
-        row = next((r for r in handovers() if r["id"] == hid), None) or next(iter(thread_filed(hid).values()), None)
+        row = next((r for r in handovers() if r["id"] == hid), None) or next(iter(thread_filed(hid, True).values()), None)
         if row is None:
             return 5, f"no hand-over {hid} is recorded"
         why = storyless(about)
