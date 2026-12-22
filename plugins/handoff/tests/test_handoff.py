@@ -271,6 +271,7 @@ class Handoff(unittest.TestCase):
         walk = text("scripts", "todo-walk.md")
         self.assertIn("is marked done with `flowkit-start done <key>` in place of `apply`", walk)
         self.assertIn("`flowkit-start discard <session> --why \"dropped in the walkthrough\"`", walk)
+        self.assertIn("Drop: the same with `\"do\": \"drop\"` and `\"why\": \"<why it is out of date, one line>\"`", walk, "the board refuses a session's drop without one")
         self.assertIn("Both are an answer in this reply, never a FOR ME step", text("skills", "spawn", "SKILL.md"))
 
     def test_record_wants_a_close_heading_then_rings_in_one_call(self):
