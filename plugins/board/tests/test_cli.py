@@ -502,13 +502,16 @@ class BoardCommand(unittest.TestCase):
         self.assert_world(CHECKED)
 
     def thread_world(self):
-        """tests/fixtures/thread/, a made-up task: its story file, its thread file and the ticks, laid down as they stand."""
-        for name, folder in (("returns.md", "stories"), ("returns.thread.jsonl", "stories"), ("board-ticks.json", "flowkit")):
+        """tests/fixtures/thread/, a made-up task: its story file, its thread file, the ticks, the sessions file, the answer
+        channel's log and the transcripts of the two sessions that asked something, laid down as they stand."""
+        for name, folder in (("returns.md", "stories"), ("returns.thread.jsonl", "stories"), ("board-ticks.json", "flowkit"),
+                             ("sessions.json", "flowkit"), ("answers.jsonl", "flowkit/ask")):
             (self.claude / folder).mkdir(parents=True, exist_ok=True)
             shutil.copy(THREAD / name, self.claude / folder / name)
         folder = self.claude / "projects" / "-Users-me-shop"
         folder.mkdir(parents=True)
-        (folder / "22222222-3333-4444-5555-666666666666.jsonl").write_text("{}\n")
+        shutil.copy(THREAD / "returns-plan.jsonl", folder / "22222222-3333-4444-5555-666666666666.jsonl")
+        shutil.copy(THREAD / "returns-s2.jsonl", folder / "55555555-6666-7777-8888-999999999999.jsonl")
 
     def test_the_thread_of_a_task_is_the_fixtures(self):
         """`flowkit-board thread`: the golden answers of a made-up task, the ones an app is built against: its events, one
@@ -516,7 +519,7 @@ class BoardCommand(unittest.TestCase):
         self.thread_world()
         self.stub(f'touch "{self.tmp}/started"')
         before = {p: p.read_bytes() for p in self.claude.rglob("*") if p.is_file()}
-        plan = json.loads(self.board("thread", "returns", "--json").stdout)["events"][2]["ref"]
+        plan = next(e["ref"] for e in json.loads(self.board("thread", "returns", "--json").stdout)["events"] if e["kind"] == "close")
         for name, args in (("thread.json", ["--json"]), ("close.json", ["--json", "--close", plan]), ("brief.json", ["--brief", "--json"]),
                            ("thread.txt", []), ("close.txt", ["--close", plan]), ("brief.txt", ["--brief"])):
             out = self.board("thread", "returns", *args)
@@ -537,6 +540,12 @@ class BoardCommand(unittest.TestCase):
         file = json.loads(ticks.read_text())
         ticks.write_text(json.dumps({**file, "ticks": {**file["ticks"], "other|o-s1|a step.": True}}))
         self.assertEqual(token(), seen[0], "another task's tick is none of its own")
+        log = self.claude / "flowkit" / "ask" / "answers.jsonl"
+        lines = log.read_text().splitlines()
+        log.write_text("\n".join([line for line in lines if "toolu_01ReturnsLate" not in line] + [""]))
+        self.assertNotEqual(token(), seen[0], "a card less")
+        log.write_text("\n".join([line for line in lines if "TranscriptIsGone" not in line] + ["no json", "7", ""]))
+        self.assertEqual(token(), seen[0], "a line of the log that gives no card, and one of another shape, say nothing")
         for name, line in (("returns.md", "> told returns-s2 · 2026-12-02 10:00 · go on\n"), ("returns.thread.jsonl", '{"kind": "unfiled", "id": "a1a1a1a1", "filed": 1}\n')):
             with (self.claude / "stories" / name).open("a", encoding="utf-8") as f:
                 f.write(line)

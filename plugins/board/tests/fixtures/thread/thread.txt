@@ -1,5 +1,10 @@
 2026-12-01 09:00 asked for by Dana, chat · returns-plan
 2026-12-01 09:00 launched returns-plan · by shop-coordinator
+2026-12-01 09:20 returns-plan asked, you answered in the app:
+    How does the page say that a return is late?
+      A line under the order (Recommended)
+    Which label does the button have?
+      "Send back", as the letter to the customer says it
 2026-12-01 09:40 closed returns-plan [a0e5036912]: Planned the returns page in three slices and asked you to settle how long a return stays open. · Next: pending returns-s1
 2026-12-01 09:40 to do #1e54b97835: Settle how many days a return stays open.
 2026-12-01 09:40 to do #04200e8b0a: Send Dana the draft of the page (message to Dana)
@@ -28,6 +33,10 @@
     What is this step about, and what should I do about it?
   2026-12-01 14:25 sonnet:
     **Send it as it is.** Dana asked for the page, and the draft is ready.
+2026-12-01 14:30 returns-s2 asked, you answered in the terminal:
+    Which phones does the page have to fit?
+      The small one, The large one
+      (the tablet later)
 2026-12-01 14:40 watch shop!12: pipeline green [6cd9b4cac4]
 2026-12-01 14:40 to do #67c7a7f51f: Merge shop!12.
 2026-12-01 15:00 closed shop-coordinator [36da0408b7]: The number of days goes into the settings, not into the code: 30, and the job reads it.

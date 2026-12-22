@@ -1,6 +1,6 @@
-// flowkit-board thread: one task's events in order, from its story file, its thread file and the ticks (README
-// "`flowkit-board thread`"). Three files are read and nothing is written or started: no session is asked for, no other
-// story is read, so that a page can ask as often as it likes.
+// flowkit-board thread: one task's events in order, from its story file, its thread file, the ticks and the cards its
+// sessions asked the user (README "`flowkit-board thread`"). Those files are read and nothing is written or started: no
+// session is asked for, no other story is read, so that a page can ask as often as it likes.
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -24,13 +24,15 @@ import {
   threadOf,
   whoOf,
 } from '../hooks/model.ts'
+import { cardsIn } from './cards.mjs'
 import { tickedOf } from './ticked.mjs'
 
 const USAGE = `flowkit-board thread <story> [--json] [--brief | --close <ref>]
 
 What happened in one task, in order: the requests and launches its story file names, each session's close,
-each watch's end, the lines told to a session, its FOR ME steps as they were written and ticked, and every
-question asked about it with its replies. A line each; with --json one object.
+each watch's end, the lines told to a session, its FOR ME steps as they were written and ticked, every
+question asked about it with its replies, and what its sessions asked you, with your answers. A line each;
+with --json one object.
 --close prints one close (or watch's section) whole, by the \`ref\` its event has.
 --brief prints what a session needs before it answers about the task: its open steps, the last close and
 the last five questions.`
@@ -68,6 +70,12 @@ const text = path => {
 const body = text(`${root}/stories/${name}.md`)
 if (body === undefined) fail(`no story file named ${name}`)
 const filed = text(`${root}/stories/${name}${THREAD_FILE}`)
+let kept
+try {
+  kept = JSON.parse(text(`${root}/flowkit/sessions.json`))
+} catch {
+  // no sessions file: the closes name the task's sessions
+}
 const story = parseStory(name, body, 0, true)
 const ticked = tickedOf(story === undefined ? [] : [story], text(`${root}/flowkit/board-ticks.json`))
 
@@ -173,7 +181,7 @@ for (const { event, lines } of closes.values()) {
   event.did = didOf(parts)
 }
 
-// A question and a tick stand where they happened, not where they were written down: at most as low as a question's line in
+// A question, a tick and a card stand where they happened, not where they were written down: at most as low as a question's line in
 // the file (the end, without one), a tick below the line that wrote its step, and between the two where the fewest
 // lines contradict its time, those above it later and those below it earlier, the upper of two such places. The file's
 // own lines keep the file's order, which is the true one: a heading's minute is typed by its session, and some are hours off.
@@ -182,7 +190,12 @@ const ticks = Object.entries(ticked.ticks === undefined ? {} : ticked.tickedAt).
   return steps.has(id) ? [{ kind: 'step', at, what: ticked.drops[key] === true ? 'dropped' : 'ticked', id, text: steps.get(id), ref: null }] : []
 })
 const once = [...new Map(ticks.map(t => [`${t.id} ${t.at}`, t])).values()]
-for (const event of [...thread.questions.map(q => ({ kind: 'question', ...q })), ...once].sort((a, b) => a.at - b.at)) {
+// Its sessions: those flowkit's sessions file has under it, which may have no close yet, and those its closes name.
+const sessions = new Map()
+for (const [id, entry] of Object.entries(kept?.sessions ?? {})) if (entry?.story === name) sessions.set(id, null)
+for (const { event } of closes.values()) if (event.session) sessions.set(event.session, event.final ? null : event.name)
+const cards = cardsIn(root, sessions)
+for (const event of [...thread.questions.map(q => ({ kind: 'question', ...q })), ...once, ...cards].sort((a, b) => a.at - b.at)) {
   const { kind, id, at } = event
   const place = kind === 'question' ? events.findLastIndex(e => e.kind === 'place' && e.id === id) : -1
   const floor = kind === 'question' ? 0 : events.findIndex(e => e.kind === 'step' && e.id === id) + 1
@@ -204,7 +217,7 @@ const shown = events
 
 const mine = map => Object.entries(map ?? {}).filter(([key]) => key.startsWith(`${name}|`))
 const token = createHash('sha1')
-  .update(JSON.stringify([body, filed ?? null, mine(ticked.ticks), mine(ticked.tickedAt), mine(ticked.drops)]))
+  .update(JSON.stringify([body, filed ?? null, mine(ticked.ticks), mine(ticked.tickedAt), mine(ticked.drops), cards.map(c => c.id)]))
   .digest('hex')
   .slice(0, 16)
 const top = { version: THREAD_VERSION, story: name, token }
@@ -215,6 +228,10 @@ const lineOf = e => {
   if (e.kind === 'launched') return `launched ${e.name}${e.by === null ? '' : ` · by ${e.by.name ?? (e.by.kind === 'you' ? 'you' : 'a session')}`}`
   if (e.kind === 'asked') return `asked for by ${e.name}${e.where === null ? '' : `, ${e.where}`} · ${e.launch}`
   if (e.kind === 'told') return `told ${e.name}: ${e.text}`
+  if (e.kind === 'card') {
+    const said = e.questions.flatMap(q => [under(q.question ?? ''), under(q.answer ?? 'no answer', '      '), ...(q.notes === null ? [] : [under(`(${q.notes})`, '      ')])])
+    return [`${e.name ?? 'a session'} asked, you answered in the ${e.via}:`, ...said].join('\n')
+  }
   if (e.kind === 'step') return `${e.what === 'written' ? 'to do' : e.what} #${e.id}: ${e.text}`
   if (e.kind === 'watch') return `watch ${e.name}: ${e.what} [${e.ref}]`
   if (e.kind === 'close') return `${e.final ? 'final report' : `closed ${e.name}`} [${e.ref}]${e.did === null ? '' : `: ${e.did}`}${e.next.map(n => ` · Next: ${n.text}`).join('')}`

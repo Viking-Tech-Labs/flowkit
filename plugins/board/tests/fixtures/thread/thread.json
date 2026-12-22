@@ -1,7 +1,7 @@
 {
   "version": 1,
   "story": "returns",
-  "token": "5628d5fb8c7617c1",
+  "token": "b8af67f97d7625a9",
   "events": [
     {
       "kind": "asked",
@@ -19,6 +19,28 @@
         "name": "shop-coordinator",
         "session": "11111111-2222-3333-4444-555555555555"
       }
+    },
+    {
+      "kind": "card",
+      "at": 1796116800412,
+      "id": "toolu_01ReturnsLate",
+      "name": "returns-plan",
+      "session": "22222222-3333-4444-5555-666666666666",
+      "via": "app",
+      "questions": [
+        {
+          "header": "Late return",
+          "question": "How does the page say that a return is late?",
+          "answer": "A line under the order (Recommended)",
+          "notes": null
+        },
+        {
+          "header": "Label",
+          "question": "Which label does the button have?",
+          "answer": "\"Send back\", as the letter to the customer says it",
+          "notes": null
+        }
+      ]
     },
     {
       "kind": "close",
@@ -186,6 +208,22 @@
           "text": "**Send it as it is.** Dana asked for the page, and the draft is ready.",
           "name": "sonnet",
           "session": "44444444-5555-6666-7777-888888888888"
+        }
+      ]
+    },
+    {
+      "kind": "card",
+      "at": 1796135400700,
+      "id": "toolu_01ReturnsPhones",
+      "name": "returns-s2",
+      "session": "55555555-6666-7777-8888-999999999999",
+      "via": "terminal",
+      "questions": [
+        {
+          "header": "Phones",
+          "question": "Which phones does the page have to fit?",
+          "answer": "The small one, The large one",
+          "notes": "the tablet later"
         }
       ]
     },
