@@ -878,7 +878,7 @@ one afterwards, the last call winning; the text typed is the same either way. Th
 `~/.claude/stories/<story>.thread.jsonl`, a file that is never cut, with a `> question <id> · <time>`
 line in the story file, and so is every reply: what the turn that read it said from there on, which
 the Stop hook keeps whole, and each one `reply` adds. A turn that read several questions answers each
-with a `reply` of its own; the Stop hook then adds none for those. `flowkit-board thread <story>`
+with a `reply` of its own; the Stop hook adds none to a question its session has replied to. `flowkit-board thread <story>`
 prints a task's questions among its other events.
 
 New in 0.43.0, and not yet stable: a line `tell` types, into a session with a story or

@@ -224,7 +224,7 @@
       "resume": null,
       "final": false,
       "early": false,
-      "did": null,
+      "did": "The number of days goes into the settings, not into the code: 30, and the job reads it.",
       "next": [],
       "wrote": []
     },

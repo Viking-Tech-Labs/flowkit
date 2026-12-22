@@ -95,17 +95,23 @@ const partsOf = lines => {
   return { said, ...Object.fromEntries(Object.entries(blocks).map(([k, v]) => [k, written(v)])) }
 }
 // What a close did in one line: its `Did:` line, else the first item of its DONE that is not the state line a story's
-// close opens with ("code left … · safe to close this session: yes").
+// close opens with ("code left … · safe to close this session: yes") nor, where another follows, one that says what became
+// of a repo's branch ("app: branch x, committed yes, pushed yes"); or of what it says where it has no DONE (a note).
 const STATE = /\bsafe to close\b|^(?:story\b[^:]*:\s*)?code left\b/i
+const REPO = /\b(?:committed|pushed)\b|^(?:branch|merge)\b/i
 const ITEM = /^\s{0,3}(?:[-*•]|\d+[.)])\s+(.*)$/
-const didOf = ({ said, done }) => {
+const didOf = ({ said, done, rest }) => {
   const items = []
-  for (const line of (done ?? '').split('\n')) {
+  let isOpen = false
+  for (const line of (done ?? rest ?? '').split('\n')) {
     const item = ITEM.exec(line)?.[1]
-    if (item !== undefined || items.length === 0) items.push(item ?? line)
-    else items[items.length - 1] += ` ${line}`
+    const isBlank = line.trim() === ''
+    if (!isBlank && (item !== undefined || !isOpen)) items.push(item ?? line)
+    else if (!isBlank) items[items.length - 1] += ` ${line}`
+    isOpen = !isBlank
   }
-  const did = said.Did || items.find(i => i.trim() !== '' && !STATE.test(i.replace(/\*\*/g, '')))
+  const told = items.map(i => i.replace(/\*\*/g, '')).filter(i => !STATE.test(i))
+  const did = said.Did || (told.find(i => !REPO.test(i)) ?? told[0])
   return did === undefined ? null : aboutLine(did.replace(/\*\*/g, ''), DID_MAX) || null
 }
 

@@ -64,6 +64,8 @@ line to run in a shell of your own. The start is noted as made by the session th
   the `> about` line of what the task is for, whose link is none of the story's. A story's name
   has no dot: a dotted name beside it (`<story>.tests.md`, a text a close wrote for you such as
   `<story>.reply.md`) is never read as a story, even when it quotes a close (new in 0.7.0).
+- `~/.claude/stories/<story>.thread.jsonl`: the questions asked about the task and their replies, for the
+  export and `flowkit-board thread` (new in 0.26.0).
 - `claude agents --json --all`: interactive sessions by `status`, background ones by `state`.
   Called only while the board is open.
 - `~/.claude/session-stats/<session id>.json`, for the context and cost figures. The `handoff`
@@ -1094,8 +1096,9 @@ that you do not know: later releases add some.
 | `step` | a FOR ME step: `what` (`written`, `ticked` or `dropped`), `id`, `text` (its one line) and `ref` (the section that wrote it; `null` for a tick). A tick whose time is not known is not there |
 
 `did` is what a close did in one line of at most 300 characters: its `Did:` line, else the first item
-of its DONE that is not the state line a close opens with (`code left … · safe to close this session:
-yes`); `null` for neither. A review's findings are no event, nor are the lines other tools write.
+of its DONE that is neither the state line a close opens with (`code left … · safe to close this
+session: yes`) nor, where another follows, one that says what became of a branch (`committed yes, pushed
+yes`), or of what a section with no DONE says; `null` for none. A review's findings are no event, nor are the lines other tools write.
 
 The lines of the story file keep the file's order, which is the true one: the minute in a heading is
 typed by its session. A question and a tick stand where they happened: a question filed an hour

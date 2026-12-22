@@ -14,6 +14,7 @@ the story appends its close there at `/handoff:close` as a section:
     ## <session name> · <YYYY-MM-DD HH:MM>
     Session: <session id> · Repo: <path>
     Resume: cd <path> && claude -r <session id>
+    Did: <what it did, in one sentence>
     Next: started <name> | queued <name> | pending <name> | watching <name> | none
     [Prompt: <saved path> — launch: <launch line>]
     <its DONE / FOR ME / OPEN / LEFT, verbatim>

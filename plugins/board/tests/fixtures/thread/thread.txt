@@ -30,7 +30,7 @@
     **Send it as it is.** Dana asked for the page, and the draft is ready.
 2026-12-01 14:40 watch shop!12: pipeline green [6cd9b4cac4]
 2026-12-01 14:40 to do #67c7a7f51f: Merge shop!12.
-2026-12-01 15:00 closed shop-coordinator [36da0408b7]
+2026-12-01 15:00 closed shop-coordinator [36da0408b7]: The number of days goes into the settings, not into the code: 30, and the job reads it.
 2026-12-01 15:10 dropped #67c7a7f51f: Merge shop!12.
 2026-12-01 17:00 final report [fda414cfe4]: The chain reached its end: !12 merged, the page is on staging.
 2026-12-01 17:00 to do #f487e6d647: Try a return on your phone (optional)

@@ -2477,8 +2477,8 @@ flowkit-session reply <hand-over id> <text>
 
 A reply to a hand-over, on stdin with `-`: a later one, or one for each where a turn read several.
 It is kept with the hand-over's others, beside every story it is filed under, whole. The Stop hook
-keeps the text of the turn that read a hand-over as its reply by itself; for one that has a reply by
-then, given in that turn, it adds none. Prints the id (exit 0); exit 5 with one line: `no hand-over
+keeps the text of the turn that read a hand-over as its reply by itself; to one the session has
+replied to by then it adds none. Prints the id (exit 0); exit 5 with one line: `no hand-over
 <id> is recorded`.
 """,
 }
@@ -2838,9 +2838,10 @@ def thread_filed(hid):
 def thread_add(slug, rows):
     """Lines appended to a story's thread file in one write, each with when it was (`filed`, epoch ms). The file is never
     cut nor written again: what the user asked about a task, and what came back, stays with it."""
-    now = int(time.time() * 1000)
-    with open(STORIES / f"{slug}{THREAD}", "ab") as f:
-        f.write(b"".join(json.dumps({**row, "filed": now}, ensure_ascii=False).encode() + b"\n" for row in rows))
+    now, path = int(time.time() * 1000), STORIES / f"{slug}{THREAD}"
+    cut = path.is_file() and not path.read_bytes().endswith(b"\n")  # a write that was killed: the line after it stays whole
+    with open(path, "ab") as f:
+        f.write(b"\n" * cut + b"".join(json.dumps({**row, "filed": now}, ensure_ascii=False).encode() + b"\n" for row in rows))
 
 
 def thread_file(row, about, replies=()):
@@ -3021,8 +3022,8 @@ def turn_handovers(rows, mine):
     return read, 0, seen
 
 
-def handover_replies():
-    """handover-replies.jsonl's ids: the hand-overs whose reply is kept."""
+def handover_replies(sid):
+    """The hand-overs that handover-replies.jsonl has a reply of the session `sid` to, by their ids."""
     try:
         lines = HANDOVER_REPLIES.read_bytes().split(b"\n")
     except OSError:
@@ -3030,7 +3031,8 @@ def handover_replies():
     found = set()
     for line in lines:
         with contextlib.suppress(ValueError, AttributeError):
-            found.add(json.loads(line).get("id"))
+            row = json.loads(line)
+            found.update([row.get("id")] if row.get("session") == sid else [])
     return found
 
 
@@ -3068,10 +3070,10 @@ def whole_text(rows):
 
 
 def handover_reply(sid):
-    """Entry 34 (amends decision 122): once a turn of `sid` ends, each hand-over to it that the turn read and that has no
-    reply yet gets what the turn said from there on as its reply (reply_put; `at` when its last text was written, epoch
+    """Entry 34 (amends decision 122): once a turn of `sid` ends, each hand-over to it that the turn read and that it has not
+    replied to yet gets what the turn said from there on as its reply (reply_put; `at` when its last text was written, epoch
     ms). The board shows it, and a hand-over that no launch is tied to reads answered."""
-    kept = handover_replies()
+    kept = handover_replies(sid)
     mine = {r["id"]: r for r in handovers() if r.get("session") == sid and r["id"] not in kept}
     path = next(CLAUDE.glob(f"projects/*/{sid}.jsonl"), None) if mine and SAFE.match(sid) else None
     rows = transcript_tail(path, HANDOVER_BACK) if path else []
@@ -3081,7 +3083,7 @@ def handover_reply(sid):
     if not text or at is None:
         return
     with handover_lock():
-        kept = handover_replies()  # again, under the lock: a `reply` may have come since
+        kept = handover_replies(sid)  # again, under the lock: a `reply` may have come since
         for hid in read.keys() - kept:
             reply_put(hid, at, text, whole_text(rows[seen[hid]:]) or text, read[hid].get("name"), sid)
 
@@ -3964,7 +3966,7 @@ def api_ok_hook():
         subprocess.Popen([sys.executable, __file__, "reconnect", sid], start_new_session=True,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     # a hand-over to it whose reply is not kept yet: the turn that ended may have answered it (handover_reply)
-    if SAFE.match(sid) and {r["id"] for r in handovers() if r.get("session") == sid} - handover_replies():
+    if SAFE.match(sid) and {r["id"] for r in handovers() if r.get("session") == sid} - handover_replies(sid):
         subprocess.Popen([sys.executable, __file__, "handover-reply", sid], start_new_session=True,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 

@@ -5727,8 +5727,12 @@ esac
             said(at + 6, "m1", "Of the first."),
             {"type": "attachment", "timestamp": stamp(at + 7), "attachment": {"type": "queued_command", "prompt": "Two [hand-over 4567cdef]\nThree [hand-over 89abcdef]"}},
             said(at + 8, "m2", "Of the others."), said(at + 9, "m3", "All done."))))
+        mine = self.tmp / "claude" / "sessions" / f"{os.getpid()}.json"  # the asked session itself replies
+        mine.parent.mkdir(exist_ok=True)
+        mine.write_text(json.dumps({"pid": os.getpid(), "sessionId": sid, "name": "coord", "status": "busy", "kind": "interactive"}))
         out = self.reach("reply", "89abcdef", "-", stdin="  Of the third:\n" + "y" * 4100 + "\n")
         self.assertEqual((out.returncode, out.stdout), (0, "89abcdef\n"), out.stderr)
+        mine.unlink()
         self.handoff("handover-reply", sid)
         rows = {r["id"]: r for r in map(json.loads, replies.read_text().splitlines())}
         self.assertEqual({hid: (r["text"][:20], r.get("whole", "")[:40]) for hid, r in rows.items()}, {
@@ -5740,6 +5744,21 @@ esac
         self.assertEqual(self.said("reply", "0123abcd", "Later: it is."), (0, "0123abcd"))
         self.assertEqual({k: v for k, v in self.thread("st")[-1].items() if k != "at"},
                          {"kind": "reply", "id": "0123abcd", "text": "Later: it is.", "name": None, "session": None}, "from outside any session")
+        # another session's reply before the turn ended takes nothing from the asked one's own
+        hands.write_text(hands.read_text() + json.dumps({"id": "fedcba98", "at": (at + 20) * 1000, "session": sid, "name": "coord",
+                                                         "workspace": "default", "text": "Four"}) + "\n")
+        self.assertEqual(self.said("about", "fedcba98", "st"), (0, "fedcba98"))
+        self.assertEqual(self.said("reply", "fedcba98", "From st-s1: it is."), (0, "fedcba98"))
+        with path.open("a") as f:
+            for r in ({"type": "user", "timestamp": stamp(at + 21), "message": {"content": "Four [hand-over fedcba98]"}}, said(at + 22, "m4", "Told.")):
+                f.write(json.dumps(r) + "\n")
+        with (stories / "st.thread.jsonl").open("a") as f:
+            f.write('{"kind": "reply", "id": "012')  # a write that was killed
+        self.handoff("handover-reply", sid)
+        lines = (stories / "st.thread.jsonl").read_text().splitlines()
+        self.assertEqual([(r["id"], r["text"]) for r in (json.loads(lines[-3]), json.loads(lines[-1]))],
+                         [("fedcba98", "From st-s1: it is."), ("fedcba98", "Told.")], "both, and a line of its own")
+        (stories / "st.thread.jsonl").write_text("\n".join(lines[:-2] + lines[-1:]) + "\n")
         hands.unlink()
         self.assertEqual(self.said("reply", "0123abcd", "And later still."), (0, "0123abcd"), "filed: its thread has it for good")
         self.assertEqual(self.said("reply", "89abcdef", "x"), (5, "no hand-over 89abcdef is recorded"))
