@@ -8,6 +8,7 @@ holder's recorded close, its death or half an hour idle. The numbers live in
 declares no resources. State lives under `${CLAUDE_CONFIG_DIR:-~/.claude}/capacity/`."""
 import argparse
 import contextlib
+import difflib
 import fcntl
 import functools
 import importlib.util
@@ -90,6 +91,12 @@ DEVICE = re.compile(r"device", re.I)  # anywhere in a gate: a device test
 NEEDS = re.compile(r"(?:^|\s{2,})Needs:\s*(.*?)\s*(?=\s{2,}\S+:|$)", re.M)  # a prompt header's resources
 LEFT = re.compile(r"(?:^|\s{2,})Left:\s*(\d+)", re.M)  # a prompt header's slices left after this one
 KIND = re.compile(r"(?:^|\s{2,})Kind:\s*([A-Za-z0-9][A-Za-z0-9._-]*)", re.M)  # a prompt header's kind of work
+FOR_TEST = re.compile(r"(?:^|[ \t]{2,})For-test:[ \t]*(.*?)[ \t]*$", re.M)  # the tests of the user's it serves, one a line, to its end
+TEST_ARG = re.compile(r"([A-Za-z0-9][A-Za-z0-9_-]*)#[ \t]*([^#\s·][^·\r\n]*?)[ \t]*(?:·.*)?")  # <queue>#<item>; `·` parts a line's fields
+STAGING = ("purpose", "serves", "phase", "readyAt", "readyUntil", "steps", "part")  # what a lease says of the tests its holder
+# serves: the same on every lease of one session
+READY_MINUTES = 60  # how long staged devices wait for the user's Start
+RESULT_MAX = 200  # characters of the user's words a test line's state keeps, and of a part's
 SESSION_LINE = re.compile(r"^Session: ([0-9a-f-]{36})\b", re.M)  # a recorded close names its session
 HEADING = re.compile(r"^## (.+?) · \d{4}-\d\d-\d\d", re.M)  # a close section, or the reporter's final report
 PROMISED = re.compile(r"^Next: (?:spawned|started|watching) (.*)$", re.M)  # the sessions a close launched, the watches it registered
@@ -743,14 +750,15 @@ def write_json(path, data):
 
 
 def log(event, t=None, **fields):
-    """One line in capacity/log.jsonl: take, release, free, reclaim, hold, stop."""
+    """One line in capacity/log.jsonl: take, release, free, reclaim, hold, stop, ready, testing, result."""
     state_dir().mkdir(parents=True, exist_ok=True)
     with open(state_dir() / "log.jsonl", "a") as f:
         f.write(json.dumps({"t": round(now() if t is None else t, 3), "event": event, **fields}) + "\n")
 
 
 def leases():
-    """Resource name -> its lease: session, name, story, tree, taken, why (and until for a test hold)."""
+    """Resource name -> its lease: session, name, story, tree, taken, why (and until for a test hold, STAGING for one
+    that says whose tests it serves)."""
     out = {}
     for path in sorted((state_dir() / "resources").glob("*.json")):
         try:
@@ -857,17 +865,33 @@ def unleave(names):
     return gone
 
 
-def take(rows, sid, names, why="take", t=None):
+def take(rows, sid, names, why="take", t=None, for_test=()):
     """All of names for sid, or none of them: (exit code, message). Refused while sid holds anything
     outside names, so a session never waits for more while holding some (no hold-and-wait), and
-    when what names imply would make sid's chain one chain too many of a kind with a `cap` (capped)."""
+    when what names imply would make sid's chain one chain too many of a kind with a `cap` (capped).
+    for_test: the words of `--for-test` (said_tests), whose tests what sid holds serves: a test is added to
+    those it serves, `none` clears them first; on names sid holds already that is all it does. What it takes
+    says what its other leases say (STAGING)."""
     t = now() if t is None else t
+    purpose, tests, stray = said_tests(for_test)
+    if stray:
+        return 2, f"take --for-test takes <queue>#<item>, or none: {', '.join(stray)}"
     who = holder(rows, sid)
     cfg = load_config()
     with lock():
         refresh(rows, t)
         held = leases()
         mine = {n for n, lease in held.items() if lease["session"] == sid}
+        own = staged(held, sid)
+        if any(word.strip().lower() == "none" for word in for_test):
+            own = {"purpose": "none"}
+        if tests:
+            serves = own.get("serves", [])
+            own = {**own, "purpose": "you", "serves": serves + [test for test in tests if not any(same(test, s) for s in serves)]}
+        if purpose and names <= mine:
+            restage(held, sid, own)
+            write_status(rows, t)
+            return 0, f"{', '.join(sorted(names))}{serves_words(own)}"
         mine -= {section.get("checkout") for section in cfg["repos"].values()}  # its launch took it for it
         if mine - names:
             return 3, (f"holding {', '.join(sorted(mine - names))} outside the set: release it first, "
@@ -884,12 +908,203 @@ def take(rows, sid, names, why="take", t=None):
         for name in sorted(names - mine):
             write_json(state_dir() / "resources" / f"{name}.json",
                        {"session": sid, **who, "taken": t, "why": why})
-            log("take", t, resource=name, session=sid, holder=who["name"], why=why)
+            log("take", t, resource=name, session=sid, holder=who["name"], why=why,
+                **({"purpose": own["purpose"]} if own else {}))
+        if own:
+            restage(leases(), sid, own)
         unleave(names - mine)
         write_status(rows, t)
         down = "".join(f"; {n} was stopped at {clock(m['at'])}, left free: start it first"
                        for n, m in sorted(stamps().items()) if n in names - mine and m.get("state") == "stopped")
-    return 0, f"took {', '.join(sorted(names))}{down}"
+    return 0, f"took {', '.join(sorted(names))}{serves_words(own)}{down}"
+
+
+# ---- the tests of the user's that what a session holds serves: staged, started, their results ----
+
+def staged(held, sid):
+    """What sid's leases say of the tests they serve (STAGING): {} where they say nothing."""
+    return next(({k: lease[k] for k in STAGING if k in lease} for _, lease in sorted(held.items())
+                 if lease["session"] == sid and lease.get("purpose")), {})
+
+
+def restage(held, sid, own):
+    """Under the lock: own as what every lease of sid says of the tests it serves."""
+    for name, lease in held.items():
+        if lease["session"] == sid:
+            write_json(state_dir() / "resources" / f"{name}.json",
+                       {**{k: v for k, v in lease.items() if k not in STAGING}, **own})
+
+
+def sat(own):
+    """own once a sitting is over: no test of it is on the devices any more; its results and its steps stay."""
+    return {**{k: v for k, v in own.items() if k not in ("phase", "readyAt", "readyUntil", "part")},
+            "serves": [{k: v for k, v in s.items() if k != "readyAt"} for s in own["serves"]]}
+
+
+def to_test(s):
+    """Whether a served test is still to be tested by its line: it has one, not passed, merged or dropped."""
+    return line_stage(s["queue"], s["item"]) not in (None, "passed", "merged", "dropped")
+
+
+def phase_of(lease):
+    """How far a hold that serves tests is: `ready` and `testing` as it says, else `preparing` until each test has
+    passed on it; None for that, and for a hold that serves none."""
+    if lease.get("purpose") != "you":
+        return None
+    return lease.get("phase") or ("preparing" if any(s.get("result") != "passed" for s in lease["serves"]) else None)
+
+
+def for_words(r, said="for you", tests=None):
+    """What a line says of whom a queued launch serves: the first test and how many more; "" where that is not said."""
+    if r.get("purpose") != "you":
+        return " · for its own check" if r.get("purpose") == "none" else ""
+    items = [s["item"] for s in tests or r["serves"]]
+    return f" · {said}: {items[0]}" + (f" (+{len(items) - 1} more)" if len(items) > 1 else "")
+
+
+def serves_words(r):
+    """for_words of a hold (a lease, or its row in status.json), with how far its tests are."""
+    phase = phase_of(r)
+    said = {"ready": f"ready for you until {clock(r.get('readyUntil') or 0)}", "testing": "you are testing",
+            "preparing": "being prepared for you", None: "you passed"}[phase]
+    left = [s for s in r.get("serves") or [] if s.get("result") != "passed" and (s.get("readyAt") or phase == "preparing")]
+    return for_words(r, said, left) + (f" · part: {r['part']}" if r.get("part") else "")
+
+
+def one_line(text, most=RESULT_MAX):
+    """text as one field of a test line: white space and control characters one space, `·` a comma, cut to most characters."""
+    line = " ".join("".join(" " if unicodedata.category(c) == "Cc" else "," if c == "·" else c for c in text or "").split())
+    return line if len(line) <= most else line[:most - 1].rstrip() + "…"
+
+
+def ready(rows, sid, tests=(), minutes=None, steps="", part="", t=None, starts=False):
+    """`ready`, the holder's word that its devices are staged for the user: (exit code, message). With nothing
+    staged a new staging: `readyAt` now, `readyUntil` minutes on, and on the devices every test it serves but
+    one with a pass on the hold and one its line has no test left for (to_test); refused when that is none. While one is `ready` or
+    `testing` it is that sitting still: its times stay, and of the tests only one never staged goes on the devices. A test
+    named in tests goes on them again, its result gone; steps and part replace theirs where given. The line of a test
+    that goes on them turns `ready to test` unless it waits on the user already; none is ever added. starts: the
+    user has started already (`testing` by the holder)."""
+    t = now() if t is None else t
+    with lock():
+        refresh(rows, t)
+        held = leases()
+        mine = sorted(n for n, lease in held.items() if lease["session"] == sid)
+        own = staged(held, sid)
+        if not mine:
+            return 1, 'this session holds nothing: `flowkit-capacity take <names> --for-test "<queue>#<item>"` first'
+        take_it = f'`flowkit-capacity take {",".join(mine)} --for-test "<queue>#<item>"`'
+        if not own.get("serves"):
+            return 1, f"what this session holds serves no test of the user's: {take_it} says which, then ready again"
+        strange = [f"{x['queue']}#{x['item']}" for x in tests if not any(same(x, s) for s in own["serves"])]
+        if strange:
+            return 1, f"this session does not serve {', '.join(strange)}: {take_it} adds a test"
+        gone = [x for x in tests if line_stage(x["queue"], x["item"]) is None]
+        if gone:
+            return 1, "; ".join(unlined(gone))
+        sitting = own.get("phase")
+        if not sitting:
+            own = sat(own)
+
+        def goes(s):
+            if tests:
+                return any(same(x, s) for x in tests) and bool(s.get("result") or not s.get("readyAt"))
+            return not s.get("readyAt") and not (s.get("result") if sitting else s.get("result") == "passed") and to_test(s)
+        new = [s for s in own["serves"] if goes(s)]
+        if not sitting and not new:
+            why = [f"{s['item']} ({s.get('result') or line_stage(s['queue'], s['item']) or 'no such line'})" for s in own["serves"]]
+            return 1, f"no test it serves is left to test: {', '.join(why)}; name one to stage it all the same"
+        own["serves"] = [{"queue": s["queue"], "item": s["item"], "readyAt": t} if s in new else s for s in own["serves"]]
+        own.update({k: v for k, v in (("steps", steps), ("part", one_line(part))) if v})
+        if not sitting:
+            own.update({"phase": "ready", "readyAt": t, "readyUntil": t + (minutes or READY_MINUTES) * 60})
+        if starts:
+            own = {**{k: v for k, v in own.items() if k != "readyUntil"}, "phase": "testing"}
+        for s in new:
+            if line_stage(s["queue"], s["item"]) not in YOURS:
+                testq_set(s["queue"], s["item"], t, state="ready to test", eta="")
+        restage(held, sid, own)
+        log("testing" if starts else "ready", t, session=sid, holder=held[mine[0]].get("name", ""), resources=mine,
+            serves=own["serves"], readyAt=own["readyAt"], readyUntil=own.get("readyUntil"), part=own.get("part"),
+            taken=min(held[n].get("taken", t) for n in mine))
+        write_status(rows, t)
+    return 0, f"{', '.join(mine)}{serves_words(own)}"
+
+
+def testing(rows, me, test=None, t=None):
+    """`testing <queue>#<item>`, the user's Start: every hold that serves the test and is `ready` turns `testing`, with no
+    clock; (exit code, message), refused with who has the test where none is ready, so that a press that comes late never
+    lands on another rig's. Without a test the holder's own word (me), from `preparing` too."""
+    t = now() if t is None else t
+    if test is None:
+        return ready(rows, me.get("sessionId"), t=t, starts=True)
+    with lock():
+        refresh(rows, t)
+        held = leases()
+        serve = {lease["session"]: n for n, lease in held.items() if any(same(test, s) for s in lease.get("serves") or [])}
+        on = {sid: n for sid, n in serve.items() if held[n].get("phase") in ("ready", "testing")}
+        if not on:
+            return 1, f"{test['item']} is not ready for you: " + ("; ".join(
+                f"{n} is held by {held[n].get('name') or sid}{serves_words(held[n])}" for sid, n in serve.items())
+                or "no session holds a device for it")
+        for sid, n in on.items():
+            own = staged(held, sid)
+            if own["phase"] == "ready":
+                own = {**{k: v for k, v in own.items() if k != "readyUntil"}, "phase": "testing"}
+                restage(held, sid, own)
+                log("testing", t, session=sid, holder=held[n].get("name", ""), by=runner(me),
+                    resources=sorted(x for x, lease in held.items() if lease["session"] == sid), serves=own["serves"], readyAt=own["readyAt"])
+        write_status(rows, t)
+        held = leases()
+    return 0, "; ".join(f"{n}{serves_words(held[n])}" for n in on.values())
+
+
+def result(rows, test, passed, words, me, t=None):
+    """`result <queue>#<item> passed|failed`, the user's: the test's line says `passed`, or `fixing` with their words, and
+    the holds that serve the test keep the result, which outlives the line's words (a watch rewrites them at every push).
+    Their first result is a Start; once every test on the devices has one, or a line with none left, the sitting is
+    over (sat). Types nothing. (exit code, message), refused for a queue with no such line."""
+    t = now() if t is None else t
+    with lock():
+        refresh(rows, t)
+        if line_stage(test["queue"], test["item"]) is None:
+            return 1, unlined([test])[0]
+        said, words = "passed" if passed else "fixing", one_line(words)
+        testq_set(test["queue"], test["item"], t, state=said + (f": {words}" if words else ""), eta="")
+        held, over = leases(), []
+        for sid in sorted({lease["session"] for lease in held.values() if any(same(test, s) for s in lease.get("serves") or [])}):
+            own = staged(held, sid)
+            own["serves"] = [{**s, "result": "passed" if passed else "failed"} if same(test, s) else s for s in own["serves"]]
+            if own.get("phase"):
+                if any(s.get("readyAt") and not s.get("result") and to_test(s) for s in own["serves"]):
+                    own = {**{k: v for k, v in own.items() if k != "readyUntil"}, "phase": "testing"}
+                else:
+                    own = sat(own)
+                    over.append(next(lease.get("name") or sid for lease in held.values() if lease["session"] == sid))
+            restage(held, sid, own)
+        log("result", t, story=test["queue"], item=test["item"], result="passed" if passed else "failed", by=runner(me))
+        write_status(rows, t)
+    return 0, f"{test['item']} · {said}{f': {words}' if words else ''}" + (
+        f" · every test on {', '.join(over)}'s devices has its result" if over else "")
+
+
+def served(rows, t):
+    """Every test a hold that still stands serves, for the reminders: (queue, item) -> how far it is (`ready` while it is on
+    the devices and waits for the user's Start, else the hold's phase), since when it is on them, and until when it waits.
+    Of two holds that serve one test the one that is further."""
+    serve = [lease for _, lease in sorted(leases().items()) if lease.get("purpose") == "you"]
+    closed, out, order = stories()[1] if serve else (), {}, ("ready", "testing", "preparing", None)
+    for lease in serve:
+        if why_free(lease, rows, closed, t):
+            continue
+        for s in lease["serves"]:
+            phase = phase_of(lease)
+            if phase == "ready" and not (s.get("readyAt") and to_test(s)):
+                phase = "preparing"
+            key = s["queue"], s["item"]
+            if key not in out or order.index(phase) < order.index(out[key][0]):
+                out[key] = phase, s.get("readyAt"), lease.get("readyUntil")
+    return out
 
 
 def release(rows, sid, names=None, t=None, left=""):
@@ -966,7 +1181,9 @@ def status_data(rows, t):
     first, each launch with its group (GROUPS), and the open watches. A free resource the minute pass stopped, or could not stop, carries that stamp
     as `stop` until its next lease, or until a session runs a command on it without one; one it
     stopped carries it under the user's test hold too. A resource has its label, the kind its
-    holder counts as and the build a session left on it."""
+    holder counts as, the build a session left on it and whose tests its holder serves: `purpose`, the
+    tests, and how far they are (phase_of, `readyAt`, `readyUntil`, `steps`, `part`); a queued launch has the first two,
+    as its brief says them now."""
     cfg = load_config()
     found = chains(rows, t, cfg=cfg)
     used = slots(cfg, found)
@@ -982,9 +1199,14 @@ def status_data(rows, t):
                           "stop": {"state": mark["state"], "at": mark.get("at"),
                                    "code": code_text(mark.get("code")) if mark["state"] == "failed" else None}
                           if stop else None,
-                          "label": label_of(cfg, name), "kind": (implied(cfg, [name]) or [None])[0], "left": notes.get(name)})
+                          "label": label_of(cfg, name), "kind": (implied(cfg, [name]) or [None])[0], "left": notes.get(name),
+                          "purpose": lease and lease.get("purpose"), "phase": lease and phase_of(lease),
+                          "serves": [{"queue": s["queue"], "item": s["item"], "readyAt": s.get("readyAt"), "result": s.get("result")}
+                                     for s in lease and lease.get("serves") or []],
+                          **{k: lease and lease.get(k) for k in ("readyAt", "readyUntil", "steps", "part")}})
     waiting = entries()
     plan = forecast(cfg, found, waiting, [], t) if waiting else {}
+    said = {e["id"]: serving(e) for e in waiting}
     return {"version": STATUS_VERSION, "at": t, "agents": "unknown" if rows is None else "known",
             "slots": cfg["slots"], "used": used and used["used"], "caps": cap_counts(cfg, found),
             "repos": [{"path": path, **counts} for path, counts in sorted(used["repos"].items())] if used else [],
@@ -993,7 +1215,8 @@ def status_data(rows, t):
                        "needs": sorted(e.get("needs", [])), "left": e.get("left"), "queued": e.get("queued"),
                        "by": e.get("by", ""), "continuation": bool(e.get("continuation")), "why": e.get("why", ""),
                        "first": bool(e.get("first")), "over_cap": bool(e.get("over_cap")), "group": group(cfg, e, t),
-                       "asked": e.get("asked") or None,
+                       "asked": e.get("asked") or None, "purpose": said[e["id"]][0],
+                       "serves": [{"queue": s["queue"], "item": s["item"]} for s in said[e["id"]][1]],
                        "eta": plan[("queue", e["id"])]["start"] or e.get("eta"),
                        **({"waits": e["waits"]} if e.get("waits") else {})} for e in waiting],
             "watches": watches()}
@@ -1077,12 +1300,13 @@ def status_lines(data, rows=None):
             lines.append(f"resource {name} · held for you until {clock(r['until'])} (test hold){stop}{build}")
         else:
             lines.append(f"resource {name} · held by {r['holder'] or r['session']}"
-                         f"{' (' + r['story'] + ')' if r['story'] else ''} since {clock(r['since'])} ({r['why']}){build}")
+                         f"{' (' + r['story'] + ')' if r['story'] else ''} since {clock(r['since'])} ({r['why']}){serves_words(r)}{build}")
     wait =load_config()["wait_minutes"] * 60 if data["queue"] else 0
     for n, q in enumerate(sorted(data["queue"], key=lambda q: GROUPS.index(q["group"])), 1):
         lines.append(f"queue {'' if q['group'] == 'queue' else q['group'] + ' '}#{n} {q['name']}"
                      f"{' (' + q['story'] + ')' if q['story'] else ''} · id={q['id']} · {q['why']}"
-                     f"{' · needs ' + ', '.join(q['needs']) if q['needs'] else ''} · queued {clock(q['queued'])} by {q['by']}"
+                     f"{' · needs ' + ', '.join(q['needs']) if q['needs'] else ''}{for_words(q)}"
+                     f" · queued {clock(q['queued'])} by {q['by']}"
                      f" · ~{clock(max(q['eta'], after['until']) if after else q['eta'])}"
                      f"{' · priority from ' + clock(q['queued'] + wait) if q['group'] == 'queue' else ''}")
     for w in data["watches"]:
@@ -1134,6 +1358,56 @@ def prompt_kind(path):
     the header only."""
     kind = KIND.search(prompt_head(path))
     return kind.group(1).lower() if kind else ""
+
+
+def test_arg(text):
+    """A test as a brief and the verbs name it, `<queue>#<item>`, as {queue, item}: the queue ends at the first `#`,
+    the item at a `·`, which no item holds. None for what is not one."""
+    m = TEST_ARG.fullmatch(text.strip())
+    return {"queue": m.group(1), "item": m.group(2)} if m else None
+
+
+def said_tests(words):
+    """Whom words say a hold serves (a brief's `For-test:` lines, `take --for-test`), as (purpose, tests, the words that are
+    neither a test nor `none`): `you` with each test once, `none` for that word alone, None where nothing is said."""
+    tests, stray = [], []
+    for word in words:
+        test = test_arg(word)
+        if test and test not in tests:
+            tests.append(test)
+        elif not test and word.strip().lower() != "none":
+            stray.append(word.strip())
+    return "you" if tests else "none" if len(stray) < len(words) else None, tests, stray
+
+
+def prompt_tests(path):
+    """said_tests of a prompt's `For-test:` lines, read from the header only."""
+    return said_tests(FOR_TEST.findall(prompt_head(path)))
+
+
+def same(a, b):
+    return (a["queue"], a["item"]) == (b["queue"], b["item"])
+
+
+def carried(tests, before):
+    """tests, each with the result that before, the tests a chain's closer served, has for it."""
+    return [{**test, **{"result": b["result"] for b in before if same(b, test) and b.get("result")}} for test in tests]
+
+
+def whom(purpose, tests):
+    """What a lease and a queue entry say of whom they serve: nothing for a brief that says nothing."""
+    return {"purpose": purpose, "serves": tests} if purpose else {}
+
+
+def serving(e):
+    """Whom queued launch e serves, as (purpose, tests): its brief's `For-test:` lines as they read now, a line added or
+    changed since the gate included; for a silent brief what its chain's closer handed it, and with the
+    prompt gone what the gate read."""
+    path = e.get("prompt") or ""
+    purpose, tests, _ = prompt_tests(path)
+    if purpose or os.path.isfile(path) and not e.get("handed"):
+        return purpose, carried(tests, e.get("serves") or [])
+    return e.get("purpose"), e.get("serves") or []
 
 
 def entries(flying=False):
@@ -1453,6 +1727,9 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
     if one:
         needs.add(one)
     work = prompt_kind(prompt) if prompt else ""
+    purpose, tests, stray = prompt_tests(prompt) if prompt else (None, [], [])
+    for line in [f"For-test: {word} is not <queue>#<item>: ignored" for word in stray] + unlined(tests):
+        print(f"capacity: {line}", file=sys.stderr)
     if work and cfg["weights"] and work not in cfg["weights"]:
         print(f"capacity: Kind: {work} has no weight line in {config_path()}: counted as unmarked", file=sys.stderr)
     elif prompt and not work and cfg["weights"]:
@@ -1508,6 +1785,13 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
             else:
                 why = room
         mine = {n for n, lease in leased.items() if sid and lease["session"] == sid}
+        # a next slice that takes over a device its closer held for a test of the user's goes on with that test
+        before = next((leased[n]["serves"] for n in sorted(needs & mine) if leased[n].get("purpose") == "you"), []) if cont else []
+        before = [{k: v for k, v in test.items() if k != "readyAt"} for test in before]
+        handed = bool(before) and not purpose
+        serves = whom("you", before) if handed else whom(purpose, carried(tests, before))
+        if work == "test" and not serves and "test" in implied(cfg, needs):
+            print(f"capacity: {prompt} has no For-test: line in its header: whose test its devices are for is not said", file=sys.stderr)
         slot_wait, wanted = False, set()
         for e in earlier:  # in line, as the drain: behind one that has waited the limit for a slot, none has room
             if on_cap(e):
@@ -1551,6 +1835,7 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
                         "over_cap": over_cap, "launcher": me.get("name") or "", "why": why, "eta": start,
                         "work": work, **({"watch": watch} if watch else {}), **({"creator": creator} if creator else {}), **mark,
                         **({"about": about} if about else {}), **({"asked": asked} if asked else {}),
+                        **serves, **({"handed": True} if handed else {}),
                         **({"retry": t + RETRY, **({"waits": waits} if waits else {"tries": 1})} if forced else {})})
             log("queue", t, id=seq, name=name, story=story, tree=tree, needs=sorted(needs), why=why, by=by,
                 repo=repo_of(tree), left=left, launcher=me.get("name") or "", held=held, eta=start, work=work,
@@ -1560,7 +1845,7 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
         kind = "continuation" if cont else "watch launch" if watch else "new chain"
         if dry:
             return 0, f"{kind}{', takes ' + ', '.join(sorted(needs)) if needs else ''}"
-        reserve(pid, tree, story, name, needs, t, sid if cont else None, work)
+        reserve(pid, tree, story, name, needs, t, sid if cont else None, work, serves)
         log("launch", t, name=name, story=story, tree=tree, needs=sorted(needs), kind=kind, by=by,
             repo=repo_of(tree), left=left, launcher=me.get("name") or "", held=held, work=work,
             **({"watch": watch} if watch else {}))
@@ -1568,15 +1853,17 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
     return 0, kind
 
 
-def reserve(pid, tree, story, name, needs, t, closer=None, work=""):
+def reserve(pid, tree, story, name, needs, t, closer=None, work="", serves=None):
     """Under the lock: the launching/<pid>.json marker (with the launch's kind of work), and needs
-    leased to launch:<pid> (the closer's own leases among them handed over), their build notes gone."""
+    leased to launch:<pid> (the closer's own leases among them handed over), their build notes gone.
+    serves: whose tests the launch serves (whom), on each lease; what a closer had staged is not: its successor says so."""
     write_json(state_dir() / "launching" / f"{pid}.json", {"tree": tree, "story": story, "name": name, "work": work})
     for n in sorted(needs):
         write_json(state_dir() / "resources" / f"{n}.json",
-                   {"session": f"{LAUNCH}{pid}", "name": name, "story": story, "tree": tree, "taken": t, "why": "launch"})
+                   {"session": f"{LAUNCH}{pid}", "name": name, "story": story, "tree": tree, "taken": t, "why": "launch",
+                    **(serves or {})})
         log("take", t, resource=n, session=f"{LAUNCH}{pid}", holder=name, why="launch",
-            **({"from": closer} if closer else {}))
+            **({"from": closer} if closer else {}), **({"purpose": serves["purpose"]} if serves else {}))
     unleave(needs)
 
 
@@ -1585,7 +1872,8 @@ def launched(rows, pid, name=None, t=None, queued=None, waits=None):
     holds goes to that session's id; without, or when `claude agents` does not list it, it goes
     back. The launching/ marker goes either way: the session, once listed, holds its own slot. A
     drained launch's queue entry, in flight under that pid, goes with the name and is queued again
-    without (requeue). queued: the id of the entry a drained launch gives back; when that entry is
+    without (requeue). A lease that says nothing of whom it serves (a drain of 0.51.0 or older wrote
+    it) gets it from that entry. queued: the id of the entry a drained launch gives back; when that entry is
     in the queue no longer and nothing queued it again, the launch is lost: exit code LOST, the
     reason the message's last line. waits: (what, why) of a drained launch that was not tried,
     since where it goes is not there yet: queued again with no try counted."""
@@ -1610,9 +1898,10 @@ def launched(rows, pid, name=None, t=None, queued=None, waits=None):
             if queued is not None and not back and not (state_dir() / "queue" / f"{queued}.json").exists():
                 lost = f"\nqueue entry {queued} is gone: not queued again"
         held = {n: lease for n, lease in leases().items() if lease["session"] == holder_id}
+        serves = whom(*serving(e)) if e else {}
         for n, lease in sorted(held.items()):
             if row:
-                write_json(state_dir() / "resources" / f"{n}.json", {**lease, "session": row["sessionId"]})
+                write_json(state_dir() / "resources" / f"{n}.json", {**serves, **lease, "session": row["sessionId"]})
                 log("repoint", t, resource=n, session=row["sessionId"], holder=name)
             else:
                 (state_dir() / "resources" / f"{n}.json").unlink(missing_ok=True)
@@ -1796,7 +2085,8 @@ def turn(e, t, cfg, found, held, wanted, slot_wait, gap=None):
     (`at` saying since when), its marker and leases written for the pid, a tied test-queue line set
     running, and found counting it. Returns (the pid, None while it waits; its room, true while it
     waits for its kind's cap, which holds back nobody for a slot; its needs, none while it waits for
-    its cap or for room, so it holds back nobody for a resource either)."""
+    its cap or for room, so it holds back nobody for a resource either). A test-queue line is tied by `testq set
+    --launch`, and by the brief's `For-test:` while it says `queued`: a served line that says anything else keeps it."""
     needs = set(e.get("needs", []))
     # the kind as the prompt says it now, a line added or changed since the gate included
     work = prompt_kind(e["prompt"]) if os.path.isfile(e.get("prompt") or "") else e.get("work") or ""
@@ -1814,15 +2104,20 @@ def turn(e, t, cfg, found, held, wanted, slot_wait, gap=None):
     # retry: a drain of 0.18.0 or older, which knows no flight, leaves it alone as well
     write_json(state_dir() / "queue" / f"{e['id']}.json",
                {**{k: v for k, v in e.items() if k != "id"}, "flight": {"pid": pid, "log_at": at, "at": t}, "retry": t + DAY})
-    reserve(pid, e["tree"], e.get("story", ""), e.get("name", ""), needs, t, work=work)
+    serves = whom(*serving(e))
+    reserve(pid, e["tree"], e.get("story", ""), e.get("name", ""), needs, t, work=work, serves=serves)
     log("dequeue", t, id=e["id"], name=e.get("name", ""), story=e.get("story", ""), pid=pid,
         waited=round(t - (e.get("queued") or t)), tree=e["tree"], repo=repo_of(e["tree"]),
         left=e.get("left"), gap=None if gap is None else round(min(gap, t - (e.get("queued") or t))),
         work=work, **({"watch": e["watch"]} if e.get("watch") else {}))
-    tie = ties().get(e.get("name"))
-    if tie:
+    tie, served = ties().get(e.get("name")), [(test["queue"], test["item"]) for test in serves.get("serves", [])]
+    lines = [(tie["story"], tie["item"])] if tie and (tie["story"], tie["item"]) not in served else []
+    lines += [line for line in served if line_stage(*line) == "queued"]
+    if lines:
         m = medians(events()).get(repo_of(e["tree"]), cfg["slice_minutes"] * 60)
-        testq_set(tie["story"], tie["item"], t, state="running", eta=t + ((e.get("left") or 0) + 1) * m)
+        for queue, item in lines:
+            testq_set(queue, item, t, state="running", eta=t + ((e.get("left") or 0) + 1) * m)
+    if tie:
         tie_launch(e["name"], None)
     if found is not None:
         found.append({"tree": e["tree"], "repo": main_checkout(e["tree"]), "story": e.get("story", ""),
@@ -2935,6 +3230,24 @@ def is_yours(line):
     return stage_of(line[3]) in YOURS and not ON_GREEN.match(gate_of(line))
 
 
+def line_stage(queue, item):
+    """The stage of a queue's line for item (stage_of: "" for one with none), None where the queue has no such line."""
+    line = next((x for x in read_tests(queue)[1] if x[0] == item), None)
+    return None if line is None else stage_of(line[3])
+
+
+def unlined(tests):
+    """A line for each of tests whose queue has no such item, with up to three it has that read alike."""
+    out = []
+    for test in tests:
+        items = [line[0] for line in read_tests(test["queue"])[1]]
+        if test["item"] not in items:
+            near = difflib.get_close_matches(test["item"], items, 3)
+            out.append(f"{test['queue']}.tests.md has no line `{test['item']}`"
+                       + (f"; it has {', '.join(f'`{item}`' for item in near)}" if near else ""))
+    return out
+
+
 class Refused(Exception):
     """A test-queue change refused, the line unchanged: its message says why."""
 
@@ -3684,6 +3997,29 @@ def names_arg(values):
     return {n for v in values for n in re.split(r"[,\s]+", v) if n}
 
 
+def test_verb(rows, args):
+    """`ready`, `testing` and `result` as they were called: (exit code, message); 2 for a wrong call, 4 for a holder that
+    `claude agents` does not list."""
+    tests = args.tests if args.cmd == "ready" else [args.test] if args.test else []
+    stray = [word for word in tests if not test_arg(word)]
+    if stray:
+        return 2, f"{args.cmd} takes <queue>#<item>: {', '.join(stray)}"
+    tests = [test_arg(word) for word in tests]
+    if args.cmd == "result":
+        return result(rows, tests[0], args.result == "passed", args.words, self_session(rows))
+    if args.cmd == "testing" and tests:
+        return testing(rows, self_session(rows), tests[0])
+    steps = args.cmd == "ready" and args.steps and os.path.abspath(os.path.expanduser(args.steps))
+    if steps and not os.path.isfile(steps):
+        return 2, f"ready --steps: no file {steps}"
+    if args.cmd == "ready" and args.minutes is not None and args.minutes < 1:
+        return 2, "ready --minutes takes a whole number, 1 or more"
+    sid = args.session or resolve_session(rows)
+    if not sid:
+        return 4, "this session is not listed by `claude agents`; pass --session <id>"
+    return ready(rows, sid, tests, args.minutes, steps, args.part) if args.cmd == "ready" else testing(rows, {"sessionId": sid})
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="flowkit-capacity", description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -3693,6 +4029,21 @@ def main(argv=None):
     p.add_argument("names", nargs="+")
     p.add_argument("--session", help="the holder's session id (default: this session)")
     p.add_argument("--why", default="take")
+    p.add_argument("--for-test", action="append", default=[], metavar="QUEUE#ITEM", help="a test of the user's that what this session "
+                   "holds is for, by its test queue and item (again for each more); `none`: for its own check")
+    p = sub.add_parser("ready", help="the devices this session holds are staged for the user's test: they are told so")
+    p.add_argument("tests", nargs="*", metavar="QUEUE#ITEM", help="stage these again (default: each one still to be tested)")
+    p.add_argument("--minutes", type=int, help=f"how long the devices wait for the user's Start (default {READY_MINUTES})")
+    p.add_argument("--steps", default="", metavar="FILE", help="the hand-over the user tests from")
+    p.add_argument("--part", default="", metavar="WORDS", help="which part of the test is ready")
+    p.add_argument("--session", help="the holder's session id (default: this session)")
+    p = sub.add_parser("testing", help="the user's Start of a test that is ready: the devices stay with them, no clock runs")
+    p.add_argument("test", nargs="?", metavar="QUEUE#ITEM", help="the test they started (default: what this session holds)")
+    p.add_argument("--session", help="without a test: the holder's session id (default: this session)")
+    p = sub.add_parser("result", help="the user's result of a test: its line and the hold that serves it keep it")
+    p.add_argument("test", metavar="QUEUE#ITEM")
+    p.add_argument("result", choices=["passed", "failed"])
+    p.add_argument("--words", default="", help="what the user said of it")
     p = sub.add_parser("release", help="give back resources this session holds (all without names)")
     p.add_argument("names", nargs="*")
     p.add_argument("--left", metavar="BUILD", help='with names: the build it leaves on them, "<item> <request>"')
@@ -3917,6 +4268,10 @@ def main(argv=None):
         data = status(rows)
         print(json.dumps(data, indent=2) if args.json else "\n".join(status_lines(data, rows)))
         return 0
+    if args.cmd in ("ready", "testing", "result"):
+        code, msg = test_verb(rows, args)
+        print(msg, file=sys.stderr if code else sys.stdout)
+        return code
     names = names_arg(getattr(args, "names", []))
     if args.cmd == "release" and args.left is not None and (not names or not args.left.strip()):
         print("release --left takes the names of what it gives back and the build it leaves there", file=sys.stderr)
@@ -3932,7 +4287,10 @@ def main(argv=None):
         if not sid:
             print("this session is not listed by `claude agents`; pass --session <id>", file=sys.stderr)
             return 4
-        code, msg = take(rows, sid, names, args.why) if args.cmd == "take" else release(rows, sid, names, left=args.left or "")
+        code, msg = take(rows, sid, names, args.why, for_test=args.for_test) if args.cmd == "take" else \
+            release(rows, sid, names, left=args.left or "")
+        for line in unlined(said_tests(args.for_test)[1]) if args.cmd == "take" and not code else ():
+            print(f"capacity: {line}", file=sys.stderr)
     print(msg, file=sys.stderr if code else sys.stdout)
     if args.cmd == "release":
         drain(rows)

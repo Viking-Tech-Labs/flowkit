@@ -74,7 +74,14 @@ export default {
       "stop": null,
       "label": null,
       "kind": null,
-      "left": null
+      "left": null,
+      "purpose": null,
+      "phase": null,
+      "serves": [],
+      "readyAt": null,
+      "readyUntil": null,
+      "steps": null,
+      "part": null
     },
     {
       "name": "simulator",
@@ -87,7 +94,27 @@ export default {
       "stop": null,
       "label": null,
       "kind": null,
-      "left": null
+      "left": null,
+      "purpose": "you",
+      "phase": "ready",
+      "serves": [
+        {
+          "queue": "demo",
+          "item": "Login screen",
+          "readyAt": 1786699700.0,
+          "result": null
+        },
+        {
+          "queue": "demo",
+          "item": "Settings toggle",
+          "readyAt": null,
+          "result": "passed"
+        }
+      ],
+      "readyAt": 1786699700.0,
+      "readyUntil": 1786703300.0,
+      "steps": "/Users/me/.claude/stories/demo.ready-to-test.md",
+      "part": "part 1: the sign-in"
     },
     {
       "name": "backend",
@@ -108,7 +135,14 @@ export default {
         "text": "s1 seed !3",
         "at": 1786698900.0,
         "by": "demo-s1"
-      }
+      },
+      "purpose": null,
+      "phase": null,
+      "serves": [],
+      "readyAt": null,
+      "readyUntil": null,
+      "steps": null,
+      "part": null
     }
   ],
   "queue": [
@@ -129,6 +163,13 @@ export default {
       "over_cap": false,
       "group": "queue",
       "asked": "Dana, Slack",
+      "purpose": "you",
+      "serves": [
+        {
+          "queue": "next",
+          "item": "Guest checkout"
+        }
+      ],
       "eta": 1786703100.0
     }
   ],

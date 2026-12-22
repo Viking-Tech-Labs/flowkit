@@ -736,8 +736,8 @@ class Capacity(unittest.TestCase):
         self.assertEqual(self.cli("hold", "emulator", "--for", "me", "--minutes", "30", at=t).returncode, 0)
         (self.claude / "capacity" / "queue").mkdir()
         (self.claude / "capacity" / "queue" / "7.json").write_text(json.dumps(
-            {"name": "next-s1", "story": "next", "tree": str(lib), "prompt": "/p.md", "argv": ["/p.md"],
-             "needs": ["simulator"], "left": 2, "continuation": False, "queued": t, "by": "coordinator",
+            {"name": "next-s1", "story": "next", "tree": str(lib), "prompt": self.prompt("For-test: next#Guest checkout"),
+             "argv": ["/p.md"], "needs": ["simulator"], "left": 2, "continuation": False, "queued": t, "by": "coordinator",
              "why": "slots 2/3", "eta": t + 3000, "asked": "Dana, Slack"}))
         self.arm("app!12", "demo", t)
         self.arm("lib!9", "side", t, state="fixing", answer="pipeline failed", red={"what": "pipeline failed"},
@@ -764,7 +764,7 @@ class Capacity(unittest.TestCase):
             f"{time.strftime('%H:%M', time.localtime(t - 900))}: s1 seed !3",
             f"resource emulator · held for you until {until} (test hold)",
             f"resource simulator (test) · held by demo-s2 (demo) since {hm} (take)",
-            f"queue #1 next-s1 (next) · id=7 · slots 2/3 · needs simulator · queued {hm} by coordinator · "
+            f"queue #1 next-s1 (next) · id=7 · slots 2/3 · needs simulator · for you: Guest checkout · queued {hm} by coordinator · "
             f"~{time.strftime('%H:%M', time.localtime(t + 3000))} · priority from {time.strftime('%H:%M', time.localtime(t + 7200))}",
             f"watch app!12 (demo) · pending · sha 1111111 · armed {armed} · asked {asked}: pipeline running · {mr}/12",
             f"watch lib!10 (next) · waiting-base (lib!9) · sha 1111111 · armed {armed} · asked {asked}: pipeline running · {mr}/10",
@@ -792,6 +792,13 @@ class Capacity(unittest.TestCase):
         self.assertEqual(fixture["version"], capacity.STATUS_VERSION)
         self.assertEqual(shape(fixture), shape(data))  # change the fixture with the schema, and the board with it
         self.assertEqual([e["event"] for e in self.log_events()], ["take", "hold"])
+        # whose tests a hold serves: both sides' rows have the same keys there too
+        (self.claude / "stories" / "demo.tests.md").write_text("Login screen · !1 · iPhone 15 · building\n")
+        self.assertEqual(self.cli("take", "simulator", "--session", s2, "--for-test", "demo#Login screen", at=t).returncode, 0)
+        self.assertEqual(self.cli("ready", "--session", s2, at=t).returncode, 0)
+        held, shown = (next(r for r in x["resources"] if r["name"] == "simulator")
+                       for x in (json.loads(self.cli("status", "--json", at=t).stdout), fixture))
+        self.assertEqual((held["phase"], shape(held["serves"])), (shown["phase"], shape(shown["serves"])))
         self.agents([], "fail")
         r = self.cli("status", at=t)
         self.assertTrue(r.stdout.startswith("slots ?/3 · claude agents did not answer"))
@@ -2001,6 +2008,299 @@ class Capacity(unittest.TestCase):
         self.assertEqual(capacity.waves([], [f"a={app}"], "epic", t=self.T)[-1].rsplit(" · ", 1)[1], "3 wait on your testing")
         self.assertEqual([bool(capacity.DEVICE.search(capacity.gate_of(x))) for x in capacity.read_tests("epic")[1]],
                          [False, False, False, True, True])
+
+    # the tests of the user's that a hold serves: a brief's `For-test:`, `take --for-test`, ready, testing, result
+
+    LOGIN, GUEST = "1798 [13] Login, on the \"Pay\" tab: retry #2", "Guest checkout"
+
+    def rig(self, *header, stage="ready to test: build 5"):
+        """app with two devices of kind test and its test queue `demo`, each line at stage; a full machine; a brief with header."""
+        app = self.repo("app")
+        self.conf.write_text("slots = 1\nweight test = 1\nweight implementation = 1\n"
+                             f"[{app}]\nresource phone = s\nresource tablet = s\nkind phone = test\nkind tablet = test\n")
+        capacity.tests_path("demo").write_text("".join(
+            f"{item} · !{n} · phone · {stage} · 14:30 · Gate: device test\n" for n, item in enumerate((self.LOGIN, self.GUEST), 1)))
+        self.story("demo", "> launched demo-rig\n")
+        self.agents([self.row("demo-rig", self.RIG, app)])
+        return app, self.prompt("\n".join(["Repo: /r   Session: demo-rig", "Needs: phone, tablet", "Kind: test", *header]))
+
+    RIG = "d" * 8 + "-1111-1111-1111-" + "1" * 12
+
+    def lease(self, name="phone"):
+        return json.loads((self.claude / "capacity" / "resources" / f"{name}.json").read_text())
+
+    def says(self, name="phone"):
+        return {k: v for k, v in self.lease(name).items() if k in capacity.STAGING}
+
+    def line_of(self, data, name="phone"):
+        return next(line for line in capacity.status_lines(data) if line.startswith(f"resource {name} "))
+
+    def lines(self, queue="demo"):
+        return [x[3] for x in capacity.read_tests(queue)[1]]
+
+    def test_a_briefs_for_test_lines_name_the_tests_its_launch_serves(self):
+        """One header line a test, the item to the line's end whatever it holds; `none`; or nothing said."""
+        said = lambda *header: capacity.prompt_tests(self.prompt("\n".join(["Repo: /r", *header])))
+        login, guest = ({"queue": "demo", "item": item} for item in (self.LOGIN, self.GUEST))
+        self.assertEqual(said(f"For-test: demo#{self.LOGIN}", "Needs: phone   Left: 0", f"For-test: demo# {self.GUEST}  "),
+                         ("you", [login, guest], []))
+        self.assertEqual(said(f"Kind: test   For-test: demo#{self.GUEST} · !2 · phone · ready to test"), ("you", [guest], []),
+                         "a whole line copied: its item")
+        self.assertEqual((said("For-test: none"), said("For-test: None", f"For-test: demo#{self.GUEST}")),
+                         (("none", [], []), ("you", [guest], [])))
+        self.assertEqual(said("Needs: phone", "", f"For-test: demo#{self.GUEST}"), (None, [], []), "the body is not the header")
+        self.assertEqual(said("For-test: Login form", "For-test: demo#", "For-test: ../x#Login", "For-test:"),
+                         (None, [], ["Login form", "demo#", "../x#Login", ""]))
+        self.assertEqual(capacity.prompt_header(self.prompt(f"For-test: demo#{self.LOGIN}\nNeeds: phone\nLeft: 1")), ({"phone"}, 1))
+
+    def test_a_brief_that_says_no_test_launches_and_queues_as_before(self):
+        app, brief = self.rig()
+        pid = self.sleeper()
+        with contextlib.redirect_stderr(io.StringIO()) as said:
+            self.assertEqual(capacity.gate([], str(pid), app, "demo", "demo-rig", brief, [], {})[0], 0)
+            self.assertEqual(capacity.gate([], "4242", app, "side", "side-rig", self.prompt("Needs: phone\nKind: test"), [], {})[0],
+                             capacity.QUEUED)
+        self.assertEqual(set(self.lease()), {"session", "name", "story", "tree", "taken", "why"})
+        (entry,) = capacity.entries()
+        self.assertFalse({"purpose", "serves", "handed"} & set(entry))
+        data = capacity.status([])
+        self.assertEqual([(r["purpose"], r["serves"], r["phase"], r["readyAt"], r["until"]) for r in data["resources"]], [(None, [], None, None, None)] * 2)
+        self.assertEqual([(q["purpose"], q["serves"]) for q in data["queue"]], [(None, [])])
+        self.assertEqual([line for line in said.getvalue().splitlines() if "For-test" in line],
+                         [f"capacity: {p} has no For-test: line in its header: whose test its devices are for is not said"
+                          for p in (brief, brief.replace("p0", "p1"))], "said to a device test's launcher")
+        for header in ("Needs: phone\nKind: implementation", "Needs: none\nKind: test", "Needs: phone\nKind: test\nFor-test: none"):
+            with contextlib.redirect_stderr(io.StringIO()) as said:
+                capacity.gate([], "4243", app, "more", "more-s1", self.prompt(header), [], {}, dry=True)
+            self.assertNotIn("For-test", said.getvalue(), header)
+
+    def test_whom_a_launch_serves_stays_through_the_queue_a_start_a_failed_try_and_its_session(self):
+        app, brief = self.rig(f"For-test: demo#{self.GUEST}", "For-test: demo#Guest chekout", "For-test: Login", stage="building")
+        t = float(int(time.time()))
+        with contextlib.redirect_stderr(io.StringIO()) as said:
+            self.assertEqual(capacity.gate(None, "4242", app, "demo", "demo-rig", brief, ["rig"], {}, t=t)[0], capacity.QUEUED)
+        self.assertEqual(said.getvalue().splitlines(), [
+            "capacity: For-test: Login is not <queue>#<item>: ignored",
+            "capacity: demo.tests.md has no line `Guest chekout`; it has `Guest checkout`"])
+        serves = [{"queue": "demo", "item": item} for item in (self.GUEST, "Guest chekout")]
+        self.assertEqual([(e["purpose"], e["serves"]) for e in capacity.entries()], [("you", serves)])
+        # the brief as it reads now: in the queue's row at once, on the lease at the drain
+        Path(brief).write_text(Path(brief).read_text().replace("For-test: demo#Guest chekout", f"For-test: demo#{self.LOGIN}"))
+        serves = [{"queue": "demo", "item": item} for item in (self.GUEST, self.LOGIN)]
+        data = capacity.status(None, t=t)
+        self.assertEqual([(q["purpose"], q["serves"]) for q in data["queue"]], [("you", serves)])
+        self.assertIn(f" · needs phone, tablet · for you: {self.GUEST} (+1 more) · queued ", capacity.status_lines(data)[-1])
+        pid = self.sleeper()
+        with mock.patch.object(capacity, "spawn", side_effect=lambda e: pid):
+            self.assertEqual(capacity.start([], "demo-rig", {}, t=t)[0], 0)
+            self.assertEqual((self.says(), self.says("tablet")), ({"purpose": "you", "serves": serves},) * 2)
+            capacity.launched([], pid, t=t + 5)  # no session came up: queued again
+            self.assertEqual([(e["purpose"], e["tries"]) for e in capacity.entries()], [("you", 1)])
+            self.assertEqual(len(capacity.drain([], t=t + 5 + capacity.RETRY)), 1)
+            self.assertEqual(self.says()["serves"], serves)
+        # an older drain writes the leases without it: the launch's own end puts it in
+        path = self.claude / "capacity" / "resources" / "phone.json"
+        path.write_text(json.dumps({k: v for k, v in self.lease().items() if k not in capacity.STAGING}))
+        rows = [self.row("demo-rig", self.RIG, app)]
+        capacity.launched(rows, pid, "demo-rig", t=t + 400)
+        self.assertEqual((self.held(), self.says(), self.says("tablet")),
+                         ({"phone": self.RIG, "tablet": self.RIG}, *({"purpose": "you", "serves": serves},) * 2))
+        self.assertIn(f"held by demo-rig (demo) since {capacity.clock(t + 5 + capacity.RETRY)} (launch) · being prepared for you: "
+                      f"{self.GUEST} (+1 more)", self.line_of(capacity.status(rows, t=t + 400)))
+
+    def test_a_chains_next_slice_goes_on_with_the_tests_of_the_device_it_takes_over(self):
+        """Its own brief says whom it serves; a silent one keeps its closer's tests and their results, never a `none`, and
+        only with the device; how far the closer was never passes."""
+        app, _ = self.rig()
+        self.conf.write_text(self.conf.read_text().replace("slots = 1", "slots = 9"))
+        rows = [self.row("demo-rig", self.RIG, app)]
+        me = {"sessionId": self.RIG, "name": "demo-rig", "cwd": str(app)}
+        guest, login = {"queue": "demo", "item": self.GUEST}, {"queue": "demo", "item": self.LOGIN}
+
+        def closes(*header, needs="Needs: phone", took=(f"demo#{self.GUEST}", f"demo#{self.LOGIN}")):
+            (self.claude / "capacity" / "resources" / "phone.json").unlink(missing_ok=True)  # the slice before is over
+            self.assertEqual(capacity.take(rows, self.RIG, {"phone"}, for_test=took)[0], 0)
+            if took != ("none",):
+                capacity.tests_path("demo").write_text(capacity.tests_path("demo").read_text().replace("passed", "ready"))
+                self.assertEqual((capacity.ready(rows, self.RIG)[0], capacity.result(rows, guest, True, "", {})[0]), (0, 0))
+            with contextlib.redirect_stderr(io.StringIO()):
+                code, _ = capacity.gate(rows, str(self.sleeper()), app, "demo", "demo-s2", self.prompt("\n".join([needs, *header])), [], me)
+            return code, self.says() if "phone" in self.held() else capacity.entries()[-1]
+        kept = {"purpose": "you", "serves": [{**guest, "result": "passed"}, login]}
+        self.assertEqual(closes("Kind: implementation"), (0, kept))
+        self.assertEqual(closes(f"For-test: demo#{self.GUEST}"), (0, {"purpose": "you", "serves": [{**guest, "result": "passed"}]}))
+        self.assertEqual(closes("For-test: none"), (0, {"purpose": "none", "serves": []}))
+        self.assertEqual(closes("Kind: test", took=("none",)), (0, {}), "`none` was the closer's word on its own check")
+        code, own = closes(needs="Needs: none")
+        self.assertEqual((code, own["phase"]), (0, "testing"), "it takes no device over: the closer's hold is as it was")
+        # queued, since a device it needs is busy: the closer gives back what it holds, the entry keeps the tests
+        other = "e" * 8 + "-1111-1111-1111-" + "1" * 12
+        rows.append(self.row("side-s1", other, app))
+        self.assertEqual(capacity.take(rows, other, {"tablet"})[0], 0)
+        code, entry = closes(needs="Needs: phone, tablet")
+        self.assertEqual((code, {k: entry[k] for k in ("purpose", "serves", "handed")}), (capacity.QUEUED, {**kept, "handed": True}))
+        self.assertEqual(capacity.serving(entry), ("you", kept["serves"]), "its brief is silent still")
+        Path(entry["prompt"]).write_text(f"Needs: phone, tablet\nFor-test: demo#{self.LOGIN}\n")
+        self.assertEqual(capacity.serving(entry), ("you", [login]))
+
+    def test_take_for_test_says_whom_a_sessions_devices_serve(self):
+        app, _ = self.rig()
+        take = lambda *args: self.cli("take", *args, "--session", self.RIG)
+        r = take("phone", "--for-test", f"demo#{self.GUEST}")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, f"took phone · being prepared for you: {self.GUEST}\n", ""))
+        # what it takes beside it serves the same; a test more, on names it holds, takes nothing; an unknown item is said
+        self.assertEqual(take("phone", "tablet").returncode, 0)
+        self.assertEqual(self.says("tablet"), {"purpose": "you", "serves": [{"queue": "demo", "item": self.GUEST}]})
+        r = take("phone", "--for-test", "demo#guest checkout page", "--for-test", f"demo#{self.GUEST}")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (
+            0, f"phone · being prepared for you: {self.GUEST} (+1 more)\n",
+            "capacity: demo.tests.md has no line `guest checkout page`; it has `Guest checkout`\n"))
+        self.assertEqual([s["item"] for s in self.says("tablet")["serves"]], [self.GUEST, "guest checkout page"], "all it holds")
+        self.assertEqual([e["event"] for e in self.log_events()], ["take", "take"])
+        self.assertEqual([e.get("purpose") for e in self.log_events()], ["you", "you"])
+        self.assertEqual(take("phone", "--for-test", "none", "--for-test", f"demo#{self.LOGIN}").returncode, 0, "`none` clears first")
+        self.assertEqual([s["item"] for s in self.says()["serves"]], [self.LOGIN])
+        r = take("phone", "--for-test", "none")
+        self.assertEqual((r.stdout, self.says()), ("phone · for its own check\n", {"purpose": "none"}))
+        r = take("phone", "--for-test", "Login")
+        self.assertEqual((r.returncode, r.stderr), (2, "take --for-test takes <queue>#<item>, or none: Login\n"))
+
+    def test_ready_stages_the_tests_a_session_holds_devices_for(self):
+        """The holder's word: a time and a clock on every device it holds, the lines ready, the same sitting while it lasts."""
+        app, _ = self.rig(stage="building")
+        rows = [self.row("demo-rig", self.RIG, app)]
+        ready = lambda *args, at=0: self.cli("ready", *args, "--session", self.RIG, at=self.T + at)
+        r = ready()
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (
+            1, "", 'this session holds nothing: `flowkit-capacity take <names> --for-test "<queue>#<item>"` first\n'))
+        capacity.take(rows, self.RIG, {"phone", "tablet"}, t=self.T - 600)
+        self.assertEqual((ready().returncode, ready().stderr), (
+            1, "what this session holds serves no test of the user's: `flowkit-capacity take phone,tablet --for-test "
+               '"<queue>#<item>"` says which, then ready again\n'))
+        capacity.take(rows, self.RIG, {"phone"}, for_test=[f"demo#{self.GUEST}", f"demo#{self.LOGIN}", "demo#No such line"], t=self.T - 500)
+        steps = self.claude / "stories" / "demo.ready-to-test.md"
+        self.assertEqual((ready("--steps", str(steps)).returncode, ready("--minutes", "0").returncode, ready("Login").returncode), (2, 2, 2))
+        self.assertEqual(self.lines(), ["building"] * 2, "a wrong call writes nothing")
+        steps.write_text("# Steps\n")
+        r = ready("--steps", str(steps), "--minutes", "45", "--part", "part 1:\n the sign-in")
+        until = capacity.clock(self.T + 45 * 60)
+        self.assertEqual((r.returncode, r.stderr, r.stdout), (
+            0, "", f"phone, tablet · ready for you until {until}: {self.GUEST} (+1 more) · part: part 1: the sign-in\n"))
+        on = [{"queue": "demo", "item": item, "readyAt": self.T} for item in (self.GUEST, self.LOGIN)]
+        own = {"purpose": "you", "serves": [*on, {"queue": "demo", "item": "No such line"}], "phase": "ready", "readyAt": self.T,
+               "readyUntil": self.T + 45 * 60, "steps": str(steps), "part": "part 1: the sign-in"}
+        self.assertEqual((self.says(), self.says("tablet")), (own, own))
+        self.assertEqual((self.lines(), [x[4] for x in capacity.read_tests("demo")[1]]), (["ready to test"] * 2, [""] * 2),
+                         "no line is added for the one with none")
+        data = json.loads((self.claude / "capacity" / "status.json").read_text())
+        row = data["resources"][0]
+        self.assertEqual({k: row[k] for k in (*capacity.STAGING, "until", "why")},
+                         {**own, "serves": [{**s, "readyAt": s.get("readyAt"), "result": None} for s in own["serves"]], "until": None, "why": "take"},
+                         "the time it waits until is no end of the hold")
+        self.assertIn(f"(take) · ready for you until {until}: {self.GUEST} (+1 more) · part: part 1: the sign-in", self.line_of(data))
+        event = [e for e in self.log_events() if e["event"] == "ready"][-1]
+        self.assertEqual((event["resources"], event["readyAt"] - event["taken"], event["part"]), (["phone", "tablet"], 600, own["part"]))
+        # said again: the same sitting, its times stay; only a part, or steps, that are given change
+        self.assertEqual(ready("--part", "part 2", "--minutes", "90", at=300).returncode, 0)
+        self.assertEqual(self.says(), {**own, "part": "part 2"})
+        self.assertEqual((ready(at=400).returncode, self.says()), (0, {**own, "part": "part 2"}))
+        self.assertEqual(ready("demo#Settings").stderr, "this session does not serve demo#Settings: `flowkit-capacity take phone,tablet "
+                         '--for-test "<queue>#<item>"` adds a test\n')
+        self.assertEqual(ready("demo#No such line").returncode, 1)
+
+    def test_testing_is_the_users_start_of_a_test_that_is_ready_and_of_no_other(self):
+        app, _ = self.rig()
+        other = "e" * 8 + "-1111-1111-1111-" + "1" * 12
+        rows = [self.row("demo-rig", self.RIG, app), self.row("side-rig", other, app)]
+        self.agents(rows)
+        start = lambda test, at=0: self.cli("testing", f"demo#{test}", at=self.T + at)
+        r = start(self.GUEST)
+        self.assertEqual((r.returncode, r.stderr), (1, f"{self.GUEST} is not ready for you: no session holds a device for it\n"))
+        capacity.take(rows, self.RIG, {"phone"}, for_test=[f"demo#{self.GUEST}"], t=self.T)
+        capacity.take(rows, other, {"tablet"}, for_test=[f"demo#{self.LOGIN}"], t=self.T)
+        r = start(self.GUEST)
+        self.assertEqual((r.returncode, r.stderr), (1, f"{self.GUEST} is not ready for you: phone is held by demo-rig · being "
+                                                       f"prepared for you: {self.GUEST}\n"), "still being staged")
+        capacity.ready(rows, self.RIG, t=self.T)
+        capacity.ready(rows, other, t=self.T)
+        r = start(self.GUEST, at=60)
+        self.assertEqual((r.returncode, r.stdout), (0, f"phone · you are testing: {self.GUEST}\n"))
+        self.assertEqual({k: self.says().get(k) for k in ("phase", "readyAt", "readyUntil")}, {"phase": "testing", "readyAt": self.T, "readyUntil": None})
+        self.assertEqual(self.says("tablet")["phase"], "ready", "the other rig's test waits on")
+        event = self.log_events()[-1]
+        self.assertEqual((event["event"], event["by"], event["resources"], event["t"] - event["readyAt"]), ("testing", "you", ["phone"], 60))
+        self.assertEqual((start(self.GUEST, at=90).returncode, len([e for e in self.log_events() if e["event"] == "testing"])), (0, 1), "once")
+        self.assertEqual(self.lines(), ["ready to test: build 5"] * 2, "the line stays as it is")
+        # ready again while they test: no clock and no new time; a test named again is on the devices anew
+        capacity.ready(rows, self.RIG, part="part 2", t=self.T + 100)
+        self.assertEqual({k: self.says().get(k) for k in ("phase", "readyAt", "readyUntil", "part")},
+                         {"phase": "testing", "readyAt": self.T, "readyUntil": None, "part": "part 2"})
+        # the holder's own word needs no test, and no `ready` before it
+        capacity.release(rows, other)
+        capacity.take(rows, other, {"tablet"}, for_test=[f"demo#{self.LOGIN}"], t=self.T)
+        r = self.cli("testing", "--session", other, at=self.T + 200)
+        self.assertEqual((r.returncode, r.stdout), (0, f"tablet · you are testing: {self.LOGIN}\n"))
+        self.assertEqual((self.says("tablet")["readyAt"], self.says("tablet").get("readyUntil")), (self.T + 200, None))
+        self.assertEqual(self.cli("testing", "Login", at=self.T).returncode, 2)
+
+    def test_a_result_stands_on_the_hold_and_the_last_one_ends_the_sitting(self):
+        app, _ = self.rig()
+        rows = [self.row("demo-rig", self.RIG, app)]
+        capacity.take(rows, self.RIG, {"phone"}, for_test=[f"demo#{self.GUEST}", f"demo#{self.LOGIN}"], t=self.T)
+        capacity.ready(rows, self.RIG, steps="/s.md", part="part 1", t=self.T)
+        given = lambda test, *args, at=0: self.cli("result", f"demo#{test}", *args, at=self.T + at)
+        results = lambda: [(s.get("result"), s.get("readyAt")) for s in self.says()["serves"]]
+        r = given(self.GUEST, "failed", "--words", "the total\nis · off\u2028by a cent", at=60)
+        self.assertEqual((r.returncode, r.stdout), (0, f"{self.GUEST} · fixing: the total is , off by a cent\n"))
+        self.assertEqual(self.lines(), ["ready to test: build 5", "fixing: the total is , off by a cent"])
+        self.assertEqual((self.says()["phase"], self.says().get("readyUntil"), results()),
+                         ("testing", None, [("failed", self.T), (None, self.T)]), "the first result is a Start")
+        # a watch rewrites both lines at the fix's push: whose result is missing is the hold's to say
+        for item in (self.GUEST, self.LOGIN):
+            capacity.testq_set("demo", item, self.T + 90, state="building")
+        # the fixed test is back on the devices: named, it has no result again; the other never left
+        self.assertEqual(capacity.ready(rows, self.RIG, [{"queue": "demo", "item": self.GUEST}], t=self.T + 120)[0], 0)
+        self.assertEqual((self.says()["phase"], self.says()["readyAt"], results()), ("testing", self.T, [(None, self.T + 120), (None, self.T)]))
+        self.assertEqual(self.lines(), ["building", "ready to test"])
+        self.assertEqual(given(self.GUEST, "passed", at=150).stdout, f"{self.GUEST} · passed\n")
+        r = given(self.LOGIN, "failed", at=180)
+        self.assertEqual(r.stdout, f"{self.LOGIN} · fixing · every test on demo-rig's devices has its result\n")
+        self.assertEqual(self.says(), {"purpose": "you", "steps": "/s.md", "serves": [
+            {"queue": "demo", "item": self.GUEST, "result": "passed"}, {"queue": "demo", "item": self.LOGIN, "result": "failed"}]})
+        self.assertEqual(capacity.phase_of(self.lease()), "preparing", "the failed one will be staged again")
+        # a second staging: a new time, and nothing of the one that passed, whatever its line says since
+        capacity.testq_set("demo", self.GUEST, self.T + 200, state="ready to test")
+        self.assertEqual(capacity.ready(rows, self.RIG, t=self.T + 300)[0], 0)
+        self.assertEqual((self.says()["readyAt"], results()), (self.T + 300, [("passed", None), (None, self.T + 300)]))
+        self.assertEqual(given(self.LOGIN, "passed", "--words", "at last", at=360).returncode, 0)
+        self.assertEqual((self.lines(), capacity.phase_of(self.lease())), (["passed: at last", "ready to test"], None))
+        self.assertIn(f" · you passed: {self.GUEST} (+1 more)", self.line_of(capacity.status(rows, t=self.T + 400)))
+        r = self.cli("ready", "--session", self.RIG, at=self.T + 400)
+        self.assertEqual((r.returncode, r.stderr), (1, f"no test it serves is left to test: {self.GUEST} (passed), {self.LOGIN} (passed); "
+                                                       "name one to stage it all the same\n"))
+        self.assertEqual(self.cli("ready", f"demo#{self.LOGIN}", "--session", self.RIG, at=self.T + 400).returncode, 0)
+        self.assertEqual((self.lines()[0], self.says()["phase"]), ("ready to test", "ready"))
+        r = given("Guest chekout", "passed")
+        self.assertEqual((r.returncode, r.stderr), (1, "demo.tests.md has no line `Guest chekout`; it has `Guest checkout`\n"))
+        self.assertEqual((given("x", "maybe").returncode, self.cli("result", "Login", "passed").returncode), (2, 2))
+        self.assertEqual([(e["item"], e["result"], e["by"]) for e in self.log_events() if e["event"] == "result"][:2],
+                         [(self.GUEST, "failed", "you"), (self.GUEST, "passed", "you")])
+        # a test no hold serves: the line alone
+        capacity.release(rows, self.RIG)
+        self.assertEqual((given(self.GUEST, "failed").returncode, self.lines()[1]), (0, "fixing"))
+
+    def test_the_drain_moves_a_served_line_that_waits_for_its_launch_and_no_other(self):
+        """`For-test:` ties a line to a launch as `testq set --launch` does: `queued` turns running; a ready one stays ready."""
+        app, brief = self.rig(f"For-test: demo#{self.GUEST}", f"For-test: demo#{self.LOGIN}", "Left: 0")
+        capacity.testq_set("demo", self.GUEST, self.T, state="queued, wave 2, needs phone")
+        capacity.testq_set("demo", "Settings", self.T, state="building")
+        self.assertEqual(self.cli("testq", "demo", "set", self.LOGIN, "--launch", "demo-rig").returncode, 0)
+        self.assertEqual(capacity.gate(None, "4242", app, "demo", "demo-rig", brief, ["rig"], {}, t=self.T)[0], capacity.QUEUED)
+        with mock.patch.object(capacity, "spawn", side_effect=lambda e: self.sleeper()):
+            self.assertEqual(len(capacity.drain([], t=self.T + 60)), 1)
+        self.assertEqual([(x[3], x[4]) for x in capacity.read_tests("demo")[1]], [
+            ("ready to test: build 5", "14:30"), ("running", capacity.clock(self.T + 60 + 50 * 60)), ("building", "")])
+        self.assertEqual(capacity.ties(), {}, "the tie is spent")
 
     def test_limit_runs_a_repo_slots_fewer_for_a_while(self):
         app, lib = self.devices(), self.repo("lib")
