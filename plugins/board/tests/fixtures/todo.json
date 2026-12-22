@@ -94,6 +94,7 @@
           "ticked": false,
           "tickedAt": null,
           "dropped": false,
+          "drop": null,
           "title": null,
           "titledAt": null,
           "askedBy": {
@@ -122,6 +123,7 @@
           "ticked": false,
           "tickedAt": null,
           "dropped": false,
+          "drop": null,
           "title": null,
           "titledAt": null,
           "askedBy": null,

@@ -183,11 +183,13 @@ for (const { event, lines } of closes.values()) {
 
 // A question, a tick and a card stand where they happened, not where they were written down: at most as low as a question's line in
 // the file (the end, without one), a tick below the line that wrote its step, and between the two where the fewest
-// lines contradict its time, those above it later and those below it earlier, the upper of two such places. The file's
+// lines contradict its time, those above it later and those below it earlier, the upper of two such places; a section
+// counts once, not again for each step it wrote. The file's
 // own lines keep the file's order, which is the true one: a heading's minute is typed by its session, and some are hours off.
 const ticks = Object.entries(ticked.ticks === undefined ? {} : ticked.tickedAt).flatMap(([key, at]) => {
   const id = key.startsWith(`${name}|`) ? idOf(name, key.split('|').slice(2).join('|')) : undefined
-  return steps.has(id) ? [{ kind: 'step', at, what: ticked.drops[key] === true ? 'dropped' : 'ticked', id, text: steps.get(id), ref: null }] : []
+  const drop = ticked.drops[key] === true ? { by: null, why: null, ...ticked.dropNotes[key] } : undefined
+  return steps.has(id) ? [{ kind: 'step', at, what: drop === undefined ? 'ticked' : 'dropped', id, text: steps.get(id), ref: null, ...drop }] : []
 })
 const once = [...new Map(ticks.map(t => [`${t.id} ${t.at}`, t])).values()]
 // Its sessions: those flowkit's sessions file has under it, which may have no close yet, and those its closes name.
@@ -202,8 +204,8 @@ for (const event of [...thread.questions.map(q => ({ kind: 'question', ...q })),
   let n = place < 0 ? events.length : place
   let [against, least] = [0, 0]
   for (let i = n; i > floor; i -= 1) {
-    const above = events[i - 1].at
-    if (above === null) continue
+    const { at: above, what } = events[i - 1]
+    if (above === null || what === 'written') continue
     against += above > at ? -1 : 1
     if (against <= least) [n, least] = [i - 1, against]
   }
@@ -232,7 +234,7 @@ const lineOf = e => {
     const said = e.questions.flatMap(q => [under(q.question ?? ''), under(q.answer ?? 'no answer', '      '), ...(q.notes === null ? [] : [under(`(${q.notes})`, '      ')])])
     return [`${e.name ?? 'a session'} asked, you answered in the ${e.via}:`, ...said].join('\n')
   }
-  if (e.kind === 'step') return `${e.what === 'written' ? 'to do' : e.what} #${e.id}: ${e.text}`
+  if (e.kind === 'step') return `${e.what === 'written' ? 'to do' : e.what} #${e.id}: ${e.text}${e.by ? ` · by ${e.by}` : ''}${e.why ? ` · ${e.why}` : ''}`
   if (e.kind === 'watch') return `watch ${e.name}: ${e.what} [${e.ref}]`
   if (e.kind === 'close') return `${e.final ? 'final report' : `closed ${e.name}`} [${e.ref}]${e.did === null ? '' : `: ${e.did}`}${e.next.map(n => ` · Next: ${n.text}`).join('')}`
   return [`${asker(e)}:`, under(e.text), ...e.replies.map(r => `  ${minute(r.at)} ${r.name ?? 'reply'}:\n${under(r.text)}`)].join('\n')

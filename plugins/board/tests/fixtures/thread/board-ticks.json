@@ -3,15 +3,25 @@
   "ticks": {
     "returns|returns-plan|settle how many days a return stays open.": true,
     "returns|shop!12|merge shop!12.": true,
-    "returns|returns-s0|a step no section holds.": true
+    "returns|returns-s0|a step no section holds.": true,
+    "returns|returns-s1|say whether a late return is refused.": true
   },
   "at": {
     "returns|returns-plan|settle how many days a return stays open.": 1796124570000,
     "returns|shop!12|merge shop!12.": 1796137800000,
-    "returns|returns-s0|a step no section holds.": 1796126400000
+    "returns|returns-s0|a step no section holds.": 1796126400000,
+    "returns|returns-s1|say whether a late return is refused.": 1796134200000
   },
   "drops": {
-    "returns|shop!12|merge shop!12.": 1796137800000
+    "returns|shop!12|merge shop!12.": 1796137800000,
+    "returns|returns-s1|say whether a late return is refused.": 1796134200000
+  },
+  "dropNotes": {
+    "returns|returns-s1|say whether a late return is refused.": {
+      "at": 1796134200000,
+      "by": "returns-s2",
+      "why": "The number of days settles it: the page offers no return after the last day."
+    }
   },
   "carry": {
     "at": 0,

@@ -132,6 +132,7 @@
           "ticked": true,
           "tickedAt": null,
           "dropped": false,
+          "drop": null,
           "title": null,
           "titledAt": null,
           "sentAt": null
@@ -203,6 +204,7 @@
           "ticked": false,
           "tickedAt": null,
           "dropped": false,
+          "drop": null,
           "title": null,
           "titledAt": null,
           "sentAt": null
@@ -329,6 +331,7 @@
           "ticked": false,
           "tickedAt": null,
           "dropped": false,
+          "drop": null,
           "title": "Merge !12 when green",
           "titledAt": 1786699600000,
           "sentAt": null
@@ -356,6 +359,11 @@
           "ticked": true,
           "tickedAt": 1786699500000,
           "dropped": true,
+          "drop": {
+            "at": 1786699500000,
+            "by": null,
+            "why": null
+          },
           "title": null,
           "titledAt": null,
           "sentAt": null
@@ -700,6 +708,7 @@
           "ticked": true,
           "tickedAt": null,
           "dropped": false,
+          "drop": null,
           "title": null,
           "titledAt": null,
           "sentAt": null
@@ -757,6 +766,7 @@
           "ticked": false,
           "tickedAt": null,
           "dropped": false,
+          "drop": null,
           "title": null,
           "titledAt": null,
           "sentAt": null
@@ -784,6 +794,7 @@
           "ticked": false,
           "tickedAt": null,
           "dropped": false,
+          "drop": null,
           "title": null,
           "titledAt": null,
           "sentAt": null

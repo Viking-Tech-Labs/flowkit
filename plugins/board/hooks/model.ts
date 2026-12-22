@@ -710,6 +710,18 @@ export const chainsOf = (story: Story | undefined): Chain[] =>
     return { ...m, names, sections }
   })
 
+// The chain a session is of in a story: itself, and every session and watch that the sections' `Next:` lines join to it,
+// forwards and backwards. Who launched whom joins nothing: a coordinator that started three chains would make them one.
+export const chainOf = (story: Story, session: string): ReadonlySet<string> => {
+  const chain = new Set([session])
+  const joined = story.sections.filter(s => !s.isFinal).map(s => [s.name, ...namesOf(s)])
+  for (let size = 0; size !== chain.size; ) {
+    size = chain.size
+    for (const names of joined) if (names.some(n => chain.has(n))) for (const n of names) chain.add(n)
+  }
+  return chain
+}
+
 // The section that lists a step, as stepsIn folds it: the newest of the cut of its name with its text.
 export const sectionOf = (story: Story, step: Step): Section | undefined =>
   listing(cutOf(story)).reverse().find(s => s.name === step.from && s.forMe.some(t => normal(headOf(t)) === normal(headOf(step.text))))
@@ -825,15 +837,17 @@ export const carryOf = (stories: readonly Story[], ticks: Ticks): string[] =>
 // only while no section that is no final report lists them from the tick's minute on: one that does asked again, and
 // the report that copies it shows it (`stale`, the keys a reader takes off the ticks). handoff's handoff.py
 // (report_ticks) reads the same, by the cases of its tests/fixtures/for-me.json, which the board's tests read too.
+// `from`: the key each carried tick was set under, for what else is kept of it (dropNotesOf).
 export type ReportTicks = {
   ticks: Record<string, true>
   at: Record<string, number>
   drops: Record<string, true>
   sent: Record<string, number>
+  from: Record<string, string>
   stale: string[]
 }
 export const reportTicksOf = (stories: readonly Story[], ticks: Ticks, at: TickTimes, drops: Ticks, sent: TickTimes, unticked: TickTimes): ReportTicks => {
-  const carried: ReportTicks = { ticks: {}, at: {}, drops: {}, sent: {}, stale: [] }
+  const carried: ReportTicks = { ticks: {}, at: {}, drops: {}, sent: {}, from: {}, stale: [] }
   for (const story of stories) {
     const n = story.sections.map(s => s.isFinal).lastIndexOf(true)
     const report = story.sections[n]
@@ -848,6 +862,7 @@ export const reportTicksOf = (stories: readonly Story[], ticks: Ticks, at: TickT
       const from = `${story.name}|${source?.name}|${words}`
       if ((ticks[key] === true && !isStale) || source === undefined || ticks[from] !== true || (unticked[key] ?? -Infinity) > (at[from] ?? -Infinity)) continue
       carried.ticks[key] = true
+      carried.from[key] = from
       if (at[from] !== undefined) carried.at[key] = at[from]
       if (drops[from] === true) carried.drops[key] = true
       if (sent[from] !== undefined) carried.sent[key] = sent[from]
@@ -1666,6 +1681,7 @@ export type Beside = {
   ticks?: Ticks
   tickedAt?: TickTimes
   drops?: Ticks
+  dropNotes?: DropNotes
   titles?: Titles
   parts?: CheckedParts
   sent?: TickTimes
@@ -2144,11 +2160,14 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
           if (beside.ticks === undefined) return step
           const ticked = beside.ticks[s.key] === true
           const title = beside.titles?.[s.key]
+          const tickedAt = ticked ? (beside.tickedAt?.[s.key] ?? null) : null
+          const dropped = ticked && beside.drops?.[s.key] === true
           return {
             ...step,
             ticked,
-            tickedAt: ticked ? (beside.tickedAt?.[s.key] ?? null) : null,
-            dropped: ticked && beside.drops?.[s.key] === true,
+            tickedAt,
+            dropped,
+            drop: dropped ? { at: tickedAt, by: null, why: null, ...beside.dropNotes?.[s.key] } : null,
             title: title?.title ?? null,
             titledAt: title?.at ?? null,
             sentAt: ticked ? (beside.sent?.[s.key] ?? null) : null,
@@ -2317,6 +2336,19 @@ export const checkedPartsOf = (text: string | undefined): CheckedParts => {
       kept[key] = { happened: line(happened), why: line(why), todo: line(todo), at: typeof at === 'number' && Number.isFinite(at) ? at : null }
   }
   return kept
+}
+// Who dropped a step and why, beside the drops (board 0.27.0, `apply`'s `drop`): `by` the session, null for the user,
+// `why` its one line, null where none was said. A note counts as its drop does, while it has the time of the tick it marks.
+export type DropNotes = Readonly<Record<string, { by: string | null; why: string | null }>>
+export const dropNotesOf = (text: string | undefined): DropNotes => {
+  const drops = dropsOf(text)
+  const at = tickTimesOf(text)
+  return Object.fromEntries(
+    Object.entries(mapOf(text, 'dropNotes')).flatMap(([key, value]) => {
+      const note = objOf(value)
+      return drops[key] === true && note.at === at[key] ? [[key, { by: lineOr(note.by), why: lineOr(note.why) }] as const] : []
+    }),
+  )
 }
 export const sentOf = (text: string | undefined): TickTimes =>
   Object.fromEntries(Object.entries(mapOf(text, 'sent')).filter((e): e is [string, number] => typeof e[1] === 'number' && Number.isFinite(e[1])))
