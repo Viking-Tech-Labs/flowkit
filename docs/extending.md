@@ -236,12 +236,13 @@ per event, each starting with `> `:
 | `> told <name> · <time> · <line>` | `flowkit-session tell` typed a line to the session: its text as typed (new in handoff 0.44.0, a line a session sent opens with `From session <name>, not the user. ` or `From a session, not the user. `), one line (white space one space) of at most 200 characters, cut with `…` (Allow Once's, see `refused`, without its command: ` …` stands for it; new in 0.45.0), everything after the second ` · `; no request link is read from it. New in handoff 0.32.0 and board 0.11.0, and not yet stable |
 | `> stopped <name> · <time>` | `flowkit-session stop` (or `tell --stop`) pressed Escape to end the session's turn. New in handoff 0.32.0, and not yet stable |
 | `> handover <id> · <name> · <time>` | where a hand-over of `flowkit-session hand` went: a launch for it, `<name>` the launched session's, written before its `> launched` line (before `> queued` for a launch the gate queues); `into` in place of the name for one sent into a task already running (`flowkit-session hand --into`). The file from it down to the next `> handover` line is that target's window, which the board works its state out from; no request link is read from it. New in handoff 0.32.0 and board 0.11.0, and not yet stable |
+| `> question <id> · <time>` | a question about the task was filed under it (`flowkit-session hand --about`, `about`, `flowkit-board ask`): its words and every reply are in `<slug>.thread.jsonl` beside the file ([below](#a-tasks-thread)). `<time>` is when it was filed, `<id>` its hand-over's. Once for each question; one filed elsewhere since keeps its line, which then says nothing. No part of a section. New in handoff 0.51.0 and board 0.26.0, and not yet stable |
 | `> asked <name> · <time> · <who>, <where>` | a launch marked as a person's request, on your word (`flowkit-spawn --asked-by "Dana, Slack"`): written before its `> launched` line, once it starts (a queued launch keeps the mark until then). The mark rides that session and, by name alone, those its chain owes (the board README's "What a To Do page reads"); `<where>` is what follows the first comma, none without one. No request link is read from it. New in handoff 0.35.0 and board 0.13.0, and not yet stable |
 | `> priority on · <time> · by <who>` | your priority mark on the task, on your word: `flowkit-capacity priority --story <slug> on\|off`, `flowkit-capacity priority <id\|name> on\|off` for a launch of it that waits, or `flowkit-spawn --priority on\|off` at a launch (`off` in place of `on` takes it off); `<who>` as on a `> launched` line. The last such line counts, until a final report (not one asked early) after it, which ends the mark with the task; the board's export gives it as the story's `markedPriority` ([The board's JSON](#the-boards-json)), and a launch into the task with no `--priority` of its own waits in the queue with it, `on` among the priority ones and `off` among the rest. No request link is read from it. New in handoff 0.46.0 and board 0.23.0, and not yet stable; its cases are `plugins/handoff/tests/fixtures/priority-marks.json`: hold a reader of your own to them |
 
 Stable: the file's place, the section heading, the `Next:` line of a close (a close may carry
 several, and since board 0.20.0 and handoff 0.43.0 each counts for its own kind), and for each line above
-but `> discarded`, `> dropped`, `> autoclosed`, `> about`, `> unabout`, `> told`, `> stopped`, `> handover`, `> asked` and `> priority` its first word and that a name follows
+but `> discarded`, `> dropped`, `> autoclosed`, `> about`, `> unabout`, `> told`, `> stopped`, `> handover`, `> question`, `> asked` and `> priority` its first word and that a name follows
 it. The text after that is for people and may be reworded, but for the `· by <who>` that ends a
 `> launched` line and the whole of a `> about` line, which are data, new and not yet stable.
 `> discarded`, `> dropped`, `> autoclosed` and `> about` are new and not yet stable, as what writes
@@ -281,6 +282,9 @@ queue gave up leave the start the same way: `Next: pending <name>` and one step 
 <name>`. From 0.49.0 no step of any section holds a line that starts or resumes a session or adds a
 watch; one from before may.
 
+New in handoff 0.51.0, and not yet stable: a close's header may carry `Did: <one sentence>`, under its
+`Resume:` line: what that session did for the task, in words for whoever comes back to it.
+
 A line of your own: append `> <word> <session> · <YYYY-MM-DD HH:MM> · <text>` with a word that is
 not in the table (your tool's name is a good one). flowkit reads past a line it does not know.
 Append whole lines in one write, and only to a file that exists: a story's file is made by its
@@ -291,6 +295,23 @@ the story's test queue, `<slug>.<name>.md` a text a close saved for you to send 
 (`handoff.py save-text`). Neither the board nor its export nor flowkit's readers take such a file
 for a story, so a file of your own beside a story takes a dotted name too. New in handoff 0.27.0
 and board 0.7.0, and not yet stable.
+
+### A task's thread
+
+New in handoff 0.51.0 and board 0.26.0, and not yet stable. `~/.claude/stories/<slug>.thread.jsonl`,
+beside the story file, holds the questions asked about the task and every reply to them, for good: it
+is appended to only, a JSON object a line, never cut and never written again. Read it through
+`flowkit-board thread <slug>` ([The board's JSON](#the-boards-json)); write it through
+`flowkit-session hand --about`, `about` and `reply` ([below](#flowkit-session-a-session-from-outside)).
+
+- `{"kind": "question", "id", "at", "text", "steps", "name", "session", "via", "by", "filed"}`: `id` the
+  hand-over's, `at` when it was asked, `text` as handed, `steps` the ids of the FOR ME steps it is
+  about (`[]` for the task as a whole), `name` and `session` whom it went to, `via` `hand` or `ask`
+  (`flowkit-board ask`), `by` the session that asked, `null` for you. The last such line of an id counts.
+- `{"kind": "reply", "id", "at", "text", "name", "session", "filed"}`: a reply, whole, and who gave it.
+- `{"kind": "unfiled", "id", "filed"}`: the question is about other tasks now, or none.
+
+`filed` is when the line was written; times are epoch milliseconds. Pass over a `kind` you do not know.
 
 ## The sessions file
 
@@ -374,6 +395,14 @@ flowkit-session hand <session> <text>           hands it a piece of work: typed 
 flowkit-session hand --into <story> [--handover <id>]
                                                 a hand-over sent into a task already running: its
                                                 `> handover` line (new in 0.32.0, not yet stable)
+flowkit-session hand <session> <text> --about <story>[#<step id>]
+                                                handed over as a question about a task, once for each
+                                                task or step (new in 0.51.0, not yet stable)
+flowkit-session about <hand-over id> <story>[#<step id>]...
+                                                files a hand-over under those tasks and no other;
+                                                `-` under none (new in 0.51.0, not yet stable)
+flowkit-session reply <hand-over id> -          one more reply to it, on stdin (new in 0.51.0, not
+                                                yet stable)
 ```
 
 `stop` and `tell` are what an app's Stop and its line to a session call. Each reads the session file
@@ -423,6 +452,20 @@ task's notice, another session's message, a /command of yours), is not counted t
 read before: there it names the hand-over with `--handover`, as does a session that reads two in
 one turn, since the newest is all the fallback finds. The board works each target's state out from
 there (`handovers` in [The board's JSON](#the-boards-json)).
+
+New in handoff 0.51.0, and not yet stable: a hand-over as a question about a task. `hand --about
+<story>[#<step id>]`, before the text and once for each task or step (`#` and a FOR ME step's `id` in
+the board's export), types the same text and files it in each task's thread ([A task's
+thread](#a-tasks-thread)); the line in `handovers.jsonl` has `about`, `[{"story", "step"}]`, and `by`
+where a session ran `hand`. Exit 5 with nothing typed for a task with no story file; a step the file
+does not hold refuses nothing. `about <id> <story>…` files one afterwards, with the replies it has: the
+list is the whole of it and the last call wins, `-` in its place files it under none, the same list
+again changes nothing, and exit 5 names an id, a task or a step nobody has. Its line may have left
+`handovers.jsonl` by then: a thread that holds it is enough. A reply is what the turn that read the
+hand-over said from there on, which the Stop hook keeps in `handover-replies.jsonl` (`text`, the turn's
+last text, at most 4,000 characters, and `whole`, where that is more) and in each thread, whole; `reply <id>
+-` adds one from its standard input, a later one or one for each hand-over where a turn read several, and
+the Stop hook adds none to a hand-over that has one by then.
 
 `<session>` is a session id, a name as `claude agents` lists it, or a process id (digits alone).
 A hook gets the first as `session_id` on its standard input and the last as `$CLAUDE_PID`.
@@ -1736,6 +1779,17 @@ until a release's notes say they stay, and while they do `version` does not coun
   that holds a start its close left to you), and its sessions that ask you something. Both `[]` on a
   target that is not `needs-you`, and where neither names what waits (a close whose `Next:` is words
   of its own, a start no open step holds). A board of 0.24.0 or older gives none.
+- A task's thread (new in board 0.26.0 with `handoff` 0.51.0, not yet stable). `id` on every FOR ME
+  step: ten hexadecimal digits, opaque, made of its story and the words of its one line, so that a
+  Final report's copy, the step it copies and the same words listed again have the same one (each
+  case of `plugins/handoff/tests/fixtures/for-me.json` has them, `ids`). Link to a step by it; tick by
+  the `key`. `about` on every hand-over: the tasks and steps it was filed under as a question,
+  `[{"story", "step"}]`, `step` a step's `id` or `null` for the task as a whole, `[]` for none; and
+  `replies`, every reply to it, `[{"text", "at"}]` by `at`, each with everything its turn said, at most
+  4,000 characters (the thread has it whole): `reply` stays the last text of the turn that read it.
+  `thread` on every story: `{"questions", "lastAt", "lastReplyAt"}`, how many questions are filed under
+  it, when its thread file last got a line and when the newest reply to one of them came, `0`, `null`
+  and `null` without any: ask `flowkit-board thread` again when `lastAt` or `touchedMs` moves.
 - `watches` on every session, in `stories[].sessions` and in `loose` (new in board 0.14.0, not yet
   stable), with `handoff` 0.37.0: how many watches (Monitors, crons, wakeups) alone keep busy a
   session whose turn is over, read from `capacity/running.json` and Claude Code's record of its
@@ -1815,10 +1869,19 @@ More verbs, new and not yet stable too (the `board` README has each in full):
   goal it has, `already` for the same text; `{"do": "unabout", "story": "<slug>"}` appends `> unabout
   to-do-check · <time>` while the task has a goal, `already` while it has none (the board README,
   "`flowkit-board digest`, `check` and `apply`").
+- `flowkit-board thread <story> [--json]` (new in board 0.26.0) prints what happened in one task, in order:
+  the requests and launches, each close in one line, each watch's end, the lines told, the FOR ME
+  steps as they were written, ticked and dropped, and every question about it with its replies. It
+  reads that task's files alone and starts nothing, so a page may ask often; `token` changes when one
+  of them does. `--close <ref>` prints one close whole, `--brief` what a session needs before it answers
+  about the task. The `board` README has each field. The answers for a made-up task are
+  `plugins/board/tests/fixtures/thread/`, which the board's tests hold the command to: build your
+  reader's tests from them.
 - `flowkit-board version [--json]` prints the plugin's version, the snapshot's and the ticks'
   file's, and the runtime it found (`bun`, `node` or none). It answers without a runtime: that is
   how a caller learns one is missing. New in board 0.9.0: `check`, the version of the To Do Check's
-  JSON, which a board without its verbs does not give.
+  JSON, which a board without its verbs does not give. New in board 0.26.0: `thread`, the version of
+`flowkit-board thread`'s.
 
 ## A launch driver
 

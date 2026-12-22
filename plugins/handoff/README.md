@@ -820,6 +820,13 @@ flowkit-session hand <session> <text>           hands it a piece of work, with i
 flowkit-session hand --into <story> [--handover <id>]
                                                 a hand-over sent into a task already running (new in
                                                 0.32.0)
+flowkit-session hand <session> <text> --about <story>[#<step id>]
+                                                a question about a task, or a step of it, kept for
+                                                good beside its story file (new in 0.51.0)
+flowkit-session about <hand-over id> <story>[#<step id>]...
+                                                files a hand-over under tasks afterwards (new in
+                                                0.51.0)
+flowkit-session reply <hand-over id> -          one more reply to it, on stdin (new in 0.51.0)
 ```
 
 `<session>` is a session id, a name as `claude agents` lists it, or a process id. `locate` prints
@@ -864,6 +871,15 @@ each story's file: `flowkit-spawn --handover <id>` writes one for its launch (at
 queued one), and without the option the launching session's newest hand-over read in the turn it
 is in; `hand --into <story>` writes `into` for one sent into a task already running.
 The board's `handovers` works each target's state out from there; `docs/extending.md` has it all.
+
+New in 0.51.0, and not yet stable: a hand-over may be a question about a task. `hand --about
+<story>[#<step id>]`, once for each task or step, files it as it is handed over, and `about` files
+one afterwards, the last call winning; the text typed is the same either way. The question is kept in
+`~/.claude/stories/<story>.thread.jsonl`, a file that is never cut, with a `> question <id> · <time>`
+line in the story file, and so is every reply: what the turn that read it said from there on, which
+the Stop hook keeps whole, and each one `reply` adds. A turn that read several questions answers each
+with a `reply` of its own; the Stop hook then adds none for those. `flowkit-board thread <story>`
+prints a task's questions among its other events.
 
 New in 0.43.0, and not yet stable: a line `tell` types, into a session with a story or
 without one, is noted in `~/.claude/flowkit/told.jsonl`, one JSON object a line and never the
@@ -1216,7 +1232,8 @@ requests hear nothing, and without the status line the hook stays silent.
   reporter's prompt, stamped; `handoff.py refresh` (every session start) removes those copies
   after 30 days and says how many went.
 - **The story file**, `~/.claude/stories/<slug>.md`, when the session's prompt names a `Story:`:
-  one section per close with the session id, how to resume it, the four close blocks and a
+  one section per close with the session id, how to resume it, what it did in one sentence (`Did:`,
+  new in 0.51.0, the line a task's page shows for it), the four close blocks and a
   `Next:` line: `started <name>`, `queued <name>` (the capacity gate holds the launch),
   `pending <name>` (a saved prompt nothing started, which `flowkit-start waiting` lists), `watching <name>` (the last slice pushed and
   a watch has its pipeline, see "Watches") or `none`. `Next: none` is written only when no repo

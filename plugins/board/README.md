@@ -258,7 +258,14 @@ A story:
 | `creator` | new in 0.5.0, not yet stable: who launched the story's first session, as its file's first `> launched` line says: `kind` (`session`, `you` from outside any session, or `watch`), `name` (the session's, null where it is not one word; the watch's; null for `you`) and `session` (the session's id, else null). `null` where that line names nobody (a line from before), where a heading `## <title> · <YYYY-MM-DD HH:MM>` stands above it (a close, a watch's section, a final report, a review's findings: the story began before that launch), and with no such line. `board` 0.4.0 and older give none |
 | `about` | new in 0.10.0 (with handoff 0.31.0), not yet stable: what the task is for, from a `> about <session> · <YYYY-MM-DD HH:MM> · <line>` line of its file: `text` (everything after the second ` · `), `at` (epoch milliseconds) and `by` (the session a launch started, or `to-do-check`). A launch writes it with `flowkit-spawn --about` while the story has none of a launch yet; `flowkit-board apply` writes `to-do-check`'s (below). No link or request of the story is taken from it. New in 0.15.0, it is the task's goal: a launch's line counts only when that launch started the story, its session the one the file's first `> launched` line names, with no section above that line, and the `> about` line above the file's first section; a later launch's line is what that launch was for, not the task's, and is not given. A line `apply` wrote replaces it, the last of them in the file counting: `to-do-check`'s (a proposal you kept, or your words in its place), and `> unabout to-do-check · <YYYY-MM-DD HH:MM>`, which takes the goal off until a later line. `null` with none. Up to 0.14.0 a launch's first line counted whichever launch wrote it, else the check's first |
 | `aboutProposed` | new in 0.15.0, not yet stable: the goal the To Do Check's automatic run proposes for a task whose `about` is `null`, `{text, at}` (`at`, when that run took its digest), else `null`; `null` too once a line `apply` wrote of the goal is newer than `at` (one of `at`'s own minute counts as newer: the line keeps its minute alone), so a goal kept and then taken off is not proposed again from the same run. To show greyed beside the task until you keep it (`apply`'s `about`) or change it; nothing writes it by itself |
+| `thread` | new in 0.26.0 (with handoff 0.51.0), not yet stable: the questions asked about the task, which `flowkit-board thread` prints: `questions` (how many), `lastAt` (when its thread file last got a line) and `lastReplyAt` (the newest reply's time); `0`, `null` and `null` without any |
 | `markedPriority` | new in 0.23.0 (with handoff 0.46.0), not yet stable: `true` while the task carries your priority mark, `false` otherwise. The mark is the last `> priority on · <YYYY-MM-DD HH:MM> · by <who>` line of its file (`> priority off · …` takes it off), written on your word by `flowkit-capacity priority --story <slug> on`, `flowkit-capacity priority <id|name> on` or `flowkit-spawn --priority on`, and it ends with the task: a final report (not one asked early) after that line ends it. A `priority =` folder of `capacity.conf` and a queue row's `group` say nothing of it. `board` 0.22.0 and older give none: read a missing field as `false`. Its cases are `handoff`'s `tests/fixtures/priority-marks.json`, which the board's tests read too |
+
+New in 0.26.0, and not yet stable: `id` on every step, ten hexadecimal digits made of its story and
+the words of its one line alone (case, spacing, its number and its parts aside). A final report's
+copy, the step it copies and the same words listed again have the same `id`, whatever their `key`;
+other words are another step. Link to a step by its `id`, tick it by its `key`. `handoff` makes the
+same, held to the `ids` of its `tests/fixtures/for-me.json`.
 
 A step also says what the board reads in it beside its text (new in 0.8.0, and not yet stable), for
 a reader that groups and folds the steps: which merge or pull requests it names and what became
@@ -473,7 +480,10 @@ decision 122): `reply`, what the session it was handed to answered, `{text, at}`
 text of its turn that read the hand-over (`~/.claude/flowkit/handover-replies.jsonl`, which handoff's
 Stop hook writes), at most 4,000 characters, cut with `…`; on every hand-over that has one. A
 hand-over with no target and a reply is `answered`, listed with the done ones, its `doneAt` the
-reply's `at`. `docs/extending.md` ("The board's JSON") has each field in full.
+reply's `at`. New in 0.26.0, and not yet stable, with `handoff` 0.51.0: `about`, the tasks and steps it
+was filed under as a question about them, `[{story, step}]` (`step` a step's `id`, `null` for the task as
+a whole); and `replies`, every reply to it by `at`, each with all its turn said and cut as `reply` is.
+`docs/extending.md` ("The board's JSON") has each field in full.
 
 New in 0.25.0, and not yet stable: `needs` on every target, `{steps, sessions}`, what holds it at
 `needs-you`. `steps` are the `key`s of the open steps that wait for you, in the order of the story's
@@ -1023,7 +1033,8 @@ of another version. So a proposal is made once and stands while its step does: K
 
 New in 0.15.0, and not yet stable. One Claude Code session on Sonnet answers one question about one
 step, started as the check's session is (safe mode, no tools, nothing saved, five minutes at most).
-It writes nothing.
+New in 0.26.0: the question and its answer are kept in the task's thread ("`flowkit-board thread`"
+below), as a question about that step; an ask that fails keeps nothing. Before, it wrote nothing.
 
 ```sh
 flowkit-board ask "<key>"                                                  # what is this step, and what do I do about it?
@@ -1043,26 +1054,72 @@ second look, not the same one. Any step the snapshot has, ticked or open.
 It prints one JSON object, every key there whatever happened:
 
 ```json
-{"version": 1, "at": 1786713600000, "key": "<key>", "answer": "!12 merged at 12:40, so …", "session": {"model": "sonnet", "effort": "high", "id": "…", "costUsd": 0.03, "ms": 41000}, "error": null, "text": null}
+{"version": 1, "at": 1786713600000, "key": "<key>", "id": "0123abcd", "answer": "!12 merged at 12:40, so …", "session": {"model": "sonnet", "effort": "high", "id": "…", "costUsd": 0.03, "ms": 41000}, "error": null, "text": null}
 ```
 
-`answer` is the session's words (Markdown), `null` with an error; `session` as the check's;
+`id` (new in 0.26.0) is the question's in the thread, `null` where nothing was kept; `answer` is the session's words (Markdown), `null` with an error; `session` as the check's;
 `error` `null` or a word, `claude`, `old`, `timeout`, `failed` and `answer` (nothing said) as the
 check's, `stories` (the stories folder cannot be read) and `gone` (no step has that key now); `text`
 the sentence for a person. Exit 0 with an answer, 1 with an error, 2 for a wrong call, printing
 nothing. A run costs one turn of one session on Sonnet.
 
+### `flowkit-board thread`: one task, from its first request to now
+
+New in 0.26.0, with `handoff` 0.51.0, and not yet stable. What happened in one task, in order, with
+every question you asked about it and its replies.
+
+```sh
+flowkit-board thread <story>                      # a line an event
+flowkit-board thread <story> --json               # the same as one object
+flowkit-board thread <story> --close <ref>        # one close whole; with --json too
+flowkit-board thread <story> --brief              # what a session needs before it answers about the task; with --json too
+```
+
+It reads the story file, its thread file (`<story>.thread.jsonl`, `docs/extending.md`, "A task's
+thread") and the ticks' file, no other story and no session, and starts and writes nothing. Exit 1
+with a line on stderr for a task with no story file and for a `ref` it does not hold, 2 for a wrong
+call. `--json` prints `version` (`1`), `story`, `token` (it changes when the story file, the thread
+file or a tick of the task does) and `events`. Each event has `kind` and `at`, epoch
+milliseconds, `null` for a `> launched` line without a time. Pass over a `kind`, and a step's `what`,
+that you do not know: later releases add some.
+
+| `kind` | Also holds |
+|---|---|
+| `asked` | a `> asked` line: `launch`, `name`, `where` |
+| `launched` | a `> launched` line: `name`, `by` (`{kind, name, session}` as a story's `creator`, or `null`) |
+| `question` | a question about the task: `id`, `text` as handed, `steps` (the `id`s of the steps it is about, `[]` for the task as a whole), `name` and `session` (whom it went to; `sonnet` for `flowkit-board ask`), `via` (`hand` or `ask`), `by` (`null` for you, else the session that asked) and `replies`, `[{at, text, name, session}]`, oldest first, each whole |
+| `close` | a session's section, or a final report: `ref`, `name`, `session` (its id), `resume` (the command of its `Resume:` line), `final`, `early` (a final report asked early), `did`, `next` (`[{kind, names, text}]`, one for each `Next:` line) and `wrote` (the `id`s of the steps it wrote; of a final report those it did not copy) |
+| `watch` | a watch's section: `ref`, `name`, `what` (`pipeline green`), `url`, `next`, `wrote` |
+| `told` | a `> told` line: `name`, `text` |
+| `step` | a FOR ME step: `what` (`written`, `ticked` or `dropped`), `id`, `text` (its one line) and `ref` (the section that wrote it; `null` for a tick). A tick whose time is not known is not there |
+
+`did` is what a close did in one line of at most 300 characters: its `Did:` line, else the first item
+of its DONE that is not the state line a close opens with (`code left … · safe to close this session:
+yes`); `null` for neither. A review's findings are no event, nor are the lines other tools write.
+
+The lines of the story file keep the file's order, which is the true one: the minute in a heading is
+typed by its session. A question and a tick stand where they happened: a question filed an hour
+after it was asked stands above what happened in that hour.
+
+`--close` prints `close` in place of `events`: the event with `repo`, `done`, `forMe`, `open` and `left` (each
+block's Markdown as written, `null` without it), `rest` (what the section says outside them) and
+`hasTranscript`, whether its session has a transcript on this computer. `--brief` prints `about` (the
+task's goal, or `null`), `steps` (the open ones: `id`, `key`, `text`, `from`, `at`), `close` (the last
+close's event, or `null`) and `questions` (the last five). `tests/fixtures/thread/` has every one of these
+answers for a made-up task.
+
 ### `flowkit-board version`
 
 New, and not yet stable. It prints the plugin's version, the versions of the snapshot, of the
-ticks' file and of the To Do Check's JSON, and the runtime it found, a line each; with `--json`:
+ticks' file, of the To Do Check's JSON and of `flowkit-board thread`'s, and the runtime it found, a line each; with `--json`:
 
 ```json
-{"board": "0.9.0", "snapshot": {"version": 1}, "ticks": {"version": 1}, "check": {"version": 1}, "runtime": "bun", "needs": "bun, or Node 22.18 or newer"}
+{"board": "0.26.0", "snapshot": {"version": 1}, "ticks": {"version": 1}, "check": {"version": 1}, "thread": {"version": 1}, "runtime": "bun", "needs": "bun, or Node 22.18 or newer"}
 ```
 
 `check` (new in 0.9.0) is the version of the digest's and the check's JSON ("The To Do Check"); a
-board that has neither verb gives no `check`, which is how a program learns whether to offer it.
+board that has neither verb gives no `check`, which is how a program learns whether to offer it; so it
+is with `thread` (new in 0.26.0).
 
 `runtime` is `bun`, `node` or `null`. This is the one verb that needs no runtime: with neither on
 `PATH` it still answers, exit 0, with `"runtime": null`, and `needs` says what the other verbs
