@@ -4527,6 +4527,27 @@ esac
         self.assertEqual((odd.returncode, odd.stderr, odd.stdout.splitlines()[-1]), (0, "", "17:02 half a pair ?"),
                          "a line of another shape says nothing, and half of a character pair is printed as ?")
 
+    def test_session_last_and_turns_answer_for_a_session_that_has_ended_by_its_id(self):
+        """What a live session's transcript gives, the same transcript gives once no process has its id; a name finds
+        only what runs, and an id with no transcript nothing."""
+        self.retry_setup()
+        gone, folder = "0a1b2c3d-0000-4000-8000-0000000000ff", self.tmp / "claude" / "projects" / "-Users-me-repo"
+        folder.mkdir(parents=True)
+        for sid in (self.SID, gone):
+            shutil.copyfile(PLUGIN / "tests" / "fixtures" / "turns" / "transcript.jsonl", folder / f"{sid}.jsonl")
+            with (folder / f"{sid}.jsonl").open("a") as f:
+                f.write(json.dumps({"type": "agent-name", "agentName": "billing-s1"}) + "\n")
+        for after in ("0", "1796403660000"):
+            live, ended = (json.loads(self.reach("turns", sid, "--after", after, "--json").stdout) for sid in (self.SID, gone))
+            self.assertEqual((live["turns"][-1].pop("state"), ended["turns"][-1].pop("state")), ("running", "stopped"))
+            self.assertEqual(ended, {**live, "session": gone})
+        live, ended = (json.loads(self.reach("last", sid, "--json").stdout) for sid in (self.SID, gone))
+        self.assertEqual((ended, bool(live["text"])), ({**live, "session": gone}, True))
+        for word in ("billing-s1", "0a1b2c3d-0000-4000-8000-0000000000fe"):
+            for call in (("last", word), ("turns", word, "--after", "0")):
+                self.assertEqual(self.said(*call), (3, f"flowkit-session: no session answers to '{word}'"))
+        self.assertEqual(self.said("locate", gone), (3, f"flowkit-session: no session answers to '{gone}'"), "the rest needs one that runs")
+
     def test_session_turns_read_back_to_a_turn_s_prompt_up_to_a_bound(self):
         """A tool's result can be longer than the megabyte the reader looks at first: the turn is still
         given from its prompt. Past TURNS_BACK the look stops, and the turn has no prompt."""
@@ -4603,6 +4624,9 @@ esac
         self.assertEqual(shown["earlier"][0]["turns"][0]["at"], 1796371200000)
         later = json.loads(self.reach("turns", "demo-coord", "--after", "1796378400000", "--json", "--earlier").stdout)
         self.assertEqual([e["session"] for e in later["earlier"]], [sid(2)], "since 10:00: the first one has no line since")
+        ended = json.loads(self.reach("turns", sid(2), "--after", after, "--json", "--earlier").stdout)
+        self.assertEqual(([t["text"] for t in ended["turns"]], [e["session"] for e in ended["earlier"]]), (["Where are we?"], [sid(1)]),
+                         "one that has ended, by its id: those of its name before it")
         self.env["TZ"] = "UTC"
         lines = self.reach("turns", "demo-coord", "--after", after, "--earlier").stdout.splitlines()
         self.assertEqual(lines, [f"== {sid(1)}, earlier", "08:00 you: Plan the day.", "08:00 Three slices today.",
