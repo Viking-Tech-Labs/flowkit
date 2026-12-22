@@ -1306,6 +1306,16 @@ test('each target\'s state is worked out from its window, and a hand-over with n
     replies: [{ text: 'Looking.\n\n!5 merged.', at: NOW - HOUR }, { text: 'And !6 too.', at: NOW }],
   })
   expect(every.find(h => h.id === 'aaaaaaa1')?.replies.map(r => [r.text.length, r.text.endsWith('…')])).toEqual([[4000, true]])
+  // a line another session added with `flowkit-session reply` before the session that was asked answered is no `reply` of
+  // it once that session's own stands; with no line of its own, or no session known, the first line counts as before
+  const mixed = ['c9:Looking into it.', 'c0:!5 merged.', 'c0:And !6 too.'].map((said, n) => JSON.stringify({ id: 'bbbbbbb1', at: NOW + n, session: said.split(':')[0], text: said.split(':')[1] })).join('\n')
+  const to = (session: string | null) => repliesOf(mixed, new Map([['bbbbbbb1', session]])).get('bbbbbbb1')
+  expect([to('c0'), to('c5'), to(null), repliesOf(mixed).get('bbbbbbb1')]).toEqual([
+    { text: '!5 merged.', at: NOW + 1 },
+    { text: 'Looking into it.', at: NOW },
+    { text: 'Looking into it.', at: NOW },
+    { text: 'Looking into it.', at: NOW },
+  ])
   expect(out.find(h => h.id === 'aaaaaaa6')?.targets[0]?.requests.map(r => [r.url, r.state])).toEqual([[`${MRS}/6`, 'unknown']])
   expect(out.find(h => h.id === 'aaaaaaa7')?.targets[0]?.requests.map(r => [r.url, r.state, r.seenBy])).toEqual([[`${MRS}/7`, 'merged', 'app!7']])
   expect(out.find(h => h.id === 'aaaaaab1')?.targets[0]).toMatchObject({ how: 'into', name: null, closedAt: null })
