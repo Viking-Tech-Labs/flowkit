@@ -1,7 +1,8 @@
-// The cards on which a task's sessions asked the user something and got an answer, for `flowkit-board thread`: when, and
-// where it was answered, from the answer channel's log (docs/ask.md, `answers.jsonl`), which holds no words; the questions
-// and the answers from the session's transcript. The log says what the hook did, the transcript what the session got: a
-// card without answers there (dismissed, its transcript gone) is none. Nothing is written.
+// The cards on which a task's sessions asked the user something and got an answer, for `flowkit-board thread`: which
+// ones, and where each was answered, from the answer channel's log (docs/ask.md, `answers.jsonl`), which holds no words;
+// the questions, the answers and when they came from the session's transcript. The log says what the hook did, the
+// transcript what the session got: a card without answers there (dismissed, its transcript gone) is none, and one
+// answered in the terminal after the hook's wait ended stands at its answer. Nothing is written.
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 
 const soft = work => {
@@ -26,7 +27,7 @@ const resultOf = (data, id, from) => {
     const { line, end } = lineAt(data, at)
     const row = line.includes('"toolUseResult"') ? json(line) : undefined
     const answers = row?.type === 'user' ? row.toolUseResult?.answers : undefined
-    if (isObject(answers) && Object.keys(answers).length > 0 && row.message?.content?.some?.(b => b?.tool_use_id === id)) return { got: row.toolUseResult, end }
+    if (isObject(answers) && Object.keys(answers).length > 0 && row.message?.content?.some?.(b => b?.tool_use_id === id)) return { got: row.toolUseResult, end, at: Date.parse(row.timestamp) }
     at = data.indexOf(id, end)
   }
   return undefined
@@ -64,7 +65,7 @@ export const cardsIn = (root, sessions) => {
           answer: answers[q?.question] ?? null,
           notes: annotations?.[q?.question]?.notes ?? null,
         }))
-        return [{ kind: 'card', at: Math.round(at * 1000), id, name, session, via: how === 'app' ? 'app' : 'terminal', questions: said }]
+        return [{ kind: 'card', at: Number.isFinite(found.at) ? found.at : Math.round(at * 1000), id, name, session, via: how === 'app' ? 'app' : 'terminal', questions: said }]
       })
   })
 }
