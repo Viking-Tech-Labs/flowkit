@@ -356,6 +356,21 @@ def note_parked(stuck, now):
         pass
 
 
+def on_test(sid, now):
+    """Why a session's devices keep it open, "" when they do not: they are staged for a test of the user's and wait for
+    their Start, or the user is testing (capacity.py's leases, its with_user())."""
+    for path in (CLAUDE / "capacity" / "resources").glob("*.json"):
+        try:
+            lease = json.loads(path.read_text())
+            if lease["session"] == sid and lease.get("phase") == "testing":
+                return "you are testing on its devices"
+            if lease["session"] == sid and (lease.get("readyUntil") or 0) > now:
+                return "its devices wait for your test"
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass
+    return ""
+
+
 def terminate(pid):
     """SIGTERM, then up to 5 s for the process to go; True once it has."""
     try:
@@ -405,6 +420,10 @@ def close_stories(pane_list, found, words, why=None):
         if stirs:
             kept[slug] = f"{who(*stirs)} {busy(stirs[1], words.get(stirs[0]['id']))}"
             continue  # at work, waiting on the user, watching, in error or at a usage limit
+        rig = next(((p, r) for p, r in claudes if on_test(r.get("sessionId"), now)), None)
+        if rig:
+            kept[slug] = f"{who(*rig)}: {on_test(rig[1].get('sessionId'), now)}"
+            continue
         report = [p for p, r in claudes if (r.get("name") or "").endswith("-report")]
         reported, absent = story_reported(text), missing(text)
         if not (reported or not claudes or (not absent and not report)):
@@ -624,6 +643,8 @@ def replied_kept(p, r, words, pattern, idle, now, coords, looked):
         return "no session id", ""
     if r.get("status") != "idle" or words.get(p["id"]) in STOPPED:
         return busy(r, words.get(p["id"])), ""
+    if on_test(sid, now):
+        return on_test(sid, now), ""
     if (CLAUDE / "flowkit" / "retry" / f"{sid}.json").exists():
         return "stopped on an API error or a usage limit", ""
     if looked is None:

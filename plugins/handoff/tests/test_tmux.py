@@ -217,6 +217,12 @@ class Labels(unittest.TestCase):
             (self.tmp / "flowkit" / "retry" / f"{sid}.json").write_text(json.dumps(retry if isinstance(retry, dict) else {}))
         return sid
 
+    def lease(self, sid, **says):
+        """The session holds the phone: capacity's lease, with what it says of a test of the user's."""
+        path = self.tmp / "capacity" / "resources" / "phone.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"session": sid, **says}))
+
     def transcript(self, n, *lines, idle=40 * 60):
         """Session n's transcript: the lines given, untouched for `idle` seconds."""
         path = self.tmp / "projects" / "-repo" / f"{n:08d}-0000-0000-0000-000000000000.jsonl"
@@ -632,6 +638,22 @@ class Closer(Labels):
         self.shell(4)
         self.assertEqual(self.closes(), ["%4", "%2", "%3", "%1"])
         self.assertEqual(self.killed, [1002, 1003, 1001])
+
+    def test_a_rig_whose_devices_are_with_the_user_keeps_its_story(self):
+        """A final report asked for early covers a session that never closed: not one the user tests with, or that waits for them."""
+        self.note("# st", "Next: spawned s2, s3")
+        self.session(1, status="idle", idle_for=20 * 60, name="st-report")
+        rig = self.session(2, status="idle", idle_for=20 * 60, name="st-rig")
+        self.note(self.final() + " (asked early)")
+        now = time.time()
+        for says in ({"phase": "testing"}, {"phase": "ready", "readyUntil": now + 60}):
+            self.lease(rig, **says)
+            self.assertEqual((self.closes(), self.killed), ([], []), says)
+            why = {}
+            self.ft.close_stories(self.ft.panes(), self.ft.placed(self.rows, self.ft.panes()), {}, why)
+            self.assertRegex(why["st"], r"^st-rig \(%2\): (you are testing on its devices|its devices wait for your test)$")
+        self.lease(rig, phase="ready", readyUntil=now - 60)
+        self.assertEqual(self.closes(), ["%2", "%1"], "a wait that is over keeps nothing")
 
     def test_a_final_report_naming_missing_sessions_ends_the_wait(self):
         self.note("# st", "Next: spawned s2, s9")
@@ -1089,6 +1111,14 @@ class Replies(Labels):
         case("you are out and reachable", then=lambda: (self.tmp / "awake").touch())
         case("you looked at it", then=lambda: self.clients.update({"%1": time.time() - 25 * 60}))
         case("no transcript", then=lambda: next((self.tmp / "projects").glob("*/*.jsonl")).unlink())
+        sid = f"{1:08d}-0000-0000-0000-000000000000"
+        case("its devices wait for your test", then=lambda: self.lease(sid, phase="ready", readyUntil=time.time() + 60))
+        case("you test on its devices", then=lambda: self.lease(sid, phase="testing"))
+        for holder, says in (("another", {"phase": "testing"}), (sid, {"phase": "ready", "readyUntil": time.time() - 60}), (sid, {})):
+            self.setUp()
+            self.talk(1)
+            self.lease(holder, **says)
+            self.assertEqual(self.closes(), ["%1"], "another session's test, a wait that is over, no test at all")
         self.setUp()
         (self.tmp / "handoff.conf").write_text(f"driver=tmux\nautoclose=on\nautoclose_reply={REPLY}\nautoclose_idle=15\n")
         self.talk(1, idle=20 * 60)
