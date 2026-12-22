@@ -2146,8 +2146,10 @@ SESSION = """flowkit-session: a Claude Code session from outside it, for a hook 
   flowkit-session leave <session>
   flowkit-session stop <session>
   flowkit-session tell <session> <text> [--stop]
-  flowkit-session hand <session> <text>
+  flowkit-session hand <session> <text> [--about <story>[#<step id>]]...
   flowkit-session hand --into <story> [--handover <id>]
+  flowkit-session about <hand-over id> <story>[#<step id>]...
+  flowkit-session reply <hand-over id> -
 
 <session> is a session id, a name as `claude agents` lists it, or a process id (digits alone).
 `read`, `watch`, `type`, `key` and `pick` take `--place <id>` in its place: a place of the driver handoff.conf
@@ -2433,15 +2435,23 @@ is), `copy mode`, `no prompt box`, `not typed`; with --stop, `stopped, not told:
 not stopped: pressed, and it still works` (the line typed all the same). Exit 4 for a session no
 terminal shows.
 """,
-    "hand": """flowkit-session hand <session> <text>
+    "hand": """flowkit-session hand <session> <text> [--about <story>[#<step id>]]...
 flowkit-session hand --into <story> [--handover <id>]
 
 Hands a session a piece of work, as the app's Hand over does: the text is typed as `type` types it,
 with the hand-over's id at its end, `[hand-over <id>]`, so that the session can name it; once typed,
 one line goes into <config>/flowkit/handovers.jsonl: {"id", "at" (epoch ms, before the typing),
-"session", "name", "workspace" (the session's), "text" (as given, without the id)}. Prints the id
-(exit 0). Refused as `type` is refused, with nothing written. A line leaves the file at the first
-hand-over 8 days after its "at", which writes the file again whole.
+"session", "name", "workspace" (the session's), "text" (as given, without the id)}, and "by", the name
+of the session that ran `hand`, where one did. Prints the id (exit 0). Refused as `type` is refused,
+with nothing written. A line leaves the file at the first hand-over 8 days after its "at", which
+writes the file again whole.
+
+--about files the text as a question about a task, once for each task or step it is about: <story> is
+the task's slug, <step id> a FOR ME step's `id` in the board's export. Nothing of it is typed: the text
+goes out as given. The question is kept for good beside the story file, in <story>.thread.jsonl, with
+every reply to it, and the story file gets `> question <id> · <YYYY-MM-DD HH:MM>`; its line in
+handovers.jsonl has "about", [{"story", "step"}]. Exit 5 with nothing typed: `no story file named
+<story>`; a step the story file does not hold refuses nothing.
 
 Where the work went is a line in each story's file, which the board reads: a launch for it writes
 `> handover <id> · <session name> · <YYYY-MM-DD HH:MM>` (flowkit-spawn --handover <id>, else the
@@ -2452,6 +2462,24 @@ turn it is in: in the prompt that began the turn, or in a line queued while it w
 turn, whatever began it (a task's notice, another session's message, a /command), has read none:
 there the id is named. Prints the id (exit 0); exit 5 with one line: `no story file named <story>`,
 `no hand-over <id> is recorded`, `no hand-over read in this turn: name it with --handover <id>`.
+""",
+    "about": """flowkit-session about <hand-over id> <story>[#<step id>]...
+flowkit-session about <hand-over id> -
+
+Files a hand-over as a question about one task or several, as `hand --about` does, once it was handed
+over: with the replies it has, and every later one. The list is the whole of it, and the last call
+wins: a task it no longer names shows the question no more, and `-` files it under none. The same
+list again changes nothing. Prints the id (exit 0); exit 5 with one line, nothing changed: `no
+hand-over <id> is recorded`, `no story file named <story>`, `no step <id> in <story>`.
+""",
+    "reply": """flowkit-session reply <hand-over id> -
+flowkit-session reply <hand-over id> <text>
+
+A reply to a hand-over, on stdin with `-`: a later one, or one for each where a turn read several.
+It is kept with the hand-over's others, beside every story it is filed under, whole. The Stop hook
+keeps the text of the turn that read a hand-over as its reply by itself; for one that has a reply by
+then, given in that turn, it adds none. Prints the id (exit 0); exit 5 with one line: `no hand-over
+<id> is recorded`.
 """,
 }
 HOWS = {"free": backend.FREE, "line": backend.LINE, "over": backend.OVER, "escape": backend.ESCAPE,
@@ -2472,10 +2500,12 @@ HEXED = 256  # the most bytes `key --hex` hands over: one key's, a composed char
 LOOKS = 0.25  # seconds between two looks of `watch` at a place: about four frames a second
 GONE = 7  # `watch`'s exit code once the place it showed is gone
 HANDOVERS = CLAUDE / "flowkit" / "handovers.jsonl"  # what the user handed a session, a line each (`flowkit-session hand`)
-HANDOVER_REPLIES = CLAUDE / "flowkit" / "handover-replies.jsonl"  # each hand-over's reply: the last text of the turn that read it
+HANDOVER_REPLIES = CLAUDE / "flowkit" / "handover-replies.jsonl"  # each hand-over's replies: the turn that read it, `reply`
 TOLD = CLAUDE / "flowkit" / "told.jsonl"  # each line `tell` and away typed: its session, time and a hash, never its text
 REPLY_MAX = 4000  # characters of a reply kept, cut with …
 HANDOVER_KEEP = 8  # days a hand-over's line stays in handovers.jsonl after its "at"; the board shows one for 7
+THREAD = ".thread.jsonl"  # beside a story file, <slug>.thread.jsonl: the questions about it and their replies, for good
+ABOUT = re.compile(r"([A-Za-z0-9][A-Za-z0-9_-]*)(?:#([0-9a-f]{10}))?\Z")  # a story, or a step of it by its id (step_id)
 HANDOVER_ID = re.compile(r"[0-9a-f]{8}\Z")
 HANDOVER_MARK = re.compile(r"\[hand-over ([0-9a-f]{8})\][ \t]*$", re.M)  # a hand-over's id at the end of a line it typed
 HANDOVER_BACK = 8 << 20  # bytes of a transcript's end read back to the prompt that began the turn, for the hand-overs it read
@@ -2720,40 +2750,204 @@ def handovers():
     return found
 
 
-def handover_add(row, file=HANDOVERS):
-    """A hand-over's line appended to handovers.jsonl (or `file`, its replies' or `tell`'s notes) under its lock. A file that
-    holds a line older than HANDOVER_KEEP days is written again without it, through a temporary file and
-    os.replace, so that a reader finds the file whole, before or after."""
-    file.parent.mkdir(parents=True, exist_ok=True)
+@contextlib.contextmanager
+def handover_lock():
+    """The one lock of the hand-overs' files, their replies' and the stories' threads."""
+    HANDOVERS.parent.mkdir(parents=True, exist_ok=True)
     with open(HANDOVERS.with_name("handovers.lock"), "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        try:
-            data = file.read_bytes()
-        except FileNotFoundError:
-            data = b""
-        since = (time.time() - HANDOVER_KEEP * 86400) * 1000
+        yield
 
-        def old(line):
-            try:
-                at = json.loads(line).get("at")
-            except (ValueError, AttributeError):
-                return False
-            return isinstance(at, (int, float)) and at < since
-        lines = [line for line in data.split(b"\n") if line.strip()]
-        kept = [line for line in lines if not old(line)]
-        new = json.dumps(row, ensure_ascii=False).encode() + b"\n"
-        if len(kept) == len(lines):
-            with open(file, "ab") as f:
-                f.write((b"\n" if data and not data.endswith(b"\n") else b"") + new)
-            return
-        fd, tmp = tempfile.mkstemp(dir=file.parent, prefix=".handovers.", suffix=".tmp")
+
+def handover_write(file, lines):
+    """A file of a hand-over's written again whole, through a temporary file and os.replace, so that a reader finds it
+    whole, before or after. Its lock is held."""
+    fd, tmp = tempfile.mkstemp(dir=file.parent, prefix=".handovers.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(b"".join(line + b"\n" for line in lines))
+        os.replace(tmp, file)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def handover_add(row, file=HANDOVERS):
+    """handover_put, under the lock."""
+    with handover_lock():
+        handover_put(row, file)
+
+
+def handover_put(row, file=HANDOVERS):
+    """A hand-over's line appended to handovers.jsonl (or `file`, its replies' or `tell`'s notes), the lock held. A file
+    that holds a line older than HANDOVER_KEEP days is written again without it (handover_write)."""
+    try:
+        data = file.read_bytes()
+    except FileNotFoundError:
+        data = b""
+    since = (time.time() - HANDOVER_KEEP * 86400) * 1000
+
+    def old(line):
         try:
-            with os.fdopen(fd, "wb") as f:
-                f.write(b"".join(line + b"\n" for line in kept) + new)
-            os.replace(tmp, file)
-        except BaseException:
-            Path(tmp).unlink(missing_ok=True)
-            raise
+            at = json.loads(line).get("at")
+        except (ValueError, AttributeError):
+            return False
+        return isinstance(at, (int, float)) and at < since
+    lines = [line for line in data.split(b"\n") if line.strip()]
+    kept = [line for line in lines if not old(line)]
+    new = json.dumps(row, ensure_ascii=False).encode()
+    if len(kept) == len(lines):
+        with open(file, "ab") as f:
+            f.write((b"\n" if data and not data.endswith(b"\n") else b"") + new + b"\n")
+        return
+    handover_write(file, kept + [new])
+
+
+def thread_rows(slug):
+    """The lines of a story's thread file, in its order; [] without one, a line of another shape passed over."""
+    try:
+        lines = (STORIES / f"{slug}{THREAD}").read_bytes().split(b"\n")
+    except OSError:
+        return []
+    rows = []
+    for line in lines:
+        with contextlib.suppress(ValueError):
+            row = json.loads(line)
+            rows += [row] if isinstance(row, dict) else []
+    return rows
+
+
+def thread_question(slug, hid):
+    """A hand-over's question as a story's thread holds it: the last `question` line of its id, None where there is none
+    or an `unfiled` line stands below it."""
+    mine = [r for r in thread_rows(slug) if r.get("id") == hid and r.get("kind") in ("question", "unfiled")]
+    return mine[-1] if mine and mine[-1]["kind"] == "question" else None
+
+
+def thread_filed(hid):
+    """The stories a hand-over is filed under now, {slug: its question}: what their thread files say, which stays when
+    its line has left handovers.jsonl."""
+    found = {}
+    for path in STORIES.glob(f"*{THREAD}"):
+        with contextlib.suppress(OSError):
+            question = thread_question(path.name[:-len(THREAD)], hid) if hid.encode() in path.read_bytes() else None
+            found.update({path.name[:-len(THREAD)]: question} if question else {})
+    return found
+
+
+def thread_add(slug, rows):
+    """Lines appended to a story's thread file in one write, each with when it was (`filed`, epoch ms). The file is never
+    cut nor written again: what the user asked about a task, and what came back, stays with it."""
+    now = int(time.time() * 1000)
+    with open(STORIES / f"{slug}{THREAD}", "ab") as f:
+        f.write(b"".join(json.dumps({**row, "filed": now}, ensure_ascii=False).encode() + b"\n" for row in rows))
+
+
+def thread_file(row, about, replies=()):
+    """A hand-over filed under the stories of `about` ([{"story", "step"}], a step's id or None), the lock held: a
+    `question` line with its replies in each one's thread, where they are not there yet, and `> question <id> · <YYYY-MM-DD
+    HH:MM>` in its story file, once; an `unfiled` line in the thread of each story it no longer names."""
+    filed = thread_filed(row["id"])
+    for slug in filed.keys() - {a["story"] for a in about}:
+        thread_add(slug, [{"kind": "unfiled", "id": row["id"]}])
+    for slug in dict.fromkeys(a["story"] for a in about):
+        steps = list(dict.fromkeys(a["step"] for a in about if a["story"] == slug and a["step"]))
+        have = {(r.get("at"), r.get("text")) for r in thread_rows(slug) if r.get("id") == row["id"] and r.get("kind") == "reply"}
+        new = [] if slug in filed and filed[slug].get("steps") == steps else [
+            {"kind": "question", "id": row["id"], "at": row["at"], "text": row["text"], "steps": steps, "name": row.get("name"),
+             "session": row.get("session"), "via": row.get("via") or "hand", "by": row.get("by")}]
+        new += [r for r in replies if (r["at"], r["text"]) not in have]
+        if new:
+            thread_add(slug, new)
+        path = STORIES / f"{slug}.md"
+        data = path.read_bytes()
+        if f"\n> question {row['id']} · ".encode() not in b"\n" + data:
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(("\n" if data and not data.endswith(b"\n") else "")
+                        + f"> question {row['id']} · {time.strftime('%Y-%m-%d %H:%M')}\n")
+
+
+def reply_rows(row):
+    """A hand-over's replies as its threads hold them, oldest first: those of handover-replies.jsonl (one of 0.50.0 and
+    older names no session: the hand-over's own), and those only a thread has."""
+    hid = row["id"]
+    try:
+        lines = HANDOVER_REPLIES.read_bytes().split(b"\n")
+    except OSError:
+        lines = []
+    found = {}
+    for line in lines:
+        with contextlib.suppress(ValueError, AttributeError, KeyError):
+            r = json.loads(line)
+            if r.get("id") == hid:
+                text = r.get("whole") or r["text"]
+                name = r["name"] if "name" in r else row.get("name") if r.get("session") == row.get("session") else None
+                found[r["at"], text] = {"kind": "reply", "id": hid, "at": r["at"], "text": text, "name": name, "session": r.get("session")}
+    for slug in thread_filed(hid):
+        for r in thread_rows(slug):
+            if r.get("kind") == "reply" and r.get("id") == hid and "at" in r and "text" in r:
+                found.setdefault((r["at"], r["text"]), {k: r.get(k) for k in ("kind", "id", "at", "text", "name", "session")})
+    return sorted(found.values(), key=lambda r: r["at"])
+
+
+def reply_put(hid, at, last, whole, name, sid):
+    """A reply to a hand-over kept, the lock held: a line of handover-replies.jsonl, {id, at, session, name, text: its last
+    text, at most REPLY_MAX characters, and `whole`, where that is more}, and one, whole, in each thread it is filed in."""
+    said = last if len(last) <= REPLY_MAX else last[:REPLY_MAX - 1].rstrip() + "…"
+    handover_put({"id": hid, "at": at, "session": sid, "name": name, "text": said, **({"whole": whole} if whole != said else {})},
+                 HANDOVER_REPLIES)
+    for slug in thread_filed(hid):
+        thread_add(slug, [{"kind": "reply", "id": hid, "at": at, "text": whole, "name": name, "session": sid}])
+
+
+def about_of(words):
+    """`<story>[#<step id>]` words as a hand-over's `about`, [{"story", "step"}], each once; None for a word that is none."""
+    found = [ABOUT.match(word) for word in words]
+    return None if None in found else [{"story": story, "step": step} for story, step in dict.fromkeys(m.groups() for m in found)]
+
+
+def storyless(about):
+    """Why nothing can be filed under a task of `about`, "" where each has its story file."""
+    return next((f"no story file named {a['story']}" for a in about if not (STORIES / f"{a['story']}.md").is_file()), "")
+
+
+def handover_about(hid, about):
+    """`flowkit-session about`: a hand-over filed under the tasks and steps of `about` and no other, with the replies it
+    has. (exit code, line)."""
+    with handover_lock():
+        row = next((r for r in handovers() if r["id"] == hid), None) or next(iter(thread_filed(hid).values()), None)
+        if row is None:
+            return 5, f"no hand-over {hid} is recorded"
+        why = storyless(about)
+        for a in [] if why else about:
+            story = story_at(a["story"]) or {"sections": []}
+            if a["step"] and a["step"] not in {step_id(a["story"], text) for s in story["sections"] for text in s["forMe"]}:
+                why = why or f"no step {a['step']} in {a['story']}"
+        if why:
+            return 5, why
+        thread_file(row, about, reply_rows(row))
+        try:
+            lines = [line for line in HANDOVERS.read_bytes().split(b"\n") if line.strip()]
+        except FileNotFoundError:
+            lines = []
+        for n, line in enumerate(lines):
+            with contextlib.suppress(ValueError, AttributeError):
+                old = json.loads(line)
+                if old.get("id") == hid and (old.get("about") or []) != about:
+                    old.pop("about", None)
+                    lines[n] = json.dumps({**old, **({"about": about} if about else {})}, ensure_ascii=False).encode()
+                    handover_write(HANDOVERS, lines)
+    return 0, hid
+
+
+def handover_answer(hid, text):
+    """`flowkit-session reply`: a reply given to a hand-over by itself, the calling session's. (exit code, line)."""
+    row = caller() or {}
+    with handover_lock():
+        if hid not in {r["id"] for r in handovers()} and not thread_filed(hid):
+            return 5, f"no hand-over {hid} is recorded"
+        reply_put(hid, int(time.time() * 1000), text, text, row.get("name") or None, row.get("sessionId"))
+    return 0, hid
 
 
 def told_note(row, text):
@@ -2784,14 +2978,7 @@ def told_drop(note):
         if mine not in lines:
             return
         lines.remove(mine)
-        fd, tmp = tempfile.mkstemp(dir=TOLD.parent, prefix=".handovers.", suffix=".tmp")
-        try:
-            with os.fdopen(fd, "wb") as f:
-                f.write(b"".join(line + b"\n" for line in lines))
-            os.replace(tmp, TOLD)
-        except BaseException:
-            Path(tmp).unlink(missing_ok=True)
-            raise
+        handover_write(TOLD, lines)
 
 
 def handover_read(sid):
@@ -2808,8 +2995,8 @@ def handover_read(sid):
 
 def turn_handovers(rows, mine):
     """Of the hand-overs `mine` (by id), those that the last turn in `rows`, a transcript's end, read (handover_read's rule),
-    and the index of the row that began that turn (0 where `rows` hold no such row)."""
-    read = []
+    the index of the row that began that turn (0 where `rows` hold no such row), and by id that of the row that read each."""
+    read, seen = [], {}
     for n in range(len(rows) - 1, -1, -1):
         row = rows[n]
         try:
@@ -2821,15 +3008,17 @@ def turn_handovers(rows, mine):
         kind, at, _, by, _ = said[0]
         if kind == "asked":  # a /command of the user's began the turn; a line Claude Code wrote itself is passed over
             if by == "you":
-                return read, n
+                return read, n, seen
             continue
         content = (row.get("message") if isinstance(row.get("message"), dict) else {}).get("content")
         text = row["attachment"]["prompt"] if kind == "queued" else content if isinstance(content, str) else \
             "\n".join(str(b.get("text") or "") for b in content if isinstance(b, dict) and b.get("type") == "text")
-        read += [mine[h] for h in HANDOVER_MARK.findall(text) if h in mine and (at or 0) >= mine[h]["at"] - 1000]
+        found = [h for h in HANDOVER_MARK.findall(text) if h in mine and (at or 0) >= mine[h]["at"] - 1000]
+        read += [mine[h] for h in found]
+        seen.update(dict.fromkeys(found, n))
         if kind == "prompt":
-            return read, n
-    return read, 0
+            return read, n, seen
+    return read, 0, seen
 
 
 def handover_replies():
@@ -2869,23 +3058,32 @@ def last_text(rows):
     return "", None
 
 
+def whole_text(rows):
+    """Everything the session itself wrote in `rows`, its runs of text in their order: last_text's rule for each."""
+    said = [str(b.get("text") or "").strip() for row in rows if row.get("type") == "assistant" and not row.get("isSidechain")
+            and not row.get("isApiErrorMessage") and isinstance(row.get("message"), dict) and row["message"].get("model") != "<synthetic>"
+            for b in (row["message"].get("content") if isinstance(row["message"].get("content"), list) else [])
+            if isinstance(b, dict) and b.get("type") == "text"]
+    return "\n\n".join(text for text in said if text)
+
+
 def handover_reply(sid):
-    """Entry 34 (amends decision 122): once a turn of `sid` ends, each hand-over to it that the turn read and whose
-    reply is not kept yet gets the turn's last text as its reply, a line of handover-replies.jsonl: {id, at (when that
-    text was written, epoch ms), session, text (at most REPLY_MAX characters, cut with …)}. The board shows it, and a
-    hand-over that no launch is tied to reads answered."""
+    """Entry 34 (amends decision 122): once a turn of `sid` ends, each hand-over to it that the turn read and that has no
+    reply yet gets what the turn said from there on as its reply (reply_put; `at` when its last text was written, epoch
+    ms). The board shows it, and a hand-over that no launch is tied to reads answered."""
     kept = handover_replies()
     mine = {r["id"]: r for r in handovers() if r.get("session") == sid and r["id"] not in kept}
     path = next(CLAUDE.glob(f"projects/*/{sid}.jsonl"), None) if mine and SAFE.match(sid) else None
     rows = transcript_tail(path, HANDOVER_BACK) if path else []
-    found, start = turn_handovers(rows, mine)
+    found, start, seen = turn_handovers(rows, mine)
     read = {r["id"]: r for r in found}
     text, at = last_text(rows[start:]) if read else ("", None)  # that turn's own: none where it said nothing
     if not text or at is None:
         return
-    said = text if len(text) <= REPLY_MAX else text[:REPLY_MAX - 1].rstrip() + "…"
-    for hid in read:
-        handover_add({"id": hid, "at": at, "session": sid, "text": said}, HANDOVER_REPLIES)
+    with handover_lock():
+        kept = handover_replies()  # again, under the lock: a `reply` may have come since
+        for hid in read.keys() - kept:
+            reply_put(hid, at, text, whole_text(rows[seen[hid]:]) or text, read[hid].get("name"), sid)
 
 
 def caller():
@@ -3319,12 +3517,14 @@ def session_cmd(argv):
              "turns": {"--json": 0, "--after": 1, "--earlier": 0},
              "tag": {"--workspace": 1, "--role": 1}, "claim": {"--by": 1, "--for": 1, "--wait": 1},
              "release": {"--by": 1}, "continue": {}, "leave": {}, "stop": {}, "tell": {"--stop": 0},
-             "hand": {"--into": 1, "--handover": 1}}[verb]
+             "hand": {"--into": 1, "--handover": 1, "--about": 1}, "about": {}, "reply": {}}[verb]
     opts, words, wrong = {}, [], False
     while args:
         word = args.pop(0)
         if word == "--":  # what follows is no option: a text that starts with two dashes
             words, args = words + args, []
+        elif word == "--about" and word in takes and args:  # once for each task or step
+            opts.setdefault(word, []).append(args.pop(0))
         elif word in takes and len(args) >= takes[word]:
             opts[word] = args.pop(0) if takes[word] else True
         elif word.startswith("--"):
@@ -3335,18 +3535,30 @@ def session_cmd(argv):
         opts[key].isascii() and (opts[key] if whole else opts[key].replace(".", "", 1)).isdigit())
     placed, hexed = "--place" in opts, "--hex" in opts
     if verb == "hand" and "--into" in opts:  # no session: a story's file, and the calling session's turn
-        if wrong or words or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", opts["--into"]) \
+        if wrong or words or "--about" in opts or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", opts["--into"]) \
                 or not HANDOVER_ID.match(opts.get("--handover", "0" * 8)):
             print(SESSION_HELP[verb], end="", file=sys.stderr)
             return 2
         code, said = handover_into(opts["--into"], opts.get("--handover"))
         print(said)
         return code
+    about = about_of(opts.get("--about", []) if verb == "hand" else words[1:] if verb == "about" and words[1:] != ["-"] else [])
+    if verb in ("about", "reply"):  # no session either: a hand-over, by its id
+        text = "" if wrong or verb == "about" or len(words) != 2 else sys.stdin.read() if words[1] == "-" else words[1]
+        if wrong or about is None or not words or not HANDOVER_ID.match(words[0]) or not (len(words) > 1 if verb == "about" else text.strip()):
+            print(SESSION_HELP[verb], end="", file=sys.stderr)
+            return 2
+        try:
+            code, said = handover_about(words[0], about) if verb == "about" else handover_answer(words[0], text.strip())
+        except OSError as e:
+            code, said = 5, f"not written: {e}"
+        print(said)
+        return code
     more = len(words) - (not placed)  # the words after the session: a text, keys
     # an empty --place is a wrong call too: tmux reads an empty target as the pane it is run from
     if wrong or not (verb in ("type", "key", "tell", "hand") and not hexed) <= more <= \
             (KEYED * (not hexed) if verb == "key" else verb in ("type", "tell", "hand")) \
-            or opts.get("--how", "free") not in HOWS or "--handover" in opts \
+            or opts.get("--how", "free") not in HOWS or "--handover" in opts or about is None \
             or (verb in ("hand", "tell") and not words[-1].strip()) \
             or opts.get("--place") == "" \
             or (hexed and not re.fullmatch(r"(?:[0-9A-Fa-f]{2}){1,%d}" % HEXED, opts["--hex"])) \
@@ -3363,6 +3575,9 @@ def session_cmd(argv):
         return 2
     if verb in ("type", "hand") and ALLOW_ONCE in " ".join(words[-1].split()) and sender():
         print("a session allows no refused command, nothing was typed")  # these two write no sender before a line
+        return 5
+    if verb == "hand" and storyless(about):
+        print(storyless(about))
         return 5
     unknown = [word for word in words[-more:] if word not in backend.KEYS] if verb == "key" and not hexed else []
     if unknown:
@@ -3498,9 +3713,16 @@ def session_cmd(argv):
             place, why = send(row, f"{words[-1].rstrip()} [hand-over {hid}]", how)
             if not why:
                 entry = backend.kept()["sessions"].get(row["sessionId"]) or {}
+                who = caller()  # a session that hands another one work: its words are not the user's
+                by = who.get("name") or who["sessionId"] if who else "a session" if in_session() else None
+                handed = {"id": hid, "at": sent, "session": row["sessionId"], "name": row.get("name") or None,
+                          "workspace": entry.get("workspace") or backend.DEFAULT, "text": words[-1],
+                          **({"by": by} if by else {}), **({"about": about} if about else {})}
                 try:
-                    handover_add({"id": hid, "at": sent, "session": row["sessionId"], "name": row.get("name") or None,
-                                  "workspace": entry.get("workspace") or backend.DEFAULT, "text": words[-1]})
+                    with handover_lock():
+                        handover_put(handed)
+                        if about:
+                            thread_file(handed, about)
                     place = hid
                 except OSError as e:
                     why = f"typed, not recorded: {e}"
@@ -5388,7 +5610,7 @@ STORY_MORE = re.compile(rf"{JS_S}+[^{JS_S[1:-1]}]")
 STORY_BLOCK_END = re.compile(rf"(?:\*\*)?(?:DONE|OPEN|LEFT)(?:\*\*)?(?:{JS_S}*\Z|{JS_S}*:|{JS_S}+[—–(-])|## |Next:")
 STORY_NOTHING = re.compile(rf"(?:nothing|none|n/a|no steps)\b[^.;:]*[.;:]?{JS_S}*\Z", re.I | re.A)
 STORY_LINK = re.compile(rf"https?://[^{JS_S[1:-1]})>\]]+/(?:merge_requests|pull)/[0-9]+")  # a section's request links, parseStory's LINK
-STORY_SAID = re.compile(r"> (?:about|told|stopped|handover|asked) ")  # people's words in a story file: no link of a section
+STORY_SAID = re.compile(r"> (?:about|told|stopped|handover|asked|question) ")  # people's words in a story file: no link of a section
 STORY_HANDOVER = re.compile(r"> handover ([0-9a-f]{8}) · (into|[A-Za-z0-9][A-Za-z0-9._-]*) · [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}\Z")
 FOUND_QUIET = 7 * 86400  # the board's QUIET_DAYS: a story not over and this long unchanged is shown no more
 FOUND_TOOLS = (b"flowkit-spawn", b"flowkit-start", b"flowkit-watch")  # a transcript's lines that can hold a launch call
@@ -5561,6 +5783,15 @@ def step_part(text, label):
 def step_bare(text):
     """What two sections' steps are one to-do by: the words of the step's head, a leading number aside."""
     return re.sub(r"^[0-9]+[.)] ", "", step_words(step_head(text)))
+
+
+def step_id(slug, text):
+    """A step's id, ten hexadecimal digits, the board's idOf: of its story's slug and its words (step_bare) alone, so that
+    a Final report's copy, the step it copies and the same words listed again have one. FNV-1a, 64 bits folded to 40."""
+    h = 0xCBF29CE484222325
+    for byte in f"{slug}|{step_bare(text)}".encode("utf-8", "replace"):
+        h = (h ^ byte) * 0x100000001B3 & 0xFFFFFFFFFFFFFFFF
+    return f"{h >> 40 ^ h & 0xFFFFFFFFFF:010x}"
 
 
 def step_start(story, step):
