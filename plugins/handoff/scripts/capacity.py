@@ -2845,7 +2845,10 @@ def unprepare(rows, test, me, t=None):
         for row in press.get("deferred") or []:
             put_off(t, [row], row)
         if saved:
+            tie = ties().get(e.get("name"))
             leave(e, me, t)
+            if tie:
+                tie_launch(e["name"], tie)  # a saved start again: the line still waits for its launch
         else:
             write_json(state_dir() / "queue" / f"{e['id']}.json",
                        {**{k: v for k, v in e.items() if k not in ("id", "pressed")}, "first": press["first"], "over_cap": press["over_cap"]})
