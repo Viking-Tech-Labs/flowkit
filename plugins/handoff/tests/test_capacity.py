@@ -3144,6 +3144,14 @@ class Capacity(unittest.TestCase):
         off = capacity.deferred(t)
         self.assertEqual((capacity.prepare(rows, login, {}, t=t + 70)[0], capacity.deferred(t)), (capacity.QUEUED, []))
         self.assertEqual((capacity.unprepare(rows, login, {}, t=t + 80)[0], capacity.deferred(t)), (0, off))
+        # but not over a word on the test since the press: put off anew, that stands; ended, none comes back
+        self.assertEqual(capacity.prepare(rows, login, {}, t=t + 81)[0], capacity.QUEUED)
+        capacity.defer(rows, login, t + 9000, {}, t=t + 82)
+        newer = capacity.deferred(t)
+        self.assertEqual((capacity.unprepare(rows, login, {}, t=t + 83)[0], capacity.deferred(t)), (0, newer))
+        self.assertEqual((capacity.prepare(rows, login, {}, t=t + 84)[0], capacity.deferred(t)), (capacity.QUEUED, []))
+        self.assertEqual(capacity.defer(rows, login, None, {}, t=t + 85)[0], 0)
+        self.assertEqual((capacity.unprepare(rows, login, {}, t=t + 86)[0], capacity.deferred(t)), (0, []))
         self.assertEqual(order(), ["guest-rig", "old-s1", "login-rig"])
         # the phone frees: over a full machine and past the kind's cap, the press goes first
         with mock.patch.object(capacity, "spawn", side_effect=lambda e: self.sleeper()):
