@@ -2254,7 +2254,7 @@ class Capacity(unittest.TestCase):
         self.assertEqual((estimate(), estimate("tablet"), self.log_events()[-1]["estimate"]), (None, None, said))
         r = say(at(60))
         self.assertEqual(r.returncode, 1)
-        self.assertRegex(r.stderr, rf"^phone, tablet · ready for you until \d\d:\d\d: {capacity.re.escape(self.LOGIN)}: no test of it is still to be put there\n$")
+        self.assertRegex(r.stderr, rf"^phone, tablet · ready for you until \d\d:\d\d: {capacity.re.escape(self.LOGIN)}: no hour is kept while that sitting runs\n$")
         self.assertEqual(capacity.result(rows, {"queue": "demo", "item": self.LOGIN}, False, "", {})[0], 0)
         self.assertEqual((say(at(60)).returncode, estimate()["from"]), (0, capacity.until_arg(at(60), t)), "it failed: when it is there again")
         self.assertEqual(capacity.testing(rows, {"sessionId": self.RIG})[0], 0)
@@ -3058,6 +3058,8 @@ class Capacity(unittest.TestCase):
         self.assertEqual(capacity.take(rows, self.RIG, {"tablet"}, for_test=[f"demo#{self.LOGIN}"])[0], 0)
         self.assertEqual(capacity.gate(rows, "4244", app, "demo", "demo-s4", self.prompt("Needs: tablet"), [], closer, dry=True),
                          (0, "continuation, takes tablet"))
+        self.assertRegex(capacity.gate(rows, "4244", app, "demo", "demo-s4", self.prompt("Needs: tablet, phone"), [], closer, dry=True)[1],
+                         r"^QUEUED #2, ~\d\d:\d\d · busy: phone is held by demo-s2 ", "and where it waits for another reason it has its hour")
         # nor one that takes over what is staged for the user: they may be testing on it
         same = self.prompt(f"Needs: tablet\nFor-test: demo#{self.LOGIN}")
         self.assertIn("held back", capacity.gate(rows, "4244", app, "demo", "demo-s4", same, [], closer, dry=True)[1])
