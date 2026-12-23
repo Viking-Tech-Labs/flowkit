@@ -45,6 +45,7 @@
       "TZ=UTC FLOWKIT_CAPACITY_NOW=1786712580 flowkit-capacity take galaxy --session dddddddd-4444-5555-6666-777777777777 --for-test 'demo#Dark mode'",
       "TZ=UTC FLOWKIT_CAPACITY_NOW=1786712640 flowkit-capacity take watch --session eeeeeeee-4444-5555-6666-777777777777 --for-test 'none'",
       "TZ=UTC FLOWKIT_CAPACITY_NOW=1786712700 flowkit-capacity take emulator --session ffffffff-4444-5555-6666-777777777777",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786712760 flowkit-capacity take tablet --session 99999999-4444-5555-6666-777777777777 --for-test 'demo#Empty cart'",
       "TZ=UTC FLOWKIT_CAPACITY_NOW=1786713000 flowkit-capacity ready --session bbbbbbbb-4444-5555-6666-777777777777 --steps /Users/me/.claude/stories/demo.ready-to-test.md --part 'part 1: signed out'",
       "TZ=UTC FLOWKIT_CAPACITY_NOW=1786713120 flowkit-capacity ready --session cccccccc-4444-5555-6666-777777777777",
       "TZ=UTC FLOWKIT_CAPACITY_NOW=1786713240 flowkit-capacity ready --session dddddddd-4444-5555-6666-777777777777",
@@ -61,7 +62,6 @@
       "TZ=UTC FLOWKIT_CAPACITY_NOW=1786714380 flowkit-capacity release ipad --session bbbbbbbb-4444-5555-6666-777777777777",
       "TZ=UTC FLOWKIT_CAPACITY_NOW=1786714440 flowkit-capacity take ipad --session bbbbbbbb-4444-5555-6666-777777777777 --for-test 'demo#Guest checkout' --for-test 'demo#Settings toggle'",
       "TZ=UTC FLOWKIT_CAPACITY_NOW=1786714500 flowkit-capacity ready --session bbbbbbbb-4444-5555-6666-777777777777 --steps /Users/me/.claude/stories/demo.ready-to-test.md --part 'part 1: signed out'",
-      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786714560 flowkit-capacity take tablet --session 99999999-4444-5555-6666-777777777777 --for-test 'demo#Empty cart'",
       "TZ=UTC FLOWKIT_CAPACITY_NOW=1786714620 flowkit-capacity ready --session 99999999-4444-5555-6666-777777777777",
       "TZ=UTC FLOWKIT_CAPACITY_NOW=1786716000 flowkit-capacity result 'demo#Empty cart' failed --words 'the total stays'",
       "TZ=UTC FLOWKIT_CAPACITY_NOW=1786716060 flowkit-capacity ready-about 14:40 --session aaaaaaaa-4444-5555-6666-777777777777",
@@ -109,7 +109,7 @@
       "{\"name\": \"labels-rig\", \"story\": \"demo\", \"tree\": \"/Users/me/app\", \"prompt\": \"/Users/me/labels-rig.md\", \"argv\": [], \"needs\": [\"emulator\"], \"left\": 0, \"continuation\": false, \"queued\": 1786713010, \"by\": \"coordinator\", \"over_cap\": false, \"launcher\": \"demo-coord\", \"why\": \"busy: emulator is held by demo-s4 since 13:05\", \"eta\": 1786717800, \"work\": \"test\", \"purpose\": \"you\", \"serves\": [{\"queue\": \"demo\", \"item\": \"Labels\"}], \"ready_in\": 20}"
     ],
     "capacity/queue/11.json": [
-      "{\"name\": \"cart-fix-rig\", \"story\": \"demo\", \"tree\": \"/Users/me/app\", \"prompt\": \"/Users/me/cart-fix-rig.md\", \"argv\": [], \"needs\": [\"tablet\"], \"left\": 0, \"continuation\": false, \"queued\": 1786713011, \"by\": \"coordinator\", \"over_cap\": false, \"launcher\": \"demo-coord\", \"why\": \"busy: tablet is held by cart-rig since 13:36\", \"eta\": 1786717800, \"work\": \"test\", \"purpose\": \"you\", \"serves\": [{\"queue\": \"demo\", \"item\": \"Empty cart\"}], \"ready_in\": 15}"
+      "{\"name\": \"cart-fix-rig\", \"story\": \"demo\", \"tree\": \"/Users/me/app\", \"prompt\": \"/Users/me/cart-fix-rig.md\", \"argv\": [], \"needs\": [\"tablet\"], \"left\": 0, \"continuation\": false, \"queued\": 1786713011, \"by\": \"coordinator\", \"over_cap\": false, \"launcher\": \"demo-coord\", \"why\": \"busy: tablet is held by cart-rig since 13:06\", \"eta\": 1786717800, \"work\": \"test\", \"purpose\": \"you\", \"serves\": [{\"queue\": \"demo\", \"item\": \"Empty cart\"}], \"ready_in\": 15}"
     ]
   },
   "answers": [

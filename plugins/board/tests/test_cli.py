@@ -454,6 +454,8 @@ class BoardCommand(unittest.TestCase):
                 answers.append({"command": " ".join(command.split(" ")[2:]), "exit": out.returncode, "stdout": out.stdout, "stderr": out.stderr})
             else:
                 self.assertEqual((out.returncode, out.stderr), (0, ""), command)
+        # the world starts no session: a drain that finds a queued launch's device free would, and a slow launcher then holds it
+        self.assertNotIn('"event": "dequeue"', (self.claude / "capacity" / "log.jsonl").read_text(encoding="utf-8"))
 
         # the board reads the hours against the clock: every file is moved to the clock's distance from the export's 14:21, and back
         path, moved = self.claude / "capacity" / "status.json", round(time.time()) - HELD_AT
