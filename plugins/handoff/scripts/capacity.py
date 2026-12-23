@@ -1253,10 +1253,14 @@ def release(rows, sid, names=None, t=None, left=""):
         refresh(rows, t)
         held = leases()
         gone = sorted(n for n, lease in held.items() if lease["session"] == sid and (not names or n in names))
+        # a sitting ends with the last of what its session holds, its repository's checkout apart: every lease says the sitting
+        rest = {n for n, lease in held.items() if lease["session"] == sid and n not in gone} - {
+            section.get("checkout") for section in load_config()["repos"].values()}
         for name in gone:
             lease = held[name]
             (state_dir() / "resources" / f"{name}.json").unlink(missing_ok=True)
-            log("release", t, resource=name, session=sid, holder=lease.get("name", ""), since=lease.get("taken"), **sitting(lease))
+            log("release", t, resource=name, session=sid, holder=lease.get("name", ""), since=lease.get("taken"),
+                **({} if rest else sitting(lease)))
         noted = sorted(n for n in names or () if left and held.get(n, {}).get("session") in (None, sid, ME))
         by = next((held[n].get("name") for n in gone if held[n].get("name")), "") or me
         for name in noted:

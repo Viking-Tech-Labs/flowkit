@@ -2350,8 +2350,12 @@ class Capacity(unittest.TestCase):
         at = lambda minutes: self.T + minutes * self.M  # noqa: E731
         took = lambda: sorted(round(s / self.M) for s in capacity.sittings(capacity.events()))  # noqa: E731
         test = {"queue": "demo", "item": self.LOGIN}
+        self.conf.write_text(self.conf.read_text() + "resource stack = s\n")
+        self.assertEqual(capacity.take(rows, ids["b"], {"b", "stack"}, t=at(0))[0], 0)
         for name in "abcde":
             self.assertEqual(capacity.ready(rows, ids[name], t=at(0))[0], 0)
+        self.assertEqual(capacity.release(rows, ids["b"], {"stack"}, t=at(5))[0], 0)  # one of the two it holds: the sitting goes on
+        self.assertEqual((took(), "readyAt" in self.log_events()[-1]), ([], False))
         self.assertEqual(capacity.release(rows, ids["b"], t=at(12))[0], 0)  # the user said it in its pane, and it gave them back
         self.story("side", f"## c-rig · 2027-01-15 10:00\nSession: {ids['c']}\nNext: none\n")
         rows[2]["status"] = "idle"
