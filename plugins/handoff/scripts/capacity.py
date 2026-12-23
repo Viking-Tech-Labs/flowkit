@@ -2598,6 +2598,8 @@ def start(rows, which, me, t=None, test=None, saved=None):
         if test:
             e, (near, on) = rig_of(test, cfg, t), holds_for(test, leases())
             if near == 2 and not (e and e.get("flight")):
+                if put_off(t, [test]):  # the press ends what put the test off here too, or its holder's next slice would be held back for it
+                    write_status(rows, t)
                 return 0, on
             if e is None:
                 return NO_RIG, f"no rig is queued or saved for {test['item']}" + (f": {on}" if on else "")
@@ -2798,7 +2800,12 @@ def prepare_saved(test, me, confirm):
     entry, keys = saved_rig(test)
     if entry is None:
         near, on = holds_for(test, leases())
-        return (1, unlined([test])[0]) if unlined([test]) else (0, on) if near else (code, msg)
+        if unlined([test]) or not near:
+            return (1, unlined([test])[0]) if unlined([test]) else (code, msg)
+        with lock():
+            if put_off(now(), [test]):  # as where start answers with a hold
+                write_status(rows, now())
+        return 0, on
     if (entry["by"] or "").startswith("queue-"):
         return 1, f"{entry['name']} did not start: {entry['why']}; the to-do it left says what to clear"
     kept, name = handoff().waiting_entry(entry["name"]), entry["name"]

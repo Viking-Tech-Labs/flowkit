@@ -3187,11 +3187,15 @@ class Capacity(unittest.TestCase):
         out = self.cli("prepare", f"demo#{self.GUEST}")
         self.assertEqual((out.returncode, out.stdout, out.stderr), (capacity.NO_RIG, "", f"no rig is queued or saved for {self.GUEST}\n"))
         self.assertEqual(self.cli("take", "phone", "--session", self.RIG, "--for-test", f"demo#{self.GUEST}").returncode, 0)
+        later = ("--until", time.strftime("%Y-%m-%d %H:%M", time.localtime(time.time() + 7200)))
+        self.assertEqual(self.cli("defer", f"demo#{self.GUEST}", *later).returncode, 0)
         out = self.cli("prepare", f"demo#{self.GUEST}")
         self.assertEqual((out.returncode, out.stdout), (0, f"phone is held by demo-rig · being prepared for you: {self.GUEST}\n"))
+        self.assertEqual(capacity.deferred(time.time()), [], "the press ends what put the test off, where a session has the devices too")
         # it failed there: the session has it still, but a launch that serves it goes first
         self.assertEqual(self.cli("result", f"demo#{self.GUEST}", "failed").returncode, 0)
-        self.assertEqual(self.cli("prepare", f"demo#{self.GUEST}").returncode, 0)
+        self.assertEqual(self.cli("defer", f"demo#{self.GUEST}", *later).returncode, 0)
+        self.assertEqual((self.cli("prepare", f"demo#{self.GUEST}").returncode, capacity.deferred(time.time())), (0, []))
         with contextlib.redirect_stderr(io.StringIO()):
             capacity.gate(None, "4242", app, "fix", "fix-rig", self.prompt(f"Needs: phone\nFor-test: demo#{self.GUEST}"), [], {})
         self.assertRegex(self.cli("prepare", f"demo#{self.GUEST}").stdout, r"^id=1 fix-rig waits for phone, held by demo-rig ")
