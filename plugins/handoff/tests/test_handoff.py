@@ -1646,9 +1646,7 @@ class Handoff(unittest.TestCase):
             (queue / "1.json").write_text(json.dumps({**entry(), "retry": 0, **change}))
             out = subprocess.run(["python3", str(PLUGIN / "scripts" / "capacity.py"), "drain"], capture_output=True, text=True, env=env)
             self.assertRegex(out.stdout, r"launched #1 demo-s1 ", out.stderr)
-            deadline = time.time() + 30
-            while time.time() < deadline and (queue / "1.json").exists() and "flight" in (entry() or {"flight": 1}):
-                time.sleep(0.2)
+            self.launcher_gone(out)  # not only the entry back in the queue: a launcher that puts it back drains once more after that
             log = self.tmp / "claude" / "capacity" / "launched" / "1.log"
             return log.read_text() if log.exists() else ""
 
