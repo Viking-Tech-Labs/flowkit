@@ -1,4 +1,4 @@
-import type { CapacityStatus, Card, CardState, Chip, Parked, Restore, RestoreRun, Served, Snapshot, Step, TestLine, Watch } from '../types'
+import type { CapacityStatus, Card, CardState, Chip, Hour, Parked, Restore, RestoreRun, Served, Snapshot, Step, TestLine, Watch } from '../types'
 
 export const DAY = 86_400_000
 // A session promised by a close has this long to come up (trust prompt, start-up) before the
@@ -749,11 +749,29 @@ export const startAt = (story: Story, key: string): string | null => {
   return null
 }
 
+// Whom a brief says its session puts something on the devices for, from its header (the lines before its first blank one): `you`
+// with each test its `For-test: <queue>#<item>` lines name, once, `none`, or null where it says nothing. handoff's capacity.py
+// (prompt_tests) reads the same, held to the same cases (brief-tests.json). Its lines end where Python's splitlines ends one.
+const FOR_TEST = /(?:^|[ \t]{2,})For-test:[ \t]*(.*?)[ \t]*$/
+const TEST = new RegExp(`^([A-Za-z0-9][A-Za-z0-9_-]*)#[ \\t]*([^#${SPACE}·][^·\\r\\n]*?)[ \\t]*(?:·.*)?$`)
+export type ForTest = { purpose: 'you' | 'none' | null; serves: { queue: string; item: string }[] }
+export const forTestOf = (text: string): ForTest => {
+  const lines = text.split(/\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/)
+  const end = lines.findIndex(line => strip(line) === '')
+  const words = lines.slice(0, end < 0 ? undefined : end).flatMap(line => FOR_TEST.exec(line)?.[1] ?? [])
+  const serves: ForTest['serves'] = []
+  for (const word of words) {
+    const [, queue, item] = TEST.exec(strip(word)) ?? []
+    if (queue !== undefined && item !== undefined && !serves.some(s => s.queue === queue && s.item === item)) serves.push({ queue, item })
+  }
+  return { purpose: serves.length > 0 ? 'you' : words.some(word => strip(word).toLowerCase() === 'none') ? 'none' : null, serves }
+}
+
 // A saved session that waits for its start, from its entry (handoff's flowkit/waiting/<name>.json, which a close that
 // leaves the start to the user writes); null for a file handoff's handoff.py (waiting) passes over: its name not the
-// file's, or anything but text where text belongs. Whether the saved prompt is still there is the caller's to see, and
-// whether a live session has the name.
-export type Waiting = { name: string; story: string | null; prompt: string; kind: string | null; model: string | null; effort: string | null; savedAt: number | null }
+// file's, or anything but text where text belongs. Whether the saved prompt is still there is the caller's to see, whom it is for
+// (forTestOf), and whether a live session has the name.
+export type Waiting = { name: string; story: string | null; prompt: string; kind: string | null; model: string | null; effort: string | null; savedAt: number | null } & Partial<ForTest>
 export const waitingOf = (file: string, text: string | undefined): Waiting | null => {
   let entry: Obj = {}
   try {
@@ -767,8 +785,9 @@ export const waitingOf = (file: string, text: string | undefined): Waiting | nul
 
 // The saved session each step of the cards holds, by the step's key, ticked or not: one whose entry is the step's
 // story's and whose name no live session has.
+const liveIn = (snap: Snapshot): Set<string> => new Set([...snap.cards.flatMap(c => c.chips), ...snap.loose].filter(c => c.state !== 'ended').map(c => c.name))
 export const heldOf = (stories: readonly Story[], snap: Snapshot, waiting: readonly Waiting[]): Map<string, Waiting> => {
-  const live = new Set([...snap.cards.flatMap(c => c.chips), ...snap.loose].filter(c => c.state !== 'ended').map(c => c.name))
+  const live = liveIn(snap)
   return new Map(
     snap.cards.flatMap(c => {
       const story = stories.find(s => s.name === c.story)
@@ -1786,7 +1805,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
   const listed = beside.workspaces ?? [DEFAULT_WORKSPACE]
   const named = (name: string | undefined): string => (name !== undefined && listed.includes(name) ? name : DEFAULT_WORKSPACE)
   const home = (story: string): string => named(stories?.find(s => s.name === story)?.workspace)
-  const gate = gateOf(beside.status, beside.held)
+  const { rigs, ...gate } = gateOf(beside.status, beside.held, snap.at)
   const limit = (id: string): SessionLimit | null => {
     const r = beside.retries?.get(id)
     return r === undefined ? null : limitOf(r.record, r.pid, snap.at, r.isWaiterAlive, r.account)
@@ -1814,7 +1833,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
   }
   // A line's request, read against its task's links as a step's is (its queue's story where its item
   // names no task); its askedBy, the mark of a chain one of whose sections names that request.
-  const linesOf = (tests: readonly TestLine[], queue?: string) =>
+  const linesOf = (tests: readonly TestLine[], queue: string) =>
     tests.map(t => {
       const story = taskOf(t.item)
       const ref = refsOf(t.mr, urlsOf(stories?.find(s => s.name === (story ?? queue))), watchNames)[0]
@@ -1826,6 +1845,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
         readyAt: t.stage === 'ready' || t.stage === 'testing' ? t.since : null,
         request: ref === undefined ? null : request(ref),
         askedBy: url === null ? null : markOf(story ?? queue, c => c.sections.some(s => !s.isFinal && s.links.some(l => canonical(l) === url))),
+        rig: rigOf(queue, t.item),
       }
     })
   // A queue's workspace: its story's; with none of its name, the one its name is, else the one most
@@ -1845,6 +1865,24 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
     if (w === undefined) return null
     const { name, kind, model, effort, savedAt } = w
     return { name, kind, model, effort, confirm: !effort || PLAIN.includes(effort) ? null : `${model ?? ''}/${effort}`, savedAt }
+  }
+  // The session that puts a test on the devices (its rig), the nearest to it, or null: one that holds them or has them launched for
+  // it, one that waits in the queue, the newest saved one, last one on whose devices it failed (handoff's capacity.py, rig_of and
+  // holds_for). `step` is the open step that holds its start, whatever became of it, so that a page shows the two once; no hour while
+  // launches wait for the sessions from before a restart.
+  const live = liveIn(snap)
+  const saved = (beside.waiting ?? [])
+    .filter(w => !live.has(w.name))
+    .sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0) || (a.name < b.name ? 1 : -1))
+    .flatMap(w => (w.serves ?? []).map(test => ({ ...test, rank: RIGS.saved, name: w.name, story: w.story, session: null, state: 'saved' as const, queueId: null, about: null })))
+  const rigOf = (queue: string, item: string) => {
+    const rig = [...(rigs ?? []), ...saved].filter(r => r.queue === queue && r.item === item).sort((a, b) => a.rank - b.rank)[0]
+    if (rig === undefined) return null
+    const story = stories?.find(s => s.name === rig.story)
+    const steps = snap.cards.find(c => c.story === rig.story)?.steps ?? []
+    const step = story && steps.find(s => beside.ticks?.[s.key] !== true && startOf(story, s) === rig.name)
+    const isHeld = rig.state === 'queued' && (beside.restore?.hold ?? null) !== null
+    return { name: rig.name, session: rig.session, state: rig.state, step: step?.key ?? null, queueId: rig.queueId, about: isHeld ? null : rig.about }
   }
   // The needs-you items, by kind: a question of the answer channel, a session at a prompt (left out
   // when its question is listed), a pane parked at a start-up prompt, a launch that waits for a
@@ -1969,10 +2007,6 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
   // What the user handed a session, and where it went: each target's state worked out from its window, the
   // hand-over's its least advanced target's, `sent` while it has none; for HANDOVER_DAYS from its `at`, open first.
   const queue = gate.capacity?.queue ?? []
-  // a queued launch's place as capacity.py numbers it: by its group, then the oldest
-  const drain = gate.capacity === undefined ? [] : [...(beside.status as CapacityStatus).queue]
-    .sort((a, b) => GROUPS.indexOf(groupOf(a)) - GROUPS.indexOf(groupOf(b)))
-    .map(q => q.id)
   const least = (states: readonly HandState[]): HandState =>
     states.reduce((a, b) => (HAND_STATES.indexOf(b) < HAND_STATES.indexOf(a) ? b : a))
   const targetOf = (w: Window) => {
@@ -2040,7 +2074,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
       name: w.name,
       askedBy: markOf(w.story, c => its.some(n => c.names.has(n))),
       state,
-      queuePlace: waiting === undefined ? null : drain.indexOf(waiting.id) + 1 || null,
+      queuePlace: waiting?.place ?? null,
       eta: waiting?.eta ?? null,
       requests,
       outputs: (beside.outputs?.get(w.story) ?? []).filter(o => o.at >= w.at && (w.until === null || o.at < w.until)),
@@ -2177,6 +2211,10 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
               return {
                 ...q,
                 eta: hold === null || q.eta === null ? q.eta : Math.max(q.eta, hold.until),
+                startsAbout:
+                  hold === null || q.startsAbout === null
+                    ? q.startsAbout
+                    : { from: Math.max(q.startsAbout.from, hold.until), to: Math.max(q.startsAbout.to, hold.until), overdue: false },
                 askedBy: typeof kept === 'string' && strip(kept) !== '' ? whoOf(kept) : markOf(q.story, c => c.names.has(q.name)),
               }
             }),
@@ -2583,8 +2621,14 @@ const msOf = (seconds: number | null): number | null => (typeof seconds === 'num
 // flowkit-capacity wrote status.json; a lease counts while the row's holder has it still.
 const ownWords = (row: Served, file: unknown, holder?: string | null): Served => {
   const own = (file ?? {}) as Served & { session?: string }
-  return row.serves !== undefined ? row : holder === undefined || (holder !== null && own.session === holder) ? own : {}
+  const words = holder === undefined || (holder !== null && own.session === holder) ? own : {}
+  return row.serves === undefined ? words : row.readyAbout === undefined ? { ...row, estimate: words.estimate, unheard: words.unheard } : row
 }
+// An hour of status.json (capacity.py's hours), or what a lease has of it (`estimate`): overdue by the clock of who reads it.
+const hourOf = (hour: Hour | null | undefined, now: number): { from: number; to: number; overdue: boolean } | null =>
+  typeof hour?.from === 'number' && typeof hour.to === 'number'
+    ? { from: Math.round(hour.from * 1000), to: Math.round(hour.to * 1000), overdue: hour.to * 1000 < now }
+    : null
 const testsOf = (held: Served) =>
   (Array.isArray(held.serves) ? held.serves : []).filter(s => typeof s?.queue === 'string' && typeof s.item === 'string')
 // How far a hold's tests are, as capacity.py's phase_of and asks have it: a lease leaves `preparing` to be worked out, and an ask that
@@ -2592,7 +2636,7 @@ const testsOf = (held: Served) =>
 const phaseOf = (held: Served): string | null =>
   held.purpose !== 'you' ? null : (held.phase ?? (testsOf(held).some(s => s.result !== 'passed') ? 'preparing' : null))
 const whomOf = (held: Served) => ({ purpose: held.purpose ?? null, serves: testsOf(held).map(s => ({ queue: s.queue, item: s.item })) })
-const servedOf = (held: Served) => ({
+const servedOf = (held: Served, now: number) => ({
   purpose: held.purpose ?? null,
   serves: testsOf(held).map(s => ({ queue: s.queue, item: s.item, readyAt: msOf(s.readyAt ?? null), result: s.result ?? null })),
   phase: phaseOf(held),
@@ -2601,8 +2645,58 @@ const servedOf = (held: Served) => ({
   askedAt: (held.askedAt ?? 0) > (held.keptAt ?? 0) ? msOf(held.askedAt ?? null) : null,
   steps: held.steps ?? null,
   part: held.part ?? null,
+  readyAbout: phaseOf(held) === 'preparing' ? hourOf(held.readyAbout ?? held.estimate, now) : null,
+  endsAbout: hourOf(held.endsAbout ?? (held.purpose === 'none' ? held.estimate : null), now),
 })
-const gateRows = (status: CapacityStatus, files: ReadonlyMap<string, unknown>) => ({
+// Each queued launch's place in the whole line, as capacity.py (in_line) numbers it; for a status.json that says none, by its group,
+// then the presses of yours, then the oldest.
+const placesOf = (status: CapacityStatus, files: ReadonlyMap<string, unknown>): Map<number, number> => {
+  const pressed = (q: CapacityStatus['queue'][number]): number => pressedOf(q, files) ?? Infinity
+  const line = status.queue
+    .map((q, n) => ({ q, n }))
+    .sort((a, b) => GROUPS.indexOf(groupOf(a.q)) - GROUPS.indexOf(groupOf(b.q)) || (pressed(a.q) < pressed(b.q) ? -1 : pressed(a.q) > pressed(b.q) ? 1 : a.n - b.n))
+  return new Map(line.map(({ q }, n) => [q.id, q.place ?? n + 1]))
+}
+const pressedOf = (q: CapacityStatus['queue'][number], files: ReadonlyMap<string, unknown>): number | null =>
+  q.pressed !== undefined ? q.pressed : secOf(objOf(objOf(files.get(`queue/${q.id}`)).pressed).at)
+// How near a rig is to its test: it is on the devices with no result yet; they are being prepared for it; its launch waits; it is a
+// saved session; it failed there, so its session may bring it back. One that passed, or whose session was told that you did not start, is none.
+const RIGS = { on: 0, preparing: 1, queued: 2, saved: 3, failed: 4 }
+const rigsOf = (status: CapacityStatus, files: ReadonlyMap<string, unknown>, now: number, places: ReadonlyMap<number, number>) => [
+  ...status.resources.flatMap(r => {
+    const held = ownWords(r, files.get(`resources/${r.name}`), r.session)
+    const { phase, readyAbout } = servedOf(held, now)
+    return testsOf(held).flatMap(test => {
+      const isOn = (phase === 'ready' || phase === 'testing') && typeof test.readyAt === 'number' && (test.result ?? null) === null
+      if (test.result === 'passed' || (!isOn && held.unheard != null)) return []
+      return [
+        {
+          queue: test.queue,
+          item: test.item,
+          name: r.holder ?? '',
+          story: r.story,
+          queueId: null,
+          // a launch on its way holds them as `launch:<pid>`: no session yet
+          session: r.session?.startsWith('launch:') === true ? null : r.session,
+          rank: isOn ? RIGS.on : test.result === 'failed' ? RIGS.failed : RIGS.preparing,
+          state: isOn ? (phase as 'ready' | 'testing') : ('preparing' as const),
+          about: isOn ? null : readyAbout,
+        },
+      ]
+    })
+  }),
+  ...[...status.queue]
+    .sort((a, b) => (places.get(a.id) ?? 0) - (places.get(b.id) ?? 0))
+    .flatMap(q => {
+      // its devices are ready so long after its start: no hour of that while it is held back, or once that start is overdue
+      const about = (q.held ?? null) === null && hourOf(q.startsAbout, now)?.overdue === false ? hourOf(q.readyAbout, now) : null
+      return testsOf(ownWords(q, files.get(`queue/${q.id}`))).map(test => ({
+        queue: test.queue, item: test.item, name: q.name, story: q.story, queueId: q.id, session: null, rank: RIGS.queued, state: 'queued' as const, about,
+      }))
+    }),
+]
+const gateRows = (status: CapacityStatus, files: ReadonlyMap<string, unknown>, now: number, places = placesOf(status, files)) => ({
+  rigs: rigsOf(status, files, now, places),
   watches: status.watches.map(w => ({
     name: w.name,
     story: w.story,
@@ -2636,6 +2730,11 @@ const gateRows = (status: CapacityStatus, files: ReadonlyMap<string, unknown>) =
       waits: q.waits ?? null,
       group: groupOf(q),
       ...whomOf(ownWords(q, files.get(`queue/${q.id}`))),
+      held: q.held !== undefined ? q.held : lineOr(objOf(files.get(`queue/${q.id}`)).held),
+      heldUntil: msOf(q.held_until ?? null),
+      pressedAt: msOf(pressedOf(q, files)),
+      place: places.get(q.id) ?? null,
+      startsAbout: hourOf(q.startsAbout, now),
     })),
     resources: status.resources.map(r => ({
       name: r.name,
@@ -2649,15 +2748,15 @@ const gateRows = (status: CapacityStatus, files: ReadonlyMap<string, unknown>) =
       label: r.label ?? null,
       kind: r.kind ?? null,
       left: r.left == null ? null : { text: r.left.text, at: msOf(r.left.at), by: r.left.by },
-      ...servedOf(ownWords(r, files.get(`resources/${r.name}`), r.session)),
+      ...servedOf(ownWords(r, files.get(`resources/${r.name}`), r.session), now),
     })),
     stalled: status.chains.flatMap(c => c.sessions.filter(s => s.stalled).map(s => s.name)),
   },
 })
-export const gateOf = (file: unknown, files: ReadonlyMap<string, unknown> = new Map()): Partial<ReturnType<typeof gateRows>> => {
+export const gateOf = (file: unknown, files: ReadonlyMap<string, unknown> = new Map(), now = Date.now()): Partial<ReturnType<typeof gateRows>> => {
   try {
     const status = file as CapacityStatus
-    return status.version === STATUS_VERSION ? gateRows(status, files) : {}
+    return status.version === STATUS_VERSION ? gateRows(status, files, now) : {}
   } catch {
     return {}
   }

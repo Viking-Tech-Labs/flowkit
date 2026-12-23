@@ -391,7 +391,8 @@
             "askedAt": null,
             "askError": null
           },
-          "askedBy": null
+          "askedBy": null,
+          "rig": null
         },
         {
           "item": "the receipt",
@@ -419,7 +420,8 @@
             "askedAt": null,
             "askError": null
           },
-          "askedBy": null
+          "askedBy": null,
+          "rig": null
         },
         {
           "item": "side-fix-1 retest",
@@ -447,7 +449,8 @@
             "askedAt": null,
             "askError": null
           },
-          "askedBy": null
+          "askedBy": null,
+          "rig": null
         }
       ],
       "workspace": "billing",
@@ -896,7 +899,8 @@
             "askedAt": null,
             "askError": null
           },
-          "askedBy": null
+          "askedBy": null,
+          "rig": null
         }
       ]
     },
@@ -931,7 +935,8 @@
             "askedAt": null,
             "askError": null
           },
-          "askedBy": null
+          "askedBy": null,
+          "rig": null
         },
         {
           "item": "the receipt",
@@ -959,7 +964,8 @@
             "askedAt": null,
             "askError": null
           },
-          "askedBy": null
+          "askedBy": null,
+          "rig": null
         },
         {
           "item": "side-fix-1 retest",
@@ -987,7 +993,8 @@
             "askedAt": null,
             "askError": null
           },
-          "askedBy": null
+          "askedBy": null,
+          "rig": null
         }
       ]
     }
@@ -1264,6 +1271,11 @@
             "item": "Guest checkout"
           }
         ],
+        "held": null,
+        "heldUntil": null,
+        "pressedAt": null,
+        "place": 1,
+        "startsAbout": null,
         "askedBy": {
           "name": "Dana",
           "where": "Slack"
@@ -1283,6 +1295,11 @@
         "group": "queue",
         "purpose": null,
         "serves": [],
+        "held": null,
+        "heldUntil": null,
+        "pressedAt": null,
+        "place": 2,
+        "startsAbout": null,
         "askedBy": null
       }
     ],
@@ -1306,7 +1323,9 @@
         "readyUntil": null,
         "askedAt": null,
         "steps": null,
-        "part": null
+        "part": null,
+        "readyAbout": null,
+        "endsAbout": null
       },
       {
         "name": "simulator",
@@ -1340,7 +1359,9 @@
         "readyUntil": 1786703300000,
         "askedAt": null,
         "steps": "/Users/me/.claude/stories/demo.ready-to-test.md",
-        "part": "part 1: the sign-in"
+        "part": "part 1: the sign-in",
+        "readyAbout": null,
+        "endsAbout": null
       },
       {
         "name": "backend",
@@ -1369,7 +1390,9 @@
         "readyUntil": null,
         "askedAt": null,
         "steps": null,
-        "part": null
+        "part": null,
+        "readyAbout": null,
+        "endsAbout": null
       }
     ],
     "stalled": [],

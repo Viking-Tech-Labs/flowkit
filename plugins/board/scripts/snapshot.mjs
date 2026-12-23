@@ -257,12 +257,12 @@ for (const a of agents ?? []) {
 }
 const status = json(text(`${root}/capacity/status.json`))
 const watches = (status !== undefined && soft(() => watchesOf(status))) || []
-// Whose tests a hold or a queued launch is for stands in its own file too, for a status.json an older flowkit-capacity wrote: a
-// session that runs since before an update keeps the command it started with.
+// Whose tests a hold or a queued launch is for stands in its own file too, and most of its hours and its place, for a status.json an older
+// flowkit-capacity wrote: a session that runs since before an update keeps the command it started with.
 const held = new Map()
-for (const [folder, key] of [['resources', 'name'], ['queue', 'id']]) {
+for (const [folder, key, newest] of [['resources', 'name', 'readyAbout'], ['queue', 'id', 'startsAbout']]) {
   for (const row of Array.isArray(status?.[folder]) ? status[folder] : []) {
-    if (row?.serves === undefined && /^[\w.-]+$/.test(row?.[key])) held.set(`${folder}/${row[key]}`, json(text(`${root}/capacity/${folder}/${row[key]}.json`)))
+    if (row?.[newest] === undefined && /^[\w.-]+$/.test(row?.[key])) held.set(`${folder}/${row[key]}`, json(text(`${root}/capacity/${folder}/${row[key]}.json`)))
   }
 }
 const parked = parkedOf(text(`${root}/flowkit/parked.json`) ?? '', now)

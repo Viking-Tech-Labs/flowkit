@@ -3,6 +3,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
 import pending from './fixtures/ask-pending'
+import briefTestCases from './fixtures/brief-tests'
 import status from './fixtures/capacity-status'
 import forMeCases from './fixtures/for-me'
 import lastClose from './fixtures/last-close'
@@ -33,6 +34,7 @@ import {
   checksOf,
   exportOf,
   factsOf,
+  forTestOf,
   filedOf,
   filesOf,
   formeLines,
@@ -86,7 +88,7 @@ import {
   workspacesOf,
 } from '../hooks/model'
 import type { Agent, Checks, Digest, DigestStep, Look, Story, Waiting } from '../hooks/model'
-import type { CapacityStatus, RestoreRun } from '../types'
+import type { CapacityStatus, Restore, RestoreRun } from '../types'
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
@@ -479,7 +481,7 @@ test('every test queue is exported, each line with whether it waits on you and t
     ['loose', null, 'default', [['Nothing named', true, null]]],
   ])
   expect(Object.keys(out.testQueues[1]?.tests[0] ?? {}).sort()).toEqual(
-    ['afterMerge', 'askedBy', 'device', 'eta', 'gate', 'item', 'mr', 'notes', 'readyAt', 'request', 'since', 'stage', 'state', 'story', 'yours'],
+    ['afterMerge', 'askedBy', 'device', 'eta', 'gate', 'item', 'mr', 'notes', 'readyAt', 'request', 'rig', 'since', 'stage', 'state', 'story', 'yours'],
   )
 })
 
@@ -877,16 +879,17 @@ test('the export carries the open watches and the capacity of status.json, each 
   expect(exportOf(stories(), snap(), { status: { ...STATUS, watches: older } }).watches).toEqual([out.watches?.[0]])
   const queued = { tree: '/Users/me/lib', by: 'coordinator' }
   // whose tests a hold and a queued launch serve, and how far they are: nobody's here but the simulator's and the first launch's
-  const nobodys = { purpose: null, serves: [], phase: null, readyAt: null, readyUntil: null, askedAt: null, steps: null, part: null }
+  const nobodys = { purpose: null, serves: [], phase: null, readyAt: null, readyUntil: null, askedAt: null, steps: null, part: null, readyAbout: null, endsAbout: null }
+  const unheld = { held: null, heldUntil: null, pressedAt: null, startsAbout: null }
   expect(out.capacity).toEqual({
     at: 1786700000000,
     slots: 3,
     used: 2,
     queue: [
       // who asked for it, kept until it starts
-      { ...queued, id: 7, name: 'next-s1', story: 'next', needs: ['simulator'], why: 'slots 2/3', queuedAt: 1786700100000, eta: 1786703100000, waits: null, group: 'queue', askedBy: { name: 'Dana', where: 'Slack' }, purpose: 'you', serves: first.serves },
+      { ...queued, id: 7, name: 'next-s1', story: 'next', needs: ['simulator'], why: 'slots 2/3', queuedAt: 1786700100000, eta: 1786703100000, waits: null, group: 'queue', askedBy: { name: 'Dana', where: 'Slack' }, purpose: 'you', serves: first.serves, ...unheld, place: 1 },
       // a launch that waits for a tmux server: its why is the sentence to show
-      { ...queued, id: 8, name: 'w-s1', story: 'w', needs: [], why, queuedAt: 1786700200000, eta: null, waits: 'server', group: 'queue', askedBy: null, purpose: 'you', serves: first.serves },
+      { ...queued, id: 8, name: 'w-s1', story: 'w', needs: [], why, queuedAt: 1786700200000, eta: null, waits: 'server', group: 'queue', askedBy: null, purpose: 'you', serves: first.serves, ...unheld, place: 1 },
     ],
     resources: [
       { name: 'emulator', session: 'me', holder: 'me', story: '', why: 'test hold', since: 1786700000000, until: 1786701800000, stop: null, label: null, kind: null, left: null, ...nobodys },
@@ -913,6 +916,8 @@ test('the export carries the open watches and the capacity of status.json, each 
         askedAt: null,
         steps: '/Users/me/.claude/stories/demo.ready-to-test.md',
         part: 'part 1: the sign-in',
+        readyAbout: null,
+        endsAbout: null,
       },
       // free, stopped by the minute pass at that time, and the build a session left on it
       {
@@ -983,8 +988,95 @@ test('the export carries the open watches and the capacity of status.json, each 
   }
 })
 
+test('whom a brief is for is read from its header as handoff reads it', () => {
+  for (const { case: name, text, purpose, serves } of briefTestCases) expect([name, forTestOf(text)]).toEqual([name, { purpose, serves }])
+})
+
+test('a test line has the rig that brings it, the nearest first, with the step that holds its start and the hour it is due', () => {
+  const at = NOW / 1000
+  const min = (minutes: number): number => at + minutes * 60
+  const ms = (minutes: number): number => NOW + minutes * 60_000
+  const test = { queue: 'demo', item: 'Login screen' }
+  const row = STATUS.resources[1] as CapacityStatus['resources'][number]
+  const hold = (says: Partial<CapacityStatus['resources'][number]>) => ({
+    ...row, name: 'phone', session: 'rig-id', holder: 'demo-rig', story: 'demo', phase: 'preparing', readyAt: null, readyUntil: null, serves: [{ ...test, readyAt: null, result: null }],
+    readyAbout: { from: min(10), to: min(20), overdue: false }, ...says,
+  })
+  const launch = {
+    ...(STATUS.queue[0] as CapacityStatus['queue'][number]), id: 9, name: 'demo-rig-2', story: 'demo', serves: [test], place: 2,
+    startsAbout: { from: min(30), to: min(50) }, readyAbout: { from: min(40), to: min(65) },
+  }
+  const saved = (name: string, more = {}) =>
+    ({ ...waitingOf(`${name}.json`, JSON.stringify({ name, story: 'demo', prompt: `/p/${name}.md`, at: at - 60 })), serves: [test], ...more }) as Waiting
+  const step = '## demo-s0 · 2026-10-16 09:00\nNext: none\n\nFOR ME\n1. Plug in the phone.\n   What to expect: it starts.\n   Starts: demo-rig\n'
+  const world = [parseStory('demo', step, NOW)].filter((s): s is Story => s !== undefined)
+  const key = 'demo|demo-s0|plug in the phone.'
+  const rig = (resources: unknown[], queue: unknown[], beside: Partial<Parameters<typeof exportOf>[2]> = {}) =>
+    exportOf(world, buildSnapshot(world, [], new Map(), NOW), {
+      status: { ...STATUS, chains: [], resources, queue }, queues: [{ name: 'demo', tests: parseTests('Login screen · !1 · phone · building\nAnother · !2 · phone · building\n') }], ...beside,
+    }).testQueues[0]?.tests.map(t => t.rig)[0]
+  const about = { from: ms(10), to: ms(20), overdue: false }
+  const mine = { name: 'demo-rig', session: 'rig-id', state: 'preparing', step: key, queueId: null, about }
+  const queued = { name: 'demo-rig-2', session: null, state: 'queued', step: null, queueId: 9, about: { from: ms(40), to: ms(65), overdue: false } }
+  const failed = hold({ serves: [{ ...test, readyAt: null, result: 'failed' }] })
+  const older = saved('demo-rig', { savedAt: NOW - 5 })
+  expect(rig([], [])).toBe(null)
+  expect(rig([hold({})], [launch], { waiting: [older] })).toEqual(mine)
+  // on the devices with no result yet: whatever else is on its way; the step goes once it is ticked
+  const on = { ...mine, state: 'ready', step: null, about: null }
+  expect(rig([hold({ name: 'a' }), hold({ phase: 'ready', serves: [{ ...test, readyAt: at, result: null }] })], [], { ticks: { [key]: true } })).toEqual(on)
+  expect(rig([hold({ phase: 'testing', serves: [{ ...test, readyAt: at, result: null }] })], [], { ticks: { [key]: true } })).toEqual({ ...on, state: 'testing' })
+  expect(rig([hold({ phase: 'testing', serves: [{ ...test, readyAt: null, result: null }] })], [])).toEqual({ ...mine, about: null }) // another test of its sitting
+  // a launch on its way holds the devices under its own process: no session yet; past the hour it is overdue
+  expect(rig([hold({ session: 'launch:4242', readyAbout: { from: min(-20), to: min(-1) } })], [])).toEqual({ ...mine, session: null, about: { from: ms(-20), to: ms(-1), overdue: true } })
+  // one whose session was told that nobody started gives them back, one where it passed is done: the launch, then the newest saved one
+  for (const over of [hold({ unheard: at }), hold({ serves: [{ ...test, readyAt: null, result: 'passed' }] })]) {
+    expect(rig([over], [launch, { ...launch, id: 8, place: 1, name: 'demo-first' }], { waiting: [older] })).toEqual({ ...queued, name: 'demo-first', queueId: 8 })
+    expect(rig([over], [])).toBe(null)
+  }
+  expect(rig([failed], [], { waiting: [older, saved('demo-b')] })).toEqual({ ...mine, session: null, state: 'saved', about: null })
+  expect(rig([failed], [launch])).toEqual(queued)
+  expect(rig([failed], [])).toEqual(mine)
+  // no hour where nobody knows when it starts: held back, overdue itself, or while launches wait for the sessions from before a restart
+  for (const none of [null, { from: min(-50), to: min(-30) }]) expect(rig([], [{ ...launch, startsAbout: none }])).toEqual({ ...queued, about: null })
+  expect(rig([], [{ ...launch, held: 'snoozed', held_until: min(30) }])).toEqual({ ...queued, about: null })
+  const restore = { ...(restoreOf(undefined, undefined, [], new Set(), NOW, 0, () => false, undefined) ?? {}), hold: { until: ms(5), names: [] } } as unknown as Restore
+  expect(rig([], [launch], { restore })).toEqual({ ...queued, about: null })
+})
+
+test('the hours are overdue by the clock of who reads, and an older status.json has what its files have', () => {
+  const at = NOW / 1000
+  const [first] = STATUS.queue as [CapacityStatus['queue'][number]]
+  const row = { ...(STATUS.resources[1] as CapacityStatus['resources'][number]), phase: 'preparing' }
+  const hour = { from: at - 600, to: at - 1, overdue: false }
+  const shown = { from: NOW - 600_000, to: NOW - 1000, overdue: true }
+  const about = (resource: unknown, held?: ReadonlyMap<string, unknown>, launch: unknown = first) => {
+    const c = exportOf(stories(), snap(), { status: { ...STATUS, resources: [resource], queue: [launch] }, held }).capacity
+    return [c?.resources[0]?.readyAbout, c?.resources[0]?.endsAbout, c?.queue[0]?.startsAbout]
+  }
+  expect(about({ ...row, readyAbout: hour, endsAbout: { from: at, to: at } }, undefined, { ...first, startsAbout: hour })).toEqual([shown, { from: NOW, to: NOW, overdue: false }, shown])
+  expect(about({ ...row, phase: 'ready', readyAbout: hour })).toEqual([null, null, null])
+  // handoff 0.53.0 wrote it: the lease has the hour its holder said, while it is that holder's still; how long yours takes is not in it
+  const { readyAbout, endsAbout, unheard, ...bare } = row
+  const lease = (says: object) => new Map([['resources/simulator', { session: row.session, estimate: hour, ...says }]])
+  expect(about(bare, lease({}))).toEqual([shown, null, null])
+  expect(about({ ...bare, purpose: 'none', serves: [] }, lease({}))).toEqual([null, shown, null])
+  expect(about(bare, lease({ session: 'another' }))).toEqual([null, null, null])
+  // a launch's mark, its press and its place in line: by the group, then your presses in their order, then the oldest
+  const { held, held_until, pressed, place, startsAbout, ...plain } = first
+  const queue = [{ ...plain, id: 1, group: 'first' }, { ...plain, id: 2 }, { ...plain, id: 3, group: 'first' }, { ...plain, id: 4, group: 'first' }]
+  const files = new Map<string, unknown>([['queue/2', { held: 'away' }], ['queue/3', { pressed: { at: at - 5 } }], ['queue/4', { pressed: { at: at - 9 } }]])
+  expect(exportOf(stories(), snap(), { status: { ...STATUS, queue }, held: files }).capacity?.queue.map(q => [q.held, q.heldUntil, q.pressedAt, q.place])).toEqual([
+    [null, null, null, 3], ['away', null, null, 4], [null, null, NOW - 5000, 2], [null, null, NOW - 9000, 1],
+  ])
+  const pressedNow = { ...first, held: 'snoozed', held_until: at + 60, pressed: at - 5, place: 7 }
+  expect(exportOf(stories(), snap(), { status: { ...STATUS, queue: [pressedNow] }, held: files }).capacity?.queue.map(q => [q.held, q.heldUntil, q.pressedAt, q.place])).toEqual([
+    ['snoozed', NOW + 60_000, NOW - 5000, 7],
+  ])
+})
+
 test('a hand-over waits in the queue at its place by group: watch launches, those put first, priority, the rest', () => {
-  const first = STATUS.queue[0] as CapacityStatus['queue'][number]
+  const { place: placed, ...first } = STATUS.queue[0] as CapacityStatus['queue'][number]
   const mine = { ...first, id: 31, name: 'queued-s1', story: 'queued', by: 'coord (c0)', eta: 1786700200 }
   const place = (queue: CapacityStatus['queue']) =>
     handedExport({ status: { ...STATUS, queue } }).find(h => h.id === 'aaaaaaa1')?.targets[0]?.queuePlace
@@ -992,6 +1084,7 @@ test('a hand-over waits in the queue at its place by group: watch launches, thos
   expect(place([{ ...mine, group: 'priority' }, { ...first, id: 32, group: 'priority' }])).toBe(1)
   expect(place([{ ...first, id: 30, group: 'queue' }, mine, { ...first, id: 32, group: 'first' }, { ...first, id: 33, group: 'watch' }])).toBe(4)
   expect(place([mine, { ...first, id: 32, group: 'a group of a later handoff' }])).toBe(1)
+  expect(place([{ ...mine, place: 3 }, { ...first, id: 32, place: 1 }])).toBe(3) // as capacity.py numbered them: a press of yours goes first
   // a status.json of handoff 0.33.0 or older names no group: a watch's launch, then one put first, then the oldest
   const { group, ...older } = first
   expect(place([{ ...older, ...mine, group: undefined }, { ...older, id: 32, first: true }])).toBe(2)
@@ -1275,7 +1368,7 @@ const handedExport = (beside: Parameters<typeof exportOf>[2] = {}, texts = HANDE
   const first = STATUS.queue[0] as CapacityStatus['queue'][number]
   const status = {
     ...STATUS,
-    queue: [{ ...first, id: 31, name: 'queued-s1', story: 'queued', by: 'coord (c0)', eta: 1786700200 }, { ...first, id: 32, by: 'watch', group: 'watch' }],
+    queue: [{ ...first, id: 31, name: 'queued-s1', story: 'queued', by: 'coord (c0)', eta: 1786700200, place: 2 }, { ...first, id: 32, by: 'watch', group: 'watch' }],
     watches: [{ ...(STATUS.watches[0] as CapacityStatus['watches'][number]), name: 'app!7', story: 'merged', phase: 'target', url: `${MRS}/7` }],
   }
   const windows = Object.entries(texts).flatMap(([name, text]) => windowsOf(name, text, NOW - HOUR))
