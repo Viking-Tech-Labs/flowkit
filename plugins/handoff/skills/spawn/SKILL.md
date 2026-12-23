@@ -80,7 +80,8 @@ file:
    line. Both are an answer in this reply, never a FOR ME step: `handoff.py record` refuses a step
    with a launch line, and a close that saves this session instead writes the step it waits for,
    ending in `Starts: <name>` (the close, step 7). Exit 11, `QUEUED #<n>, ~<HH:MM> · id=<id> · <why>`, is not a failure: the launch waits in
-   the machine's queue and starts by itself (no slot or resource was free, another launch of the
+   the machine's queue and starts by itself (no slot or resource was free, the user is away and it
+   is for a test of theirs, which has no hour, another launch of the
    story held its turn for a minute, or the line typed for it never ran and was taken back): say
    so with the time and the why, and never launch it again. A one-off (`single`) is not queued in
    the last two cases: exit 1, `not started: …; launch it again`, and you launch it once more.

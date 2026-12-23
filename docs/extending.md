@@ -965,7 +965,7 @@ session, `~/.claude/flowkit/waiting/<name>.json`, which is what this prints:
               "prompt": "/Users/me/.claude/spawned/billing-s2.md", "kind": "implementation",
               "model": "sonnet", "effort": "high", "why": "the plan needs your yes",
               "by": "billing-s1", "at": 1796110200, "step": "billing|billing-s1|approve the plan.",
-              "savedAt": 1796110200000}]}
+              "savedAt": 1796110200000, "purpose": null, "serves": []}]}
 ```
 
 `model` and `effort` are those of the launch line (`null`: your own defaults), `kind` the saved
@@ -973,7 +973,9 @@ prompt's `Kind:`, `workspace` the one a launch by the closing session would be f
 the close's `Waits:` line (a sentence of its own without one), `by` the session that closed and
 `at` when, in seconds. New in 0.49.0: `step` is the key of the open FOR ME step that holds the
 session, which `done` takes (the newest where two do, `null` where none does: you held it back
-yourself, or ticked its step), and `savedAt` is `at` in milliseconds. A session waits no more, and
+yourself, or ticked its step), and `savedAt` is `at` in milliseconds. `purpose` and `serves` (new in
+0.54.0, not yet stable) say whose tests its launch will be for, as its saved prompt says now: `you` with each test's
+`queue` and `item`, `none`, or `null`. A session waits no more, and
 its file goes, once `flowkit-spawn` started or queued a session of that name, once that session
 closed, once the session that left it closes again, and once `discard` ended it. Another session's close, a watch's section and the story's
 final report end nothing: a reporter writes that report while the session still waits, and keeps
@@ -1361,7 +1363,7 @@ refusal a start would get, or `up` as the start itself would.
 | `name`, `story`, `workspace`, `role`, `repo`, `driver` | the session's name, its story's slug (`null` for a one-off and a coordinator), the workspace it is filed under (a story's own wins over the one asked for), `coordinator` or `null`, its folder, the launch driver |
 | `session` | what was started: `name`, `id` (Claude Code's session id, `null` when it had not listed the session within 15 seconds), `backend`, `place` (as `flowkit-session locate` prints it), `rc` (the Remote Control link, `null` while there is none), `listed`, `parked` (the first line of a start-up dialog it sits at). For the refusal `coordinator`: the one the workspace has. For `new --take`: the session taken |
 | `reporter` | the same for a reporter the launch started |
-| `queue` | for a queued launch: `id` (a number, the queue entry's own: the `queueId` of [the board's](#the-boards-json) `launch` item), `position` (its place in the whole line, as `flowkit-capacity status` numbers it), `eta` (`HH:MM`) and `waits` (`server` or `restore` when it waits for tmux, else `null`) |
+| `queue` | for a queued launch: `id` (a number, the queue entry's own: the `queueId` of [the board's](#the-boards-json) `launch` item), `position` (its place in the whole line, as `flowkit-capacity status` numbers it), `eta` (`HH:MM`, or `null` while it is held back until the user is back) and `waits` (`server` or `restore` when it waits for tmux, else `null`) |
 | `plan` | for a dry run: `would` (`start`, `queue`, or `refuse` for a coordinator or a one-off that cannot start now and is never queued, with `text` saying why), `gate` (the capacity gate's own words), `waits`, `target` (where it goes, in the driver's word) and `where` (the tab or the command line, for a person) |
 | `tmux` | in the answer of `tmux` alone, every answer of it: `server`, `session`, `runs`, `since` (the server's start, in seconds), `settled`, `sessions`, `there`, `command` (`tmux_cmd` as it is set); `null` before a target is known |
 | `new` | in the answer of `new` alone: `file` (the list's path), `created` (the file was made), `written`, `lines` (what is or would be appended), `target` (`null`: none written), `folders`, `shared` (those of its folders another workspace's overlap), `stories` (those filed, or to be); `null` where the call or one of its values is refused (`usage`, `exists`, `folder`, `story`) |
@@ -1691,6 +1693,14 @@ until a release's notes say they stay, and while they do `version` does not coun
   `flowkit-capacity result <queue>#<item> passed|failed [--words <text>]`: the test's line and the hold that serves it keep the
   result; 1 where the queue has no such line. None of them types into a session: tell the holder yourself
   (`flowkit-session hand`).
+- What an app runs for a test that is not on the devices (new in `handoff` 0.54.0, not yet stable; "Prepare, and a rig that waits for
+  you" in its README). `flowkit-capacity prepare <queue>#<item>`: the rig that serves it is next. Exit 0 it is on its way or on the devices, 11 it waits,
+  both with a line on stdout; 3 no rig is queued or saved for it: ask for one; 12 it is a saved start and the user is marked
+  away (`flowkit-away back` first); 13 press again with `--confirm <model>/<effort>` once they said yes to that rung (the step's
+  `starts.confirm`); 15 a launch hold is set and nothing is kept of the press; 1 not now, and the line on stderr says why. One that starts a saved session answers once that session is up, as
+  `flowkit-start done` does. `--undo` takes the press back while the rig waits, 1 once it started.
+  `flowkit-capacity defer <queue>#<item> --until <YYYY-MM-DD HH:MM>`: the test's rig is held back until then, `--undo` ends that; 1
+  no such line, or not put off, 2 a time that is past.
 - `source`, `askedAt` and `askError` on every request of a step and on a watch's `request` (new in
   board 0.10.0, not yet stable), with `handoff` 0.31.0, whose watch poller asks GitLab or GitHub,
   about every ten minutes, about each request whose URL an open FOR ME step writes out and no open
