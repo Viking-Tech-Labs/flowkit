@@ -274,7 +274,9 @@ other session still uses them, and ends with what is ready for the user to try i
       - exit 11, `QUEUED #<n>, ~<HH:MM> · id=<id> · <why>`: the launch is queued. Either the
         capacity gate queued it (the machine's slots are all used by other chains, or a resource
         in its `Needs:` is held): it starts by itself when a slot or the resource frees, and this
-        close's own record is one of the moments that checks. Or it could not start, and the
+        close's own record is one of the moments that checks. Or its brief's `For-test:` names a
+        test of the user's and they are away (`held back until you are back`, with no hour): it
+        starts by itself once they are back. Or it could not start, and the
         queue tries it 5 minutes on: `behind a launch of <story>` (another launch of the story
         held its turn for a minute) or `the line typed for … never ran and was taken back` (the
         pane's shell read nothing in 15 s; that line starts nothing later, so never type it
