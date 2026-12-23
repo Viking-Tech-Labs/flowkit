@@ -1,8 +1,9 @@
 // The saved sessions that wait for the user's start: handoff's entries under flowkit/waiting whose saved prompt is
-// still there, as its `flowkit-start waiting` lists them. Whether a live session has the name is the caller's to see.
+// still there, as its `flowkit-start waiting` lists them, each with whom its prompt says it is for. Whether a live session has the name
+// is the caller's to see.
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 
-import { waitingOf } from '../hooks/model.ts'
+import { forTestOf, waitingOf } from '../hooks/model.ts'
 
 const soft = work => {
   try {
@@ -18,6 +19,7 @@ export const waitingIn = root => {
     .filter(n => n.endsWith('.json'))
     .map(n => waitingOf(n, soft(() => readFileSync(`${dir}/${n}`, 'utf8'))))
     .filter(w => w !== null && soft(() => statSync(w.prompt).isFile()) === true)
+    .map(w => ({ ...w, ...forTestOf(soft(() => readFileSync(w.prompt, 'utf8')) ?? '') }))
 }
 
 // The names of the live sessions, by Claude Code's own record of each process, as handoff's handoff.py (sessions) reads them.

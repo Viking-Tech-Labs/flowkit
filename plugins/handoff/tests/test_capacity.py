@@ -2054,6 +2054,13 @@ class Capacity(unittest.TestCase):
                          (None, [], ["Login form", "demo#", "../x#Login", ""]))
         self.assertEqual(capacity.prompt_header(self.prompt(f"For-test: demo#{self.LOGIN}\nNeeds: phone\nLeft: 1")), ({"phone"}, 1))
 
+    def test_whom_a_brief_is_for_reads_as_the_shared_cases_say(self):
+        """tests/fixtures/brief-tests.json, whose cases the board's forTestOf reads the same."""
+        brief = self.tmp / "brief.md"
+        for case in json.loads((Path(__file__).parent / "fixtures" / "brief-tests.json").read_text(encoding="utf-8")):
+            brief.write_bytes(case["text"].encode())
+            self.assertEqual(capacity.prompt_tests(brief)[:2], (case["purpose"], case["serves"]), case["case"])
+
     def test_a_brief_that_says_no_test_launches_and_queues_as_before(self):
         app, brief = self.rig()
         pid, side = self.sleeper(), self.prompt("Needs: phone\nKind: test")

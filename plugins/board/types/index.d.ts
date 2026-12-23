@@ -49,6 +49,9 @@ export type Card = {
 // capacity/status.json, as handoff's capacity.py writes it (version 3); the board only reads it.
 // What a hold, or a queued launch, says of the tests of yours it is for, as handoff's capacity.py keeps it on the lease and on
 // the queue entry (STAGING there); times in epoch seconds.
+// An hour somebody said or the log measured, as handoff's capacity.py (hours) gives it; in epoch seconds.
+export type Hour = { from: number; to: number; overdue?: boolean }
+
 export type Served = {
   purpose?: string | null
   serves?: { queue: string; item: string; readyAt?: number | null; result?: string | null }[]
@@ -59,6 +62,12 @@ export type Served = {
   keptAt?: number | null
   steps?: string | null
   part?: string | null
+  // since when its session was to be told that nobody started (a lease has more of it), and the hours: when the tests will be on it, and
+  // when its session gives it back. A status.json of handoff 0.53.0 or older has none of the three; a lease has the hour its holder said
+  unheard?: unknown
+  readyAbout?: Hour | null
+  endsAbout?: Hour | null
+  estimate?: Hour | null
 }
 
 export type CapacityStatus = {
@@ -112,8 +121,10 @@ export type CapacityStatus = {
     held_until?: number | null
     pressed?: number | null
     place?: number
-    // whose tests it serves: as on a resource
-  } & Pick<Served, 'purpose' | 'serves'>)[]
+    // when it starts: a status.json of handoff 0.53.0 or older has none
+    startsAbout?: Hour | null
+    // whose tests it serves, as on a resource, and when they would be on the devices it takes then
+  } & Pick<Served, 'purpose' | 'serves' | 'readyAbout'>)[]
   watches: Watch[]
 }
 

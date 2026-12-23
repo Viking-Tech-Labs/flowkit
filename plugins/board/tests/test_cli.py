@@ -169,6 +169,8 @@ PRIORITY_MARKS = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fi
 FOR_ME = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "for-me.json"
 # handoff's record, which a reporter writes its final report with
 HANDOFF_PY = Path(__file__).resolve().parents[2] / "handoff" / "scripts" / "handoff.py"
+# Briefs and whom their headers say they are for: the board's copy, and handoff's own.
+BRIEF_TESTS = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "brief-tests.json"
 # Step texts and the request URLs the watch poller asks the forge about: the board's copy, and handoff's own.
 REQUEST_URLS = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "request-urls.json"
 # What a To Do page reads: an excerpt of one export and the lines that make it, which the test builds through
@@ -177,7 +179,11 @@ TODO = FIXTURES / "todo.json"
 TODO_AT = 1786713600
 # Whose tests the devices serve, one hold of each state, and what the verbs an app calls answer: built the same way.
 HELD = FIXTURES / "held.json"
+HELD_AT = 1786717260  # its export is taken at 14:21 of its day, in UTC
 SAID = ("purpose", "serves", "phase", "readyAt", "readyUntil", "askedAt", "steps", "part")  # what a status.json says of it since handoff 0.52.0
+HOURS = ("readyAbout", "endsAbout")  # and of the hours, on a resource and on a queued launch, and of its place there, since 0.54.0
+LINE = ("held", "heldUntil", "pressedAt", "place", "startsAbout")
+WRITTEN = (*HOURS, "unheard", "held", "held_until", "pressed", "place", "startsAbout")  # by their names in status.json
 # What a To Do page reads of a task and of the To Do Check by itself: the same, built by this board alone.
 CHECKED = FIXTURES / "checked.json"
 STEPS = FIXTURES / "steps.json"
@@ -429,48 +435,64 @@ class BoardCommand(unittest.TestCase):
     @unittest.skipUnless(CAPACITY.is_file(), "the handoff plugin is not beside this one")
     def test_the_held_fixture_is_what_its_lines_give_whichever_flowkit_capacity_wrote_status_json(self):
         """tests/fixtures/held.json's world, built through handoff's capacity.py: the verbs answer as it says, and the export has
-        its holds and its queued launch; also after a session that runs since before 0.52.0 has written status.json again."""
+        its holds, its queued launches and the rig of each test; and of the holds and launches what their files have after a session that runs
+        since before 0.54.0, or before 0.52.0, has written status.json again."""
         held = json.loads(HELD.read_text(encoding="utf-8"))
         lines, here = held["lines"], lambda text: text.replace("/Users/me/.claude", str(self.claude))
         conf = self.tmp / ".config" / "flowkit" / "capacity.conf"
         for path, text in [(conf, lines["capacity.conf"])] + [(self.claude / name, text) for name, text in lines.items()
                                                              if "/" in name]:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("\n".join(text) + "\n", encoding="utf-8")
+            path.write_text(here("\n".join(text) + "\n"), encoding="utf-8")
         self.stub(f"cat <<'EOF'\n{chr(10).join(lines['claude agents --json --all'])}\nEOF")
         answers = []
         for command in lines["commands"][:-1]:
             now, words = command.split(" ")[1].split("=")[1], shlex.split(here(command))[2:]
             out = subprocess.run([sys.executable, str(CAPACITY), *words[1:]], capture_output=True, text=True,
                                  env={**self.env, "FLOWKIT_CAPACITY_NOW": now})
-            if words[1] in ("testing", "keep", "result"):
+            if words[1] in ("testing", "keep", "result", "ready-about", "prepare", "defer"):
                 answers.append({"command": " ".join(command.split(" ")[2:]), "exit": out.returncode, "stdout": out.stdout, "stderr": out.stderr})
             else:
                 self.assertEqual((out.returncode, out.stderr), (0, ""), command)
 
+        # the board reads the hours against the clock: every file is moved to the clock's distance from the export's 14:21, and back
+        path, moved = self.claude / "capacity" / "status.json", round(time.time()) - HELD_AT
+        for file in (path, *(self.claude / "capacity" / "resources").iterdir(), *(self.claude / "capacity" / "queue").glob("*.json")):
+            file.write_text(re.sub(r"(?<![\w.-])178[67]\d{6}(?![\w-])", lambda m: str(int(m[0]) + moved), file.read_text(encoding="utf-8")), encoding="utf-8")
+
         def shown():
-            said = json.loads(json.dumps(self.snapshot(agents=[])["capacity"], ensure_ascii=False).replace(str(self.claude), "/Users/me/.claude"))
-            return {"queue": [{k: q[k] for k in ("id", "name", "purpose", "serves")} for q in said["queue"]],
-                    "resources": [{k: r[k] for k in ("name", "label", "session", "holder", "until", *SAID)} for r in said["resources"]]}
+            text = json.dumps(self.snapshot(agents=[]), ensure_ascii=False).replace(str(self.claude), "/Users/me/.claude")
+            said = json.loads(text, parse_int=lambda n: int(n) - moved * 1000 if len(n) == 13 else int(n))
+            return {"capacity": {"queue": [{k: q[k] for k in ("id", "name", "needs", "purpose", "serves", *LINE)} for q in said["capacity"]["queue"]],
+                                 "resources": [{k: r[k] for k in ("name", "label", "session", "holder", "until", *SAID, *HOURS)} for r in said["capacity"]["resources"]]},
+                    "tests": [{k: t[k] for k in ("item", "stage", "rig")} for q in said["testQueues"] if q["name"] == "demo" for t in q["tests"]]}
         got = shown()
         if os.environ.get("FLOWKIT_RENEW_FIXTURES"):
-            held = {**held, "answers": answers, "capacity": got}
+            held = {"about": held["about"], "lines": lines, "answers": answers, **got}
             HELD.write_text(json.dumps(held, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        self.assertEqual((answers, got), (held["answers"], held["capacity"]))
-        path = self.claude / "capacity" / "status.json"
+        self.assertEqual((answers, got), (held["answers"], {k: held[k] for k in got}))
         status = json.loads(path.read_text(encoding="utf-8"))
-        older = {**status, **{rows: [{k: v for k, v in row.items() if k not in SAID} for row in status[rows]] for rows in ("resources", "queue")}}
-        path.write_text(json.dumps(older), encoding="utf-8")
-        self.assertEqual(shown(), got, "from the leases and the queue's entry")
+        # what the files do not have: how long the user's part takes, when a launch starts, and until when one is held back
+        for r in got["capacity"]["resources"]:
+            r["endsAbout"] = r["endsAbout"] if r["purpose"] == "none" else None
+        for q in got["capacity"]["queue"]:
+            q.update(startsAbout=None, held=None, heldUntil=None)  # the next drain marks the entry
+        for t in got["tests"]:
+            if (t["rig"] or {}).get("state") == "queued":
+                t["rig"]["about"] = None
+        for left_out in (WRITTEN, (*WRITTEN, *SAID)):
+            older = {**status, **{rows: [{k: v for k, v in row.items() if k not in left_out} for row in status[rows]] for rows in ("resources", "queue")}}
+            path.write_text(json.dumps(older), encoding="utf-8")
+            self.assertEqual(shown(), got, "from the leases and the queue's entries")
         # a lease its holder has given to the next session since says nothing of that status.json's row
         lease = self.claude / "capacity" / "resources" / "iphone.json"
         lease.write_text(json.dumps({**json.loads(lease.read_text(encoding="utf-8")), "session": "another"}), encoding="utf-8")
         (self.claude / "capacity" / "resources" / "pixel.json").write_text("{", encoding="utf-8")
         (self.claude / "capacity" / "queue" / "8.json").unlink()
-        said = shown()
+        said = shown()["capacity"]
         self.assertEqual([(r["name"], r["purpose"], r["serves"], r["phase"]) for r in said["resources"] if r["name"] in ("iphone", "pixel")],
                          [("iphone", None, [], None), ("pixel", None, [], None)])
-        self.assertEqual([(q["purpose"], q["serves"]) for q in said["queue"]], [(None, [])])
+        self.assertEqual([(q["purpose"], q["serves"]) for q in said["queue"] if q["id"] == 8], [(None, [])])
 
     def test_the_checked_fixture_is_what_an_export_of_its_lines_gives(self):
         """tests/fixtures/checked.json's world, its files laid down in their order and its commands run on them, gives
@@ -639,6 +661,9 @@ class BoardCommand(unittest.TestCase):
 
     def test_the_priority_mark_cases_are_handoff_s_own_fixture(self):
         self.assertEqual(module("priority-marks.ts"), json.loads(PRIORITY_MARKS.read_text(encoding="utf-8")))
+
+    def test_the_brief_cases_are_handoff_s_own_fixture(self):
+        self.assertEqual(module("brief-tests.ts"), json.loads(BRIEF_TESTS.read_text(encoding="utf-8")))
 
     def test_the_for_me_cases_are_handoff_s_own_fixture(self):
         self.assertEqual(module("for-me.ts"), json.loads(FOR_ME.read_text(encoding="utf-8")))

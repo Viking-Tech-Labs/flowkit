@@ -1,5 +1,5 @@
 {
-  "about": "Whose tests the devices serve (the README's \"What a To Do page reads\"): `capacity.resources` and `capacity.queue` of one export, cut to the keys that say it, with one hold of each state (being prepared, ready and asked about, tested, every test passed, for a session's own check, nothing said, free) and a queued launch that serves two tests; `answers`, what the verbs an app calls say of these holds, in order: exit code, stdout, stderr. Every name is made up; times are epoch milliseconds, clock times in UTC. `lines` are the files that make them, by their place under the config folder (capacity.conf under ~/.config/flowkit), what `claude agents` lists, and the commands run on them in order, the export last.",
+  "about": "Whose tests the devices serve, and the rig that brings each test (the README's \"What a To Do page reads\"): `capacity.resources`, `capacity.queue` and the lines of the test queue `demo` of one export, cut to the keys that say it, with one hold of each state (being prepared, ready and asked about, tested, every test passed, failed, for a session's own check, nothing said, free) and a rig in each: saved behind a step, queued, held back, pressed, being prepared, ready, testing, and queued again for a test that failed; `answers`, what the verbs an app calls say, in order: exit code, stdout, stderr. Every name is made up; times are epoch milliseconds, clock times in UTC, `overdue` at the export's 14:21. `lines` are the files that make them, by their place under the config folder (capacity.conf under ~/.config/flowkit), what `claude agents` lists, and the commands run on them in order, the export last.",
   "lines": {
     "stories/demo.tests.md": [
       "Login form · !90 · iPhone 15 · building ·  · Gate: device test",
@@ -8,7 +8,12 @@
       "Order history · !93 · Pixel 8 · building ·  · Gate: device test",
       "Dark mode · !94 · Galaxy S24 · building ·  · Gate: device test",
       "Push messages · !95 · iPhone 15 · building ·  · Gate: device test",
-      "Offline cart · !96 · iPhone 15 · building ·  · Gate: device test"
+      "Offline cart · !96 · iPhone 15 · building ·  · Gate: device test",
+      "Search · !97 · Watch 9 · building ·  · Gate: device test",
+      "Labels · !98 · Android Emulator · building ·  · Gate: device test",
+      "Empty cart · !99 · Tab S9 · building ·  · Gate: device test",
+      "Refund · !100 · Pixel 8 · building ·  · Gate: device test",
+      "Gift cards · !101 · Pixel 8 · building ·  · Gate: device test"
     ],
     "stories/demo.ready-to-test.md": [
       "# Guest checkout and the settings toggle",
@@ -24,13 +29,14 @@
       "resource galaxy = a device test (Galaxy S24)",
       "resource watch = a device test (Watch 9)",
       "resource emulator = a device test (Android Emulator)",
-      "resource simulator = a device test (iOS Simulator)"
+      "resource simulator = a device test (iOS Simulator)",
+      "resource tablet = a device test (Tab S9)"
     ],
     "capacity/queue/8.json": [
-      "{\"name\": \"push-rig\", \"story\": \"demo\", \"tree\": \"/Users/me/app\", \"prompt\": \"/Users/me/push-rig.md\", \"argv\": [], \"needs\": [\"iphone\"], \"left\": 0, \"continuation\": false, \"queued\": 1786713000, \"by\": \"coordinator\", \"over_cap\": false, \"launcher\": \"demo-coord\", \"why\": \"busy: iphone is held by login-rig since 13:00\", \"eta\": 1786717800, \"work\": \"test\", \"purpose\": \"you\", \"serves\": [{\"queue\": \"demo\", \"item\": \"Push messages\"}, {\"queue\": \"demo\", \"item\": \"Offline cart\"}]}"
+      "{\"name\": \"push-rig\", \"story\": \"demo\", \"tree\": \"/Users/me/app\", \"prompt\": \"/Users/me/push-rig.md\", \"argv\": [], \"needs\": [\"iphone\"], \"left\": 0, \"continuation\": false, \"queued\": 1786713000, \"by\": \"coordinator\", \"over_cap\": false, \"launcher\": \"demo-coord\", \"why\": \"busy: iphone is held by login-rig since 13:00\", \"eta\": 1786717800, \"work\": \"test\", \"purpose\": \"you\", \"serves\": [{\"queue\": \"demo\", \"item\": \"Push messages\"}, {\"queue\": \"demo\", \"item\": \"Offline cart\"}], \"ready_in\": 30}"
     ],
     "claude agents --json --all": [
-      "[{\"id\": \"aaaaaaaa\", \"sessionId\": \"aaaaaaaa-4444-5555-6666-777777777777\", \"name\": \"login-rig\", \"cwd\": \"/Users/me/app\", \"kind\": \"interactive\", \"status\": \"busy\", \"pid\": 4400, \"startedAt\": 1786711800000}, {\"id\": \"bbbbbbbb\", \"sessionId\": \"bbbbbbbb-4444-5555-6666-777777777777\", \"name\": \"guest-rig\", \"cwd\": \"/Users/me/app\", \"kind\": \"interactive\", \"status\": \"busy\", \"pid\": 4401, \"startedAt\": 1786711800000}, {\"id\": \"cccccccc\", \"sessionId\": \"cccccccc-4444-5555-6666-777777777777\", \"name\": \"orders-rig\", \"cwd\": \"/Users/me/app\", \"kind\": \"interactive\", \"status\": \"busy\", \"pid\": 4402, \"startedAt\": 1786711800000}, {\"id\": \"dddddddd\", \"sessionId\": \"dddddddd-4444-5555-6666-777777777777\", \"name\": \"dark-rig\", \"cwd\": \"/Users/me/app\", \"kind\": \"interactive\", \"status\": \"busy\", \"pid\": 4403, \"startedAt\": 1786711800000}, {\"id\": \"eeeeeeee\", \"sessionId\": \"eeeeeeee-4444-5555-6666-777777777777\", \"name\": \"own-check\", \"cwd\": \"/Users/me/app\", \"kind\": \"interactive\", \"status\": \"busy\", \"pid\": 4404, \"startedAt\": 1786711800000}, {\"id\": \"ffffffff\", \"sessionId\": \"ffffffff-4444-5555-6666-777777777777\", \"name\": \"demo-s4\", \"cwd\": \"/Users/me/app\", \"kind\": \"interactive\", \"status\": \"busy\", \"pid\": 4405, \"startedAt\": 1786711800000}]"
+      "[{\"id\": \"aaaaaaaa\", \"sessionId\": \"aaaaaaaa-4444-5555-6666-777777777777\", \"name\": \"login-rig\", \"cwd\": \"/Users/me/app\", \"kind\": \"interactive\", \"status\": \"busy\", \"pid\": 4400, \"startedAt\": 1786711800000}, {\"id\": \"bbbbbbbb\", \"sessionId\": \"bbbbbbbb-4444-5555-6666-777777777777\", \"name\": \"guest-rig\", \"cwd\": \"/Users/me/app\", \"kind\": \"interactive\", \"status\": \"busy\", \"pid\": 4401, \"startedAt\": 1786711800000}, {\"id\": \"cccccccc\", \"sessionId\": \"cccccccc-4444-5555-6666-777777777777\", \"name\": \"orders-rig\", \"cwd\": \"/Users/me/app\", \"kind\": \"interactive\", \"status\": \"busy\", \"pid\": 4402, \"startedAt\": 1786711800000}, {\"id\": \"dddddddd\", \"sessionId\": \"dddddddd-4444-5555-6666-777777777777\", \"name\": \"dark-rig\", \"cwd\": \"/Users/me/app\", \"kind\": \"interactive\", \"status\": \"busy\", \"pid\": 4403, \"startedAt\": 1786711800000}, {\"id\": \"eeeeeeee\", \"sessionId\": \"eeeeeeee-4444-5555-6666-777777777777\", \"name\": \"own-check\", \"cwd\": \"/Users/me/app\", \"kind\": \"interactive\", \"status\": \"busy\", \"pid\": 4404, \"startedAt\": 1786711800000}, {\"id\": \"ffffffff\", \"sessionId\": \"ffffffff-4444-5555-6666-777777777777\", \"name\": \"demo-s4\", \"cwd\": \"/Users/me/app\", \"kind\": \"interactive\", \"status\": \"busy\", \"pid\": 4405, \"startedAt\": 1786711800000}, {\"id\": \"99999999\", \"sessionId\": \"99999999-4444-5555-6666-777777777777\", \"name\": \"cart-rig\", \"cwd\": \"/Users/me/app\", \"kind\": \"interactive\", \"status\": \"busy\", \"pid\": 4406, \"startedAt\": 1786711800000}]"
     ],
     "commands": [
       "TZ=UTC FLOWKIT_CAPACITY_NOW=1786712400 flowkit-capacity take iphone --session aaaaaaaa-4444-5555-6666-777777777777 --for-test 'demo#Login form'",
@@ -55,8 +61,55 @@
       "TZ=UTC FLOWKIT_CAPACITY_NOW=1786714380 flowkit-capacity release ipad --session bbbbbbbb-4444-5555-6666-777777777777",
       "TZ=UTC FLOWKIT_CAPACITY_NOW=1786714440 flowkit-capacity take ipad --session bbbbbbbb-4444-5555-6666-777777777777 --for-test 'demo#Guest checkout' --for-test 'demo#Settings toggle'",
       "TZ=UTC FLOWKIT_CAPACITY_NOW=1786714500 flowkit-capacity ready --session bbbbbbbb-4444-5555-6666-777777777777 --steps /Users/me/.claude/stories/demo.ready-to-test.md --part 'part 1: signed out'",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786714560 flowkit-capacity take tablet --session 99999999-4444-5555-6666-777777777777 --for-test 'demo#Empty cart'",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786714620 flowkit-capacity ready --session 99999999-4444-5555-6666-777777777777",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786716000 flowkit-capacity result 'demo#Empty cart' failed --words 'the total stays'",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786716060 flowkit-capacity ready-about 14:40 --session aaaaaaaa-4444-5555-6666-777777777777",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786716120 flowkit-capacity ready-about '2026-08-14 14:50' --session eeeeeeee-4444-5555-6666-777777777777",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786716180 flowkit-capacity prepare 'demo#Search'",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786716240 flowkit-capacity prepare 'demo#Push messages'",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786716300 flowkit-capacity prepare 'demo#Push messages' --undo",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786716310 flowkit-capacity prepare 'demo#Push messages' --undo",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786716360 flowkit-capacity prepare 'demo#Order history'",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786716420 flowkit-capacity prepare 'demo#Gift cards'",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786716430 flowkit-capacity prepare 'demo#Gift card'",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786716480 flowkit-capacity defer 'demo#Labels' --until '2026-08-14 16:00'",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786716490 flowkit-capacity defer 'demo#Labels' --until '2026-08-14 09:00'",
+      "TZ=UTC FLOWKIT_CAPACITY_NOW=1786716500 flowkit-capacity defer 'demo#Search' --undo",
       "TZ=UTC FLOWKIT_CAPACITY_NOW=1786717200 flowkit-capacity idle",
       "TZ=UTC flowkit-board snapshot"
+    ],
+    "stories/demo.md": [
+      "## demo-s1 · 2026-08-14 12:00",
+      "Next: pending refund-rig",
+      "",
+      "FOR ME",
+      "1. Plug in the old phone.",
+      "   Why you: it lies in your drawer.",
+      "   What to do: plug it in and unlock it, then mark this done.",
+      "   What to expect: refund-rig puts the refund test on it, in about 25 minutes.",
+      "   Starts: refund-rig"
+    ],
+    "flowkit/waiting/refund-rig.json": [
+      "{\"name\": \"refund-rig\", \"story\": \"demo\", \"prompt\": \"/Users/me/.claude/spawned/refund-rig.md\", \"kind\": \"test\", \"model\": \"opus\", \"effort\": \"xhigh\", \"why\": \"the old phone is to be plugged in\", \"by\": \"demo-s1\", \"at\": 1786708800}"
+    ],
+    "spawned/refund-rig.md": [
+      "Repo: /Users/me/app   Session: refund-rig   Story: demo",
+      "Needs: pixel",
+      "Kind: test",
+      "For-test: demo#Refund",
+      "Ready-in: 25",
+      "",
+      "Put the refund test on the old phone."
+    ],
+    "capacity/queue/9.json": [
+      "{\"name\": \"search-rig\", \"story\": \"demo\", \"tree\": \"/Users/me/app\", \"prompt\": \"/Users/me/search-rig.md\", \"argv\": [], \"needs\": [\"watch\"], \"left\": 0, \"continuation\": false, \"queued\": 1786713009, \"by\": \"coordinator\", \"over_cap\": false, \"launcher\": \"demo-coord\", \"why\": \"busy: watch is held by own-check since 13:04\", \"eta\": 1786717800, \"work\": \"test\", \"purpose\": \"you\", \"serves\": [{\"queue\": \"demo\", \"item\": \"Search\"}], \"ready_in\": 20}"
+    ],
+    "capacity/queue/10.json": [
+      "{\"name\": \"labels-rig\", \"story\": \"demo\", \"tree\": \"/Users/me/app\", \"prompt\": \"/Users/me/labels-rig.md\", \"argv\": [], \"needs\": [\"emulator\"], \"left\": 0, \"continuation\": false, \"queued\": 1786713010, \"by\": \"coordinator\", \"over_cap\": false, \"launcher\": \"demo-coord\", \"why\": \"busy: emulator is held by demo-s4 since 13:05\", \"eta\": 1786717800, \"work\": \"test\", \"purpose\": \"you\", \"serves\": [{\"queue\": \"demo\", \"item\": \"Labels\"}], \"ready_in\": 20}"
+    ],
+    "capacity/queue/11.json": [
+      "{\"name\": \"cart-fix-rig\", \"story\": \"demo\", \"tree\": \"/Users/me/app\", \"prompt\": \"/Users/me/cart-fix-rig.md\", \"argv\": [], \"needs\": [\"tablet\"], \"left\": 0, \"continuation\": false, \"queued\": 1786713011, \"by\": \"coordinator\", \"over_cap\": false, \"launcher\": \"demo-coord\", \"why\": \"busy: tablet is held by cart-rig since 13:36\", \"eta\": 1786717800, \"work\": \"test\", \"purpose\": \"you\", \"serves\": [{\"queue\": \"demo\", \"item\": \"Empty cart\"}], \"ready_in\": 15}"
     ]
   },
   "answers": [
@@ -119,6 +172,84 @@
       "exit": 1,
       "stdout": "",
       "stderr": "demo.tests.md has no line `Settings togle`; it has `Settings toggle`\n"
+    },
+    {
+      "command": "flowkit-capacity result 'demo#Empty cart' failed --words 'the total stays'",
+      "exit": 0,
+      "stdout": "Empty cart · fixing: the total stays · every test on cart-rig's devices has its result\n",
+      "stderr": ""
+    },
+    {
+      "command": "flowkit-capacity ready-about 14:40 --session aaaaaaaa-4444-5555-6666-777777777777",
+      "exit": 0,
+      "stdout": "iphone · being prepared for you: Login form · ready ~14:40 to 14:59\n",
+      "stderr": ""
+    },
+    {
+      "command": "flowkit-capacity ready-about '2026-08-14 14:50' --session eeeeeeee-4444-5555-6666-777777777777",
+      "exit": 0,
+      "stdout": "watch · for its own check · free ~14:50 to 15:14\n",
+      "stderr": ""
+    },
+    {
+      "command": "flowkit-capacity prepare 'demo#Search'",
+      "exit": 11,
+      "stdout": "id=9 search-rig waits for watch, held by own-check since 13:04: starts first when it frees, ~14:50 to 15:14\n",
+      "stderr": ""
+    },
+    {
+      "command": "flowkit-capacity prepare 'demo#Push messages'",
+      "exit": 11,
+      "stdout": "id=8 push-rig waits for iphone, held by login-rig since 13:00: starts first when it frees, ~14:59 to 15:22\n",
+      "stderr": ""
+    },
+    {
+      "command": "flowkit-capacity prepare 'demo#Push messages' --undo",
+      "exit": 0,
+      "stdout": "id=8 push-rig waits as it did before\n",
+      "stderr": ""
+    },
+    {
+      "command": "flowkit-capacity prepare 'demo#Push messages' --undo",
+      "exit": 1,
+      "stdout": "",
+      "stderr": "nothing to take back: Prepare was not pressed for Push messages\n"
+    },
+    {
+      "command": "flowkit-capacity prepare 'demo#Order history'",
+      "exit": 0,
+      "stdout": "pixel is held by orders-rig · you are testing: Order history\n",
+      "stderr": ""
+    },
+    {
+      "command": "flowkit-capacity prepare 'demo#Gift cards'",
+      "exit": 3,
+      "stdout": "",
+      "stderr": "no rig is queued or saved for Gift cards\n"
+    },
+    {
+      "command": "flowkit-capacity prepare 'demo#Gift card'",
+      "exit": 1,
+      "stdout": "",
+      "stderr": "demo.tests.md has no line `Gift card`; it has `Gift cards`\n"
+    },
+    {
+      "command": "flowkit-capacity defer 'demo#Labels' --until '2026-08-14 16:00'",
+      "exit": 0,
+      "stdout": "Labels is put off until 16:00 · id=10 labels-rig is held back until 16:00: its test is put off\n",
+      "stderr": ""
+    },
+    {
+      "command": "flowkit-capacity defer 'demo#Labels' --until '2026-08-14 09:00'",
+      "exit": 2,
+      "stdout": "",
+      "stderr": "defer --until takes a time to come, HH:MM or YYYY-MM-DD HH:MM: '2026-08-14 09:00'\n"
+    },
+    {
+      "command": "flowkit-capacity defer 'demo#Search' --undo",
+      "exit": 1,
+      "stdout": "",
+      "stderr": "Search is not put off\n"
     }
   ],
   "capacity": {
@@ -126,6 +257,9 @@
       {
         "id": 8,
         "name": "push-rig",
+        "needs": [
+          "iphone"
+        ],
         "purpose": "you",
         "serves": [
           {
@@ -136,7 +270,77 @@
             "queue": "demo",
             "item": "Offline cart"
           }
-        ]
+        ],
+        "held": null,
+        "heldUntil": null,
+        "pressedAt": null,
+        "place": 2,
+        "startsAbout": {
+          "from": 1786719570000,
+          "to": 1786720950000,
+          "overdue": false
+        }
+      },
+      {
+        "id": 9,
+        "name": "search-rig",
+        "needs": [
+          "watch"
+        ],
+        "purpose": "you",
+        "serves": [
+          {
+            "queue": "demo",
+            "item": "Search"
+          }
+        ],
+        "held": null,
+        "heldUntil": null,
+        "pressedAt": 1786716180000,
+        "place": 1,
+        "startsAbout": {
+          "from": 1786719000000,
+          "to": 1786720440000,
+          "overdue": false
+        }
+      },
+      {
+        "id": 10,
+        "name": "labels-rig",
+        "needs": [
+          "emulator"
+        ],
+        "purpose": "you",
+        "serves": [
+          {
+            "queue": "demo",
+            "item": "Labels"
+          }
+        ],
+        "held": "snoozed",
+        "heldUntil": 1786723200000,
+        "pressedAt": null,
+        "place": 3,
+        "startsAbout": null
+      },
+      {
+        "id": 11,
+        "name": "cart-fix-rig",
+        "needs": [
+          "tablet"
+        ],
+        "purpose": "you",
+        "serves": [
+          {
+            "queue": "demo",
+            "item": "Empty cart"
+          }
+        ],
+        "held": null,
+        "heldUntil": null,
+        "pressedAt": null,
+        "place": 4,
+        "startsAbout": null
       }
     ],
     "resources": [
@@ -153,7 +357,9 @@
         "readyUntil": null,
         "askedAt": null,
         "steps": null,
-        "part": null
+        "part": null,
+        "readyAbout": null,
+        "endsAbout": null
       },
       {
         "name": "galaxy",
@@ -175,7 +381,9 @@
         "readyUntil": null,
         "askedAt": null,
         "steps": null,
-        "part": null
+        "part": null,
+        "readyAbout": null,
+        "endsAbout": null
       },
       {
         "name": "ipad",
@@ -203,7 +411,13 @@
         "readyUntil": 1786718100000,
         "askedAt": 1786717200000,
         "steps": "/Users/me/.claude/stories/demo.ready-to-test.md",
-        "part": "part 1: signed out"
+        "part": "part 1: signed out",
+        "readyAbout": null,
+        "endsAbout": {
+          "from": 1786715670000,
+          "to": 1786715880000,
+          "overdue": true
+        }
       },
       {
         "name": "iphone",
@@ -225,7 +439,17 @@
         "readyUntil": null,
         "askedAt": null,
         "steps": null,
-        "part": null
+        "part": null,
+        "readyAbout": {
+          "from": 1786718400000,
+          "to": 1786719570000,
+          "overdue": false
+        },
+        "endsAbout": {
+          "from": 1786719570000,
+          "to": 1786720950000,
+          "overdue": false
+        }
       },
       {
         "name": "pixel",
@@ -247,7 +471,13 @@
         "readyUntil": null,
         "askedAt": null,
         "steps": null,
-        "part": null
+        "part": null,
+        "readyAbout": null,
+        "endsAbout": {
+          "from": 1786714290000,
+          "to": 1786714500000,
+          "overdue": true
+        }
       },
       {
         "name": "simulator",
@@ -262,7 +492,33 @@
         "readyUntil": null,
         "askedAt": null,
         "steps": null,
-        "part": null
+        "part": null,
+        "readyAbout": null,
+        "endsAbout": null
+      },
+      {
+        "name": "tablet",
+        "label": "Tab S9",
+        "session": "99999999-4444-5555-6666-777777777777",
+        "holder": "cart-rig",
+        "until": null,
+        "purpose": "you",
+        "serves": [
+          {
+            "queue": "demo",
+            "item": "Empty cart",
+            "readyAt": null,
+            "result": "failed"
+          }
+        ],
+        "phase": "preparing",
+        "readyAt": null,
+        "readyUntil": null,
+        "askedAt": null,
+        "steps": null,
+        "part": null,
+        "readyAbout": null,
+        "endsAbout": null
       },
       {
         "name": "watch",
@@ -277,8 +533,162 @@
         "readyUntil": null,
         "askedAt": null,
         "steps": null,
-        "part": null
+        "part": null,
+        "readyAbout": null,
+        "endsAbout": {
+          "from": 1786719000000,
+          "to": 1786720440000,
+          "overdue": false
+        }
       }
     ]
-  }
+  },
+  "tests": [
+    {
+      "item": "Login form",
+      "stage": "building",
+      "rig": {
+        "name": "login-rig",
+        "session": "aaaaaaaa-4444-5555-6666-777777777777",
+        "state": "preparing",
+        "step": null,
+        "queueId": null,
+        "about": {
+          "from": 1786718400000,
+          "to": 1786719570000,
+          "overdue": false
+        }
+      }
+    },
+    {
+      "item": "Guest checkout",
+      "stage": "ready",
+      "rig": {
+        "name": "guest-rig",
+        "session": "bbbbbbbb-4444-5555-6666-777777777777",
+        "state": "ready",
+        "step": null,
+        "queueId": null,
+        "about": null
+      }
+    },
+    {
+      "item": "Settings toggle",
+      "stage": "ready",
+      "rig": {
+        "name": "guest-rig",
+        "session": "bbbbbbbb-4444-5555-6666-777777777777",
+        "state": "ready",
+        "step": null,
+        "queueId": null,
+        "about": null
+      }
+    },
+    {
+      "item": "Order history",
+      "stage": "ready",
+      "rig": {
+        "name": "orders-rig",
+        "session": "cccccccc-4444-5555-6666-777777777777",
+        "state": "testing",
+        "step": null,
+        "queueId": null,
+        "about": null
+      }
+    },
+    {
+      "item": "Dark mode",
+      "stage": "passed",
+      "rig": null
+    },
+    {
+      "item": "Push messages",
+      "stage": "building",
+      "rig": {
+        "name": "push-rig",
+        "session": null,
+        "state": "queued",
+        "step": null,
+        "queueId": 8,
+        "about": {
+          "from": 1786721370000,
+          "to": 1786723650000,
+          "overdue": false
+        }
+      }
+    },
+    {
+      "item": "Offline cart",
+      "stage": "building",
+      "rig": {
+        "name": "push-rig",
+        "session": null,
+        "state": "queued",
+        "step": null,
+        "queueId": 8,
+        "about": {
+          "from": 1786721370000,
+          "to": 1786723650000,
+          "overdue": false
+        }
+      }
+    },
+    {
+      "item": "Search",
+      "stage": "building",
+      "rig": {
+        "name": "search-rig",
+        "session": null,
+        "state": "queued",
+        "step": null,
+        "queueId": 9,
+        "about": {
+          "from": 1786720200000,
+          "to": 1786722240000,
+          "overdue": false
+        }
+      }
+    },
+    {
+      "item": "Labels",
+      "stage": "building",
+      "rig": {
+        "name": "labels-rig",
+        "session": null,
+        "state": "queued",
+        "step": null,
+        "queueId": 10,
+        "about": null
+      }
+    },
+    {
+      "item": "Empty cart",
+      "stage": "fixing",
+      "rig": {
+        "name": "cart-fix-rig",
+        "session": null,
+        "state": "queued",
+        "step": null,
+        "queueId": 11,
+        "about": null
+      }
+    },
+    {
+      "item": "Refund",
+      "stage": "building",
+      "rig": {
+        "name": "refund-rig",
+        "session": null,
+        "state": "saved",
+        "step": "demo|demo-s1|plug in the old phone.",
+        "queueId": null,
+        "about": null
+      }
+    },
+    {
+      "item": "Gift cards",
+      "stage": "building",
+      "rig": null
+    }
+  ]
 }
