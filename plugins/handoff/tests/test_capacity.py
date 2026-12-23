@@ -2173,6 +2173,98 @@ class Capacity(unittest.TestCase):
         r = take("phone", "--for-test", "Login")
         self.assertEqual((r.returncode, r.stderr), (2, "take --for-test takes <queue>#<item>, or none: Login\n"))
 
+    def test_a_briefs_ready_in_counts_from_its_launch_and_not_from_the_gate_that_queued_it(self):
+        """Kept on every device of the launch: at the gate, from the queue as the brief reads then, and anew at a hand-over."""
+        app, brief = self.rig(f"For-test: demo#{self.LOGIN}", "Left: 0   Ready-in: 40 minutes, a build among them")
+        t, m = float(int(time.time())), 60
+        said = lambda name="phone": self.lease(name).get("estimate")
+        pid = self.sleeper()
+        self.assertEqual(capacity.gate([], str(pid), app, "demo", "demo-rig", brief, [], {}, t=t)[0], 0)
+        self.assertEqual((said(), said("tablet")), ({"from": t + 40 * m, "to": t + 60 * m, "at": t},) * 2, "its end half as long again as it lay ahead")
+        rows = [self.row("demo-rig", self.RIG, app)]
+        self.agents(rows)
+        capacity.launched(rows, pid, "demo-rig", t=t + 5)
+        self.assertEqual((self.held()["phone"], said()["at"]), (self.RIG, t), "the session that came up has it")
+        # a hand-over: the next slice's own brief says it, a silent one says nothing of what its closer said
+        closer = {"sessionId": self.RIG, "name": "demo-rig", "cwd": str(app)}
+        for header, estimate in ((f"Needs: phone\nKind: test\nReady-in: 10\nFor-test: demo#{self.LOGIN}", {"from": t + 70 * m, "to": t + 75 * m, "at": t + 60 * m}),
+                                 (f"Needs: tablet\nKind: test\nFor-test: demo#{self.LOGIN}", None)):
+            self.assertEqual(capacity.gate(rows, str(self.sleeper()), app, "demo", "demo-s2", self.prompt(header), [], closer, t=t + 60 * m)[0], 0)
+            self.assertEqual(said("phone" if estimate else "tablet"), estimate)
+        # queued: as the brief reads when its turn comes, from then on; with the prompt gone what the gate read
+        shutil.rmtree(self.claude / "capacity")
+        brief = self.prompt(f"Needs: phone\nKind: test\nFor-test: demo#{self.LOGIN}\nReady-in: 40")
+        self.assertEqual(capacity.gate(None, "4242", app, "side", "side-rig", brief, [], {}, t=t)[0], capacity.QUEUED)
+        (entry,) = capacity.entries()
+        self.assertEqual((entry["ready_in"], capacity.ready_in(entry)), (40, 40))
+        text = Path(brief).read_text()
+        Path(brief).write_text(text.replace("Ready-in: 40", "Ready-in: 20"))
+        self.assertEqual(capacity.ready_in(entry), 20)
+        with mock.patch.object(capacity, "spawn", side_effect=lambda e: self.sleeper()):
+            self.assertEqual(len(capacity.drain([], t=t + 90 * m)), 1)
+        self.assertEqual(said(), {"from": t + 110 * m, "to": t + 120 * m, "at": t + 90 * m})
+        Path(brief).unlink()
+        self.assertEqual(capacity.ready_in(entry), 40)
+        # a word that is no number of minutes is said, and nothing is kept of it
+        for word in ("1h", "0", "-5", "", "40min"):
+            brief = self.prompt(f"Needs: none\nReady-in: {word}")
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                capacity.gate([], "4243", self.repo(f"odd{len(word)}{word.strip('-')}"), "odd", "odd-s1", brief, [], {}, dry=True, t=t)
+            self.assertIn(f"capacity: Ready-in: {word} is no whole number of minutes: ignored\n", err.getvalue())
+            self.assertEqual(capacity.prompt_ready_in(brief), (None, word))
+        self.assertEqual(capacity.prompt_ready_in(self.prompt("Needs: phone\n\nReady-in: 40")), (None, None), "the body is not the header")
+
+    def test_ready_about_is_the_holders_newer_word_until_it_is_ready(self):
+        app, _ = self.rig()
+        rows = [self.row("demo-rig", self.RIG, app)]
+        self.agents(rows)
+        t = float(int(time.time()))
+        at = lambda minutes: time.strftime("%Y-%m-%d %H:%M", time.localtime(t + minutes * 60))
+        say = lambda word: self.cli("ready-about", word, "--session", self.RIG)
+        estimate = lambda name="phone": self.lease(name).get("estimate")
+        self.assertEqual((say(at(40)).returncode, say(at(40)).stderr), (1, "this session holds nothing\n"))
+        capacity.take(rows, self.RIG, {"phone"})
+        r = say(at(40))
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertRegex(r.stdout, r'^phone · ~[-\d: ]+ to \d\d:\d\d, shown once it is said whom it is for: `flowkit-capacity take phone --for-test '
+                                   r'"<queue>#<item>"`, or none\n$')
+        # said whom it is for, and with a device more: the same hour on both; `none` in its place is another thing's hour
+        self.assertEqual(self.cli("take", "phone", "tablet", "--session", self.RIG, "--for-test", f"demo#{self.LOGIN}").returncode, 0)
+        kept = estimate()
+        self.assertEqual((kept["from"], kept, self.says()["purpose"]), (capacity.until_arg(at(40), t), estimate("tablet"), "you"))
+        self.assertAlmostEqual(kept["to"] - kept["from"], (kept["from"] - kept["at"]) / 2, places=3)
+        self.assertEqual((capacity.take(rows, self.RIG, {"phone"}, for_test=["none"])[0], estimate(), estimate("tablet")), (0, None, None))
+        self.assertRegex(say(at(30)).stdout, r"^phone, tablet · for its own check · free ~[-\d: ]+ to \d\d:\d\d\n$")
+        self.assertEqual(capacity.take(rows, self.RIG, {"phone"}, for_test=[f"demo#{self.LOGIN}"])[0], 0)
+        self.assertIsNone(estimate())
+        r = say(at(20))
+        self.assertRegex(r.stdout, rf"^phone, tablet · being prepared for you: {capacity.re.escape(self.LOGIN)} · ready ~[-\d: ]+ to \d\d:\d\d\n$")
+        event = self.log_events()[-1]
+        self.assertEqual((event["event"], event["resources"], event["estimate"]), ("ready-about", ["phone", "tablet"], estimate()))
+        # ready: the estimate is over, and the log has what it was; while they wait, and while they test, there is none to say
+        said = estimate()
+        self.assertEqual(capacity.ready(rows, self.RIG)[0], 0)
+        self.assertEqual((estimate(), estimate("tablet"), self.log_events()[-1]["estimate"]), (None, None, said))
+        r = say(at(60))
+        self.assertEqual(r.returncode, 1)
+        self.assertRegex(r.stderr, rf"^phone, tablet · ready for you until \d\d:\d\d: {capacity.re.escape(self.LOGIN)}: no test of it is still to be put there\n$")
+        self.assertEqual(capacity.result(rows, {"queue": "demo", "item": self.LOGIN}, False, "", {})[0], 0)
+        self.assertEqual((say(at(60)).returncode, estimate()["from"]), (0, capacity.until_arg(at(60), t)), "it failed: when it is there again")
+        self.assertEqual(capacity.testing(rows, {"sessionId": self.RIG})[0], 0)
+        self.assertIsNone(estimate(), "the holder's own word that they test is a staging too")
+        # wrong calls, and a session nobody lists
+        for word in ("soon", "25:00", at(-5), ""):
+            r = say(word)
+            self.assertEqual((r.returncode, r.stdout), (2, ""), word)
+            self.assertIn("ready-about takes a time to come", r.stderr)
+        noon = datetime(2026, 11, 3, 12, 0).timestamp()
+        self.assertEqual([capacity.about_arg(word, noon) for word in ("12:40", "00:00", "11:59", "2026-11-05 09:00")],
+                         [datetime(2026, 11, 3, 12, 40).timestamp(), datetime(2026, 11, 4, 0, 0).timestamp(), None, datetime(2026, 11, 5, 9, 0).timestamp()],
+                         "one that has just passed is no time of tomorrow's")
+        self.agents([])
+        r = subprocess.run(["python3", str(CAPACITY), "ready-about", at(40)], capture_output=True, text=True, env={**os.environ, "CLAUDE_PID": ""})
+        self.assertEqual((r.returncode, r.stderr), (4, f"{capacity.UNLISTED}\n"))
+
     def test_ready_stages_the_tests_a_session_holds_devices_for(self):
         """The holder's word: a time and a clock on every device it holds, the lines ready, the same sitting while it lasts."""
         app, _ = self.rig(stage="building")

@@ -5,6 +5,7 @@
 #     [--for-test <queue>#<item> | --for-test none]     whose test they are for, once per test
 #   flowkit-capacity ready [<queue>#<item>...]          what this session holds is staged for the user's test
 #     [--minutes 60] [--steps <file>] [--part <words>]
+#   flowkit-capacity ready-about <HH:MM>                when it will be, or when a session's own check gives it back: the holder's word
 #   flowkit-capacity testing <queue>#<item>             the user's Start of a test that is ready
 #   flowkit-capacity keep <queue>#<item> [--minutes 60] the user's word that it should wait on for their Start
 #   flowkit-capacity result <queue>#<item> passed|failed [--words <text>]
