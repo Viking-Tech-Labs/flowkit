@@ -8,6 +8,9 @@
 #   flowkit-capacity testing <queue>#<item>             the user's Start of a test that is ready
 #   flowkit-capacity keep <queue>#<item> [--minutes 60] the user's word that it should wait on for their Start
 #   flowkit-capacity result <queue>#<item> passed|failed [--words <text>]
+#   flowkit-capacity prepare <queue>#<item> [--undo]    the user's Prepare: the rig that puts the test on the devices is next
+#     [--confirm <model>/<effort>]                      (exit 11 it waits, 3 none is queued or saved)
+#   flowkit-capacity defer <queue>#<item> --until <time> | --undo   the user put the test off: its rig waits until then
 #   flowkit-capacity release [<names>] [--session <id> | --for me]
 #   flowkit-capacity hold <names> --for me [--minutes 60]
 #   flowkit-capacity drain                              launch what the queue holds that can start now

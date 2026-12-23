@@ -20,6 +20,7 @@ from unittest import mock
 
 PLUGIN = Path(__file__).resolve().parent.parent
 START = PLUGIN / "bin" / "flowkit-start"
+CAPACITY, BOARD = PLUGIN / "bin" / "flowkit-capacity", PLUGIN / "shims" / "flowkit-board"
 SPAWN = PLUGIN / "bin" / "flowkit-spawn"
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "start"
 SID = "0a1b2c3d-0000-4000-8000-00000000000d"
@@ -40,7 +41,7 @@ KEYS = ["result", "exit", "refused", "text", "kind", "model", "effort", "rung", 
 SPAWN_KEYS = [key for key in KEYS if key not in ("kind", "rung", "confirm")]
 PLACE = ["name", "id", "backend", "place", "rc", "listed", "parked"]
 WAITING = ["name", "story", "workspace", "repo", "prompt", "kind", "model", "effort", "why", "by", "at", "step",
-           "savedAt"]  # an entry of `waiting`
+           "savedAt", "purpose", "serves"]  # an entry of `waiting`
 TMUX = ["server", "session", "runs", "since", "settled", "sessions", "there", "command"]  # the `tmux` of `flowkit-start tmux`
 NEW = ["file", "created", "written", "lines", "target", "folders", "shared", "stories"]  # the `new` of `flowkit-start new`
 DISCARD = ["names", "file", "lines", "entries", "written"]  # the `discard` of `flowkit-start discard`
@@ -1124,6 +1125,82 @@ class Done(Left):
                          (0, "ticked", True, SID, [self.KEY], []), err)
         self.assertEqual(answer["text"], "st-s2 runs already: the to-do alone was marked done")
         self.golden("done-ticked.json", answer)
+
+    def rig(self, *header):
+        """st-s2 saved behind its to-do, a rig for the test `Login form` of the queue `st`, on the one phone."""
+        (self.config / "capacity.conf").write_text(f"slots = 1\n[{self.shop}]\nresource phone = a device check\n")
+        self.close("st-s1", "st-s2", header="\n".join(["Needs: phone", "For-test: st#Login form", *header]) + "\n")
+        (self.tmp / ".claude" / "stories" / "st.tests.md").write_text("Login form · !7 · phone · ready to test\n")
+        self.story().write_text(self.story().read_text().replace(SID, SID[::-1]))  # its closer is not the session the stub starts
+
+    def prepare(self, *args, test="st#Login form", **env):
+        code, out, err = self.run_it(CAPACITY, "prepare", test, *args, **env)
+        return code, (out or err).strip()
+
+    def lease(self):
+        path = self.tmp / ".claude" / "capacity" / "resources" / "phone.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"session": f"launch:{os.getpid()}", "name": "other-s2", "taken": time.time()}))
+        return path
+
+    def test_prepare_starts_the_saved_rig_of_a_test_and_ticks_the_to_do_that_holds_it(self):
+        self.rig()
+        (entry,) = self.waiting()["waiting"]
+        self.assertEqual((entry["purpose"], entry["serves"], entry["step"]), ("you", [{"queue": "st", "item": "Login form"}], self.KEY))
+        self.away()
+        self.assertEqual((self.prepare()[0], self.names(), self.ticks()), (12, ["st-s2"], []), "nothing is started while you are away")
+        (self.tmp / ".claude" / "away").unlink()
+        self.assertEqual(self.prepare(), (0, "started st-s2 for Login form"))
+        self.assertEqual((self.names(), self.ticks(), len(self.started())), ([], [self.KEY], 1))
+        lease = json.loads((self.tmp / ".claude" / "capacity" / "resources" / "phone.json").read_text())
+        self.assertEqual((lease["name"], lease["purpose"], lease["serves"]), ("st-s2", "you", [{"queue": "st", "item": "Login form"}]))
+        self.assertEqual(self.prepare(), (0, "phone is held by st-s2 · being prepared for you: Login form"), "pressed twice, started once")
+        self.assertEqual((self.prepare("--undo")[0], self.started()), (1, []))
+
+    def test_two_presses_at_once_start_a_saved_rig_once(self):
+        self.rig()
+        two = [subprocess.Popen([str(CAPACITY), "prepare", "st#Login form"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.env,
+                                cwd=self.tmp) for _ in range(2)]
+        said = sorted((out or err).strip() for out, err in (p.communicate(timeout=120) for p in two))
+        self.assertEqual(([p.returncode for p in two], len(self.started())), ([0, 0], 1), said)
+
+    def test_prepare_of_a_saved_rig_that_has_to_wait_puts_it_next_and_undo_saves_it_again(self):
+        self.rig()
+        saved, lease = self.waiting(), self.lease()
+        code, said = self.prepare()
+        self.assertEqual(code, 11, said)
+        self.assertRegex(said, r"^id=1 st-s2 waits for phone, held by other-s2 since \d\d:\d\d: starts first when it frees, ~\d\d:\d\d$")
+        entry = json.loads((self.tmp / ".claude" / "capacity" / "queue" / "1.json").read_text())
+        self.assertEqual((entry["first"], entry["over_cap"], self.names(), self.ticks()), (True, True, [], [self.KEY]))
+        self.assertEqual(self.prepare("--undo"), (0, "id=1 st-s2 left the queue and waits for its start"))
+        self.assertEqual((self.waiting(), self.ticks()), (saved, []), "as before the press, its to-do open")
+        self.assertRegex(self.story().read_text(), r"\n> dropped st-s2 · \S+ \S+ · by you\n\Z")
+        lease.unlink()
+        self.assertEqual(self.prepare(), (0, "started st-s2 for Login form"), "and pressed again it starts")
+
+    def test_prepare_of_a_saved_rig_with_no_open_to_do_and_one_that_is_refused(self):
+        self.rig()
+        self.run_it(BOARD, "tick", self.KEY)
+        self.assertIsNone(self.waiting()["waiting"][0]["step"])
+        (self.shop / "left.txt").write_text("not committed\n")
+        code, said = self.prepare()
+        self.assertEqual((code, self.names()), (1, ["st-s2"]), said)
+        self.assertIn("uncommitted changes", said)
+        (self.shop / "left.txt").unlink()
+        (self.tmp / ".claude" / "load-hold").write_text("tight\n")
+        self.assertEqual((self.prepare()[0], self.names()), (15, ["st-s2"]), "nothing is kept of the press")
+        (self.tmp / ".claude" / "load-hold").unlink()
+        entry = self.tmp / ".claude" / "flowkit" / "waiting" / "st-s2.json"
+        saved = json.loads(entry.read_text())
+        entry.write_text(json.dumps({**saved, "by": "queue-8", "why": "the launch queue gave it up after 6 tries: dirty"}))
+        self.assertEqual(self.prepare(), (1, "st-s2 did not start: the launch queue gave it up after 6 tries: dirty; the to-do it left says "
+                                             "what to clear"))
+        entry.write_text(json.dumps({**saved, "effort": "max"}))
+        code, said = self.prepare()
+        self.assertEqual((code, self.names()), (13, ["st-s2"]), said)
+        self.assertIn("--confirm sonnet/max", said)
+        self.assertEqual(self.prepare("--confirm", "sonnet/max"), (0, "started st-s2 for Login form"))
+        self.assertEqual(self.prepare(test="st#Log-in form"), (1, "st.tests.md has no line `Log-in form`; it has `Login form`"))
 
     def test_a_session_flowkit_spawn_alone_finds_running_is_not_started_again(self):
         self.close("st-s1", "st-s2")

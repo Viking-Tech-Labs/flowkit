@@ -14,7 +14,9 @@
       "by": "st-s1",
       "at": 1796110200,
       "step": "st|st-s1|approve the plan.",
-      "savedAt": 1796110200000
+      "savedAt": 1796110200000,
+      "purpose": null,
+      "serves": []
     }
   ]
 }
