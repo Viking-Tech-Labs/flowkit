@@ -2861,7 +2861,15 @@ def defer(rows, test, until, me, t=None):
         refresh(rows, t)
         if until and line_stage(test["queue"], test["item"]) is None:
             return 1, unlined([test])[0]
-        if not put_off(t, [test], until and {**test, "until": until, "at": t, "by": runner(me)}) and not until:
+        kept = False  # what a press ended and keeps for its undo is older than this word: that undo brings it back no more
+        for e in entries():
+            rows_kept = (e.get("pressed") or {}).get("deferred") or []
+            left = [d for d in rows_kept if not same(d, test)]
+            if len(left) < len(rows_kept):
+                kept = True
+                write_json(state_dir() / "queue" / f"{e['id']}.json",
+                           {**{k: v for k, v in e.items() if k != "id"}, "pressed": {**e["pressed"], "deferred": left}})
+        if not put_off(t, [test], until and {**test, "until": until, "at": t, "by": runner(me)}) and not kept and not until:
             return 1, f"{test['item']} is not put off"
         log("defer", t, test=test, until=until, by=runner(me))
         write_status(rows, t)
