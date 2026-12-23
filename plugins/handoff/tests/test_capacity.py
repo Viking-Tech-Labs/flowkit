@@ -2650,6 +2650,233 @@ class Capacity(unittest.TestCase):
             capacity.status([], t=self.T + 60)
         self.assertEqual(free, [True])
 
+    def test_a_rig_waits_until_the_user_is_back_in_every_place_that_replays_the_queue_and_nobody_waits_for_it(self):
+        app, brief = self.rig(f"For-test: demo#{self.LOGIN}")
+        self.conf.write_text(self.conf.read_text().replace("slots = 1", "slots = 4").replace("resource tablet", "stop phone = true\nresource tablet"))
+        t, launched, me = float(int(time.time())), [], {}
+        own = self.prompt("Needs: phone\nKind: test\nFor-test: none")
+        names = lambda: [e["name"] for e in capacity.entries()]
+        away = self.claude / "away"
+        away.write_text(time.strftime("%Y-%m-%d %H:%M", time.localtime(t + 240)) + "\nby: night\n")  # set, in effect in four minutes
+        with mock.patch.object(capacity, "spawn", side_effect=lambda e: launched.append(e["name"]) or self.sleeper()):
+            for more in ({}, {"watch": "app!7"}, {"over_cap": True}):  # a watch's launch and one over the cap too
+                self.assertEqual(capacity.gate([], "4242", app, "demo", "demo-rig", brief, ["rig"], me, dry=True, t=t, **more),
+                                 (0, "QUEUED #1 · held back until you are back (dry run: nothing queued)"))
+            self.assertEqual(capacity.gate([], "4242", app, "demo", "demo-rig", brief, ["rig"], me, t=t),
+                             (capacity.QUEUED, "QUEUED #1 · id=1 · held back until you are back"))
+            self.assertEqual(self.log_events()[-1]["eta"], None)
+            (entry,) = capacity.entries()
+            self.assertEqual((entry["held"], entry["retry"]), ("away", t + capacity.DAY), "a drain of before 0.54.0 knows `retry` alone")
+            code, msg = capacity.gate([], "4242", app, "demo", "demo-rig", brief, ["rig"], me, t=t)
+            self.assertEqual((code, msg), (capacity.ALREADY, "already queued as id=1 (#1, held back until you are back): "
+                                                             "flowkit-capacity start 1 launches it first then"))
+            # started first by hand it waits all the same, and a chain's own check passes it, at the gate as from the queue
+            self.assertEqual(capacity.start([], "1", me, t=t), (capacity.QUEUED, "id=1 demo-rig is held back until you are back; it starts first then "
+                                                                               "(`flowkit-away back` says you are)"))
+            self.assertEqual(capacity.entries()[0]["retry"], t + capacity.DAY)
+            pid = self.sleeper()
+            self.assertEqual(capacity.gate([], str(pid), app, "side", "side-s1", own, [], me, t=t), (0, "new chain"), "the phone is free for it")
+            self.assertEqual(capacity.gate([], "4243", app, "late", "late-s1", own, ["late"], me, t=t)[0], capacity.QUEUED)
+            data = capacity.status([], t=t)
+            self.assertEqual([(q["name"], q["group"], q["held"], q["held_until"], q["eta"] is None) for q in data["queue"]],
+                             [("demo-rig", "first", "away", None, True), ("late-s1", "queue", None, None, False)])
+            self.assertRegex(capacity.status_lines(data)[-2], r"^queue first #1 demo-rig \(demo\) · id=1 · held back until you are back · needs phone, tablet"
+                                                              rf" · for you: {capacity.re.escape(self.LOGIN)} · queued \d\d:\d\d by user$")
+            self.assertEqual((capacity.drain([], t=t + 1), capacity.idle([], t=t + 1)), ([], []))
+            capacity.launched([], pid, t=t + 2)  # the phone is free again
+            self.assertEqual(([e["name"] for e in capacity.drain([], t=t + 3)], names()), (["late-s1"], ["demo-rig"]))
+            # nor does it keep a free phone up through the night
+            capacity.launched([], next(e["flight"]["pid"] for e in capacity.entries(True)), "late-s1", t=t + 4)
+            self.assertEqual(capacity.idle([], t=t + 5), [])
+            self.assertEqual(capacity.idle([], t=t + 5 + 21 * 60), [f"phone: stopped, free since {capacity.clock(t + 5)}"])
+            away.unlink()
+            (self.claude / "awake").write_text("out\n")  # out, reachable from a phone: the devices are at home
+            self.assertEqual((capacity.drain([], t=t + 1300), capacity.status([], t=t)["queue"][0]["held"]), ([], "away"))
+            (self.claude / "awake").unlink()
+            (row,) = capacity.status([], t=t + 1300)["queue"]
+            self.assertEqual((row["held"], row["why"], row["eta"]), (None, "waits for its turn", t + 1300))
+            self.assertEqual([e["name"] for e in capacity.drain([], t=t + 1300)], ["demo-rig"])
+            self.assertNotIn("held", capacity.entries(True)[0])
+        self.assertEqual(launched, ["late-s1", "demo-rig"])
+
+    def test_a_launch_queued_before_the_user_left_is_marked_by_the_next_drain_and_their_press_since_an_outing_counts(self):
+        app, brief = self.rig(f"For-test: demo#{self.LOGIN}")
+        self.conf.write_text(self.conf.read_text().replace("slots = 1", "slots = 4"))
+        t, login = float(int(time.time())), {"queue": "demo", "item": self.LOGIN}
+        rows = [self.row("own-s1", self.RIG, app)]
+        self.assertEqual(capacity.take(rows, self.RIG, {"phone"}, t=t)[0], 0)
+        self.assertEqual(capacity.gate(rows, "4242", app, "demo", "demo-rig", brief, ["rig"], {}, t=t)[0], capacity.QUEUED)
+        self.assertIn("waits for phone", capacity.prepare(rows, login, {}, t=t + 5)[1])
+        self.assertNotIn("held", capacity.entries()[0])
+        capacity.release(rows, self.RIG, t=t + 6)
+        flag = self.claude / "awake"
+        flag.write_text("out\n")
+        os.utime(flag, (t + 10, t + 10))
+        with mock.patch.object(capacity, "spawn", side_effect=lambda e: self.sleeper()):
+            self.assertEqual((capacity.drain([], t=t + 20), capacity.entries()[0]["held"]), ([], "away"))
+            session = {"sessionId": self.RIG, "name": "demo-coord"}
+            self.assertEqual(capacity.prepare([], login, session, t=t + 30)[0], capacity.QUEUED, "a session's press is no sign that the user is there")
+            code, msg = capacity.prepare([], login, {}, t=t + 40)
+            self.assertEqual((code, msg.split(" · ")[0]), (0, "started id=1 demo-rig"), "pressed at the computer, once more: the user is back")
+            self.assertEqual(capacity.entries(True)[0]["pressed"]["at"], t + 5, "with the place of the first press")
+
+    def test_a_closers_devices_go_past_a_rig_that_is_held_back_to_the_chains_next_slice(self):
+        app, brief = self.rig(f"For-test: demo#{self.LOGIN}")
+        rows = [self.row("demo-rig", self.RIG, app)]
+        self.assertEqual(capacity.take(rows, self.RIG, {"phone"})[0], 0)
+        (self.claude / "awake").write_text("out\n")
+        self.assertEqual(capacity.gate(rows, "4242", app, "other", "other-rig", brief, [], {})[0], capacity.QUEUED)
+        self.assertEqual(capacity.start(rows, "other-rig", {})[0], capacity.QUEUED)  # put first: a hand-over would wait for it
+        closer = {"sessionId": self.RIG, "name": "demo-rig", "cwd": str(app)}
+        self.assertEqual(capacity.gate(rows, str(self.sleeper()), app, "demo", "demo-s2", self.prompt("Needs: phone"), [], closer), (0, "continuation"))
+        self.assertEqual(self.lease()["name"], "demo-s2")
+        # a next slice whose brief says no test goes on with its closer's, and is not held back
+        self.assertEqual(capacity.take(rows, self.RIG, {"tablet"}, for_test=[f"demo#{self.LOGIN}"])[0], 0)
+        self.assertEqual(capacity.gate(rows, "4244", app, "demo", "demo-s4", self.prompt("Needs: tablet"), [], closer, dry=True),
+                         (0, "continuation, takes tablet"))
+        # nor one that takes over what is staged for the user: they may be testing on it
+        same = self.prompt(f"Needs: tablet\nFor-test: demo#{self.LOGIN}")
+        self.assertIn("held back", capacity.gate(rows, "4244", app, "demo", "demo-s4", same, [], closer, dry=True)[1])
+        self.assertEqual(capacity.ready(rows, self.RIG)[0], 0)
+        self.assertEqual(capacity.gate(rows, "4244", app, "demo", "demo-s4", same, [], closer, dry=True), (0, "continuation, takes tablet"))
+        # its own next slice that ends with the user on another test waits too, and gives the devices back
+        code, msg = capacity.gate(rows, "4243", app, "demo", "demo-s3", self.prompt(f"Needs: tablet\nFor-test: demo#{self.GUEST}"), [], closer)
+        self.assertEqual((code, msg), (capacity.QUEUED, "QUEUED #2 · id=2 · held back until you are back"))
+
+    def test_a_test_put_off_holds_its_rig_back_until_then(self):
+        app, brief = self.rig(f"For-test: demo#{self.LOGIN}", f"For-test: demo#{self.GUEST}", stage="building")
+        self.conf.write_text(self.conf.read_text().replace("slots = 1", "slots = 4"))
+        t = float(int(time.time()))
+        ahead = lambda minutes: time.strftime("%Y-%m-%d %H:%M", time.localtime(t + minutes * 60))
+        until = capacity.until_arg(ahead(90), t)
+        guest = {"queue": "demo", "item": self.GUEST}
+        self.assertEqual(capacity.gate(None, "4242", app, "demo", "demo-rig", brief, ["rig"], {}, t=t)[0], capacity.QUEUED)
+        out = self.cli("defer", f"demo#{self.GUEST}", "--until", ahead(90))
+        self.assertEqual((out.returncode, out.stdout), (0, f"{self.GUEST} is put off until {capacity.when(until)} · id=1 demo-rig is held back "
+                                                           f"until {capacity.when(until)}: its test is put off\n"), out.stderr)
+        data = capacity.status([], t=t)
+        (row,) = data["queue"]
+        self.assertEqual((row["held"], row["held_until"], row["eta"]), ("snoozed", until, until), "one of its tests is enough: one sitting")
+        self.assertIn(f"held back until {capacity.when(until)}: its test is put off", capacity.status_lines(data)[-1])
+        self.assertEqual(capacity.drain([], t=until - 1), [])
+        self.assertEqual(capacity.held_back(capacity.entries(), until), {}, "over by itself")
+        capacity.testq_set("demo", self.GUEST, t, state="passed")
+        self.assertEqual(capacity.held_back(capacity.entries(), t), {}, "a test that passed holds nothing back")
+        capacity.testq_set("demo", self.GUEST, t, state="fixing")
+        # a second word on it is the one that counts, and --undo ends it, whereupon the rig may go
+        self.assertEqual(self.cli("defer", f"demo#{self.GUEST}", "--until", ahead(120)).returncode, 0)
+        self.assertEqual(capacity.status([], t=t)["queue"][0]["held_until"], capacity.until_arg(ahead(120), t))
+        with mock.patch.object(capacity, "spawn", side_effect=lambda e: self.sleeper()), contextlib.redirect_stdout(io.StringIO()) as said:
+            self.assertEqual(capacity.main(["defer", f"demo#{self.GUEST}", "--undo"]), 0)
+        self.addCleanup(setattr, capacity, "_SEEN", None)
+        self.assertRegex(said.getvalue(), rf"^{self.GUEST} is put off no longer · id=1 demo-rig waits for its turn\nlaunched #1 demo-rig \(flowkit-spawn pid \d+\)\n$")
+        self.assertEqual(capacity.deferred(t), [])
+        for args, code, words in ((("--undo",), 1, f"{self.GUEST} is not put off"), (("--until", ahead(-5)), 2, "takes a time to come"),
+                                  (("--until", "noon"), 2, "takes a time to come")):
+            out = self.cli("defer", f"demo#{self.GUEST}", *args)
+            self.assertEqual((out.returncode, out.stdout), (code, ""), args)
+            self.assertIn(words, out.stderr)
+        out = self.cli("defer", "demo#Guest chekout", "--until", ahead(90))
+        self.assertEqual((out.returncode, out.stderr), (1, "demo.tests.md has no line `Guest chekout`; it has `Guest checkout`\n"))
+        self.assertEqual(self.cli("defer", self.GUEST, "--until", ahead(90)).returncode, 2, "no queue named")
+        noon = datetime(2026, 11, 3, 12, 0).timestamp()
+        self.assertEqual([capacity.until_arg(word, noon) for word in ("12:00", "13:30", "2026-11-04 09:00", "2026-11-03 11:59")],
+                         [datetime(2026, 11, 4, 12, 0).timestamp(), datetime(2026, 11, 3, 13, 30).timestamp(), datetime(2026, 11, 4, 9, 0).timestamp(), None])
+
+    def test_prepare_puts_the_rig_of_a_test_next_in_the_order_of_the_presses_and_undo_takes_a_press_back(self):
+        app, brief = self.rig(f"For-test: demo#{self.LOGIN}")
+        self.conf.write_text(self.conf.read_text().replace("weight test = 1", "weight test = 1\ncap test = 1"))
+        t = float(int(time.time()))
+        login, guest = ({"queue": "demo", "item": item} for item in (self.LOGIN, self.GUEST))
+        rows = [self.row("own-s1", self.RIG, app)]
+        self.agents(rows)
+        self.story("own", "> launched own-s1\n")
+        self.assertEqual(capacity.take(rows, self.RIG, {"phone"}, t=t)[0], 0)
+        for name, header in (("old-s1", "Needs: phone\nKind: test"), ("guest-rig", f"Needs: phone\nKind: test\nFor-test: demo#{self.GUEST}"),
+                             ("login-rig", f"Needs: phone\nKind: test\nFor-test: demo#{self.LOGIN}")):
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(capacity.gate(rows, "4242", app, name, name, self.prompt(header), [name], {}, t=t)[0], capacity.QUEUED)
+        order = lambda: [e["name"] for e in capacity.in_line(capacity.entries(), capacity.load_config(), t)]
+        entry = lambda name: next(e for e in capacity.entries() if e["name"] == name)
+        before = entry("login-rig")
+        self.assertEqual(order(), ["old-s1", "guest-rig", "login-rig"])
+        code, msg = capacity.prepare(rows, login, {}, t=t + 10)
+        self.assertEqual(code, capacity.QUEUED)
+        self.assertRegex(msg, r"^id=3 login-rig waits for phone, held by own-s1 since \d\d:\d\d: starts first when it frees, ~\d\d:\d\d$")
+        self.assertEqual(capacity.prepare(rows, guest, {}, t=t + 20)[0], capacity.QUEUED)
+        self.assertEqual(capacity.start(rows, "old-s1", {}, t=t + 30)[0], capacity.QUEUED)
+        self.assertEqual(order(), ["login-rig", "guest-rig", "old-s1"], "the presses as they came, then what start put first")
+        self.assertEqual(capacity.prepare(rows, login, {}, t=t + 40)[0], capacity.QUEUED)
+        self.assertEqual([(q["name"], q["pressed"], q["group"]) for q in capacity.status(rows, t=t + 40)["queue"]],
+                         [("old-s1", None, "first"), ("guest-rig", t + 20, "first"), ("login-rig", t + 10, "first")], "a second press keeps the place")
+        self.assertEqual(self.log_events()[-1]["event"], "prepare")
+        self.assertEqual([line.split(" · ")[0] for line in capacity.status_lines(capacity.status(rows, t=t + 40))[-3:]],
+                         ["queue first #1 login-rig (login-rig)", "queue first #2 guest-rig (guest-rig)", "queue first #3 old-s1 (old-s1)"])
+        # a press ends what put the test off, and its undo brings that back with the place it had
+        self.assertEqual(capacity.unprepare(rows, login, {}, t=t + 50), (0, "id=3 login-rig waits as it did before"))
+        self.assertEqual({**entry("login-rig"), "first": None}, {**before, "first": None}, "over_cap and all")
+        self.assertEqual(capacity.unprepare(rows, login, {}, t=t + 50), (1, f"nothing to take back: Prepare was not pressed for {self.LOGIN}"))
+        capacity.defer(rows, login, t + 7200, {}, t=t + 60)
+        off = capacity.deferred(t)
+        self.assertEqual((capacity.prepare(rows, login, {}, t=t + 70)[0], capacity.deferred(t)), (capacity.QUEUED, []))
+        self.assertEqual((capacity.unprepare(rows, login, {}, t=t + 80)[0], capacity.deferred(t)), (0, off))
+        self.assertEqual(order(), ["guest-rig", "old-s1", "login-rig"])
+        # the phone frees: over a full machine and past the kind's cap, the press goes first
+        with mock.patch.object(capacity, "spawn", side_effect=lambda e: self.sleeper()):
+            capacity.release(rows, self.RIG, t=t + 90)
+            code, msg = capacity.prepare(rows, guest, {}, t=t + 100)
+            self.assertEqual(code, 0)
+            self.assertRegex(msg, r"^started id=2 guest-rig( over the cap)? · slots \d/1 · flowkit-spawn pid \d+$")
+        # on its way it is a hold's: pressed again it says so, and there is nothing left to take back
+        self.assertRegex(capacity.prepare(rows, guest, {}, t=t + 110)[1], r"^id=2 guest-rig launching since \d\d:\d\d, flowkit-spawn pid \d+ \(alive\)$")
+        self.assertEqual(capacity.unprepare(rows, guest, {}, t=t + 110),
+                         (1, f"{self.GUEST}: its rig has started: phone is held by guest-rig · being prepared for you: {self.GUEST}"))
+
+    def test_a_press_that_waited_for_another_sees_the_rig_that_one_started_and_leaves_its_devices(self):
+        app, _ = self.rig()
+        rows, guest = [self.row("demo-rig", self.RIG, app)], {"queue": "demo", "item": self.GUEST}
+        self.agents([])
+        self.addCleanup(setattr, capacity, "_SEEN", None)
+        real, waited = capacity.fcntl.flock, []
+
+        def flock(fd, how):
+            if how == capacity.fcntl.LOCK_EX and not waited:  # the wait for the press before this one, which starts the rig meanwhile
+                waited.append(how)
+                self.agents(rows)
+                self.assertEqual(capacity.take(rows, self.RIG, {"phone"}, for_test=[f"demo#{self.GUEST}"])[0], 0)
+            return real(fd, how)
+        with mock.patch.object(capacity.fcntl, "flock", side_effect=flock):
+            self.assertEqual(capacity.prepare([], guest, {}), (0, f"phone is held by demo-rig · being prepared for you: {self.GUEST}"))
+        self.assertEqual((len(waited), self.held()), (1, {"phone": self.RIG}))
+
+    def test_prepare_answers_with_the_hold_that_serves_the_test_and_with_no_rig_at_all(self):
+        app, _ = self.rig()
+        rows = [self.row("demo-rig", self.RIG, app)]
+        out = self.cli("prepare", f"demo#{self.GUEST}")
+        self.assertEqual((out.returncode, out.stdout, out.stderr), (capacity.NO_RIG, "", f"no rig is queued or saved for {self.GUEST}\n"))
+        self.assertEqual(self.cli("take", "phone", "--session", self.RIG, "--for-test", f"demo#{self.GUEST}").returncode, 0)
+        out = self.cli("prepare", f"demo#{self.GUEST}")
+        self.assertEqual((out.returncode, out.stdout), (0, f"phone is held by demo-rig · being prepared for you: {self.GUEST}\n"))
+        # it failed there: the session has it still, but a launch that serves it goes first
+        self.assertEqual(self.cli("result", f"demo#{self.GUEST}", "failed").returncode, 0)
+        self.assertEqual(self.cli("prepare", f"demo#{self.GUEST}").returncode, 0)
+        with contextlib.redirect_stderr(io.StringIO()):
+            capacity.gate(None, "4242", app, "fix", "fix-rig", self.prompt(f"Needs: phone\nFor-test: demo#{self.GUEST}"), [], {})
+        self.assertRegex(self.cli("prepare", f"demo#{self.GUEST}").stdout, r"^id=1 fix-rig waits for phone, held by demo-rig ")
+        self.assertEqual(self.cli("drop", "1").returncode, 0)
+        # the hour is over and its session was told to give them back: nobody brings the test
+        phone = self.claude / "capacity" / "resources" / "phone.json"
+        phone.write_text(json.dumps({**json.loads(phone.read_text()), "unheard": {"since": time.time(), "at": time.time()}}))
+        out = self.cli("prepare", f"demo#{self.GUEST}")
+        self.assertEqual((out.returncode, out.stderr), (capacity.NO_RIG, f"no rig is queued or saved for {self.GUEST}: phone is held by demo-rig"
+                                                                         f" · being prepared for you: {self.GUEST}\n"))
+        self.assertEqual((self.cli("result", f"demo#{self.GUEST}", "passed").returncode, self.cli("prepare", f"demo#{self.GUEST}").returncode),
+                         (0, capacity.NO_RIG), "it passed there")
+        out = self.cli("prepare", "demo#Guest chekout")
+        self.assertEqual((out.returncode, out.stderr), (1, "demo.tests.md has no line `Guest chekout`; it has `Guest checkout`\n"))
+        self.assertEqual(self.cli("prepare", self.GUEST).returncode, 2)
+        self.assertEqual(self.cli("prepare", f"demo#{self.GUEST}", "--undo").returncode, 1)
+
     def test_the_drain_moves_a_served_line_that_waits_for_its_launch_and_no_other(self):
         """`For-test:` ties a line to a launch as `testq set --launch` does: `queued` turns running; a ready one stays ready."""
         app, brief = self.rig(f"For-test: demo#{self.GUEST}", f"For-test: demo#{self.LOGIN}", "Left: 0")

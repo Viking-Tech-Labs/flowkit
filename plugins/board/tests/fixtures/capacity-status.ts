@@ -173,6 +173,10 @@ export default {
           "item": "Guest checkout"
         }
       ],
+      "held": null,
+      "held_until": null,
+      "pressed": null,
+      "place": 1,
       "eta": 1786703100.0
     }
   ],

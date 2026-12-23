@@ -106,6 +106,12 @@ export type CapacityStatus = {
     // the part of the line it waits in, in the drain's order: watch, first, priority or queue (the rest);
     // a status.json of handoff 0.33.0 or older has none
     group?: string
+    // why it is held back until the user is there (`away`, `snoozed`) and until when, when the user pressed Prepare for it, and its
+    // place in the whole line: a status.json of handoff 0.53.0 or older has none
+    held?: string | null
+    held_until?: number | null
+    pressed?: number | null
+    place?: number
     // whose tests it serves: as on a resource
   } & Pick<Served, 'purpose' | 'serves'>)[]
   watches: Watch[]

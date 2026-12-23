@@ -1249,15 +1249,20 @@ def whoami():
     print(f"session: {info.get('sessionId') or '-'}")
 
 
+def awake_at():
+    """When the awake flag (out but reachable from a phone) was written, while it is younger than AWAY_HOURS, else None."""
+    try:
+        at = AWAKE.stat().st_mtime
+    except OSError:
+        return None
+    return at if time.time() - at <= AWAY_HOURS * 3600 else None
+
+
 def reachable():
-    """Away, or the awake flag (out but reachable from a phone) younger than AWAY_HOURS. Away counts
+    """Away, or the awake flag. Away counts
     from the moment the flag is set, the minutes before it takes effect included: an overnight close
     launches within them, and an error that ends a turn then must still find its waiter."""
-    try:
-        awake = time.time() - AWAKE.stat().st_mtime <= AWAY_HOURS * 3600
-    except OSError:
-        awake = False
-    return bool(away_flag()) or awake
+    return bool(away_flag()) or awake_at() is not None
 
 
 def coordinating(sid, name):
@@ -4970,14 +4975,38 @@ def waits(slug, by, text):
                  "effort": effort.group(1) if effort else None,
                  "why": why.group(1).strip() if why else "its close left the start to you", "by": by, "at": int(time.time())}
         try:
-            backend.WAITING.mkdir(parents=True, exist_ok=True)
-            fresh = backend.WAITING / f".{name}.{os.getpid()}"
-            fresh.write_text(json.dumps(entry) + "\n")
-            os.replace(fresh, backend.WAITING / f"{name}.json")  # whole, so a reader never takes half an entry
+            keep_waiting(entry)
         except OSError:
             continue  # the close is recorded and its launch line starts the session: this never fails a close
         left.append(name)
     return left
+
+
+def keep_waiting(entry):
+    """The entry of a session that waits for the user's start, written whole, so a reader never takes half of one."""
+    backend.WAITING.mkdir(parents=True, exist_ok=True)
+    fresh = backend.WAITING / f".{entry['name']}.{os.getpid()}"
+    fresh.write_text(json.dumps(entry) + "\n")
+    os.replace(fresh, backend.WAITING / f"{entry['name']}.json")
+
+
+def waiting_entry(name):
+    """What the entry of a session that waits for the user's start holds, as it stands; None where it cannot be read."""
+    try:
+        return json.loads((backend.WAITING / f"{name}.json").read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def wait_again(entry, keys):
+    """`flowkit-capacity prepare --undo` of a saved start: its launch left the queue, so it waits for the user's start again as it
+    did (entry, waiting_entry's), and the to-dos the press marked done (keys) are open again. Why not, a few words, or None."""
+    try:
+        keep_waiting(entry)
+    except (OSError, TypeError, KeyError) as e:
+        return f"its saved start was not kept ({e})"
+    error = board_tick(keys, "untick")["tickError"] if keys else None
+    return f"its to-do is still marked done: {error}" if error else None
 
 
 def waiting():
@@ -5355,7 +5384,9 @@ waiting     the sessions that wait for your start: a close drafted the prompt an
             "kind", "model", "effort" (null: your own defaults), "why" (why nothing launched it),
             "by" (the session whose close left it), "at" (when, in seconds), "step" (the key of the
             open FOR ME step that holds it, which done takes; null without one), "savedAt" (at, in
-            milliseconds)}]}, the oldest first. Exit 0.
+            milliseconds), "purpose" and "serves" (whose tests its launch will be for, as the saved
+            prompt's For-test: lines say now: `you` with each test's queue and item, `none`, or null)}]},
+            the oldest first. Exit 0.
 found       the coordinators that run outside a listed workspace (by their role, else by a name
             the capacity gate takes for a coordinator's or a coordination board's) and the live
             tasks and one-offs each launched, read only: {"coordinators": [{"session", "name",
@@ -6177,12 +6208,12 @@ def done_step(keys):
         "<key>` marks it done")
 
 
-def board_tick(keys):
-    """The keys ticked on the board, through its own command as todo_check reaches it: {"ticked", "tickError" (why
+def board_tick(keys, verb="tick"):
+    """The keys ticked on the board (`untick`: unticked), through its own command as todo_check reaches it: {"ticked", "tickError" (why
     not)}. With no CLAUDECODE: the board refuses a session's own tick of a step whose session waits, and here that start
     is settled, also where flowkit-spawn alone found the session running or queued and its entry is still there."""
     try:
-        done = subprocess.run([sys.executable, str(Path(__file__).resolve().parent.parent / "shims" / "flowkit-board"), "tick", *keys],
+        done = subprocess.run([sys.executable, str(Path(__file__).resolve().parent.parent / "shims" / "flowkit-board"), verb, *keys],
                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
                               errors="replace", timeout=BOARD_TICK,
                               env={key: value for key, value in os.environ.items() if key != "CLAUDECODE"})
@@ -6284,13 +6315,17 @@ def start(argv):
         print(json.dumps(found_answer(say)))
         return 0
     if verb == "waiting" and not args:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import capacity  # its reader of a brief's For-test: lines
         listed, found = backend.workspaces(say), waiting()
+        serves = {entry["name"]: capacity.prompt_tests(entry["prompt"]) for entry in found}
         held = {slug: held_starts(slug, story_at(slug)) for slug in {entry["story"] or "" for entry in found}}
         print(json.dumps({"folder": str(backend.WAITING), "waiting": [
             {**entry, "workspace": entry["workspace"] if entry["workspace"] in listed
              else backend.workspace(entry["story"] or "", "", "", entry["repo"] or "", listed)[0],
              "step": next((step["key"] for step in held[entry["story"] or ""].get(entry["name"], [])), None),
-             "savedAt": round(entry["at"] * 1000) if isinstance(entry["at"], (int, float)) else None} for entry in found]}))
+             "savedAt": round(entry["at"] * 1000) if isinstance(entry["at"], (int, float)) else None,
+             "purpose": serves[entry["name"]][0], "serves": serves[entry["name"]][1]} for entry in found]}))
         return 0
     if verb == "todo-walk":
         return start_todo_walk(args, say, refuse, out, known)

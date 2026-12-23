@@ -13,6 +13,7 @@ import fcntl
 import functools
 import importlib.util
 import json
+import math
 import os
 import re
 import shlex
@@ -23,7 +24,7 @@ import sys
 import tempfile
 import time
 import unicodedata
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 DEFAULTS = {"slots": 3, "slice_minutes": 50, "coordinator_growth": 300_000, "stop_minutes": 20, "wait_minutes": 120}
@@ -34,6 +35,7 @@ LAUNCH = "launch:"  # holder prefix of what an in-flight flowkit-spawn holds: la
 STOPPING = "stop"  # why the minute pass holds a resource (as launch:<its pid>) while its stop command runs
 STOP_TIMEOUT = 60  # seconds a stop command gets before its process group is killed
 STOP_TRIES = 5  # failed stops in one free spell, a pass apart, before the user is told
+NO_RIG = 3  # prepare's exit code when no hold, no queued launch and no saved start serves the test
 QUEUED = 11  # the gate's exit code when a launch is queued, which flowkit-spawn exits with
 LOST = 12  # launched's exit code when a drained launch's entry is gone from the queue and nothing queued it again
 ALREADY = 19  # the gate's exit code for a launch that waits in the queue already, which flowkit-spawn exits with
@@ -104,6 +106,7 @@ SESSION_LINE = re.compile(r"^Session: ([0-9a-f-]{36})\b", re.M)  # a recorded cl
 HEADING = re.compile(r"^## (.+?) · \d{4}-\d\d-\d\d", re.M)  # a close section, or the reporter's final report
 PROMISED = re.compile(r"^Next: (?:spawned|started|watching) (.*)$", re.M)  # the sessions a close launched, the watches it registered
 LAUNCHED = re.compile(r"^> launched (\S+)", re.M)  # flowkit-spawn's line for every story launch
+HELD = "held back"  # how the why of a launch that held_back kept from starting begins: a reason that ends before the launch starts
 LAUNCHED_BY = "FLOWKIT_LAUNCHED_BY"  # who launched a queued launch, for that line: what the drain hands its flowkit-spawn
 LAUNCH_ABOUT = "FLOWKIT_LAUNCH_ABOUT"  # what a queued launch's task is for, for its `> about` line: the same
 LAUNCH_ASKED = "FLOWKIT_LAUNCH_ASKED"  # who asked for a queued launch, for its `> asked` line: the same
@@ -757,7 +760,7 @@ def write_json(path, data):
 
 
 def log(event, t=None, **fields):
-    """One line in capacity/log.jsonl: take, release, free, reclaim, hold, stop, ready, keep, ask, no-start, told, testing, result."""
+    """One line in capacity/log.jsonl: take, release, free, reclaim, hold, stop, ready, keep, ask, no-start, told, testing, result, prepare, defer."""
     state_dir().mkdir(parents=True, exist_ok=True)
     with open(state_dir() / "log.jsonl", "a") as f:
         f.write(json.dumps({"t": round(now() if t is None else t, 3), "event": event, **fields}) + "\n")
@@ -1270,7 +1273,8 @@ def status_data(rows, t):
     stopped carries it under the user's test hold too. A resource has its label, the kind its
     holder counts as, the build a session left on it and whose tests its holder serves: `purpose`, the
     tests, and how far they are (phase_of, `readyAt`, `readyUntil`, `askedAt` while that ask stands, `steps`, `part`); a
-    queued launch has the first two, as its brief says them now."""
+    queued launch has the first two, as its brief says them now, and why it is held back, if it is, and until when (held_back):
+    its `eta` is None while nobody knows that."""
     cfg = load_config()
     found = chains(rows, t, cfg=cfg)
     used = slots(cfg, found)
@@ -1295,17 +1299,24 @@ def status_data(rows, t):
     waiting = entries()
     plan = forecast(cfg, found, waiting, [], t) if waiting else {}
     said = {e["id"]: serving(e) for e in waiting}
+    back = {**{e["id"]: (None, None) for e in waiting}, **held_back(waiting, t)}
+    places = {e["id"]: n for n, e in enumerate(in_line(waiting, cfg, t), 1)}
+
+    def why(e):  # that it was held back at the gate is no reason any more once it is not
+        return held_words(back[e["id"]]) if back[e["id"]][0] else "waits for its turn" if e.get("why", "").startswith(HELD) else e.get("why", "")
     return {"version": STATUS_VERSION, "at": t, "agents": "unknown" if rows is None else "known",
             "slots": cfg["slots"], "used": used and used["used"], "caps": cap_counts(cfg, found),
             "repos": [{"path": path, **counts} for path, counts in sorted(used["repos"].items())] if used else [],
             "chains": found or [], "resources": resources,
             "queue": [{"id": e["id"], "name": e.get("name", ""), "story": e.get("story", ""), "tree": e.get("tree", ""),
                        "needs": sorted(e.get("needs", [])), "left": e.get("left"), "queued": e.get("queued"),
-                       "by": e.get("by", ""), "continuation": bool(e.get("continuation")), "why": e.get("why", ""),
+                       "by": e.get("by", ""), "continuation": bool(e.get("continuation")), "why": why(e),
                        "first": bool(e.get("first")), "over_cap": bool(e.get("over_cap")), "group": group(cfg, e, t),
                        "asked": e.get("asked") or None, "purpose": said[e["id"]][0],
                        "serves": [{"queue": s["queue"], "item": s["item"]} for s in said[e["id"]][1]],
-                       "eta": plan[("queue", e["id"])]["start"] or e.get("eta"),
+                       "held": back[e["id"]][0], "held_until": back[e["id"]][1], "pressed": (e.get("pressed") or {}).get("at"),
+                       "place": places[e["id"]],
+                       "eta": plan[("queue", e["id"])]["start"] or (None if back[e["id"]][0] else e.get("eta")),
                        **({"waits": e["waits"]} if e.get("waits") else {})} for e in waiting],
             "watches": watches()}
 
@@ -1334,6 +1345,12 @@ def write_watches(t=None):
 
 def clock(t):
     return time.strftime("%H:%M", time.localtime(t))
+
+
+def when(t):
+    """A time to come: HH:MM, with its date when that is not today's."""
+    day = time.strftime("%Y-%m-%d", time.localtime(t))
+    return clock(t) if day == time.strftime("%Y-%m-%d", time.localtime(now())) else f"{day} {clock(t)}"
 
 
 def status_lines(data, rows=None):
@@ -1390,12 +1407,12 @@ def status_lines(data, rows=None):
             lines.append(f"resource {name} · held by {r['holder'] or r['session']}"
                          f"{' (' + r['story'] + ')' if r['story'] else ''} since {clock(r['since'])} ({r['why']}){serves_words(r)}{build}")
     wait =load_config()["wait_minutes"] * 60 if data["queue"] else 0
-    for n, q in enumerate(sorted(data["queue"], key=lambda q: GROUPS.index(q["group"])), 1):
-        lines.append(f"queue {'' if q['group'] == 'queue' else q['group'] + ' '}#{n} {q['name']}"
+    for q in sorted(data["queue"], key=lambda q: q["place"]):
+        lines.append(f"queue {'' if q['group'] == 'queue' else q['group'] + ' '}#{q['place']} {q['name']}"
                      f"{' (' + q['story'] + ')' if q['story'] else ''} · id={q['id']} · {q['why']}"
                      f"{' · needs ' + ', '.join(q['needs']) if q['needs'] else ''}{for_words(q)}"
                      f" · queued {clock(q['queued'])} by {q['by']}"
-                     f" · ~{clock(max(q['eta'], after['until']) if after else q['eta'])}"
+                     f"{'' if q['eta'] is None else ' · ~' + clock(max(q['eta'], after['until']) if after else q['eta'])}"
                      f"{' · priority from ' + clock(q['queued'] + wait) if q['group'] == 'queue' else ''}")
     for w in data["watches"]:
         more = f"{w['fix']['name']} {w['fix']['state']}" if w["state"] == "fixing" and w["fix"] else \
@@ -1538,9 +1555,77 @@ def group(cfg, e, t):
 
 def in_line(waiting, cfg, t):
     """Queued launches in the order the drain takes them at t: by their group (a watch's launches,
-    those `start` put first, priority, the rest), each in the order given (entries() gives the
-    oldest first)."""
-    return sorted(waiting, key=lambda e: GROUPS.index(group(cfg, e, t)))
+    those put first, priority, the rest), each in the order given (entries() gives the
+    oldest first); but of those put first the ones the user pressed Prepare for lead (`pressed`), in the order of the presses."""
+    def place(e):
+        part = group(cfg, e, t)
+        press = e.get("pressed") if part == "first" else None
+        return GROUPS.index(part), not press, press["at"] if press else 0
+    return sorted(waiting, key=place)
+
+
+def deferred(t):
+    """The tests the user put off (`defer`) whose time is still to come: a row each of queue, item, until, at and by."""
+    try:
+        data = json.loads((state_dir() / "deferred.json").read_text())
+    except (OSError, ValueError):
+        return []
+    return [d for d in data if isinstance(d, dict) and (d.get("until") or 0) > t] if isinstance(data, list) else []
+
+
+def put_off(t, tests, row=None):
+    """Under the lock: deferred.json without the rows of tests, and with row. Returns the rows it took out."""
+    rows = deferred(t)
+    out = [d for d in rows if any(same(d, test) for test in tests)]
+    if out or row:
+        write_json(state_dir() / "deferred.json", [d for d in rows if d not in out] + ([row] if row else []))
+    return out
+
+
+def held_back(waiting, t):
+    """Those of the queued launches waiting whose brief says that they serve a test of the user's and that may not start now,
+    whatever is free: id -> (`held`, until when). `away` (no time) while the user is away, or out and reachable from a phone (the
+    awake flag, which their own Prepare since then passes: it is pressed at the computer), `snoozed`
+    while one of its tests that is still to be tested is put off (deferred), to the latest of those times. A next slice that only
+    goes on with its closer's tests (`handed`) is none. Every place that
+    replays the queue's order asks here: such a launch is passed over, nobody waits behind it, and it wants none of its needs."""
+    tests = {e["id"]: (e.get("pressed") or {}, serves) for e in waiting for purpose, serves in [serving(e)]
+             if purpose == "you" and (not e.get("handed") or prompt_tests(e.get("prompt") or "")[0])}
+    if not tests:
+        return {}
+    module, off, out = handoff(), deferred(t), {}
+    away, awake = module.away_flag(), module.awake_at()
+    for n, (press, serves) in tests.items():
+        until = max((d["until"] for d in off for s in serves if same(d, s) and to_test(s)), default=None)
+        if away or awake is not None and not (press.get("by") == "you" and press["last"] > awake):
+            out[n] = "away", None
+        elif until:
+            out[n] = "snoozed", until
+    return out
+
+
+def resting(e, t):
+    """Whether waiting entry e is not tried now: a try of it failed less than RETRY ago. An entry the drain holds back has `held` and a
+    `retry` a day on as well, for a drain of before 0.54.0, which knows that alone and leaves it alone by it; to a newer one it says nothing."""
+    return not e.get("held") and (e.get("retry") or 0) > t
+
+
+def mark_held(e, held, t):
+    """Under the lock: waiting entry e with that mark while it is held back (held: held_back's word), and without it once it is not.
+    Returns e as it is then."""
+    if held and (e.get("held") != held or (e.get("retry") or 0) < t + DAY / 2):
+        e = {**e, "held": held, "retry": t + DAY}
+    elif not held and e.get("held"):
+        e = {k: v for k, v in e.items() if k not in ("held", "retry")}
+    else:
+        return e
+    write_json(state_dir() / "queue" / f"{e['id']}.json", {k: v for k, v in e.items() if k != "id"})
+    return e
+
+
+def held_words(held):
+    """What a launch held_back names waits for."""
+    return f"{HELD} until " + ("you are back" if held[0] == "away" else f"{when(held[1])}: its test is put off")
 
 
 def queued():
@@ -1668,8 +1753,8 @@ def forecast(cfg, found, waiting, items, t, log_events=None):
     the cap is reached, unless it went over the cap, and holds back nobody else, for a slot or a
     resource (capped); one that fits passes an earlier one that waits for a slot until that one has
     waited the wait limit (waited); nobody passes an earlier one that wants the same resource, and
-    one that waits for a slot wants none until it fits; the order is the drain's at each moment,
-    in_line) over the running
+    one that waits for a slot wants none until it fits; one that is held back starts no sooner than that ends, and
+    never while nobody knows when (held_back); the order is the drain's at each moment, in_line) over the running
     chains' remaining slices (`Left:` of their latest start) at per-repo medians, each at the
     weight it counts now; the user's hold counted with a chain counts until the later of the two
     ends. Items are {name, tree, slices, needs} and, optionally, kind. Returns
@@ -1697,14 +1782,16 @@ def forecast(cfg, found, waiting, items, t, log_events=None):
                         "weight": c.get("weight", 1), "kinds": c.get("kinds", []), "state": c["state"],
                         "with": c.get("with")})
     others = [(n, lease.get("until") or t + cfg["slice_minutes"] * 60) for n, lease in held.items() if n not in claimed]
+    back = held_back(waiting, t)
     pending = [{"key": ("queue", e["id"]), "tree": e.get("tree") or "", "story": e.get("story") or "",
+                "held": (back[e["id"]][1] or math.inf) if e["id"] in back else 0,
                 "needs": set(e.get("needs", [])),
                 "slices": (e.get("left") or 0) + 1, "free": bool(e.get("continuation") or e.get("over_cap")),
                 "over": bool(e.get("over_cap")), "work": e.get("work") or "", "queued": e.get("queued") or t,
-                **{k: e[k] for k in ("watch", "first", "priority") if k in e}} for e in waiting]
+                **{k: e[k] for k in ("watch", "first", "priority", "pressed") if k in e}} for e in waiting]
     pending += [{"key": ("item", n), "tree": i["tree"], "story": i.get("story") or "", "needs": set(i["needs"]),
                  "slices": max(i["slices"], 1),
-                 "free": False, "over": False, "work": i.get("kind") or "", "queued": t} for n, i in enumerate(items)]
+                 "held": 0, "free": False, "over": False, "work": i.get("kind") or "", "queued": t} for n, i in enumerate(items)]
     for p in pending:
         p["repo"] = repo_of(p["tree"])
         p["weight"] = weigh(cfg, p["work"], p["needs"])[1]
@@ -1722,6 +1809,8 @@ def forecast(cfg, found, waiting, items, t, log_events=None):
         busy = {n for r in running for n in r["needs"]} | {n for n, until in others if until > at}
         slot_wait, wanted = False, set()
         for p in in_line(pending, cfg, at):
+            if p["held"] > at:
+                continue
             cap = not p["over"] and capped(cfg, running, p["kinds"], p["tree"], p["story"])
             fits = p["free"] or not slot_wait and room(p)
             if not cap and fits and not p["needs"] & (busy | wanted):
@@ -1736,7 +1825,8 @@ def forecast(cfg, found, waiting, items, t, log_events=None):
             else:
                 slot_wait = slot_wait or not (fits or cap) and waited(cfg, p, at)
                 wanted |= p["needs"] if fits and not cap else set()
-        limits = [p["queued"] + cfg["wait_minutes"] * 60 for p in pending]  # where in_line's order may change
+        # where in_line's order may change, and where a launch that is held back is no more
+        limits = [p["queued"] + cfg["wait_minutes"] * 60 for p in pending] + [p["held"] for p in pending if p["held"] < math.inf]
         later = [r["end"] for r in running if r["end"] > at] + [u for _, u in others if u > at] + [u for u in limits if u > at]
         if not pending or not later:
             break
@@ -1746,8 +1836,12 @@ def forecast(cfg, found, waiting, items, t, log_events=None):
 
 
 def eta(cfg, found, waiting, entry, t):
-    """When a launch about to be queued behind waiting would start: the forecast's, else one slice on."""
-    start = forecast(cfg, found, [*waiting, {**entry, "id": -1}], [], t)[("queue", -1)]["start"]
+    """When a launch about to be queued behind waiting would start: the forecast's, else one slice on; None while it is
+    held back until nobody knows when."""
+    entry = {**entry, "id": -1}
+    start = forecast(cfg, found, [*waiting, entry], [], t)[("queue", -1)]["start"]
+    if start is None and held_back([entry], t):
+        return None
     return start if start is not None else t + cfg["slice_minutes"] * 60
 
 
@@ -1801,7 +1895,8 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
     launch's own mark for the queue's order (in_line), over its folder's, kept in its entry; a launch
     refused as queued already changes nothing, and is told what does. While the restart hold is in
     effect (restart_hold, and after a boot boot_hold) every launch is queued, a continuation and a
-    watch's launch too, with why `restart hold` (a forced one keeps its own)."""
+    watch's launch too, with why `restart hold` (a forced one keeps its own), and so is one that is held back
+    (held_back) with that as its why; a launch waits for none ahead of it that is."""
     t = now() if t is None else t
     cfg = load_config()
     tree = toplevel(tree)
@@ -1834,20 +1929,34 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
         found = chains(rows, t, cfg=cfg)
         waiting = entries()
         leased = leases()
+        mine = {n for n, lease in leased.items() if sid and lease["session"] == sid}
+        # a next slice that takes over a device its closer held for a test of the user's goes on with that test; its
+        # repository's checkout, which every slice takes, is no device
+        before = next((leased[n]["serves"] for n in sorted(needs & mine - {one}) if leased[n].get("purpose") == "you"), []) if cont else []
+        before = [{k: v for k, v in test.items() if k != "readyAt"} for test in before]
+        handed = bool(before) and not purpose
+        serves = whom("you", before) if handed else whom(purpose, carried(tests, before))
+        back = held_back([*waiting, {"id": 0, "handed": handed, **serves}], t)  # 0: this launch
+        if any(leased[n].get("phase") for n in needs & mine) and any(same(a, b) for a in serves.get("serves", []) for b in before):
+            back.pop(0, None)  # its closer has the test on the devices now: giving them back would take it from the user
         twin = None if watch or forced else next((
             e for e in in_line(waiting, cfg, t) if (e.get("story"), e.get("name")) == (story, name)
             or prompt and e.get("prompt") and os.path.realpath(e["prompt"]) == os.path.realpath(prompt)), None)
         if twin:
             start = forecast(cfg, found, waiting, [], t)[("queue", twin["id"])]["start"] or twin.get("eta") or t
             start = max(start, after["until"]) if after else start
-            return ALREADY, (f"already queued as id={twin['id']} (#{in_line(waiting, cfg, t).index(twin) + 1}, ~{clock(start)}): "
-                             f"flowkit-capacity start {twin['id']} launches it now"
+            said = held_words(back[twin["id"]]) if twin["id"] in back else f"~{clock(start)}"
+            return ALREADY, (f"already queued as id={twin['id']} (#{in_line(waiting, cfg, t).index(twin) + 1}, {said}): "
+                             f"flowkit-capacity start {twin['id']} launches it {'first then' if twin['id'] in back else 'now'}"
                              + ("" if priority is None else
                                 f"; flowkit-capacity priority {twin['id']} {'on' if priority else 'off'} sets its group"))
+        if work == "test" and not serves and "test" in implied(cfg, needs):
+            print(f"capacity: {prompt} has no For-test: line in its header: whose test its devices are for is not said", file=sys.stderr)
         mark = {} if priority is None else {"priority": priority}
         new = {"tree": tree, "story": story, "queued": t, **({"watch": watch} if watch else {}), **mark}
         line = in_line([*waiting, new], cfg, t)
-        earlier = line[:next(n for n, e in enumerate(line) if e is new)]  # the launches ahead of this one in line
+        ahead = line[:next(n for n, e in enumerate(line) if e is new)]  # the launches before this one in line
+        earlier = [e for e in ahead if e["id"] not in back]  # and those of them it may have to wait for
         def on_cap(e):  # a queued launch that waits for its kind's cap now, which holds back nobody (turn)
             return not e.get("over_cap") and found is not None and bool(capped(
                 cfg, found, kinds_of(cfg, e.get("work") or "", e.get("needs", [])), e.get("tree") or "", e.get("story") or ""))
@@ -1856,7 +1965,7 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
                 cfg, found, e.get("tree") or "", e.get("story") or "", *weigh(cfg, e.get("work") or "", e.get("needs", [])))))
         def passable(e):  # one that waits for a slot now, short of the wait limit: a launch that fits passes it
             return found is not None and not waited(cfg, e, t) and on_slots(e)
-        why = forced or ("restart hold" if restart_hold() or after else None)
+        why = forced or ("restart hold" if restart_hold() or after else held_words(back[0]) if 0 in back else None)
         if not why:
             room = None
             if not cont:
@@ -1872,42 +1981,33 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
                         **({"watch": watch} if watch else {}))
             else:
                 why = room
-        mine = {n for n, lease in leased.items() if sid and lease["session"] == sid}
-        # a next slice that takes over a device its closer held for a test of the user's goes on with that test; its
-        # repository's checkout, which every slice takes, is no device
-        before = next((leased[n]["serves"] for n in sorted(needs & mine - {one}) if leased[n].get("purpose") == "you"), []) if cont else []
-        before = [{k: v for k, v in test.items() if k != "readyAt"} for test in before]
-        handed = bool(before) and not purpose
-        serves = whom("you", before) if handed else whom(purpose, carried(tests, before))
-        if work == "test" and not serves and "test" in implied(cfg, needs):
-            print(f"capacity: {prompt} has no For-test: line in its header: whose test its devices are for is not said", file=sys.stderr)
         slot_wait, wanted = False, set()
         for e in earlier:  # in line, as the drain: behind one that has waited the limit for a slot, none has room
             if on_cap(e):
                 continue
             if on_slots(e) or slot_wait and not (e.get("continuation") or e.get("over_cap")):
-                slot_wait = slot_wait or (e.get("retry") or 0) <= t and waited(cfg, e, t)
+                slot_wait = slot_wait or not resting(e, t) and waited(cfg, e, t)
             else:
                 wanted.update(e.get("needs", []))
         busy = {n: leased[n] for n in needs if n in leased and not (cont and n in mine)}
         later = sorted(n for n in needs - set(leased) if n in wanted)
         left_on = {sid: (leased[n], "closed") for n in mine if leased[n].get("phase")} if cont else {}  # went() says what is left on them
-        fixes = {n for e in waiting if e.get("watch") for n in e.get("needs", [])}
-        put = {n for e in waiting if e.get("first") for n in e.get("needs", [])}  # what `start` put first waits for
-        first = sorted(needs & mine & (fixes | put)) if cont else []  # no hand-over past a watch's launch, nor one put first
-        ahead = "a watch's launch" if set(first) & fixes else "a launch put first"
+        fixes, put = ({n for e in waiting if e.get(mark) and e["id"] not in back for n in e.get("needs", [])} for mark in ("watch", "first"))
+        first = sorted(needs & mine & (fixes | put)) if cont else []  # no hand-over past a watch's launch, nor one `start` put first
+        one_ahead = "a watch's launch" if set(first) & fixes else "a launch put first"
         if not why and (busy or later or first):
             why = "; ".join(filter(None, [busy and f"busy: {busy_line(busy)}",
                                           later and f"{', '.join(later)} wanted by an earlier launch",
-                                          first and f"{', '.join(first)} goes to {ahead} first"]))
+                                          first and f"{', '.join(first)} goes to {one_ahead} first"]))
         if why:
-            position = len(earlier) + 1
+            position = len(ahead) + 1
             start = eta(cfg, found, waiting, {"tree": tree, "story": story, "needs": needs, "left": left, "continuation": cont,
-                                              "over_cap": over_cap, "work": work, "watch": watch, **mark}, t)
-            start = max(start, t + RETRY) if forced else start
-            shown = max(start, after["until"]) if after else start  # the hold after a boot floors the time shown alone
+                                              "over_cap": over_cap, "work": work, "watch": watch, **mark, **serves}, t)
+            start = max(start, t + RETRY) if forced and start else start
+            shown = max(start, after["until"]) if after and start else start  # the hold after a boot floors the time shown alone
+            place = f"QUEUED #{position}" + (f", ~{clock(shown)}" if shown else "")
             if dry:
-                return 0, f"QUEUED #{position}, ~{clock(shown)} · {why} (dry run: nothing queued)"
+                return 0, f"{place} · {why} (dry run: nothing queued)"
             if cont and mine:
                 for n in sorted(mine):
                     (state_dir() / "resources" / f"{n}.json").unlink(missing_ok=True)
@@ -1926,13 +2026,14 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
                         "work": work, **({"watch": watch} if watch else {}), **({"creator": creator} if creator else {}), **mark,
                         **({"about": about} if about else {}), **({"asked": asked} if asked else {}),
                         **serves, **({"handed": True} if handed else {}),
-                        **({"retry": t + RETRY, **({"waits": waits} if waits else {"tries": 1})} if forced else {})})
+                        **({"retry": t + RETRY, **({"waits": waits} if waits else {"tries": 1})} if forced else {}),
+                        **({"held": back[0][0], "retry": t + DAY} if 0 in back else {})})
             log("queue", t, id=seq, name=name, story=story, tree=tree, needs=sorted(needs), why=why, by=by,
                 repo=repo_of(tree), left=left, launcher=me.get("name") or "", held=held, eta=start, work=work,
                 chains=holders(found, leased), **({"watch": watch} if watch else {}), **({"waits": waits} if waits else {}))
             went(left_on)
             write_status(rows, t)
-            return QUEUED, f"QUEUED #{position}, ~{clock(shown)} · id={seq} · {why}"
+            return QUEUED, f"{place} · id={seq} · {why}"
         kind = "continuation" if cont else "watch launch" if watch else "new chain"
         if dry:
             return 0, f"{kind}{', takes ' + ', '.join(sorted(needs)) if needs else ''}"
@@ -2223,7 +2324,7 @@ def drain(rows, t=None, ending=()):
     (turn), unless a load hold or the restart hold (after a boot too: boot_hold) is set. An entry that fits passes an earlier one
     that waits for a slot, until that one has waited the wait limit (waited); it never passes one
     that waits for a resource it needs too; one that waits for a slot wants none of its needs until
-    it has room (turn). Its marker and leases are written for the
+    it has room (turn); one that is held back waits for nothing here, and nobody behind it (held_back). Its marker and leases are written for the
     new flowkit-spawn's pid before the lock goes, so the next gate counts them, and its entry stays
     in the queue in flight under that pid (entries) until `launched` has the session's name: a
     launcher that ends any other way leaves it to be queued again. ending: session
@@ -2240,9 +2341,11 @@ def drain(rows, t=None, ending=()):
         refresh(rows, t)
         found = chains(rows, t, ending, cfg)
         held = set(leases())
-        slot_wait, wanted = False, set()
-        for e in in_line(entries(), cfg, t):
-            if (e.get("retry") or 0) > t:
+        slot_wait, wanted, waiting = False, set(), entries()
+        back = held_back(waiting, t)
+        for e in in_line(waiting, cfg, t):
+            e = mark_held(e, back.get(e["id"], (None,))[0], t)
+            if e["id"] in back or resting(e, t):
                 continue
             pid, room, needs = turn(e, t, cfg, found, held, wanted, slot_wait, gap)
             if pid is not None:
@@ -2275,15 +2378,32 @@ def runner(me):
     return f"{name} ({sid})" if sid and re.fullmatch(r"\S+", name) else f"a session ({sid})" if sid else "you"
 
 
-def start(rows, which, me, t=None):
+def rig_of(test, cfg, t):
+    """The queued launch that serves test: one on its way, else the first in line; None without one."""
+    return next((e for e in entries(True) + in_line(entries(), cfg, t) if any(same(test, s) for s in serving(e)[1])), None)
+
+
+def holds_for(test, held):
+    """The hold that serves test and is nearest to it, where it has not passed: (how near, its line). 2: the test is on its
+    devices or will be; 1: it failed there, so its session may bring it back, and a queued launch may be the one that does;
+    0: its session was told that nobody started (`unheard`) and gives them back, or there is none (its line "")."""
+    near = [(0 if lease.get("unheard") else 1 if s.get("result") else 2, f"{n} is held by {lease.get('name') or lease['session']}{serves_words(lease)}")
+            for n, lease in held.items() for s in lease.get("serves") or [] if same(test, s) and s.get("result") != "passed"]
+    return max(near, key=lambda x: x[0], default=(0, ""))
+
+
+def start(rows, which, me, t=None, test=None, saved=None):
     """`start <id|name>`: a queued launch goes now, over the cap and first in line. Under the lock,
     refused without it, the entry gets `over_cap` and `first` and loses its retry wait, and it
     launches at once when the drain's own step would (turn): none of its needs held, or wanted by
     an entry ahead of it in line (a watch's launch). When a held need, the restart hold (after a boot too), a load hold
-    or a `waits` stands in the way it launches nothing and says what it waits for and when, exit
+    or a `waits` stands in the way, or the launch is held back (held_back), it launches nothing and says what it waits for and when, exit
     QUEUED: it starts first once that is gone. An entry already in flight gets the two marks in its
     file, so a requeue keeps them, and says since when it launches. Logged as `start`, and as
-    `over-cap` with the chains counted when it had no slot or its kind's cap was reached. (exit code, message)."""
+    `over-cap` with the chains counted when it had no slot or its kind's cap was reached. (exit code, message).
+    test, in which's place, is `prepare`'s: the launch that serves it (rig_of) goes so, logged as `prepare`, and its entry keeps the
+    user's press (`pressed`: when, which is its place, by whom last and when, what it takes to undo it, and saved, the saved start it was); no test it serves is put off any more. A
+    hold that has the test or will have it (holds_for) is the answer, exit 0, and with none and no such launch it is NO_RIG."""
     t = now() if t is None else t
     cfg = load_config()
     after = boot_hold(rows, t)  # read only, so before the lock
@@ -2291,9 +2411,16 @@ def start(rows, which, me, t=None):
         if not got:
             return 1, "capacity: the lock stayed busy: nothing was started; run it again"
         refresh(rows, t)
-        e, refusal = pick(which)
-        if e is None:
-            return 2, refusal
+        if test:
+            e, (near, on) = rig_of(test, cfg, t), holds_for(test, leases())
+            if near == 2 and not (e and e.get("flight")):
+                return 0, on
+            if e is None:
+                return NO_RIG, f"no rig is queued or saved for {test['item']}" + (f": {on}" if on else "")
+        else:
+            e, refusal = pick(which)
+            if e is None:
+                return 2, refusal
         name, story, flight = e.get("name", ""), e.get("story", ""), e.get("flight")
         found, leased = chains(rows, t, cfg=cfg), leases()
         room = None  # why it has no slot, or no room under its kind's cap, when it had to have them
@@ -2304,9 +2431,16 @@ def start(rows, which, me, t=None):
                     full(cfg, found, e["tree"], story, *weigh(cfg, work, set(e.get("needs", []))))
             if not room and found is not None:
                 room = capped(cfg, found, kinds_of(cfg, work, e.get("needs", [])), e["tree"], story)
-        write_json(state_dir() / "queue" / f"{e['id']}.json",
-                   {**{k: v for k, v in e.items() if k != "id" and (k != "retry" or flight)}, "first": True, "over_cap": True})
-        log("start", t, id=e["id"], name=name, story=story, by=runner(me))
+        marks = {"first": True, "over_cap": True}
+        if test:
+            press = e.get("pressed") or {"at": t, "first": bool(e.get("first")), "over_cap": bool(e.get("over_cap")), **({"saved": saved} if saved else {})}
+            marks["pressed"] = {**press, "by": runner(me), "last": t, "deferred": put_off(t, serving(e)[1]) or press.get("deferred", [])}
+        e = {**{k: v for k, v in e.items() if k not in ("retry", "held") or flight}, **marks}
+        back = held_back([e if x["id"] == e["id"] else x for x in entries()], t)  # by the press it has now
+        if e["id"] in back:
+            e.update(held=back[e["id"]][0], retry=t + DAY)
+        write_json(state_dir() / "queue" / f"{e['id']}.json", {k: v for k, v in e.items() if k != "id"})
+        log("prepare" if test else "start", t, id=e["id"], name=name, story=story, by=runner(me), **({"test": test} if test else {}))
         if room:
             log("over-cap", t, id=e["id"], name=name, story=story, tree=e["tree"], why=room, chains=holders(found, leased))
         said = f"id={e['id']} {name}"
@@ -2326,10 +2460,13 @@ def start(rows, which, me, t=None):
             code, msg = QUEUED, f"{said} waits for the launch hold ({claude_dir() / 'load-hold'}): starts first when it lifts"
         elif e.get("waits"):
             code, msg = QUEUED, f"{said} waits for its target ({e.get('why', '')}): starts first once it exists"
+        elif e["id"] in back:
+            code, msg = QUEUED, f"{said} is {held_words(back[e['id']])}; it starts first then" + (
+                " (`flowkit-away back` says you are)" if back[e["id"]][0] == "away" else "")
         else:
             line = in_line(entries(), cfg, t)
             mine = next(x for x in line if x["id"] == e["id"])
-            ahead = [x for x in line[:line.index(mine)] if (x.get("retry") or 0) <= t]
+            ahead = [x for x in line[:line.index(mine)] if not resting(x, t) and x["id"] not in back]
             pid, _, needs = turn(mine, t, cfg, found, set(leased), {n for x in ahead for n in x.get("needs", [])}, False)
             if pid is not None:
                 used = slots(cfg, found)
@@ -2411,6 +2548,16 @@ def prioritize_story(rows, story, on, me, t=None):
     return 0, f"story {story} · priority {'on' if on else 'off'} · {len(marked)} waiting launch{'' if len(marked) == 1 else 'es'} marked"
 
 
+def leave(e, me, t):
+    """Under the lock: waiting entry e leaves the queue by hand, its test-queue tie with it, logged as `drop` and in its story."""
+    name, story = e.get("name", ""), e.get("story", "")
+    (state_dir() / "queue" / f"{e['id']}.json").unlink(missing_ok=True)
+    if name in ties():
+        tie_launch(name, None)
+    log("drop", t, id=e["id"], name=name, story=story, by=runner(me))
+    story_note(story, f"> dropped {name} · {time.strftime('%Y-%m-%d %H:%M', time.localtime(t))} · by {runner(me)}")
+
+
 def drop(rows, which, me, t=None):
     """`drop <id|name>`: a waiting entry leaves the queue, under the lock and refused without it, or
     for an entry in flight. Its test-queue tie goes, status.json is written, `drop` is logged, and
@@ -2426,13 +2573,118 @@ def drop(rows, which, me, t=None):
         name, story = e.get("name", ""), e.get("story", "")
         if e.get("flight"):
             return 1, f"id={e['id']} {name} is launching (flowkit-spawn pid {e['flight'].get('pid')}): not dropped"
-        (state_dir() / "queue" / f"{e['id']}.json").unlink(missing_ok=True)
-        if name in ties():
-            tie_launch(name, None)
-        log("drop", t, id=e["id"], name=name, story=story, by=runner(me))
-        story_note(story, f"> dropped {name} · {time.strftime('%Y-%m-%d %H:%M', time.localtime(t))} · by {runner(me)}")
+        leave(e, me, t)
         write_status(rows, t)
     return 0, f"dropped id={e['id']} {name}{' (' + story + ')' if story else ''}"
+
+
+def saved_rig(test):
+    """The saved start that serves test, as its saved prompt says now: (its entry as handoff.py's waiting gives it, the keys of
+    the open steps that hold it, the newest first), the newest such start; (None, [])."""
+    module = handoff()
+    entry = next((e for e in reversed(module.waiting()) if any(same(test, s) for s in prompt_tests(e["prompt"])[1])), None)
+    story = (entry or {}).get("story") or ""
+    held = module.held_starts(story, module.story_at(story)).get(entry["name"], []) if entry else []
+    return entry, [step["key"] for step in held]
+
+
+def prepare(rows, test, me, confirm="", t=None):
+    """`prepare <queue>#<item>`, the user's button: the rig that serves the test is next, by `start` (its test). With no hold and no
+    queued launch that does, the saved start that does is started as `flowkit-start done` starts it on the step that holds it, which
+    ticks that step (`next` where no open step does), and is next in the queue where the gate queued it; one press at a time, so
+    that two on one saved start start it once. (exit code, message): 0 it
+    is on its way or on the devices, QUEUED with what it waits for, NO_RIG; flowkit-start's 12 (away), 13 (confirm) and 15 (a launch
+    hold: nothing is kept of the press) as they are, any other refusal of its 1, as where the queue has no such line and where the
+    launch queue gave that start up: what stopped it is the user's to clear, behind the step it left."""
+    code, msg = start(rows, None, me, t, test)
+    if code != NO_RIG:
+        return code, msg
+    with open(state_dir() / ".prepare", "w") as turnstile:
+        fcntl.flock(turnstile, fcntl.LOCK_EX)
+        return prepare_saved(test, me, confirm)
+
+
+def prepare_saved(test, me, confirm):
+    """prepare's saved start, one call at a time: what a press before this one did is looked at again first, and with the sessions
+    as they are now, since a rig that press started is dead to a list from before it, which would free its devices (refresh)."""
+    see(rows := snapshot())
+    code, msg = start(rows, None, me, test=test)
+    if code != NO_RIG:
+        return code, msg
+    entry, keys = saved_rig(test)
+    if entry is None:
+        near, on = holds_for(test, leases())
+        return (1, unlined([test])[0]) if unlined([test]) else (0, on) if near else (code, msg)
+    if (entry["by"] or "").startswith("queue-"):
+        return 1, f"{entry['name']} did not start: {entry['why']}; the to-do it left says what to clear"
+    kept, name = handoff().waiting_entry(entry["name"]), entry["name"]
+    done = subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "handoff.py"), "start", *(["done", *keys] if keys else ["next", name]),
+                           *(["--confirm", confirm] if confirm else [])], stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace")
+    try:
+        answer = json.loads(done.stdout.strip().splitlines()[-1])
+        how, text = answer["result"], answer.get("text") or ""
+    except (IndexError, ValueError, KeyError, TypeError):
+        return 1, f"flowkit-start gave no answer (exit {done.returncode}): {(done.stderr.strip().splitlines() or ['nothing said'])[-1]}"
+    note = f"; the to-do was not marked done: {answer['tickError']}" if answer.get("tickError") else ""
+    if how == "started":
+        log("prepare", name=name, story=entry["story"] or "", by=runner(me), test=test)
+        return 0, f"started {name} for {test['item']}{note}"
+    if how not in ("queued", "ticked"):  # ticked: its session runs already, or its launch waits
+        return done.returncode if done.returncode in (12, 13, 15) else 1, text or f"flowkit-start: {how}"
+    see(rows := snapshot())
+    code, msg = start(rows, None, me, test=test, saved={"entry": kept, "steps": keys} if how == "queued" else None)
+    return (0, f"{name} runs already{note}") if code == NO_RIG else (code, msg + note)
+
+
+def unprepare(rows, test, me, t=None):
+    """`prepare <queue>#<item> --undo`: the press on a rig that still waits in the queue is taken back: the launch stands where it stood
+    before, what was put off is so again, and one that was a saved start leaves the queue and is that again, its to-do open
+    (handoff.py's wait_again). (exit code, message), 1 where there is nothing to take back: never pressed, or its rig has started."""
+    t = now() if t is None else t
+    with lock(float(os.environ.get("FLOWKIT_CAPACITY_LOCK_WAIT") or 10)) as got:
+        if not got:
+            return 1, "capacity: the lock stayed busy: nothing was changed; run it again"
+        refresh(rows, t)
+        e = next((e for e in entries() if e.get("pressed") and any(same(test, s) for s in serving(e)[1])), None)
+        if e is None:
+            on = next((x for x in entries(True) if any(same(test, s) for s in serving(x)[1])), None)
+            said = holds_for(test, leases())[1] or on and f"{on.get('name', '')} is launching"
+            return 1, f"{test['item']}: its rig has started: {said}" if said else f"nothing to take back: Prepare was not pressed for {test['item']}"
+        press, saved = e["pressed"], e["pressed"].get("saved")
+        for row in press.get("deferred") or []:
+            put_off(t, [row], row)
+        if saved:
+            leave(e, me, t)
+        else:
+            write_json(state_dir() / "queue" / f"{e['id']}.json",
+                       {**{k: v for k, v in e.items() if k not in ("id", "pressed")}, "first": press["first"], "over_cap": press["over_cap"]})
+        log("prepare", t, id=e["id"], name=e.get("name", ""), story=e.get("story", ""), by=runner(me), test=test, undo=True)
+        write_status(rows, t)
+    said = f"id={e['id']} {e.get('name', '')}"
+    if not saved:
+        return 0, f"{said} waits as it did before"
+    why = handoff().wait_again(saved["entry"], saved["steps"])
+    return 0, f"{said} left the queue and waits for its start" + (f"; {why}" if why else "")
+
+
+def defer(rows, test, until, me, t=None):
+    """`defer <queue>#<item> --until <time>`: the user put the test off, so the queued launch that serves it is held back until then
+    (held_back); until None (`--undo`) ends that. Moves no hold. (exit code, message), 1 for a queue with no such line or a test that is not put off."""
+    t = now() if t is None else t
+    with lock(float(os.environ.get("FLOWKIT_CAPACITY_LOCK_WAIT") or 10)) as got:
+        if not got:
+            return 1, "capacity: the lock stayed busy: nothing was changed; run it again"
+        refresh(rows, t)
+        if until and line_stage(test["queue"], test["item"]) is None:
+            return 1, unlined([test])[0]
+        if not put_off(t, [test], until and {**test, "until": until, "at": t, "by": runner(me)}) and not until:
+            return 1, f"{test['item']} is not put off"
+        log("defer", t, test=test, until=until, by=runner(me))
+        write_status(rows, t)
+        e = rig_of(test, load_config(), t)
+    said = f"{test['item']} is put off until {when(until)}" if until else f"{test['item']} is put off no longer"
+    return 0, said + (f" · id={e['id']} {e.get('name', '')}" + (f" is {held_words(back)}" if (back := held_back([e], t).get(e["id"])) else " waits for its turn")
+                      if e and not e.get("flight") else "")
 
 
 def booted():
@@ -3439,6 +3691,19 @@ def clock_arg(text, t):
     return at + 86400 if at < t - 6 * 3600 else at
 
 
+def until_arg(text, t):
+    """A time to come as epoch seconds, in local time: `HH:MM` its next showing, `YYYY-MM-DD HH:MM` that one; None for another word
+    and for a time that is past."""
+    with contextlib.suppress(ValueError):
+        at = datetime.strptime(text, "%Y-%m-%d %H:%M").timestamp()
+        return at if at > t else None
+    with contextlib.suppress(ValueError):
+        said, today = datetime.strptime(text, "%H:%M"), datetime.fromtimestamp(t)
+        at = today.replace(hour=said.hour, minute=said.minute, second=0, microsecond=0)
+        return (at if at > today else at + timedelta(days=1)).timestamp()
+    return None
+
+
 def limits(t):
     """Repo -> {delta, until, set}: the slot limits `limit` set that have not run out."""
     try:
@@ -3729,7 +3994,7 @@ def idle(rows, t=None):
     under the user's test hold until a session runs a command on it, the mark noting the hold), starts
     the clock of a held one that is free now, and counts it from the last command a session ran on it without a lease
     since (the audit hook's stamp). A resource nobody ever leased has no clock; one a queued
-    launch waits for is left up. For a clock that ran out it takes the resource as
+    launch waits for is left up, unless that launch is held back (held_back). For a clock that ran out it takes the resource as
     launch:<its own pid>, which every reader keeps while that pid lives, so nothing takes it
     mid-stop; the command then runs outside the lock. Exit 0 ends the spell as `stopped`; anything
     else is tried again by the next pass, STOP_TRIES times, then ends it as `failed` with one
@@ -3743,7 +4008,9 @@ def idle(rows, t=None):
         refresh(rows, t)
         owed = waiting_tests(t)
         held, marks = leases(), stamps()
-        wanted = {n for e in entries() for n in e.get("needs", [])}
+        waiting = entries()
+        back = held_back(waiting, t)
+        wanted = {n for e in waiting if e["id"] not in back for n in e.get("needs", [])}
         for name in set(marks) - set(cfg["stops"]):
             (folder / f"{name}.json").unlink(missing_ok=True)
             (folder / f"{name}.used").unlink(missing_ok=True)
@@ -4143,8 +4410,8 @@ def names_arg(values):
 
 
 def test_verb(rows, args):
-    """`ready`, `testing`, `keep` and `result` as they were called: (exit code, message); 2 for a wrong call, 4 for a holder
-    that `claude agents` does not list."""
+    """`ready`, `testing`, `keep`, `result`, `prepare` and `defer` as they were called: (exit code, message); 2 for a wrong call, 4 for a
+    holder that `claude agents` does not list."""
     tests = args.tests if args.cmd == "ready" else [args.test] if args.test else []
     stray = [word for word in tests if not test_arg(word)]
     if stray:
@@ -4152,6 +4419,13 @@ def test_verb(rows, args):
     tests = [test_arg(word) for word in tests]
     if args.cmd == "result":
         return result(rows, tests[0], args.result == "passed", args.words, self_session(rows))
+    if args.cmd == "prepare":
+        return unprepare(rows, tests[0], self_session(rows)) if args.undo else prepare(rows, tests[0], self_session(rows), args.confirm)
+    if args.cmd == "defer":
+        until = None if args.undo else until_arg(args.until, now())
+        if until is None and not args.undo:
+            return 2, f"defer --until takes a time to come, HH:MM or YYYY-MM-DD HH:MM: {args.until!r}"
+        return defer(rows, tests[0], until, self_session(rows))
     if args.cmd in ("ready", "keep") and args.minutes is not None and args.minutes < 1:
         return 2, f"{args.cmd} --minutes takes a whole number, 1 or more"
     if args.cmd == "keep":
@@ -4194,6 +4468,16 @@ def main(argv=None):
     p.add_argument("test", metavar="QUEUE#ITEM")
     p.add_argument("result", choices=["passed", "failed"])
     p.add_argument("--words", default="", help="what the user said of it")
+    p = sub.add_parser("prepare", help="the user's Prepare of a test that is not on the devices: its rig is next (exit 11 while it "
+                       "waits, 3 with none queued or saved)")
+    p.add_argument("test", metavar="QUEUE#ITEM")
+    p.add_argument("--undo", action="store_true", help="take the press back, while its rig still waits in the queue")
+    p.add_argument("--confirm", default="", metavar="MODEL/EFFORT", help="the user's yes to a saved rig above xhigh, as flowkit-start takes it")
+    p = sub.add_parser("defer", help="the user put a test off: no rig starts for it before that time")
+    p.add_argument("test", metavar="QUEUE#ITEM")
+    until = p.add_mutually_exclusive_group(required=True)
+    until.add_argument("--until", metavar="TIME", help="HH:MM, its next showing, or YYYY-MM-DD HH:MM")
+    until.add_argument("--undo", action="store_true", help="it is put off no longer")
     p = sub.add_parser("release", help="give back resources this session holds (all without names)")
     p.add_argument("names", nargs="*")
     p.add_argument("--left", metavar="BUILD", help='with names: the build it leaves on them, "<item> <request>"')
@@ -4419,9 +4703,11 @@ def main(argv=None):
         data = status(rows)
         print(json.dumps(data, indent=2) if args.json else "\n".join(status_lines(data, rows)))
         return 0
-    if args.cmd in ("ready", "testing", "keep", "result"):
+    if args.cmd in ("ready", "testing", "keep", "result", "prepare", "defer"):
         code, msg = test_verb(rows, args)
-        print(msg, file=sys.stderr if code else sys.stdout)
+        print(msg, file=sys.stdout if code in (0, QUEUED) else sys.stderr)
+        for e in drain(rows) if args.cmd in ("prepare", "defer") and args.undo and not code else ():  # what it held back may start now
+            print(f"launched #{e['id']} {e.get('name', '')} (flowkit-spawn pid {e['pid']})")
         return code
     names = names_arg(getattr(args, "names", []))
     if args.cmd == "release" and args.left is not None and (not names or not args.left.strip()):

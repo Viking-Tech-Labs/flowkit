@@ -118,7 +118,8 @@
 #       60 s, because the line typed for it never ran and was taken back (tmux), or because the
 #       tmux session it goes to is not there and may not be made yet (no server runs, or one that
 #       started under two minutes ago and has not said its restore is over: no try is spent on
-#       that wait); its one line: QUEUED #<n>, ~<HH:MM> · id=<id> · <why>. A one-off (--single)
+#       that wait); its one line: QUEUED #<n>, ~<HH:MM> · id=<id> · <why>, with no hour while it is
+#       held back until you are back (flowkit-capacity's `held`). A one-off (--single)
 #       is not queued in the last three cases: exit 1 · 15 with --no-wait: a launch hold is set ·
 #       19 already queued: the gate found the launch waiting in the queue (its story and name, or its
 #       prompt file) and makes no second one; its one line: already queued as id=<id> (#<n>,
@@ -154,7 +155,7 @@
 #             session's own id), rc (the Remote Control link, null while there is none), listed
 #             (Claude Code lists it), parked (the first line of a start-up dialog it sits at)
 #   reporter  the same for a reporter this launch started
-#   queue     for a queued launch: id (the queue entry's own number), position, eta (HH:MM) and
+#   queue     for a queued launch: id (the queue entry's own number), position, eta (HH:MM, or null) and
 #             waits (server or restore when it waits for tmux, else null)
 #   plan      for a dry run: would (start, queue, or refuse for a one-off that cannot start now
 #             and is never queued), gate (the capacity gate's own words), waits, target (where it
@@ -772,7 +773,7 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
     def queued(verdict, waits=""):
         tell(verdict)
         why = verdict[len("QUEUED "):] if verdict.startswith("QUEUED ") else verdict
-        entry = re.match(r"QUEUED #(\d+), ~(\d\d:\d\d) · id=(\d+) · (.*)", verdict, re.S)
+        entry = re.match(r"QUEUED #(\d+)(?:, ~(\d\d:\d\d))? · id=(\d+) · (.*)", verdict, re.S)
         ANSWER.update(result="queued", text=entry.group(4) if entry else why, queue=entry and {
             "id": int(entry.group(3)), "position": int(entry.group(1)), "eta": entry.group(2), "waits": waits or None})
         workspace_note()
