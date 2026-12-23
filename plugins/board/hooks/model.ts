@@ -2649,9 +2649,9 @@ const servedOf = (held: Served, now: number) => ({
   endsAbout: hourOf(held.endsAbout ?? (held.purpose === 'none' ? held.estimate : null), now),
 })
 // Each queued launch's place in the whole line, as capacity.py (in_line) numbers it; for a status.json that says none, by its group,
-// then the presses of yours, then the oldest.
+// then, of those put first, the presses of yours, then the oldest.
 const placesOf = (status: CapacityStatus, files: ReadonlyMap<string, unknown>): Map<number, number> => {
-  const pressed = (q: CapacityStatus['queue'][number]): number => pressedOf(q, files) ?? Infinity
+  const pressed = (q: CapacityStatus['queue'][number]): number => (groupOf(q) === 'first' ? (pressedOf(q, files) ?? Infinity) : Infinity)
   const line = status.queue
     .map((q, n) => ({ q, n }))
     .sort((a, b) => GROUPS.indexOf(groupOf(a.q)) - GROUPS.indexOf(groupOf(b.q)) || (pressed(a.q) < pressed(b.q) ? -1 : pressed(a.q) > pressed(b.q) ? 1 : a.n - b.n))

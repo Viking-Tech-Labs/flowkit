@@ -1069,6 +1069,10 @@ test('the hours are overdue by the clock of who reads, and an older status.json 
   expect(exportOf(stories(), snap(), { status: { ...STATUS, queue }, held: files }).capacity?.queue.map(q => [q.held, q.heldUntil, q.pressedAt, q.place])).toEqual([
     [null, null, null, 3], ['away', null, null, 4], [null, null, NOW - 5000, 2], [null, null, NOW - 9000, 1],
   ])
+  // of a watch's launches the oldest leads, pressed or not, as capacity.py's in_line has it
+  const watched = [{ ...plain, id: 5, group: 'watch' }, { ...plain, id: 6, group: 'watch' }]
+  const press = new Map<string, unknown>([['queue/6', { pressed: { at: at - 20 } }]])
+  expect(exportOf(stories(), snap(), { status: { ...STATUS, queue: watched }, held: press }).capacity?.queue.map(q => q.place)).toEqual([1, 2])
   const pressedNow = { ...first, held: 'snoozed', held_until: at + 60, pressed: at - 5, place: 7 }
   expect(exportOf(stories(), snap(), { status: { ...STATUS, queue: [pressedNow] }, held: files }).capacity?.queue.map(q => [q.held, q.heldUntil, q.pressedAt, q.place])).toEqual([
     ['snoozed', NOW + 60_000, NOW - 5000, 7],
