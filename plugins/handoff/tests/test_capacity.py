@@ -766,7 +766,7 @@ class Capacity(unittest.TestCase):
             f"resource emulator · held for you until {until} (test hold)",
             f"resource simulator (test) · held by demo-s2 (demo) since {hm} (take)",
             f"queue #1 next-s1 (next) · id=7 · slots 2/3 · needs simulator · for you: Guest checkout · queued {hm} by coordinator · "
-            f"~{time.strftime('%H:%M', time.localtime(t + 3000))} · priority from {time.strftime('%H:%M', time.localtime(t + 7200))}",
+            f"priority from {time.strftime('%H:%M', time.localtime(t + 7200))}",  # no hour: demo-s2 did not say when it is done with it
             f"watch app!12 (demo) · pending · sha 1111111 · armed {armed} · asked {asked}: pipeline running · {mr}/12",
             f"watch lib!10 (next) · waiting-base (lib!9) · sha 1111111 · armed {armed} · asked {asked}: pipeline running · {mr}/10",
             f"watch lib!11 (next) · pending (merge) · armed {armed} · {mr}/11",
@@ -1445,7 +1445,7 @@ class Capacity(unittest.TestCase):
         with mock.patch.object(capacity, "spawn", side_effect=lambda e: launched.append(e["name"]) or self.sleeper()):
             code, msg = capacity.start(rows, "sx-s1", {})
             self.assertEqual(code, capacity.QUEUED)
-            self.assertRegex(msg, r"^id=2 sx-s1 waits for simulator, held by sa-s1 since \d\d:\d\d: starts first when it frees, ~\d\d:\d\d$")
+            self.assertRegex(msg, r"^id=2 sx-s1 waits for simulator, held by sa-s1 since \d\d:\d\d: starts first when it frees$")
             self.assertEqual(launched, [], "it launches nothing while its need is held")
             (entry,) = [e for e in capacity.entries() if e["id"] == 2]
             self.assertEqual((entry["first"], entry["over_cap"], "retry" in entry), (True, True, False))
@@ -2265,6 +2265,227 @@ class Capacity(unittest.TestCase):
         r = subprocess.run(["python3", str(CAPACITY), "ready-about", at(40)], capture_output=True, text=True, env={**os.environ, "CLAUDE_PID": ""})
         self.assertEqual((r.returncode, r.stderr), (4, f"{capacity.UNLISTED}\n"))
 
+    # the hours: when a hold is ready and given back, when a queued launch starts, as far as somebody said it or the log measured it
+
+    def busy_devices(self, **tests):
+        """app with one device of kind test per name, each held since self.T by a session of its own (`<name>-rig`) for the test of demo's
+        given with it, for its own check (`none`), or with nothing said (""); the clock stands at self.T. The rows of `claude agents`."""
+        app = self.repo("app")
+        self.conf.write_text(f"slots = 9\nweight test = 1\nweight implementation = 1\n[{app}]\n" + "".join(f"resource {n} = s\nkind {n} = test\n" for n in tests))
+        items = {test for test in tests.values() if test not in ("", "none")} | {self.LOGIN}
+        capacity.tests_path("demo").write_text("".join(f"{item} · !1 · phone · building\n" for item in sorted(items)))
+        rows = [self.row(f"{n}-rig", f"{k:08x}-3333-3333-3333-333333333333", app) for k, n in enumerate(tests, 1)]
+        clock = mock.patch.dict(os.environ, {"FLOWKIT_CAPACITY_NOW": str(self.T)})
+        clock.start()
+        self.addCleanup(clock.stop)
+        for row, (n, test) in zip(rows, tests.items()):
+            said = {"": [], "none": ["none"]}.get(test, [f"demo#{test}"])
+            self.assertEqual(capacity.take(rows, row["sessionId"], {n}, for_test=said, t=self.T)[0], 0)
+        return rows
+
+    def log_lines(self, *lines):
+        """Lines of the log of days before self.T."""
+        with open(self.claude / "capacity" / "log.jsonl", "a") as f:
+            f.write("".join(json.dumps(line) + "\n" for line in lines))
+
+    def sat(self, *minutes):
+        """The log of sittings that took so many minutes each."""
+        self.log_lines(*({"t": self.T - capacity.DAY + m * self.M, "event": "over", "session": f"x{m}", "readyAt": self.T - capacity.DAY} for m in minutes))
+
+    def hours(self, rows, after=0):
+        """Every hour of status.json as it is so many minutes after self.T, by the resource's or the launch's name: readyAbout, then
+        endsAbout or startsAbout, each (from, to, overdue) in minutes from self.T or None."""
+        at = lambda hour: hour and (*(round((hour[k] - self.T) / self.M) for k in ("from", "to")), hour["overdue"])  # noqa: E731
+        data = capacity.status(rows, self.T + after * self.M)
+        self.assertEqual({r["until"] for r in data["resources"]}, {None}, "never the end of a session's hold")
+        return {**{r["name"]: (at(r["readyAbout"]), at(r["endsAbout"])) for r in data["resources"]},
+                **{q["name"]: (at(q["readyAbout"]), at(q["startsAbout"])) for q in data["queue"]}}
+
+    def clocks(self, *minutes):
+        """A hold's or a launch's hour as a status line has it."""
+        return "~" + " to ".join(time.strftime("%H:%M", time.localtime(self.T + m * self.M)) for m in minutes)
+
+    def test_a_holds_hours_are_what_was_said_and_measured_and_none_where_nobody_knows(self):
+        rows = self.busy_devices(check="none", phone=self.LOGIN, silent="")
+        check, phone, silent = (row["sessionId"] for row in rows)
+        none = (None, None)
+        self.assertEqual(self.hours(rows), {"check": none, "phone": none, "silent": none})
+        for sid, minutes in ((check, 40), (phone, 20), (silent, 10)):
+            self.assertEqual(capacity.ready_about(rows, sid, self.T + minutes * self.M, t=self.T)[0], 0)
+        self.sat(20, 60)
+        self.assertEqual(self.hours(rows), {"check": (None, (40, 60, False)), "phone": ((20, 30, False), None), "silent": none},
+                         "the user's part is measured by three sittings, not by two; and whom silent holds it for is not said")
+        self.sat(100)
+        self.assertEqual(self.hours(rows)["phone"], ((20, 30, False), (60, 110, False)), "ready, plus the quartiles 40 and 80")
+        line = lambda name, after=0: self.line_of(capacity.status(rows, self.T + after * self.M), name).split(" (take) · ")[-1]  # noqa: E731
+        self.assertEqual(line("check"), f"for its own check · free {self.clocks(40, 60)}")
+        self.assertEqual(line("phone"), f"being prepared for you: {self.LOGIN} · ready {self.clocks(20, 30)} · free {self.clocks(60, 110)}")
+        # past its end and not there: overdue, and the hour stays what it was
+        self.assertEqual(self.hours(rows, 60)["check"], (None, (40, 60, False)))
+        self.assertEqual(self.hours(rows, 61), {"check": (None, (40, 60, True)), "phone": ((20, 30, True), (60, 110, False)), "silent": none})
+        self.assertEqual(line("check", 61), f"for its own check · free {self.clocks(40, 60)}, overdue")
+        # once it is on the devices the user's part counts from there, and nothing is to be ready any more
+        self.assertEqual(capacity.ready(rows, phone, t=self.T + 70 * self.M)[0], 0)
+        self.assertEqual(self.hours(rows, 70)["phone"], (None, (110, 150, False)))
+        self.assertEqual(capacity.testing(rows, {}, {"queue": "demo", "item": self.LOGIN}, t=self.T + 90 * self.M)[0], 0)
+        self.assertEqual(self.hours(rows, 151)["phone"], (None, (110, 150, True)))
+        # it failed: when it is there again nobody said yet; it passed: nothing is to come
+        self.assertEqual(capacity.result(rows, {"queue": "demo", "item": self.LOGIN}, False, "", {}, t=self.T + 160 * self.M)[0], 0)
+        self.assertEqual(self.hours(rows, 160)["phone"], none)
+        self.assertEqual(capacity.ready_about(rows, phone, self.T + 180 * self.M, t=self.T + 160 * self.M)[0], 0)
+        self.assertEqual(self.hours(rows, 160)["phone"][0], (180, 190, False))
+        self.assertEqual(capacity.result(rows, {"queue": "demo", "item": self.LOGIN}, True, "", {}, t=self.T + 170 * self.M)[0], 0)
+        self.assertEqual(self.hours(rows, 170)["phone"], none)
+
+    def test_the_log_has_how_long_each_sitting_took_however_it_ended(self):
+        rows = self.busy_devices(a=self.LOGIN, b=self.LOGIN, c=self.LOGIN, d=self.LOGIN, e=self.LOGIN, f="none")
+        ids = {row["name"][0]: row["sessionId"] for row in rows}
+        at = lambda minutes: self.T + minutes * self.M  # noqa: E731
+        took = lambda: sorted(round(s / self.M) for s in capacity.sittings(capacity.events()))  # noqa: E731
+        test = {"queue": "demo", "item": self.LOGIN}
+        for name in "abcde":
+            self.assertEqual(capacity.ready(rows, ids[name], t=at(0))[0], 0)
+        self.assertEqual(capacity.release(rows, ids["b"], t=at(12))[0], 0)  # the user said it in its pane, and it gave them back
+        self.story("side", f"## c-rig · 2027-01-15 10:00\nSession: {ids['c']}\nNext: none\n")
+        rows[2]["status"] = "idle"
+        capacity.status(rows, at(15))  # it closed
+        rows = [row for row in rows if row["name"] != "d-rig"]
+        with mock.patch.object(capacity, "notice"):
+            capacity.status(rows, at(18))  # it died: no word of the user's part
+        self.assertEqual(took(), [12, 15])
+        self.assertEqual(capacity.keep(rows, {}, test, 20, t=at(30))[0], 0)
+        self.assertEqual(capacity.testing(rows, {}, test, t=at(31))[0], 0)
+        self.assertEqual(capacity.result(rows, test, True, "", {}, t=at(45))[0], 0)
+        self.assertEqual((took(), [e["event"] for e in self.log_events()][-3:]), ([12, 15, 45, 45], ["over", "over", "result"]), "a and e at once")
+        self.assertEqual(capacity.release(rows, ids["a"], t=at(50))[0], 0)
+        self.assertEqual(len(took()), 4, "what it held on after the last result is no part of the user's")
+        self.assertEqual(capacity.ready(rows, ids["e"], [test], t=at(60))[0], 0)
+        self.assertIn("e-rig: not told that nobody started", capacity.idle(rows, t=at(121))[0])
+        self.assertEqual(took(), [12, 15, 45, 45, 61], "nobody started")
+
+    def behind(self, rows, name, *header):
+        """A launch queued at self.T, with the header lines of its brief."""
+        with contextlib.redirect_stderr(io.StringIO()):
+            code, msg = capacity.gate(rows, "4242", self.repo(name), name, name, self.prompt("\n".join(header)), [name], {}, t=self.T)
+        self.assertEqual(code, capacity.QUEUED, msg)
+
+    def test_a_queued_launch_starts_when_what_it_waits_for_ends_and_at_no_hour_where_nobody_knows(self):
+        rows = self.busy_devices(check="none", phone=self.LOGIN, silent="")
+        check, phone, _ = (row["sessionId"] for row in rows)
+        for sid, minutes in ((check, 40), (phone, 20)):
+            self.assertEqual(capacity.ready_about(rows, sid, self.T + minutes * self.M, t=self.T)[0], 0)
+        self.behind(rows, "first", "Needs: check", "Kind: test", "Ready-in: 10", f"For-test: demo#{self.LOGIN}")
+        self.behind(rows, "second", "Needs: check", "Kind: test", "Ready-in: 10")  # says not whom it is for
+        self.behind(rows, "third", "Needs: check", "Kind: test", "Ready-in: 10", "For-test: none")
+        self.behind(rows, "quiet", "Needs: silent", "Kind: test", "Ready-in: 10", "For-test: none")
+        self.behind(rows, "both", "Needs: check, silent", "Kind: test", "For-test: none")
+        self.behind(rows, "user", "Needs: phone", "Kind: test", "Ready-in: 10", "For-test: none")
+        self.behind(rows, "next", "Needs: phone", "Kind: test", "For-test: none")
+        none = (None, None)
+        self.assertEqual({n: h for n, h in self.hours(rows).items() if n not in ("check", "phone", "silent")}, {
+            "first": ((50, 75, False), (40, 60, False)), **dict.fromkeys(("second", "third", "quiet", "both", "user", "next"), none)},
+            "the user's part of first's hold is not measured, nor is that of the phone's")
+        self.sat(20, 60, 100)
+        self.assertEqual({n: h for n, h in self.hours(rows).items() if n not in ("check", "phone", "silent")}, {
+            "first": ((50, 75, False), (40, 60, False)), "second": (None, (90, 155, False)), "third": none, "quiet": none, "both": none,
+            "user": (None, (60, 110, False)), "next": (None, (70, 125, False))}, "an own check that takes 10 minutes: 10 to 15")
+        lines = {line.split(" (")[0].split()[-1]: line for line in capacity.status_lines(capacity.status(rows, self.T)) if line.startswith("queue ")}
+        self.assertIn(f" by user · {self.clocks(40, 60)} · priority from ", lines["first"])
+        self.assertIn(" by user · priority from ", lines["quiet"], "no hour, though the plan's `eta` has one")
+        self.assertTrue(all(q["eta"] for q in capacity.status(rows, self.T)["queue"]), "which stays as it was")
+        # within the range `from` is now; past it the first in line is overdue, by the hour that was said, and nobody knows the rest
+        self.assertEqual(self.hours(rows, 50)["first"], ((60, 75, False), (50, 60, False)))
+        late = self.hours(rows, 61)
+        self.assertEqual((late["first"], late["second"], late["user"]), ((None, (40, 60, True)), none, (None, (61, 110, False))))
+        self.assertIn(f" · {self.clocks(40, 60)}, overdue", next(line for line in capacity.status_lines(capacity.status(rows, self.T + 61 * self.M))
+                                                                if " first " in line))
+        # it gives them back: the first starts now, and so the next in line has its hour again
+        self.assertEqual(capacity.release(rows, check, t=self.T + 61 * self.M)[0], 0)
+        after = self.hours(rows, 62)
+        self.assertEqual((after["first"], after["second"]), (((72, 77, False), (62, 62, False)), (None, (112, 157, False))))
+
+    def test_what_holds_every_launch_back_leaves_none_an_hour_and_a_put_off_moves_it(self):
+        rows = self.busy_devices(check="none")
+        self.assertEqual(capacity.ready_about(rows, rows[0]["sessionId"], self.T + 40 * self.M, t=self.T)[0], 0)
+        self.behind(rows, "rig", "Needs: check", "Kind: test", "Ready-in: 10", f"For-test: demo#{self.LOGIN}")
+        self.behind(rows, "own", "Needs: check", "Kind: test", "For-test: none")
+        said = lambda: tuple(self.hours(rows)[n][1] for n in ("rig", "own"))  # noqa: E731
+        self.assertEqual(said(), ((40, 60, False), None))
+        self.assertEqual(capacity.defer(rows, {"queue": "demo", "item": self.LOGIN}, self.T + 50 * self.M, {}, t=self.T)[0], 0)
+        self.assertEqual(said(), (None, None), "whichever of the two has it first, nobody knows until when")
+        capacity.put_off(self.T, [{"queue": "demo", "item": self.LOGIN}])
+        entry = self.claude / "capacity" / "queue" / "2.json"
+        entry.rename(entry.with_name("2.off"))
+        self.assertEqual(capacity.defer(rows, {"queue": "demo", "item": self.LOGIN}, self.T + 50 * self.M, {}, t=self.T)[0], 0)
+        self.assertEqual(self.hours(rows)["rig"], ((60, 75, False), (50, 60, False)))
+        capacity.put_off(self.T, [{"queue": "demo", "item": self.LOGIN}])
+        first = self.claude / "capacity" / "queue" / "1.json"
+        kept = first.read_text()
+        first.write_text(json.dumps({**json.loads(kept), "retry": self.T + 45 * self.M}))
+        self.assertEqual(self.hours(rows)["rig"][1], (45, 60, False), "a try that failed is made again no sooner")
+        first.write_text(json.dumps({**json.loads(kept), "waits": "server"}))
+        self.assertIsNone(self.hours(rows)["rig"][1], "where it goes is not there yet")
+        first.write_text(kept)
+        for name, text in (("away", time.strftime("%Y-%m-%d %H:%M\nby: x\n")), ("load-hold", ""), ("capacity/restart-hold", f"{self.T}\nby: you\n")):
+            flag = self.claude / name
+            flag.write_text(text)
+            self.assertIsNone(self.hours(rows)["rig"][1], name)
+            flag.unlink()
+        self.assertEqual(self.hours(rows)["rig"][1], (40, 60, False))
+        with mock.patch.object(capacity, "snapshot", return_value=None):
+            self.assertIsNone(self.hours(None)["rig"][1], "claude agents did not answer")
+
+    def test_a_launch_that_waits_for_a_slot_starts_by_the_measured_spans_and_two_replays_may_cross(self):
+        rows = self.busy_devices(check="none")
+        self.conf.write_text(self.conf.read_text().replace("slots = 9", "slots = 1"))
+        lib, new = self.repo("lib"), self.repo("new")
+        ev = lambda m, event, **kw: {"t": self.T - capacity.DAY + m * self.M, "event": event, "story": "old", "tree": str(lib), **kw}  # noqa: E731
+        spans = [ev(0, "launch", name="o1", by="user"), *(ev(m, "launch", name=f"o{n}", by="chain", launcher=f"o{n - 1}")
+                                                         for n, m in ((2, 40), (3, 100), (4, 160)))]  # 40, 60, 60: quartiles 50 and 60
+        self.story("busy", "> launched busy-s1\n")
+        runs = [*rows, self.row("busy-s1", "b" * 8 + "-3333-3333-3333-" + "3" * 12, lib)]
+        began = {"t": self.T - 10 * self.M, "event": "launch", "name": "busy-s1", "story": "busy", "tree": str(lib), "by": "user"}
+        self.behind(runs, "slot", "Kind: implementation")
+        self.assertEqual(self.hours(runs)["slot"], (None, None), "neither measured nor in the log")
+        self.log_lines(*spans)
+        self.assertIsNone(self.hours(runs)["slot"][1], "when it began is not in the log")
+        self.log_lines({**began, "left": 0})
+        self.assertEqual(self.hours(runs)["slot"][1], (40, 50, False))
+        self.assertEqual(self.hours(runs, 45)["slot"][1], (45, 50, False))
+        self.assertIsNone(self.hours(runs, 51)["slot"][1], "it runs longer than most: nobody knows how long yet")
+        self.log_lines({**began, "left": 2})
+        self.assertEqual(self.hours(runs)["slot"][1], (140, 170, False), "two slices after it")
+        self.log_lines({**began, "left": 0})
+        # hand waits for a slot and the check's device; own needs no slot, so it takes the device before hand where that comes free first
+        (self.claude / "capacity" / "queue" / "1.json").unlink()
+        self.assertEqual(capacity.ready_about(rows, rows[0]["sessionId"], self.T + 10 * self.M, t=self.T - 90 * self.M)[0], 0)
+        self.assertEqual(self.hours(runs)["check"][1], (10, 60, False))
+        self.behind(runs, "hand", "Needs: check", "Kind: test", "Ready-in: 20", "For-test: none")
+        self.behind(runs, "own", "Needs: check", "Kind: test", "Ready-in: 100", "For-test: none")
+        path = next((self.claude / "capacity" / "queue").glob("3.json"))
+        path.write_text(json.dumps({**json.loads(path.read_text()), "over_cap": True, "tree": str(lib)}))  # its chain's length is measured
+        about = self.hours(runs)
+        self.assertEqual((about["hand"][1], about["own"][1]), ((60, 110, False), (10, 90, False)),
+                         "low: own at 10 for 100 minutes, then hand; high: hand at 60 for 30, then own")
+
+    def test_a_repositorys_one_checkout_goes_with_its_chain(self):
+        rows = self.busy_devices(check="none")
+        self.conf.write_text(self.conf.read_text() + "checkouts = 1\n")
+        app = self.tmp / "app"
+        self.story("busy", "> launched busy-s1\n")
+        runs = [*rows, self.row("busy-s1", "b" * 8 + "-3333-3333-3333-" + "3" * 12, app)]
+        self.assertEqual(capacity.take(runs, runs[1]["sessionId"], {"app-checkout"}, for_test=["none"], t=self.T)[0], 0)
+        self.assertEqual(capacity.ready_about(runs, runs[1]["sessionId"], self.T + 40 * self.M, t=self.T)[0], 0)
+        ev = lambda m, event, **kw: {"t": self.T - capacity.DAY + m * self.M, "event": event, "story": "old", "tree": str(app), **kw}  # noqa: E731
+        self.log_lines(ev(0, "launch", name="o1", by="user"),
+                    *(ev(m, "launch", name=f"o{n}", by="chain", launcher=f"o{n - 1}") for n, m in ((2, 60), (3, 120), (4, 180))),
+                    {"t": self.T, "event": "launch", "name": "busy-s1", "story": "busy", "tree": str(app), "by": "user", "left": 1})
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(capacity.gate(runs, "4242", app, "wait", "wait-s1", self.prompt("Kind: docs"), [], {}, t=self.T)[0], capacity.QUEUED)
+        about = self.hours(runs)
+        self.assertEqual((about["app-checkout"], about["wait-s1"]), ((None, None), (None, (120, 120, False))),
+                         "what its holder says is of the devices; the checkout is free when both slices are done")
+
     def test_ready_stages_the_tests_a_session_holds_devices_for(self):
         """The holder's word: a time and a clock on every device it holds, the lines ready, the same sitting while it lasts."""
         app, _ = self.rig(stage="building")
@@ -2894,7 +3115,7 @@ class Capacity(unittest.TestCase):
         self.assertEqual(order(), ["old-s1", "guest-rig", "login-rig"])
         code, msg = capacity.prepare(rows, login, {}, t=t + 10)
         self.assertEqual(code, capacity.QUEUED)
-        self.assertRegex(msg, r"^id=3 login-rig waits for phone, held by own-s1 since \d\d:\d\d: starts first when it frees, ~\d\d:\d\d$")
+        self.assertRegex(msg, r"^id=3 login-rig waits for phone, held by own-s1 since \d\d:\d\d: starts first when it frees$")
         self.assertEqual(capacity.prepare(rows, guest, {}, t=t + 20)[0], capacity.QUEUED)
         self.assertEqual(capacity.start(rows, "old-s1", {}, t=t + 30)[0], capacity.QUEUED)
         self.assertEqual(order(), ["login-rig", "guest-rig", "old-s1"], "the presses as they came, then what start put first")
@@ -4685,7 +4906,7 @@ class Capacity(unittest.TestCase):
                f"or {capacity.clock(until)} · flowkit-capacity restart-hold off lifts it"
         lines = capacity.status_lines(capacity.status(rows, T + 740), rows)
         self.assertIn(said, lines)
-        self.assertEqual([line.split(" · ")[-1] for line in lines if line.startswith("queue ")][:1], [f"~{capacity.clock(until)}"])
+        self.assertEqual([line.split(" · ")[-1] for line in lines if line.startswith("queue ")][:1], [f"~{capacity.when(until)}"])
         self.assertNotIn("hold", json.loads((self.claude / "capacity" / "status.json").read_text()), "status.json is as it was")
         rows = rows + [r for r in self.world if r["name"] == "slice-1"]  # the restore brings slice-1 back
         self.assertEqual(capacity.boot_hold(rows, T + 745)["names"], ["work-1"])

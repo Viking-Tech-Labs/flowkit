@@ -82,7 +82,10 @@ export default {
       "readyUntil": null,
       "steps": null,
       "part": null,
-      "askedAt": null
+      "askedAt": null,
+      "unheard": null,
+      "readyAbout": null,
+      "endsAbout": null
     },
     {
       "name": "simulator",
@@ -116,7 +119,10 @@ export default {
       "readyUntil": 1786703300.0,
       "steps": "/Users/me/.claude/stories/demo.ready-to-test.md",
       "part": "part 1: the sign-in",
-      "askedAt": null
+      "askedAt": null,
+      "unheard": null,
+      "readyAbout": null,
+      "endsAbout": null
     },
     {
       "name": "backend",
@@ -145,7 +151,10 @@ export default {
       "readyUntil": null,
       "steps": null,
       "part": null,
-      "askedAt": null
+      "askedAt": null,
+      "unheard": null,
+      "readyAbout": null,
+      "endsAbout": null
     }
   ],
   "queue": [
@@ -177,7 +186,9 @@ export default {
       "held_until": null,
       "pressed": null,
       "place": 1,
-      "eta": 1786703100.0
+      "eta": 1786703100.0,
+      "startsAbout": null,
+      "readyAbout": null
     }
   ],
   "watches": [

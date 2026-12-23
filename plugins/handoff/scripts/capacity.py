@@ -763,7 +763,7 @@ def write_json(path, data):
 
 def log(event, t=None, **fields):
     """One line in capacity/log.jsonl: take, release, free, reclaim, hold, stop, ready, ready-about, keep, ask, no-start, told, testing, result,
-    prepare, defer."""
+    over, prepare, defer."""
     state_dir().mkdir(parents=True, exist_ok=True)
     with open(state_dir() / "log.jsonl", "a") as f:
         f.write(json.dumps({"t": round(now() if t is None else t, 3), "event": event, **fields}) + "\n")
@@ -824,8 +824,7 @@ def refresh(rows, t):
         if reason:
             (state_dir() / "resources" / f"{name}.json").unlink(missing_ok=True)
             log("reclaim" if reason == "dead" else "free", t, resource=name, reason=reason,
-                session=lease["session"], holder=lease.get("name", ""), since=lease.get("taken"),
-                **({"phase": lease["phase"]} if lease.get("phase") else {}))
+                session=lease["session"], holder=lease.get("name", ""), since=lease.get("taken"), **sitting(lease))
             if lease.get("phase") and reason != "idle":
                 lost[lease["session"]] = lease, "closed" if reason == "closed" else "ended"
     for mark in markers():
@@ -968,6 +967,11 @@ def sat(own):
     """own once a sitting is over: no test of it is on the devices any more; its results and its steps stay."""
     return {**{k: v for k, v in own.items() if k in ("purpose", "steps")},
             "serves": [{k: v for k, v in s.items() if k != "readyAt"} for s in own["serves"]]}
+
+
+def sitting(lease):
+    """What the log's line of a lease that ends says of the sitting that ends with it (sittings); nothing where there is none."""
+    return {k: lease.get(k) for k in ("phase", "readyAt")} if lease.get("phase") else {}
 
 
 def in_test(own):
@@ -1210,8 +1214,9 @@ def result(rows, test, passed, words, me, t=None):
                 if on_devices(own):
                     own = in_test(own)
                 else:
-                    own = {**sat(own), "overAt": t}  # its session has not heard of it yet: idleness counts from now (why_free)
                     over.append(next(lease.get("name") or sid for lease in held.values() if lease["session"] == sid))
+                    log("over", t, session=sid, holder=over[-1], serves=own["serves"], readyAt=own["readyAt"])
+                    own = {**sat(own), "overAt": t}  # its session has not heard of it yet: idleness counts from now (why_free)
             restage(held, sid, own)
         log("result", t, story=test["queue"], item=test["item"], result="passed" if passed else "failed", by=runner(me))
         write_status(rows, t)
@@ -1251,7 +1256,7 @@ def release(rows, sid, names=None, t=None, left=""):
         for name in gone:
             lease = held[name]
             (state_dir() / "resources" / f"{name}.json").unlink(missing_ok=True)
-            log("release", t, resource=name, session=sid, holder=lease.get("name", ""), since=lease.get("taken"))
+            log("release", t, resource=name, session=sid, holder=lease.get("name", ""), since=lease.get("taken"), **sitting(lease))
         noted = sorted(n for n in names or () if left and held.get(n, {}).get("session") in (None, sid, ME))
         by = next((held[n].get("name") for n in gone if held[n].get("name")), "") or me
         for name in noted:
@@ -1314,13 +1319,18 @@ def status_data(rows, t):
     as `stop` until its next lease, or until a session runs a command on it without one; one it
     stopped carries it under the user's test hold too. A resource has its label, the kind its
     holder counts as, the build a session left on it and whose tests its holder serves: `purpose`, the
-    tests, and how far they are (phase_of, `readyAt`, `readyUntil`, `askedAt` while that ask stands, `steps`, `part`); a
+    tests, and how far they are (phase_of, `readyAt`, `readyUntil`, `askedAt` while that ask stands, `steps`, `part`, and `unheard`,
+    since when its session was to be told that nobody started); a
     queued launch has the first two, as its brief says them now, and why it is held back, if it is, and until when (held_back):
-    its `eta` is None while nobody knows that."""
+    its `eta` is None while nobody knows that. The hours of both are `hours`'."""
     cfg = load_config()
     found = chains(rows, t, cfg=cfg)
     used = slots(cfg, found)
     held, marks, notes = leases(), stamps(), builds()
+    waiting = entries()
+    log_events = events() if waiting or any(lease.get("purpose") == "you" for lease in held.values()) else []
+    past = measured(log_events)
+    holds, launches = hours(cfg, found, held, waiting, t, past)
     resources = []
     for name in sorted(declared(cfg) | set(held)):
         lease, mark = held.get(name), marks.get(name) or {}
@@ -1337,9 +1347,9 @@ def status_data(rows, t):
                           "serves": [{"queue": s["queue"], "item": s["item"], "readyAt": s.get("readyAt"), "result": s.get("result")}
                                      for s in lease and lease.get("serves") or []],
                           **{k: lease and lease.get(k) for k in ("readyAt", "readyUntil", "steps", "part")},
-                          "askedAt": lease and asks(lease)})
-    waiting = entries()
-    plan = forecast(cfg, found, waiting, [], t) if waiting else {}
+                          "askedAt": lease and asks(lease), "unheard": lease and (lease.get("unheard") or {}).get("at"),
+                          **(holds.get(name) or {"readyAbout": None, "endsAbout": None})})
+    plan = forecast(cfg, found, waiting, [], t, past=past) if waiting else {}
     said = {e["id"]: serving(e) for e in waiting}
     back = {**{e["id"]: (None, None) for e in waiting}, **held_back(waiting, t)}
     places = {e["id"]: n for n, e in enumerate(in_line(waiting, cfg, t), 1)}
@@ -1358,7 +1368,7 @@ def status_data(rows, t):
                        "serves": [{"queue": s["queue"], "item": s["item"]} for s in said[e["id"]][1]],
                        "held": back[e["id"]][0], "held_until": back[e["id"]][1], "pressed": (e.get("pressed") or {}).get("at"),
                        "place": places[e["id"]],
-                       "eta": plan[("queue", e["id"])]["start"] or (None if back[e["id"]][0] else e.get("eta")),
+                       "eta": plan[("queue", e["id"])]["start"] or (None if back[e["id"]][0] else e.get("eta")), **launches[e["id"]],
                        **({"waits": e["waits"]} if e.get("waits") else {})} for e in waiting],
             "watches": watches()}
 
@@ -1396,17 +1406,18 @@ def when(t):
 
 
 def span_words(hour):
-    """An hour that was said or measured, in a line: `~14:40 to 15:00`, with the date where it is not today's (when)."""
+    """An hour that was said or measured, in a line: `~14:40 to 15:00`, with the date where it is not today's (when), and `overdue` past it."""
     low, high = hour["from"], hour["to"]
     until = clock(high) if high - low < DAY else when(high)
-    return f"~{when(low)}" + (f" to {until}" if until != clock(low) else "")
+    return f"~{when(low)}" + (f" to {until}" if until != clock(low) else "") + (", overdue" if hour.get("overdue") else "")
 
 
 def status_lines(data, rows=None):
     """One line for the slots, then one per kind's cap, repo limit, the restart hold while it is in effect
     (the one set before a restart, else the one after a boot, boot_hold, with the sessions `rows` lists),
     chain, resource, queued launch (numbered in the drain's order, with its id, the group of one that is
-    not of the rest, and when one of the rest joins priority) and watch. A free
+    not of the rest, and when one of the rest joins priority) and watch. A hold and a queued launch say their hours (hours) where
+    somebody knows them. A free
     resource the minute pass stopped, or could not stop, says so, and the hold's line is read from
     its file, as the stop stamps are: status.json carries neither."""
     left = {n: f" · stopped {clock(m['at'])}" if m.get("state") == "stopped" else
@@ -1453,15 +1464,19 @@ def status_lines(data, rows=None):
             stop = f" · stopped {clock(r['stop']['at'])}" if r.get("stop") else ""
             lines.append(f"resource {name} · held for you until {clock(r['until'])} (test hold){stop}{build}")
         else:
+            about = "".join(f" · {what} {span_words(r[k])}" for what, k in (("ready", "readyAbout"), ("free", "endsAbout")) if r[k])
             lines.append(f"resource {name} · held by {r['holder'] or r['session']}"
-                         f"{' (' + r['story'] + ')' if r['story'] else ''} since {clock(r['since'])} ({r['why']}){serves_words(r)}{build}")
+                         f"{' (' + r['story'] + ')' if r['story'] else ''} since {clock(r['since'])} ({r['why']}){serves_words(r)}{about}{build}")
     wait =load_config()["wait_minutes"] * 60 if data["queue"] else 0
     for q in sorted(data["queue"], key=lambda q: q["place"]):
+        starts = q["startsAbout"]
+        if starts and after:  # none starts before that hold is over
+            starts = {"from": max(starts["from"], after["until"]), "to": max(starts["to"], after["until"])}
         lines.append(f"queue {'' if q['group'] == 'queue' else q['group'] + ' '}#{q['place']} {q['name']}"
                      f"{' (' + q['story'] + ')' if q['story'] else ''} · id={q['id']} · {q['why']}"
                      f"{' · needs ' + ', '.join(q['needs']) if q['needs'] else ''}{for_words(q)}"
                      f" · queued {clock(q['queued'])} by {q['by']}"
-                     f"{'' if q['eta'] is None else ' · ~' + clock(max(q['eta'], after['until']) if after else q['eta'])}"
+                     f"{' · ' + span_words(starts) if starts else ''}"
                      f"{' · priority from ' + clock(q['queued'] + wait) if q['group'] == 'queue' else ''}")
     for w in data["watches"]:
         more = f"{w['fix']['name']} {w['fix']['state']}" if w["state"] == "fixing" and w["fix"] else \
@@ -1791,11 +1806,11 @@ def starts(log_events):
     return out
 
 
-def medians(log_events):
-    """Seconds per slice, per repo: the median span from a slice's start to its own gate call for
+def slice_spans(log_events):
+    """Seconds per slice, per repo: each span from a slice's start to its own gate call for
     the next slice (a launch or a queued successor, matched by launcher name, else by story), the
     minutes that call sat in a load hold taken off. A repo with fewer than MIN_SPANS spans is left
-    out, so slice_minutes stands in for it; a span over SPAN_MAX is a parked chain, not a slice."""
+    out; a span over SPAN_MAX is a parked chain, not a slice."""
     ends = [ev for ev in log_events if ev["event"] in ("launch", "queue") and ev.get("by") == "chain"]
     spans = {}
     for s in starts(log_events):
@@ -1806,10 +1821,82 @@ def medians(log_events):
         span = end["t"] - (end.get("held") or 0) - s["t"]
         if 0 < span <= SPAN_MAX:
             spans.setdefault(s["repo"], []).append(span)
-    return {repo: statistics.median(v) for repo, v in spans.items() if len(v) >= MIN_SPANS}
+    return {repo: v for repo, v in spans.items() if len(v) >= MIN_SPANS}
 
 
-def forecast(cfg, found, waiting, items, t, log_events=None):
+def medians(log_events):
+    """The median of each repo's slice_spans; slice_minutes stands in for a repo without."""
+    return {repo: statistics.median(v) for repo, v in slice_spans(log_events).items()}
+
+
+def sittings(log_events):
+    """Seconds from `ready` to its end of each time something was staged for the user's test: their last result (`over`), the end of the
+    wait for their Start (`no-start`), or its session's giving the devices back or closing. One whose session died, or whose devices the
+    chain's next slice took over, says nothing."""
+    took = {}
+    for ev in log_events:
+        if ev["event"] in ("over", "no-start", "release", "free") and ev.get("readyAt"):
+            took.setdefault((ev.get("session"), ev["readyAt"]), ev["t"] - ev["readyAt"])
+    return list(took.values())
+
+
+def spread(took):
+    """How long something takes, by how long it took before: the quartiles of took, so that half of them lie between the two ends. None
+    with fewer than MIN_SPANS."""
+    if len(took) < MIN_SPANS:
+        return None
+    low, _, high = statistics.quantiles(took, n=4, method="inclusive")
+    return low, high
+
+
+def measured(log_events):
+    """What a forecast reads of the log: each repo's slice_spans, the latest start in each tree for each story, and the spread of the
+    user's part of a hold (sittings)."""
+    latest = {(os.path.realpath(s["tree"]), s["story"]): s for s in starts(log_events) if s["tree"]}
+    return slice_spans(log_events), latest, spread(sittings(log_events))
+
+
+def ready_hour(lease):
+    """When the tests a hold serves will be on its devices, as its brief or its holder said (`estimate`), while they are not; None where
+    nobody did."""
+    return lease.get("estimate") if phase_of(lease) == "preparing" else None
+
+
+def end_hour(lease, part):
+    """When a session gives back what it holds, as far as somebody said it or the log measured it: held for its own check, as its brief or
+    it itself said; held for the user's test, once that is ready plus the user's part (measured), which counts from `readyAt`. None for a
+    hold that says nothing, and where one of the two is not known."""
+    if lease.get("purpose") == "none":
+        return lease.get("estimate")
+    on = {"from": lease["readyAt"], "to": lease["readyAt"]} if lease.get("phase") else ready_hour(lease)
+    return {"from": on["from"] + part[0], "to": on["to"] + part[1]} if on and part else None
+
+
+def hours(cfg, found, held, waiting, t, past):
+    """The hours of what is held and of what waits, each {from, to, overdue} or None where nobody knows it: of each lease of held when
+    it is ready for the user (`readyAbout`: ready_hour) and when it is given back (`endsAbout`: end_hour; a repository's one checkout goes
+    with its chain, so it has none), by name; of each queued launch when it starts (`startsAbout`) and, for one that serves the user, when
+    it is ready then by its brief's `Ready-in:` (`readyAbout`), by id. A start is one forecast replayed with every span at its low and at its
+    high end, the smaller and the larger of the two, which may cross: a longer wait lets another launch pass first. `overdue`: its end
+    is past and it has not happened. None of it is ever the `until` of a hold."""
+    def row(hour):
+        return hour and {"from": hour["from"], "to": hour["to"], "overdue": hour["to"] < t}
+    checkouts = {section.get("checkout") for section in cfg["repos"].values()}
+    holds = {n: {"readyAbout": row(ready_hour(lease)), "endsAbout": None if n in checkouts else row(end_hour(lease, past[2]))}
+             for n, lease in held.items()}
+    stands = found is None or restart_hold() or load_held()  # nothing starts, until nobody knows when
+    plans = [forecast(cfg, found, waiting, [], t, past=past, side=side) for side in (0, 1)] if waiting and not stands else []
+    launches = {}
+    for e in waiting:
+        ends = [plan[("queue", e["id"])]["start"] for plan in plans]
+        about = row({"from": min(ends), "to": max(ends)}) if ends and None not in ends else None
+        minutes = ready_in(e) if about and not about["overdue"] and serving(e)[0] == "you" else None
+        launches[e["id"]] = {"startsAbout": about, "readyAbout": row({"from": expected(minutes, about["from"])["estimate"]["from"],
+                                                                      "to": expected(minutes, about["to"])["estimate"]["to"]}) if minutes else None}
+    return holds, launches
+
+
+def forecast(cfg, found, waiting, items, t, log_events=None, past=None, side=None):
     """When each queued launch, then each planned item, would start and be ready to test: drain's
     rules replayed (a watch's launches, then those put first, then priority, then the rest; a new chain
     needs room for its weight on the machine and in its repo, a tree already running needs none,
@@ -1823,32 +1910,54 @@ def forecast(cfg, found, waiting, items, t, log_events=None):
     weight it counts now; the user's hold counted with a chain counts until the later of the two
     ends. Items are {name, tree, slices, needs} and, optionally, kind. Returns
     {("queue", id) or ("item", n): {start, ready, wave}}; wave 1 starts at t, and
-    a start of None could not be placed."""
-    log_events = events() if log_events is None else log_events
-    med = medians(log_events)
+    a start of None could not be placed. past: what the log says (measured), where the caller has it.
+    side: one of the two replays of `hours`, with every span at its low (0) or its high (1) end, and of what somebody said or the log
+    measured alone. A device goes free when its hold ends (end_hour), not with its chain, a repository's one checkout with its chain. What nobody
+    knows the end of never ends: a hold that says nothing, a chain of a repo with no spans, or with no start in the log, and one that runs
+    longer than its high end; nor does a launch start whose target is not there yet (`waits`). The first launch behind a hold that should
+    be over by now starts when that was to end, in the past, and what comes behind it at no known hour."""
+    spans, latest, part = past or measured(events() if log_events is None else log_events)
+    med = {repo: statistics.median(v) if side is None else spread(v)[side] for repo, v in spans.items()}
+    checkouts = {section.get("checkout") for section in cfg["repos"].values()}
 
     def per(repo):
-        return med.get(repo, cfg["slice_minutes"] * 60)
-    latest = {(os.path.realpath(s["tree"]), s["story"]): s for s in starts(log_events) if s["tree"]}
+        return med.get(repo, cfg["slice_minutes"] * 60 if side is None else math.inf)
+
+    def over(s, m):  # when a running chain ends, whose latest start is s, at m a slice
+        left = (s or {}).get("left") or 0
+        if side is None:
+            return max((s["t"] if s else t) + m, t + min(OVERDUE, m)) + left * m
+        return math.inf if s is None or m == math.inf or side and s["t"] + m < t else max(s["t"] + m, t) + left * m
+
+    def free(name, lease):  # when what a lease holds is free: the user's own hold and a stop under way say it
+        if side is None or lease.get("until"):
+            return lease.get("until") or t + cfg["slice_minutes"] * 60
+        hour = None if name in checkouts else end_hour(lease, part)
+        return hour["to" if side else "from"] if hour else math.inf
     held = leases()
+    late = {n: free(n, lease) for n, lease in held.items() if side is not None and not lease.get("until") and n not in checkouts
+            and (end_hour(lease, part) or {"to": t})["to"] < t}  # overdue: free since, and nobody knows when it is
     running, claimed, joined = [], set(), []
     for c in sorted(found or [], key=lambda c: c["state"] == "hold"):  # the hold last, after the chain it is counted with
         if c["state"] == "stalled":
             continue
         s, m = latest.get((c["tree"], c.get("story", ""))), per(c["repo"])
-        end = max([c["until"], *joined]) if c["state"] == "hold" else \
-            max((s["t"] if s else t) + m, t + min(OVERDUE, m)) + ((s or {}).get("left") or 0) * m
+        end = max([c["until"], *joined]) if c["state"] == "hold" else over(s, m)
         if c.get("with") and c["state"] != "hold":
             joined.append(end)
-        needs = held_by(c, held)
+        needs = held_by(c, held) if side is None else held_by(c, held) & checkouts
         claimed |= needs
         running.append({"end": end, "tree": c["tree"], "story": c.get("story", ""), "repo": c["repo"], "needs": needs,
                         "weight": c.get("weight", 1), "kinds": c.get("kinds", []), "state": c["state"],
                         "with": c.get("with")})
-    others = [(n, lease.get("until") or t + cfg["slice_minutes"] * 60) for n, lease in held.items() if n not in claimed]
+    others = [(n, math.inf if n in late else free(n, lease)) for n, lease in held.items() if n not in claimed]
     back = held_back(waiting, t)
+
+    def rests(e):  # until when it is passed over
+        until = (back[e["id"]][1] or math.inf) if e["id"] in back else 0
+        return until if side is None else math.inf if e.get("waits") else max(until, e["retry"] if resting(e, t) else 0)
     pending = [{"key": ("queue", e["id"]), "tree": e.get("tree") or "", "story": e.get("story") or "",
-                "held": (back[e["id"]][1] or math.inf) if e["id"] in back else 0,
+                "held": rests(e), **({} if side is None else {"serves": whom(*serving(e)), "ready_in": ready_in(e)}),
                 "needs": set(e.get("needs", [])),
                 "slices": (e.get("left") or 0) + 1, "free": bool(e.get("continuation") or e.get("over_cap")),
                 "over": bool(e.get("over_cap")), "work": e.get("work") or "", "queued": e.get("queued") or t,
@@ -1870,7 +1979,7 @@ def forecast(cfg, found, waiting, items, t, log_events=None):
     out, at, waves = {}, t, [t]
     while pending:
         running = [r for r in running if r["end"] > at]
-        busy = {n for r in running for n in r["needs"]} | {n for n, until in others if until > at}
+        busy = {n for r in running for n in r["needs"]} | {n for n, until in others if until > at and not (at == t and n in late)}
         slot_wait, wanted = False, set()
         for p in in_line(pending, cfg, at):
             if p["held"] > at:
@@ -1878,20 +1987,24 @@ def forecast(cfg, found, waiting, items, t, log_events=None):
             cap = not p["over"] and capped(cfg, running, p["kinds"], p["tree"], p["story"])
             fits = p["free"] or not slot_wait and room(p)
             if not cap and fits and not p["needs"] & (busy | wanted):
-                ready = at + p["slices"] * per(p["repo"])
-                running.append({"end": ready, "tree": p["tree"], "story": p["story"], "repo": p["repo"], "needs": p["needs"],
-                                "weight": p["weight"], "kinds": p["kinds"]})
+                behind = p["needs"] & late.keys()
+                ready = at + p["slices"] * (math.inf if behind else per(p["repo"]))
+                running.append({"end": ready, "tree": p["tree"], "story": p["story"], "repo": p["repo"],
+                                "needs": p["needs"] if side is None else p["needs"] & checkouts, "weight": p["weight"], "kinds": p["kinds"]})
+                if side is not None:
+                    hold = {**p["serves"], **expected(p["ready_in"], at)}
+                    others += [(n, math.inf if behind else free(n, hold)) for n in p["needs"] - checkouts]
                 busy |= p["needs"]
                 if at not in waves:
                     waves.append(at)
-                out[p["key"]] = {"start": at, "ready": ready, "wave": waves.index(at) + 1}
+                out[p["key"]] = {"start": max((late[n] for n in behind), default=at), "ready": ready, "wave": waves.index(at) + 1}
                 pending.remove(p)
             else:
                 slot_wait = slot_wait or not (fits or cap) and waited(cfg, p, at)
                 wanted |= p["needs"] if fits and not cap else set()
         # where in_line's order may change, and where a launch that is held back is no more
         limits = [p["queued"] + cfg["wait_minutes"] * 60 for p in pending] + [p["held"] for p in pending if p["held"] < math.inf]
-        later = [r["end"] for r in running if r["end"] > at] + [u for _, u in others if u > at] + [u for u in limits if u > at]
+        later = [u for u in (*(r["end"] for r in running), *(u for _, u in others), *limits) if at < u < math.inf]
         if not pending or not later:
             break
         at = min(later)
@@ -2547,9 +2660,9 @@ def start(rows, which, me, t=None, test=None, saved=None):
                         parts.append(f"{n}, held by {lease.get('name') or lease['session']} since {clock(lease.get('taken', 0))}")
                     elif x:
                         parts.append(f"{n}, wanted first by {x.get('name', '')} (id={x['id']})")
-                when = forecast(cfg, found, entries(), [], t)[("queue", e["id"])]["start"] or t + cfg["slice_minutes"] * 60
+                about = hours(cfg, found, leases(), entries(), t, measured(events()))[1][e["id"]]["startsAbout"]
                 code, msg = QUEUED, (f"{said} waits for {'; '.join(parts)}: starts first when "
-                                     f"{'it frees' if len(parts) == 1 else 'they free'}, ~{clock(when)}")
+                                     f"{'it frees' if len(parts) == 1 else 'they free'}" + (f", {span_words(about)}" if about else ""))
         write_status(rows, t)
     return code, msg
 
