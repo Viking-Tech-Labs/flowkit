@@ -95,13 +95,15 @@ LEFT = re.compile(r"(?:^|\s{2,})Left:\s*(\d+)", re.M)  # a prompt header's slice
 KIND = re.compile(r"(?:^|\s{2,})Kind:\s*([A-Za-z0-9][A-Za-z0-9._-]*)", re.M)  # a prompt header's kind of work
 FOR_TEST = re.compile(r"(?:^|[ \t]{2,})For-test:[ \t]*(.*?)[ \t]*$", re.M)  # the tests of the user's it serves, one a line, to its end
 TEST_ARG = re.compile(r"([A-Za-z0-9][A-Za-z0-9_-]*)#[ \t]*([^#\s·][^·\r\n]*?)[ \t]*(?:·.*)?")  # <queue>#<item>; `·` parts a line's fields
+READY_IN = re.compile(r"(?:^|[ \t]{2,})Ready-in:[ \t]*(\S*)", re.M)  # the minutes from a prompt's launch until what it holds is ready
 STAGING = ("purpose", "serves", "phase", "readyAt", "readyUntil", "steps", "part", "askedAt", "keptAt", "unheard", "overAt")  # what a
-# lease says of the tests its holder serves: the same on every lease of one session
+# lease says of the tests its holder serves: the same on every lease of one session, as is its `estimate` (roughly), which stands without them too
 READY_MINUTES = 60  # how long staged devices wait for the user's Start
 ASK_BEFORE = 15 * 60  # how long before that ends they are asked, once; never before the wait's last quarter
 UNHEARD = ("flowkit: no word from the user since {since}. What you staged for their test waits for their Start no longer: go on as your "
            "brief says; where it says nothing, stop what you started for it and give the devices back (`flowkit-capacity release`).")
 RESULT_MAX = 200  # characters of the user's words a test line's state keeps, and of a part's
+UNLISTED = "this session is not listed by `claude agents`; pass --session <id>"
 SESSION_LINE = re.compile(r"^Session: ([0-9a-f-]{36})\b", re.M)  # a recorded close names its session
 HEADING = re.compile(r"^## (.+?) · \d{4}-\d\d-\d\d", re.M)  # a close section, or the reporter's final report
 PROMISED = re.compile(r"^Next: (?:spawned|started|watching) (.*)$", re.M)  # the sessions a close launched, the watches it registered
@@ -760,7 +762,8 @@ def write_json(path, data):
 
 
 def log(event, t=None, **fields):
-    """One line in capacity/log.jsonl: take, release, free, reclaim, hold, stop, ready, keep, ask, no-start, told, testing, result, prepare, defer."""
+    """One line in capacity/log.jsonl: take, release, free, reclaim, hold, stop, ready, ready-about, keep, ask, no-start, told, testing, result,
+    prepare, defer."""
     state_dir().mkdir(parents=True, exist_ok=True)
     with open(state_dir() / "log.jsonl", "a") as f:
         f.write(json.dumps({"t": round(now() if t is None else t, 3), "event": event, **fields}) + "\n")
@@ -768,7 +771,7 @@ def log(event, t=None, **fields):
 
 def leases():
     """Resource name -> its lease: session, name, story, tree, taken, why (and until for a test hold, STAGING for one
-    that says whose tests it serves)."""
+    that says whose tests it serves, `estimate` for one whose holder said when they will be on it, or when it gives it back)."""
     out = {}
     for path in sorted((state_dir() / "resources").glob("*.json")):
         try:
@@ -894,7 +897,8 @@ def take(rows, sid, names, why="take", t=None, for_test=()):
     when what names imply would make sid's chain one chain too many of a kind with a `cap` (capped).
     for_test: the words of `--for-test` (said_tests), whose tests what sid holds serves: a test is added to
     those it serves, `none` clears them first; on names sid holds already that is all it does. What it takes
-    says what its other leases say (STAGING)."""
+    says what its other leases say (STAGING, `estimate`); an estimate said for the user's test is none of its own check's end, nor the
+    other way round."""
     t = now() if t is None else t
     purpose, tests, stray = said_tests(for_test)
     if stray:
@@ -905,14 +909,15 @@ def take(rows, sid, names, why="take", t=None, for_test=()):
         refresh(rows, t)
         held = leases()
         mine = {n for n, lease in held.items() if lease["session"] == sid}
-        own = staged(held, sid)
+        own = before = staged(held, sid)
         if any(word.strip().lower() == "none" for word in for_test):
             own = {"purpose": "none"}
         if tests:
             serves = own.get("serves", [])
             own = {**own, "purpose": "you", "serves": serves + [test for test in tests if not any(same(test, s) for s in serves)]}
+        drop = ("estimate",) if before and own["purpose"] != before["purpose"] else ()
         if purpose and names <= mine:
-            restage(held, sid, own)
+            restage(held, sid, own, drop)
             write_status(rows, t)
             return 0, f"{', '.join(sorted(names))}{serves_words(own)}"
         mine -= {section.get("checkout") for section in cfg["repos"].values()}  # its launch took it for it
@@ -928,13 +933,14 @@ def take(rows, sid, names, why="take", t=None, for_test=()):
             room = chain and capped(cfg, found, implied(cfg, names), chain["tree"], chain["story"], sid)
             if room:
                 return 1, f"{room}: take it again once one of them is done"
+        said = next(({"estimate": lease["estimate"]} for lease in held.values() if lease["session"] == sid and lease.get("estimate")), {})
         for name in sorted(names - mine):
             write_json(state_dir() / "resources" / f"{name}.json",
-                       {"session": sid, **who, "taken": t, "why": why})
+                       {"session": sid, **who, "taken": t, "why": why, **said})
             log("take", t, resource=name, session=sid, holder=who["name"], why=why,
                 **({"purpose": own["purpose"]} if own else {}))
         if own:
-            restage(leases(), sid, own)
+            restage(leases(), sid, own, drop)
         unleave(names - mine)
         write_status(rows, t)
         down = "".join(f"; {n} was stopped at {clock(m['at'])}, left free: start it first"
@@ -950,12 +956,12 @@ def staged(held, sid):
                  if lease["session"] == sid and lease.get("purpose")), {})
 
 
-def restage(held, sid, own):
-    """Under the lock: own as what every lease of sid says of the tests it serves."""
+def restage(held, sid, own, drop=()):
+    """Under the lock: own as what every lease of sid says of the tests it serves, and none of the keys in drop any more."""
     for name, lease in held.items():
         if lease["session"] == sid:
             write_json(state_dir() / "resources" / f"{name}.json",
-                       {**{k: v for k, v in lease.items() if k not in STAGING}, **own})
+                       {**{k: v for k, v in lease.items() if k not in STAGING and k not in drop}, **own})
 
 
 def sat(own):
@@ -1040,7 +1046,7 @@ def one_line(text, most=RESULT_MAX):
 
 def ready(rows, sid, tests=(), minutes=None, steps="", part="", t=None, starts=False):
     """`ready`, the holder's word that its devices are staged for the user: (exit code, message). With nothing
-    staged a new staging: `readyAt` now, `readyUntil` minutes on, and on the devices every test it serves but
+    staged a new staging: `readyAt` now, `readyUntil` minutes on, what was said of when it would be over (`estimate`), and on the devices every test it serves but
     one with a pass on the hold and one its line has no test left for (to_test); refused when that is none. While one is `ready` or
     `testing` it is that sitting still: its times stay, and of the tests only one never staged goes on the devices. A test
     named in tests goes on them again, its result gone; steps and part replace theirs where given. The line of a test
@@ -1084,12 +1090,48 @@ def ready(rows, sid, tests=(), minutes=None, steps="", part="", t=None, starts=F
         for s in new:
             if line_stage(s["queue"], s["item"]) not in YOURS:
                 testq_set(s["queue"], s["item"], t, state="ready to test", eta="")
-        restage(held, sid, own)
+        restage(held, sid, own, () if sitting else ("estimate",))
+        said = None if sitting else held[mine[0]].get("estimate")
         log("testing" if starts else "ready", t, session=sid, holder=held[mine[0]].get("name", ""), resources=mine,
             serves=own["serves"], readyAt=own["readyAt"], readyUntil=own.get("readyUntil"), part=own.get("part"),
-            taken=min(held[n].get("taken", t) for n in mine))
+            taken=min(held[n].get("taken", t) for n in mine), **({"estimate": said} if said else {}))
         write_status(rows, t)
     return 0, f"{', '.join(mine)}{serves_words(own)}"
+
+
+def roughly(at, t):
+    """An hour somebody said at t for something to come at at, as the range it is good for: its end lies half as long again after at as at
+    lay ahead (said at 14:00 for 14:40: 14:40 to 15:00). `at` is when it was said."""
+    return {"from": at, "to": at + (at - t) / 2, "at": t}
+
+
+def expected(minutes, t):
+    """What a lease says of the `Ready-in:` minutes of a brief launched at t: nothing of a brief without."""
+    return {"estimate": roughly(t + minutes * 60, t)} if minutes else {}
+
+
+def ready_about(rows, sid, at, t=None):
+    """`ready-about <time>`, the holder's own and newer word for what its brief's `Ready-in:` says: the tests it serves will be on its
+    devices then, or, held for its own check, it gives them back then. Kept on all it holds until its next `ready`. (exit code,
+    message), refused where it holds nothing and where none of its tests is still to come."""
+    t = now() if t is None else t
+    with lock():
+        refresh(rows, t)
+        held = leases()
+        mine = sorted(n for n, lease in held.items() if lease["session"] == sid)
+        own = staged(held, sid)
+        if not mine:
+            return 1, "this session holds nothing"
+        if own.get("purpose") == "you" and phase_of(own) != "preparing":
+            return 1, f"{', '.join(mine)}{serves_words(own)}: no test of it is still to be put there"
+        said = roughly(at, t)
+        restage(held, sid, {**own, "estimate": said})
+        log("ready-about", t, session=sid, holder=held[mine[0]].get("name", ""), resources=mine, estimate=said)
+        write_status(rows, t)
+    names = ",".join(mine)
+    return 0, f"{', '.join(mine)}{serves_words(own)}" + (
+        f" · ready {span_words(said)}" if own.get("purpose") == "you" else f" · free {span_words(said)}" if own else
+        f" · {span_words(said)}, shown once it is said whom it is for: `flowkit-capacity take {names} --for-test \"<queue>#<item>\"`, or none")
 
 
 def ready_for(held, test, phases=("ready",)):
@@ -1353,6 +1395,13 @@ def when(t):
     return clock(t) if day == time.strftime("%Y-%m-%d", time.localtime(now())) else f"{day} {clock(t)}"
 
 
+def span_words(hour):
+    """An hour that was said or measured, in a line: `~14:40 to 15:00`, with the date where it is not today's (when)."""
+    low, high = hour["from"], hour["to"]
+    until = clock(high) if high - low < DAY else when(high)
+    return f"~{when(low)}" + (f" to {until}" if until != clock(low) else "")
+
+
 def status_lines(data, rows=None):
     """One line for the slots, then one per kind's cap, repo limit, the restart hold while it is in effect
     (the one set before a restart, else the one after a boot, boot_hold, with the sessions `rows` lists),
@@ -1490,6 +1539,14 @@ def prompt_tests(path):
     return said_tests(FOR_TEST.findall(prompt_head(path)))
 
 
+def prompt_ready_in(path):
+    """The minutes a prompt's `Ready-in:` line says, from the header only, as (minutes, None); (None, its word) for one that is no whole
+    number of them; (None, None) without the line."""
+    said = READY_IN.search(prompt_head(path))
+    word = said and said.group(1)
+    return (int(word), None) if word and re.fullmatch(r"[1-9][0-9]{0,3}", word) else (None, word)
+
+
 def same(a, b):
     return (a["queue"], a["item"]) == (b["queue"], b["item"])
 
@@ -1513,6 +1570,13 @@ def serving(e):
     if purpose or os.path.isfile(path) and not e.get("handed"):
         return purpose, carried(tests, e.get("serves") or [])
     return e.get("purpose"), e.get("serves") or []
+
+
+def ready_in(e):
+    """The minutes queued launch e's brief says its devices take until they are ready (prompt_ready_in), as it reads now; with the prompt
+    gone what the gate read."""
+    path = e.get("prompt") or ""
+    return prompt_ready_in(path)[0] if os.path.isfile(path) else e.get("ready_in")
 
 
 def entries(flying=False):
@@ -1911,7 +1975,9 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
         needs.add(one)
     work = prompt_kind(prompt) if prompt else ""
     purpose, tests, stray = prompt_tests(prompt) if prompt else (None, [], [])
-    for line in [f"For-test: {word} is not <queue>#<item>: ignored" for word in stray] + unlined(tests):
+    minutes, odd = prompt_ready_in(prompt) if prompt else (None, None)
+    for line in [f"For-test: {word} is not <queue>#<item>: ignored" for word in stray] + unlined(tests) + (
+            [] if odd is None else [f"Ready-in: {odd} is no whole number of minutes: ignored"]):
         print(f"capacity: {line}", file=sys.stderr)
     if work and cfg["weights"] and work not in cfg["weights"]:
         print(f"capacity: Kind: {work} has no weight line in {config_path()}: counted as unmarked", file=sys.stderr)
@@ -2025,7 +2091,7 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
                         "over_cap": over_cap, "launcher": me.get("name") or "", "why": why, "eta": start,
                         "work": work, **({"watch": watch} if watch else {}), **({"creator": creator} if creator else {}), **mark,
                         **({"about": about} if about else {}), **({"asked": asked} if asked else {}),
-                        **serves, **({"handed": True} if handed else {}),
+                        **serves, **({"handed": True} if handed else {}), **({"ready_in": minutes} if minutes else {}),
                         **({"retry": t + RETRY, **({"waits": waits} if waits else {"tries": 1})} if forced else {}),
                         **({"held": back[0][0], "retry": t + DAY} if 0 in back else {})})
             log("queue", t, id=seq, name=name, story=story, tree=tree, needs=sorted(needs), why=why, by=by,
@@ -2037,7 +2103,7 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
         kind = "continuation" if cont else "watch launch" if watch else "new chain"
         if dry:
             return 0, f"{kind}{', takes ' + ', '.join(sorted(needs)) if needs else ''}"
-        reserve(pid, tree, story, name, needs, t, sid if cont else None, work, serves)
+        reserve(pid, tree, story, name, needs, t, sid if cont else None, work, {**serves, **expected(minutes, t)})
         went(left_on)
         log("launch", t, name=name, story=story, tree=tree, needs=sorted(needs), kind=kind, by=by,
             repo=repo_of(tree), left=left, launcher=me.get("name") or "", held=held, work=work,
@@ -2049,14 +2115,15 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
 def reserve(pid, tree, story, name, needs, t, closer=None, work="", serves=None):
     """Under the lock: the launching/<pid>.json marker (with the launch's kind of work), and needs
     leased to launch:<pid> (the closer's own leases among them handed over), their build notes gone.
-    serves: whose tests the launch serves (whom), on each lease; what a closer had staged is not: its successor says so."""
+    serves: whose tests the launch serves (whom) and when they will be ready (expected), on each lease; what a closer had staged is not,
+    nor its estimate: its successor says so."""
     write_json(state_dir() / "launching" / f"{pid}.json", {"tree": tree, "story": story, "name": name, "work": work})
     for n in sorted(needs):
         write_json(state_dir() / "resources" / f"{n}.json",
                    {"session": f"{LAUNCH}{pid}", "name": name, "story": story, "tree": tree, "taken": t, "why": "launch",
                     **(serves or {})})
         log("take", t, resource=n, session=f"{LAUNCH}{pid}", holder=name, why="launch",
-            **({"from": closer} if closer else {}), **({"purpose": serves["purpose"]} if serves else {}))
+            **({"from": closer} if closer else {}), **({"purpose": serves["purpose"]} if (serves or {}).get("purpose") else {}))
     unleave(needs)
 
 
@@ -2298,7 +2365,7 @@ def turn(e, t, cfg, found, held, wanted, slot_wait, gap=None):
     write_json(state_dir() / "queue" / f"{e['id']}.json",
                {**{k: v for k, v in e.items() if k != "id"}, "flight": {"pid": pid, "log_at": at, "at": t}, "retry": t + DAY})
     serves = whom(*serving(e))
-    reserve(pid, e["tree"], e.get("story", ""), e.get("name", ""), needs, t, work=work, serves=serves)
+    reserve(pid, e["tree"], e.get("story", ""), e.get("name", ""), needs, t, work=work, serves={**serves, **expected(ready_in(e), t)})
     log("dequeue", t, id=e["id"], name=e.get("name", ""), story=e.get("story", ""), pid=pid,
         waited=round(t - (e.get("queued") or t)), tree=e["tree"], repo=repo_of(e["tree"]),
         left=e.get("left"), gap=None if gap is None else round(min(gap, t - (e.get("queued") or t))),
@@ -3704,6 +3771,12 @@ def until_arg(text, t):
     return None
 
 
+def about_arg(text, t):
+    """until_arg for an hour a session expects: an HH:MM that shows next more than half a day on has just passed, and is none."""
+    at = until_arg(text, t)
+    return None if at and len(text) <= 5 and at - t > DAY / 2 else at
+
+
 def limits(t):
     """Repo -> {delta, until, set}: the slot limits `limit` set that have not run out."""
     try:
@@ -4410,8 +4483,13 @@ def names_arg(values):
 
 
 def test_verb(rows, args):
-    """`ready`, `testing`, `keep`, `result`, `prepare` and `defer` as they were called: (exit code, message); 2 for a wrong call, 4 for a
-    holder that `claude agents` does not list."""
+    """`ready`, `ready-about`, `testing`, `keep`, `result`, `prepare` and `defer` as they were called: (exit code, message); 2 for a wrong
+    call, 4 for a holder that `claude agents` does not list."""
+    if args.cmd == "ready-about":
+        at, sid = about_arg(args.time, now()), args.session or resolve_session(rows)
+        if at is None:
+            return 2, f"ready-about takes a time to come, HH:MM (within half a day) or YYYY-MM-DD HH:MM: {args.time!r}"
+        return ready_about(rows, sid, at) if sid else (4, UNLISTED)
     tests = args.tests if args.cmd == "ready" else [args.test] if args.test else []
     stray = [word for word in tests if not test_arg(word)]
     if stray:
@@ -4437,7 +4515,7 @@ def test_verb(rows, args):
         return 2, f"ready --steps: no file {steps}"
     sid = args.session or resolve_session(rows)
     if not sid:
-        return 4, "this session is not listed by `claude agents`; pass --session <id>"
+        return 4, UNLISTED
     return ready(rows, sid, tests, args.minutes, steps, args.part) if args.cmd == "ready" else testing(rows, {"sessionId": sid})
 
 
@@ -4457,6 +4535,10 @@ def main(argv=None):
     p.add_argument("--minutes", type=int, help=f"how long the devices wait for the user's Start (default {READY_MINUTES})")
     p.add_argument("--steps", default="", metavar="FILE", help="the hand-over the user tests from")
     p.add_argument("--part", default="", metavar="WORDS", help="which part of the test is ready")
+    p.add_argument("--session", help="the holder's session id (default: this session)")
+    p = sub.add_parser("ready-about", help="when the devices this session holds will be staged for the user's test, or, held for its own "
+                       "check, given back: newer than its brief's Ready-in:")
+    p.add_argument("time", metavar="HH:MM", help="its next showing, or YYYY-MM-DD HH:MM")
     p.add_argument("--session", help="the holder's session id (default: this session)")
     p = sub.add_parser("testing", help="the user's Start of a test that is ready: the devices stay with them, no clock runs")
     p.add_argument("test", nargs="?", metavar="QUEUE#ITEM", help="the test they started (default: what this session holds)")
@@ -4703,7 +4785,7 @@ def main(argv=None):
         data = status(rows)
         print(json.dumps(data, indent=2) if args.json else "\n".join(status_lines(data, rows)))
         return 0
-    if args.cmd in ("ready", "testing", "keep", "result", "prepare", "defer"):
+    if args.cmd in ("ready", "ready-about", "testing", "keep", "result", "prepare", "defer"):
         code, msg = test_verb(rows, args)
         print(msg, file=sys.stdout if code in (0, QUEUED) else sys.stderr)
         for e in drain(rows) if args.cmd in ("prepare", "defer") and args.undo and not code else ():  # what it held back may start now
@@ -4722,7 +4804,7 @@ def main(argv=None):
     else:
         sid = ME if getattr(args, "for_", None) else args.session or resolve_session(rows)
         if not sid:
-            print("this session is not listed by `claude agents`; pass --session <id>", file=sys.stderr)
+            print(UNLISTED, file=sys.stderr)
             return 4
         code, msg = take(rows, sid, names, args.why, for_test=args.for_test) if args.cmd == "take" else \
             release(rows, sid, names, left=args.left or "")
