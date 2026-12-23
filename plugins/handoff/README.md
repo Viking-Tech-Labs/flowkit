@@ -1847,7 +1847,8 @@ will serve before it is queued (`purpose` and `serves` in `flowkit-start waiting
   your yes, 15 while a launch hold is set (nothing is kept of the press). Exit 1 for any other reason, which the line says: uncommitted changes where it
   would run, a start the launch queue gave up (the step that left says what to clear), a queue with no such line.
 - `prepare <queue>#<item> --undo` takes the press back while its rig still waits: the launch stands where it stood, and a saved start
-  leaves the queue, waits for its start again and its step is open again; a test the press had ended the putting off of is put off again.
+  leaves the queue, waits for its start again and its step is open again; a test the press had ended the putting off of is put off again,
+  unless `defer` said something of it since the press.
   Exit 1 once the rig has started. A rig that serves several tests has one press, and one undo.
 - **A rig does not start while you are away** (the away flag, from the moment it is set) or out and reachable (`awake`): it
   would put a test on the devices for nobody. It is held back until you are back, whoever launched it, a watch and a chain's own next slice included, and
