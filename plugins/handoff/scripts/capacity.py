@@ -1127,7 +1127,8 @@ def ready_about(rows, sid, at, t=None):
         if not mine:
             return 1, "this session holds nothing"
         if own.get("purpose") == "you" and phase_of(own) != "preparing":
-            return 1, f"{', '.join(mine)}{serves_words(own)}: no test of it is still to be put there"
+            return 1, f"{', '.join(mine)}{serves_words(own)}: " + (
+                "no hour is kept while that sitting runs" if own.get("phase") else "no test of it is still to be put there")
         said = roughly(at, t)
         restage(held, sid, {**own, "estimate": said})
         log("ready-about", t, session=sid, holder=held[mine[0]].get("name", ""), resources=mine, estimate=said)
@@ -2185,7 +2186,8 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
         if why:
             position = len(ahead) + 1
             start = eta(cfg, found, waiting, {"tree": tree, "story": story, "needs": needs, "left": left, "continuation": cont,
-                                              "over_cap": over_cap, "work": work, "watch": watch, **mark, **serves}, t)
+                                              "over_cap": over_cap, "work": work, "watch": watch, **mark, **serves,
+                                              "handed": handed}, t)
             start = max(start, t + RETRY) if forced and start else start
             shown = max(start, after["until"]) if after and start else start  # the hold after a boot floors the time shown alone
             place = f"QUEUED #{position}" + (f", ~{clock(shown)}" if shown else "")

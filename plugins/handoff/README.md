@@ -1812,7 +1812,8 @@ the log measured it, as a range, and never as the end (`until`) of a session's h
   until its own check is done and it gives them back. A queued launch counts from its own start, by its brief as it reads then. A word that is
   no whole number of minutes is named on stderr and ignored.
 - `ready-about <HH:MM>` is the holder's newer word for the same, once the estimate has moved (`YYYY-MM-DD HH:MM` for more than half a day on).
-  Exit 1 where the session holds nothing, or where no test it serves is still to be put on the devices. The next `ready` ends it.
+  Exit 1 where the session holds nothing, while a sitting runs (no hour is kept then), or where no test it serves is still to be put on
+  the devices. The next `ready` ends it.
 - What is said is good for a while past it: half as long again as it lay ahead (said at 14:00 for 14:40: 14:40 to 15:00). After that it is
   `overdue`, and stays the hour it was.
 - A hold for its session's own check ends when that said. One that serves you ends when it is ready plus your part: how long it took before from
