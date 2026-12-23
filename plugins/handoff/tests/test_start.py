@@ -1169,7 +1169,7 @@ class Done(Left):
         saved, lease = self.waiting(), self.lease()
         code, said = self.prepare()
         self.assertEqual(code, 11, said)
-        self.assertRegex(said, r"^id=1 st-s2 waits for phone, held by other-s2 since \d\d:\d\d: starts first when it frees, ~\d\d:\d\d$")
+        self.assertRegex(said, r"^id=1 st-s2 waits for phone, held by other-s2 since \d\d:\d\d: starts first when it frees$")
         entry = json.loads((self.tmp / ".claude" / "capacity" / "queue" / "1.json").read_text())
         self.assertEqual((entry["first"], entry["over_cap"], self.names(), self.ticks()), (True, True, [], [self.KEY]))
         self.assertEqual(self.prepare("--undo"), (0, "id=1 st-s2 left the queue and waits for its start"))
