@@ -1685,6 +1685,11 @@ until a release's notes say they stay, and while they do `version` does not coun
   `plugins/board/tests/fixtures/held.json` has one hold of each state and what the commands below answer. `phase` `ready` is a
   test to do now: ring once per `readyAt`, show `readyUntil` as the time it waits until, and ask again while `askedAt` is set. A
   test line's own `readyAt` is older and another thing: since when it is built.
+- `rig` on each test line, `readyAbout` and `endsAbout` on each of `capacity.resources`, and `held`, `heldUntil`, `pressedAt`, `place` and
+  `startsAbout` on each of `capacity.queue` (new in board 0.29.0 with `handoff` 0.54.0, not yet stable): the session that puts a test on the
+  devices and how near it is, and the hours of what is held and of what waits, each `{"from": <ms>, "to": <ms>, "overdue": <bool>}` or null.
+  Show an hour as its range, say overdue where it says so, and show none for null: nobody knows. The `board` README ("What a To Do page
+  reads") has each; `held.json` has a rig in each state.
 - What an app runs for a test on the devices (new in `handoff` 0.52.0, not yet stable), `<queue>#<item>` one argument. Each
   prints a line on stdout with exit 0, else one on stderr: exit 1 the state does not allow it now (the line says who has the test
   and how far it is), 2 a wrong call, which an older `handoff` answers to a command it does not know as well.
@@ -1700,7 +1705,8 @@ until a release's notes say they stay, and while they do `version` does not coun
   `starts.confirm`); 15 a launch hold is set and nothing is kept of the press; 1 not now, and the line on stderr says why. One that starts a saved session answers once that session is up, as
   `flowkit-start done` does. `--undo` takes the press back while the rig waits, 1 once it started.
   `flowkit-capacity defer <queue>#<item> --until <YYYY-MM-DD HH:MM>`: the test's rig is held back until then, `--undo` ends that; 1
-  no such line, or not put off, 2 a time that is past.
+  no such line, or not put off, 2 a time that is past. The line of an 11 names what it waits for, and the hours only where they are known: the
+  export's `startsAbout` has them too.
 - `source`, `askedAt` and `askError` on every request of a step and on a watch's `request` (new in
   board 0.10.0, not yet stable), with `handoff` 0.31.0, whose watch poller asks GitLab or GitHub,
   about every ten minutes, about each request whose URL an open FOR ME step writes out and no open

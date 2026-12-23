@@ -549,7 +549,7 @@ answer changes.
 |---|---|
 | `at` | when `status.json` was written |
 | `slots`, `used` | how many sessions may run at once and how many do; `used` is `null` when the sessions could not be counted |
-| `queue` | the launches that wait, oldest first: `id`, `name`, `story`, `tree` (the folder it starts in), `needs` (the resources it asked for), `by` (who queued it), `why` (the sentence to show), `queuedAt`, `eta` (when it is expected to start, or `null`; new in 0.19.0, no earlier than `restore.hold`'s `until` while it holds) and `waits`: `null` for a slot or a resource, `restore` while a tmux server may still be restoring its sessions (it resolves by itself), `server` when no tmux server runs (this one is yours to start); new in 0.12.0, and not yet stable, `group`: the part of the line it waits in, `watch` (a watch's launch), `first` (put first by `flowkit-capacity start`), `priority` or `queue` (the rest), in the order the drain takes them: the rows sorted by `group` in that order, then by `id`, are numbered as `flowkit-capacity status` numbers them (a `status.json` of `handoff` 0.33.0 or older has no group: it is worked out from `by` and `first`, and is never `priority`) |
+| `queue` | the launches that wait, oldest first: `id`, `name`, `story`, `tree` (the folder it starts in), `needs` (the resources it asked for), `by` (who queued it), `why` (the sentence to show), `queuedAt`, `eta` (when it is expected to start, or `null`; new in 0.19.0, no earlier than `restore.hold`'s `until` while it holds) and `waits`: `null` for a slot or a resource, `restore` while a tmux server may still be restoring its sessions (it resolves by itself), `server` when no tmux server runs (this one is yours to start); new in 0.12.0, and not yet stable, `group`: the part of the line it waits in, `watch` (a watch's launch), `first` (put first by `flowkit-capacity start`), `priority` or `queue` (the rest), in the order the drain takes them: the rows sorted by `group` in that order, then by `id`, are numbered as `flowkit-capacity status` numbers them (a `status.json` of `handoff` 0.33.0 or older has no group: it is worked out from `by` and `first`, and is never `priority`); new in 0.29.0, `place` is that number, by which your presses on Prepare go first ("What a To Do page reads" below) |
 | `resources` | each declared resource: `name`, `session` (the id of the session that holds it, `me` for a test hold of your own, `null` when free), `holder` (that session's name), `story`, `why`, `since`, `until`, and (new in 0.6.0, not yet stable) `stop`: on a free resource that `handoff`'s minute pass stopped after it sat free (its `stop` line), `{"state": "stopped", "at": <when>, "code": null}`, or `"state": "failed"` with the stop command's `code` in words (`"exit 1"`, `"timeout"`) once it gave up; `null` otherwise, from the first lease after, and once a session ran a command on it without one (a `status.json` of `handoff` 0.25.0 or older has none: `null`). It says what flowkit did, not whether the resource is down now: one you started by hand outside a session still says `stopped` |
 | `stalled` | the names of the sessions the gate counts as stalled |
 
@@ -629,8 +629,26 @@ alone: a session's hold has none.
 A queued launch (`capacity.queue`) has `purpose` and `serves` (`queue` and `item` alone) as well. Take a word you do not know as
 `null`. A `status.json` that an older `flowkit-capacity` wrote, as a session that runs since before the update does at each command,
 has none of it: the board then reads the lease's and the queue entry's own file. A test-queue line's `readyAt` (above) is another
-time: since when it is built. `tests/fixtures/held.json` has one hold of each state, a queued launch that serves two tests and the
-answers of the commands an app calls, built as `todo.json` is.
+time: since when it is built. `tests/fixtures/held.json` has one hold of each state, a queued launch that serves two tests, a rig in each
+state (below) and the answers of the commands an app calls, built as `todo.json` is.
+
+New in 0.29.0, with `handoff` 0.54.0, and not yet stable: who puts a test on the devices, and when (`handoff`'s "When a test is ready, and when a
+device is free" and "Prepare, and a rig that waits for you"). An hour is `{from, to, overdue}`, `from` and `to` in epoch milliseconds, or `null` where nobody
+knows: show none then, never one of your own. `overdue` is true once `to` is past and it has not happened: say so, beside the hour as it was.
+
+| On | Field | Holds |
+|---|---|---|
+| a test-queue line | `rig` | `null`, or the session that brings this test: `{name, session, state, step, queueId, about}`. `state`, the nearest first: `ready` or `testing` (this test is on the devices, with no result yet); `preparing` (a session holds devices for it, or its launch is on its way); `queued` (`queueId` is the `id` of its row in `capacity.queue`); `saved` (a session a close left for you to start, the newest whose brief names this test); and `preparing` again for a session on whose devices it failed, which may bring it back. A session that was told you did not start gives the devices back and is none. `session` is its id, `null` before there is one. `step` is the `key` of the open step that ends in `Starts: <name>`, whatever the `state`, so that you show the step and the test once. `about` is when the test should be on the devices, `null` once it is, and for a saved rig and one held back |
+| a resource | `readyAbout` | while `phase` is `preparing`: when the tests it serves will be on it |
+| a resource | `endsAbout` | when its session gives it back; `null` for a hold that says nothing, and for one that serves you until three of your tests have been measured. It is no `until`: the device is not free for being past it |
+| a queued launch | `held`, `heldUntil` | `away` (you are away, or out and reachable: it waits until you are back), `snoozed` (you put a test of its off, until `heldUntil`), or `null` |
+| a queued launch | `pressedAt` | when you pressed Prepare for it: offer Undo while it is set |
+| a queued launch | `place` | its place in the whole line, those held back counted. The next for a device is the first by `place` that is not `held` among those whose `needs` name it |
+| a queued launch | `startsAbout` | when it starts; `null` behind a hold whose end nobody knows (say "after" its holder). `eta` stays, one guess, and is `null` for one held back that nobody can place |
+
+A `status.json` that an older `flowkit-capacity` wrote has none of these. The board then reads from the leases and the queue entries what they have
+(the hour a holder said, a press, the mark of one held back) and works the `place` out; the rest is `null`, which is "not known". A hand-over's
+`queuePlace` is the same `place`.
 
 A step has four more:
 
