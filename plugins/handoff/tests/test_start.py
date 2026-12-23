@@ -1167,6 +1167,8 @@ class Done(Left):
     def test_prepare_of_a_saved_rig_that_has_to_wait_puts_it_next_and_undo_saves_it_again(self):
         self.rig()
         saved, lease = self.waiting(), self.lease()
+        ties = self.tmp / ".claude" / "capacity" / "testq.json"
+        ties.write_text(json.dumps({"st-s2": {"story": "st", "item": "Login form"}}))  # `testq set --launch st-s2`
         code, said = self.prepare()
         self.assertEqual(code, 11, said)
         self.assertRegex(said, r"^id=1 st-s2 waits for phone, held by other-s2 since \d\d:\d\d: starts first when it frees$")
@@ -1174,6 +1176,7 @@ class Done(Left):
         self.assertEqual((entry["first"], entry["over_cap"], self.names(), self.ticks()), (True, True, [], [self.KEY]))
         self.assertEqual(self.prepare("--undo"), (0, "id=1 st-s2 left the queue and waits for its start"))
         self.assertEqual((self.waiting(), self.ticks()), (saved, []), "as before the press, its to-do open")
+        self.assertEqual(json.loads(ties.read_text()), {"st-s2": {"story": "st", "item": "Login form"}}, "and the line it moves tied to it still")
         self.assertRegex(self.story().read_text(), r"\n> dropped st-s2 · \S+ \S+ · by you\n\Z")
         lease.unlink()
         self.assertEqual(self.prepare(), (0, "started st-s2 for Login form"), "and pressed again it starts")
