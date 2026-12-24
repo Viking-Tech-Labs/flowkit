@@ -198,6 +198,43 @@ def open_work(work, now):
     return [w for w in work if w[3] is None or w[3] > now]
 
 
+def calls(rows):
+    """What the lines call by name, for a reader that has met the work itself: ({task id: call}, [call]),
+    the calls that ran on as background work, by the id background() has for each, and those with no
+    result yet, the oldest first. A call is {"tool", "title", "command", "at"}: `title` is what it says of
+    itself (a command's or an agent's description, a workflow's or a skill's name; "" for nothing),
+    `command` a Bash command's text, `at` when it was made. A subagent's own transcript reads the same. A
+    call the user interrupted, or one the model wrote another message after, is over though its result
+    was never written."""
+    tasks, running = {}, {}
+    for row in rows:
+        kind = row.get("type")
+        if kind == "call-started" and row.get("toolUseId"):  # written as it starts, before the message that makes it
+            running.setdefault(row["toolUseId"], [None, call(row.get("name"), row.get("input"), stamp(row))])
+        elif kind == "assistant":
+            message = (row.get("message") if isinstance(row.get("message"), dict) else {}).get("id")
+            running = {k: v for k, v in running.items() if None in (v[0], message) or v[0] == message}
+            for block in blocks(row):
+                if block.get("type") == "tool_use":
+                    running[block.get("id")] = [message, call(block.get("name"), block.get("input"), stamp(row))]
+        elif kind == "user":
+            done = [b for b in blocks(row) if b.get("type") == "tool_result"]
+            if not done and any(str(b.get("text") or "").startswith(INTERRUPTED) for b in blocks(row)):
+                running = {}
+            of = [running.pop(b.get("tool_use_id"), None) for b in done]
+            got = row.get("toolUseResult") if isinstance(row.get("toolUseResult"), dict) else {}
+            task = got.get("backgroundTaskId") or got.get("agentId") or got.get("resumedAgentId") or got.get("taskId")
+            if of and of[0] and task:  # an agent a message took up again keeps the title it was started with
+                tasks.setdefault(task, {**of[0][1], "title": of[0][1]["title"] or str(got.get("workflowName") or "")})
+    return tasks, [v[1] for v in running.values()]
+
+
+def call(tool, given, at):
+    given = given if isinstance(given, dict) else {}
+    title = next((given[k] for k in ("description", "name", "skill", "summary") if isinstance(given.get(k), str) and given[k].strip()), "")
+    return {"tool": tool, "title": title, "command": str(given.get("command") or ""), "at": at}
+
+
 def look(path, start, cache):
     """{"line": the last line of the newest real reply, "work": background()} of the transcript at `path`
     since `start`, kept in the JSON file `cache` by path, size, mtime, start and READER; None where the
