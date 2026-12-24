@@ -3297,7 +3297,7 @@ def restart_cost(live, launches, held, table, restores, asker, unknown, t):
     def lose(s, what, title, since):
         lost.append({**{k: s[k] for k in ("name", "sessionId", "kind")}, "what": what, "title": title, "since": since})
 
-    for s, title, since, works in commands(live, table, t):
+    for s, title, since, works, *_ in commands(live, table, t):
         if works:
             lose(s, "command", title, since)
         else:
@@ -3404,41 +3404,46 @@ def lasted(seconds):
 
 def commands(live, table, t):
     """The shell commands of the live sessions and their subagents, in the foreground or not, from
-    `table` (processes()): [(the session's entry of `live`, its title, when it started, whether it works)].
-    A shell Claude Code started (SHELL_CHILD) is a child of the session's process. Not a Monitor's, whose
-    stdout is a pipe (outputs()): the restore has it armed again; nor the one this process runs in. A
+    `table` (processes()): [(the session's entry of `live`, its title, when it started, whether it works, its id,
+    whether its call has no result yet: one in the foreground)]. A command is a child of the session's process whose
+    stdout is a task's file (outputs()), a shell or the program it became: a shell whose last command takes its place shows
+    no snapshot any more. Where no stdout is known it is a shell Claude Code started (SHELL_CHILD). Not a Monitor's, whose
+    stdout is a pipe: the restore has it armed again; nor the one this process runs in. A
     command works when its process tree, the children that ended too, used a CPU second for each
     minute of its age, its first minute a whole one: a test run or a build does, a wait or a dev server
     does not. Its title is the call's description, else its command's first characters: the call
-    whose task id its stdout names, else the one with no result yet whose text the shell runs."""
+    whose task id its stdout names, else the one with no result yet whose text the shell runs. Its id is that task's,
+    else `<pid>@<its start>`."""
     children, above, pid = {}, set(), os.getpid()
     for each, (parent, *_) in table.items():
         children.setdefault(parent, []).append(each)
     while pid in table and pid not in above:
         above.add(pid)
         pid = table[pid][0]
-    found = [(s, pid) for s in live for pid in children.get(s["pid"], []) if SHELL_CHILD.search(table[pid][3]) and pid not in above]
+    found = [(s, pid) for s in live for pid in children.get(s["pid"], []) if pid not in above]
     where, forks, out = outputs([pid for _, pid in found]), {}, []
+    if where is None:
+        found = [(s, pid, None) for s, pid in found if SHELL_CHILD.search(table[pid][3])]
+    else:  # one with no task's file is a Monitor, a server of the session's own, or it ended meanwhile
+        found = [(s, pid, task.group(1)) for s, pid in found if (task := TASK_OUTPUT.search(where.get(pid, "")))]
 
     def tree(pid):
         return [pid] + [p for child in children.get(pid, []) if child != pid for p in tree(child)]
 
-    for s, pid in found:
-        if where is not None and pid not in where:
-            continue  # it ended meanwhile
-        task = TASK_OUTPUT.search(where[pid]) if where is not None else None
-        if where is not None and not task:
-            continue
+    for s, pid, task in found:
         _, age, _, line = table[pid]
-        call = call_of(s["calls"], task and task.group(1), line)
+        calls = s["calls"]
+        call = call_of(calls, task, line)
         if call is None and s["path"]:
             if s["sessionId"] not in forks:
-                forks[s["sessionId"]] = fork_calls(s["path"], t - max(table[p][1] for x, p in found if x is s) - FORKS_BACK)
-            call = call_of(forks[s["sessionId"]], task and task.group(1), line)
+                forks[s["sessionId"]] = fork_calls(s["path"], t - max(table[p][1] for x, p, _ in found if x is s) - FORKS_BACK)
+            calls = forks[s["sessionId"]]
+            call = call_of(calls, task, line)
         if call and call["tool"] == "Monitor":
             continue  # told by its text, where no stdout is known
         title = one_line(call["title"]) or one_line(call["command"], 60) if call else ""
-        out.append((s, title or "a command", t - age, sum(table[p][2] + ended_cpu(p) for p in tree(pid)) >= max(age, 60) / 60))
+        out.append((s, title or "a command", t - age, sum(table[p][2] + ended_cpu(p) for p in tree(pid)) >= max(age, 60) / 60,
+                    task or f"{pid}@{round(t - age)}", any(call is c for c in calls[1])))
     return out
 
 
