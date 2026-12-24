@@ -4653,7 +4653,7 @@ def need_lock():
 
 def need_read(sid):
     """What a session waits for, its needs file: {"story", "id", "key", "name", "session", "at", "text" (the step's one
-    line)}, "nudged" once it was told to close, and "say" (with "mine" for the user's own) while the line of a Done
+    line)}, "pid" (its process, by which the minute's look knows it gone), "nudged" once it was told to close, and "say" (with "mine" for the user's own) while the line of a Done
     waits to be typed; None for none, or for a file that is not one."""
     try:
         rec = json.loads((NEEDS / f"{sid}.json").read_text())
@@ -4786,7 +4786,7 @@ def need(story):
         with path.open("a", encoding="utf-8") as f:
             f.write(("\n" if data and not data.endswith(b"\n") else "") + line + "\n")
         rec = {"story": slug, "id": step_id(slug, text), "key": f"{slug}|{name}|{step_words(step_head(text))}", "name": name,
-               "session": sid, "at": time.time(), "text": step_head(text)}
+               "session": sid, "pid": row["pid"], "at": time.time(), "text": step_head(text)}
         need_put(sid, rec)
     print(f"need: {rec['id']}")
     print(f"key: {rec['key']}")
@@ -4807,20 +4807,27 @@ def users_test_on(sid):
 
 
 def needs_pass():
-    """The minute tick's look at the to-dos sessions wait for. A file whose session is gone goes. A session whose to-do was
+    """The minute tick's look at the to-dos sessions wait for. A file whose session is gone for certain goes (one whose
+    sessions file was met half-written is looked at again). A session whose to-do was
     ticked, dropped or left out by any road but `flowkit-start done` is told so (need_over), or given the line of a Done
     that could not be typed at once (`say`, the user's own noted as `done` notes it), and its file goes once the line
-    went in: it has not sat at its prompt since. A session that is idle with its to-do open NEED_WAIT minutes after the later of the to-do's writing and
-    its last turn's end, or while the user is away, is told once to close with it, but for one with a test of theirs on
-    its devices, which a close would take from them. Each is tried again every minute until the line went in."""
+    went in: it has not sat at its prompt since. A session at its prompt (idle, or with a Monitor of its own) with its
+    to-do open NEED_WAIT minutes after the later of the to-do's writing and its last turn's end, or while the user is away
+    and types nothing to it (`need`'s own rule), is told once to close with it, but for one with a test of theirs on its
+    devices, which a close would take from them. Each is tried again every minute until the line went in."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import capacity
     rows, away, now = {row["sessionId"]: row for row in sessions()}, away_since(), time.time()
     for path in sorted(NEEDS.glob("*.json")):
         with need_lock():
             rec, row = need_read(path.stem), rows.get(path.stem)
-            if rec is None or row is None:
+            if rec is None:
                 path.unlink(missing_ok=True)
+                continue
+            if row is None:  # gone for certain, or its sessions file was met half-written: then the next pass looks again
+                left = session_left(rec.get("pid"), path.stem)
+                if left or left is False and not alive(rec["pid"]):
+                    path.unlink(missing_ok=True)
                 continue
             state = need_state(rec)
             if state != "open":
@@ -4836,11 +4843,12 @@ def needs_pass():
                 elif not refused.startswith("no answer"):
                     told_drop(note)
                 continue
-            if rec.get("nudged") or row.get("status") != "idle":
+            if rec.get("nudged") or row.get("status") not in ("idle", "shell"):  # at its prompt, a Monitor of its own or none (at_rest)
                 continue
-            if not away and (now - max(rec["at"], capacity.last_touch(row) or 0) < NEED_WAIT * 60 or users_test_on(path.stem)):
+            off = away and not present(path.stem)
+            if not off and (now - max(rec["at"], capacity.last_touch(row) or 0) < NEED_WAIT * 60 or users_test_on(path.stem)):
                 continue
-            why = ("the user is away, so nobody marks it done" if away else f"nobody marked it done in {NEED_WAIT} minutes")
+            why = ("the user is away, so nobody marks it done" if off else f"nobody marked it done in {NEED_WAIT} minutes")
             _, refused = send(row, f"flowkit: your to-do {rec['text']!r} waits and {why}: close now (/handoff:close) with it "
                               "under FOR ME, ended in `Starts: <next session>`, so that your slot and what you hold are free "
                               "and the user's Done starts that session")
