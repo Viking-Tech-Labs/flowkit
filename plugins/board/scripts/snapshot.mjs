@@ -297,6 +297,13 @@ for (const a of agents ?? []) {
   const record = json(text(`${root}/flowkit/refused/${a.sessionId}.json`))
   if (record?.pid === a.pid) refusals.set(a.sessionId, { record, pid: a.pid })
 }
+// Since when each live session sits at its prompt, and its last words (handoff's handoff.py): a session resumed since keeps them.
+const stopped = new Map()
+for (const a of agents ?? []) {
+  if (typeof a?.sessionId !== 'string' || !/^[\w.-]+$/.test(a.sessionId)) continue
+  const record = json(text(`${root}/flowkit/stopped/${a.sessionId}.json`))
+  if (record?.session === a.sessionId) stopped.set(a.sessionId, record)
+}
 // The sessions that only keep watches (handoff's capacity.py writes running.json, Claude Code its own record of
 // each process), and the sessions from before the boot with the last restore's run and the hold after the boot
 // (restart-hold-off lifts it): no transcript is read.
@@ -323,6 +330,7 @@ const beside = {
   forge: json(text(`${root}/flowkit/requests.json`)),
   retries,
   refusals,
+  stopped,
   // the restart hold, as handoff's capacity.py reads it: void once the machine has booted since
   restartHold: restartHoldOf(
     text(`${root}/capacity/restart-hold`),

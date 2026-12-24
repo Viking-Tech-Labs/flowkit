@@ -1507,6 +1507,61 @@ export const refusedOf = (record: unknown, pid: number | undefined): SessionRefu
 }
 type Refusal = { record: unknown; pid: number }
 
+// The sessions that wait for a step, by its key (handoff's `need`): for each step of the board, the newest need of its id with
+// no close of that session's name below its line, while the step is open and that session is live. The export's `neededBy`,
+// and what the Pane says beside a step.
+export type NeededBy = { session: string; name: string }
+export const neededOf = (stories: readonly Story[] | undefined, snap: Snapshot, ticks: Ticks | undefined): Map<string, NeededBy> => {
+  const live = new Set([...snap.cards.flatMap(c => c.chips), ...snap.loose].filter(c => c.state !== 'ended').map(c => c.id))
+  const found = new Map<string, NeededBy>()
+  for (const card of snap.cards) {
+    const story = stories?.find(s => s.name === card.story)
+    if (story?.needs === undefined) continue
+    const needs = [...story.needs].reverse().map(w => ({ ...w, id: idOf(card.story, w.text) }))
+    for (const step of card.steps) {
+      const id = idOf(card.story, step.text)
+      const w = needs.find(n => n.id === id)
+      if (w === undefined || ticks?.[step.key] === true || !live.has(w.session)) continue
+      if (!story.sections.slice(w.after).some(x => !x.isFinal && x.name === w.name)) found.set(step.key, { session: w.session, name: w.name })
+    }
+  }
+  return found
+}
+
+// A task's session that sits at its prompt with nobody told, by its id: since when (`stoppedAt`, epoch milliseconds) and
+// what it said last (`lastWords`), from handoff's record (~/.claude/flowkit/stopped/<session id>.json, which its Stop hook
+// writes at the end of a turn and its prompt hook takes away at a line of the user's or another session's; its times in
+// seconds). `since` is the first turn's end after such a line: a turn that a notice started moves it not. None for a session
+// at work or asking (one that only keeps watches, `free`, sits there), a story's reporter, one with a close of its name
+// since its launch (its newest `> launched` line, or its start where that is earlier: a session resumed since has started
+// again), and one that something else says already: a to-do it waits for (`needed`), a limit, an error or a refused command
+// (`isHeld`). The export's two fields, and the Pane's grey row once STOPPED_MS have passed.
+export const STOPPED_MS = 10 * 60_000
+export type Stopped = { stoppedAt: number; lastWords: string | null }
+export const stoppedOf = (
+  stories: readonly Story[] | undefined,
+  snap: Snapshot,
+  records: ReadonlyMap<string, unknown> | undefined,
+  needed: ReadonlyMap<string, NeededBy>,
+  free: (id: string) => boolean,
+  isHeld: (id: string) => boolean,
+): Map<string, Stopped> => {
+  const waiting = new Set([...needed.values()].map(n => n.session))
+  const found = new Map<string, Stopped>()
+  for (const card of snap.cards) {
+    const story = stories?.find(s => s.name === card.story)
+    for (const c of card.chips) {
+      const { since, words } = objOf(records?.get(c.id))
+      if (typeof since !== 'number' || !Number.isFinite(since) || c.isReporter || waiting.has(c.id) || isHeld(c.id)) continue
+      if (c.state !== 'idle' && !(c.state === 'working' && free(c.id))) continue
+      const launchedAt = (story?.launched ?? []).filter(l => l.name === c.name).pop()?.at ?? Infinity
+      if (closedOf(story, { name: c.name, startedAt: Math.min(c.startedAt ?? 0, launchedAt) }) !== null) continue
+      found.set(c.id, { stoppedAt: Math.round(since * 1000), lastWords: typeof words === 'string' && words.trim() !== '' ? words : null })
+    }
+  }
+  return found
+}
+
 // capacity/restart-hold, which `flowkit-capacity restart-hold on` writes (handoff's capacity.py, restart_hold):
 // {at, by}, `at` in epoch milliseconds, while the file is there and not older than the last boot (`booted`,
 // epoch milliseconds; unknown, it holds), else null. A file that does not parse counts from its own time.
@@ -1705,7 +1760,7 @@ export const watchesLabel = (n: number): string => `free, ${n} ${n === 1 ? 'watc
 // status.json as it was parsed, whatever it holds, requests.json likewise, the pending records of the answer channel, the
 // parked panes, the ticks of a ticks file that could be read, with their times, drops and titles,
 // every test queue, <name>.tests.md, by its name, the retry record and the refusal record of each live session's
-// process by its id, the restart hold, the watches of each session that only keeps watches by its id (freeWatchesOf), and the restore.
+// process by its id, the record of each live session that sits at its prompt, the restart hold, the watches of each session that only keeps watches by its id (freeWatchesOf), and the restore.
 export type Beside = {
   workspaces?: readonly string[]
   filed?: ReadonlyMap<string, string>
@@ -1715,6 +1770,8 @@ export type Beside = {
   forge?: unknown
   retries?: ReadonlyMap<string, Retry>
   refusals?: ReadonlyMap<string, Refusal>
+  // handoff's record of each session that sits at its prompt, by its id (stoppedOf)
+  stopped?: ReadonlyMap<string, unknown>
   restartHold?: RestartHold | null
   free?: ReadonlyMap<string, number>
   restore?: Restore | null
@@ -1879,6 +1936,8 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
     const n = c.state === 'working' ? (beside.free?.get(c.id) ?? 0) : 0
     return n > 0 ? { state: 'idle', watches: n } : { watches: null }
   }
+  const needed = neededOf(stories, snap, beside.ticks)
+  const stopped = stoppedOf(stories, snap, beside.stopped, needed, id => (beside.free?.get(id) ?? 0) > 0, id => limit(id) !== null || refused(id) !== null)
   // A test's task: the story whose name its item's first word is, or starts with before a `-`
   // (guest-notice-4242-s1 is guest-notice-4242's), the longest such; null for none.
   const taskOf = (item: string): string | null => {
@@ -2201,15 +2260,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
                   checkedAt: seen.checkedAt,
                 }
           const id = idOf(card.story, s.text)
-          // the session that waits for it (handoff's `need`): the newest need of its id with no close of that session's
-          // name below its line, while the step is open and that session is live
-          const waits = [...(story?.needs ?? [])].reverse().find(w => idOf(card.story, w.text) === id)
-          const isWaited =
-            waits !== undefined &&
-            beside.ticks?.[s.key] !== true &&
-            story?.sections.slice(waits.after).some(x => !x.isFinal && x.name === waits.name) !== true &&
-            sessions.some(x => x.chip.id === waits.session && x.chip.state !== 'ended')
-          const neededBy = waits !== undefined && isWaited ? { session: waits.session, name: waits.name } : null
+          const neededBy = needed.get(s.key) ?? null
           const step = { ...s, id, ...marks(s), askedBy, message: messageOf(headOf(s.text)), parts, origin, checked: said, starts: startsOf(s), neededBy }
           if (beside.ticks === undefined) return step
           const ticked = beside.ticks[s.key] === true
@@ -2228,7 +2279,16 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
           }
         }),
         workspace,
-        sessions: chips.map(c => ({ ...c, workspace, limit: limit(c.id), refused: refused(c.id), closedAt: closedOf(story, c), ...freed(c) })),
+        sessions: chips.map(c => ({
+          ...c,
+          workspace,
+          limit: limit(c.id),
+          refused: refused(c.id),
+          closedAt: closedOf(story, c),
+          stoppedAt: stopped.get(c.id)?.stoppedAt ?? null,
+          lastWords: stopped.get(c.id)?.lastWords ?? null,
+          ...freed(c),
+        })),
         forMeFrom: (story === undefined ? [] : listing(cutOf(story))).reverse().find(s => s.forMe.length > 0)?.name ?? null,
         members: [
           ...new Set([

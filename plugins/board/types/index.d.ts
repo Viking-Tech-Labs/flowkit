@@ -188,6 +188,10 @@ export type Snapshot = {
   restore?: Restore
   // by step key, the saved session a step holds while it waits for its start
   starts?: Record<string, string>
+  // by step key, the running session that waits for the step (handoff's `need`)
+  needed?: Record<string, string>
+  // by session id, a task's session that sits at its prompt with nobody told: since when, and what it said last
+  stopped?: Record<string, { stoppedAt: number; lastWords: string | null }>
 }
 
 declare module 'claude-code' {

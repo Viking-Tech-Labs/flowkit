@@ -3,6 +3,8 @@ import type { CommandRunInput, EngineInterface, Register } from 'claude-code'
 
 import type { CapacityStatus, Card, Chip, Snapshot } from '../types'
 import {
+  STOPPED_MS,
+  aboutLine,
   age,
   buildSnapshot,
   capacityLines,
@@ -14,15 +16,20 @@ import {
   isCarryDue,
   isShown,
   isStoryFile,
+  limitOf,
   mergeTicks,
+  neededOf,
   openSteps,
   parkedOf,
   pruneTicks,
+  refusedOf,
   restoreLine,
   restoreOf,
+  rolesOf,
   sessionLines,
   stateLabel,
   stateWord,
+  stoppedOf,
   storyLines,
   watchLines,
   watchesOf,
@@ -33,12 +40,14 @@ import {
   waitingOf,
   watchesLabel,
 } from './model'
-import type { Agent, Stats, Story, Ticks, Waiting } from './model'
+import type { Agent, NeededBy, Stats, Stopped, Story, Ticks, Waiting } from './model'
 
 const PANE = 'board'
 // A card with more steps than this lists the open ones only, until its button shows all.
 const CAP = 5
 const REFRESH_MS = 8000
+// Characters of a stopped session's last words in its row, of which the Pane shows what fits its width.
+const LAST_WORDS = 200
 const TESTS = '.tests.md'
 const TICKS = 'flowkit/board-ticks.json'
 // A launch waits for its story's lock, for its session to be listed and for its link: minutes at most.
@@ -212,6 +221,38 @@ const sessionsOf = async ($: EngineInterface, root: string, agents: readonly Age
   return restore === null ? { free } : { free, restore }
 }
 
+// The tasks' sessions that sit at their prompt with nobody told, by id (stoppedOf), from handoff's records: a session's
+// retry and refusal records are read where it has one of these, and a coordinator is none, whatever story names it.
+const stoppedIn = async (
+  $: EngineInterface,
+  root: string,
+  agents: readonly Agent[] | undefined,
+  stories: readonly Story[] | undefined,
+  snap: Snapshot,
+  needed: ReadonlyMap<string, NeededBy>,
+): Promise<Map<string, Stopped>> => {
+  const record = async (path: string): Promise<unknown> => {
+    try {
+      return JSON.parse((await soft($.fs.read(`${root}/flowkit/${path}`))) ?? '') as unknown
+    } catch {
+      return undefined
+    }
+  }
+  const records = new Map<string, unknown>()
+  const held = rolesOf(await record('sessions.json'))
+  await Promise.all(
+    (agents ?? []).map(async a => {
+      const id = a.sessionId ?? ''
+      const stopped = id === '' ? undefined : await record(`stopped/${id}.json`)
+      if (stopped === undefined) return
+      records.set(id, stopped)
+      const [limit, refused] = await Promise.all([record(`retry/${id}.json`), record(`refused/${id}.json`)])
+      if (limitOf(limit, a.pid, snap.at, false, undefined) !== null || refusedOf(refused, a.pid) !== null) held.add(id)
+    }),
+  )
+  return stoppedOf(stories, snap, records, needed, id => (snap.free?.[id] ?? 0) > 0, id => held.has(id))
+}
+
 // Everything the board and the text commands draw from: the sessions, the story files, the stats the
 // status line writes, the ticks. A part that cannot be read leaves the rest.
 const gather = async ($: EngineInterface): Promise<World> => {
@@ -267,7 +308,12 @@ const gather = async ($: EngineInterface): Promise<World> => {
   if (found !== undefined && Object.keys(found.free).length > 0) snap.free = found.free
   if (found?.restore !== undefined) snap.restore = found.restore
   snap.starts = Object.fromEntries([...heldOf(loaded?.stories ?? [], snap, waiting ?? [])].map(([key, w]) => [key, w.name]))
-  return { snap, files: loaded?.files, held: marked, marks: mergeTicks(marked.text, marked.store, marked.base).ticks }
+  const marks = mergeTicks(marked.text, marked.store, marked.base).ticks
+  const needed = neededOf(loaded?.stories, snap, marks)
+  if (needed.size > 0) snap.needed = Object.fromEntries([...needed].map(([key, w]) => [key, w.name]))
+  const stopped = await soft(stoppedIn($, root, agents, loaded?.stories, snap, needed))
+  if (stopped !== undefined && stopped.size > 0) snap.stopped = Object.fromEntries(stopped)
+  return { snap, files: loaded?.files, held: marked, marks }
 }
 
 const refresh = async ($: EngineInterface): Promise<void> => {
@@ -350,6 +396,13 @@ const chipLine = (c: Chip, now: number, free?: Record<string, number>): string =
   ]
     .filter(part => part !== '')
     .join(' · ')
+
+// "st-s1 · stopped 25m ago · The build runs…": its last words on one line, cut where the Pane ends.
+const stoppedLine = (c: Chip, snap: Snapshot): string => {
+  const { stoppedAt = snap.at, lastWords = null } = snap.stopped?.[c.id] ?? {}
+  const watches = c.state === 'working' ? (snap.free?.[c.id] ?? 0) : 0
+  return [c.name, `stopped ${age(snap.at - stoppedAt)} ago`, watches > 0 ? watchesLabel(watches) : '', aboutLine(lastWords ?? '', LAST_WORDS)].filter(part => part !== '').join(' · ')
+}
 
 const answer = (work: Promise<string>): Promise<{ text: string }> =>
   work.then(
@@ -444,8 +497,11 @@ export const register: Register = on => {
 
     const card = (c: Card) => {
       const open = openSteps(c, marks)
-      const live = c.chips.filter(chip => chip.state === 'working' || chip.state === 'needs-you')
-      const idle = c.chips.filter(chip => chip.state === 'idle')
+      // ten minutes at its prompt with nobody told: a grey row with its last words, in place of its line among the rest
+      const stopped = c.chips.filter(chip => snap.at - (snap.stopped?.[chip.id]?.stoppedAt ?? Infinity) >= STOPPED_MS)
+      const others = c.chips.filter(chip => !stopped.includes(chip))
+      const live = others.filter(chip => chip.state === 'working' || chip.state === 'needs-you')
+      const idle = others.filter(chip => chip.state === 'idle')
       const isFull = c.steps.length <= CAP || wide[c.story] === true
       const listed = isFull ? c.steps : open.slice(0, CAP)
       return (
@@ -475,6 +531,11 @@ export const register: Register = on => {
               idle at the prompt: {idle.map(chip => chip.name).join(', ')}
             </Text>
           )}
+          {stopped.map(chip => (
+            <Text key={`stopped:${chip.id}`} dimColor wrap="truncate-end">
+              ○ {stoppedLine(chip, snap)}
+            </Text>
+          ))}
           {c.tests.length > 0 && (
             <Box flexDirection="column" marginTop={1}>
               <Text weight="bold">TEST QUEUE</Text>
@@ -496,6 +557,7 @@ export const register: Register = on => {
               {listed.flatMap(step => {
                 const isDone = marks[step.key] === true
                 const name = snap.starts?.[step.key]
+                const waits = isDone ? undefined : snap.needed?.[step.key]
                 const note = notes[step.key]
                 hot += 1
                 return [
@@ -520,6 +582,7 @@ export const register: Register = on => {
                       </Button>
                     )}
                   </Box>,
+                  ...(waits === undefined ? [] : [<Text key={`waits:${step.key}`} dimColor>{`    ${waits} waits for this`}</Text>]),
                   ...(note === undefined ? [] : [<Text key={`note:${step.key}`} color="warning">{note}</Text>]),
                 ]
               })}
