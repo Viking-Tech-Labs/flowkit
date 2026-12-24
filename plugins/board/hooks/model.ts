@@ -3310,6 +3310,7 @@ export const CHECK_VERSION = 1
 export const CHECK_MAX = 150
 const SINCE_MAX = 8
 const NEXT_MAX = 80
+const SAID_MAX = 3
 
 type Exported = ReturnType<typeof exportOf>
 type ExportedStep = Exported['stories'][number]['steps'][number]
@@ -3321,10 +3322,12 @@ export type Named = { name: string; state: SessionState; at: number | null }
 // where nothing is there, undefined where what is there is no file (a folder), which the check is not told of.
 export type NamedFile = { path: string; isThere: boolean; isChanged: boolean | null; holds: string[] | null; lacks: string[] | null }
 export type Look = (path: string) => { modified: number; text: string | null } | null | undefined
-export type DigestStep = Pick<ExportedStep, 'key' | 'text' | 'from' | 'at' | 'requests' | 'watch' | 'later' | 'parts'> & {
+// `said`: what the user wrote about the step since it was written, the last SAID_MAX, in their own words: a session's are none.
+export type DigestStep = Pick<ExportedStep, 'key' | 'text' | 'from' | 'at' | 'requests' | 'after' | 'watch' | 'later' | 'parts'> & {
   n: number
   story: string
   title: string | null
+  said: { at: number; text: string }[]
   sessions: Named[]
   files: NamedFile[]
 }
@@ -3415,6 +3418,17 @@ const requestWords = (r: DigestStep['requests'][number]): string =>
       : r.source === 'forge'
         ? `${r.ref} ${r.state} (as the forge answered flowkit ${stampOf(r.seenAt ?? 0)}; no watch looks at it)`
         : `${r.ref} ${r.state} (as ${r.seenBy} saw it ${stampOf(r.seenAt ?? 0)}; ${r.watched ? 'it still watches' : 'that watch has ended'})`
+// What a step waits for, in the same words, and whether it can be done now: a request that merged is what came first, not the step.
+const afterWords = (after: DigestStep['after']): string =>
+  after
+    .map(a =>
+      a.request !== null
+        ? requestWords(a.request)
+        : a.step !== null
+          ? `the step "${a.step.text ?? a.words}", ${a.open ? 'still open' : 'which is over'}`
+          : `"${a.words}", which nothing here can tell`,
+    )
+    .join('; ') + (after.some(a => a.open) ? ': it still waits' : ': it can be done now')
 const sessionWords = (x: Named): string => `${x.name} ${x.state}${x.at === null ? '' : ` ${stampOf(x.at)}`}`
 const FILE_LINE_MAX = 80
 const spans = (lines: readonly string[]): string => lines.map(l => `\`${cut(l, FILE_LINE_MAX)}\``).join(', ')
@@ -3482,7 +3496,9 @@ const textOf = (digest: Omit<Digest, 'text'>): string => {
       lines.push('', `${s.n}. (from ${s.from}, ${stampOf(s.at)}${watch}) ${s.text}`)
       if (s.title !== null) lines.push(`   Its title now: ${s.title}`)
       if (s.parts === null && s.watch === null) lines.push('   Parts: none yet.')
+      for (const said of s.said) lines.push(`   The user wrote ${stampOf(said.at)}: "${said.text}"`)
       if (s.requests.length > 0) lines.push(`   Requests: ${s.requests.map(requestWords).join('; ')}`)
+      if (s.after.length > 0) lines.push(`   Waits for: ${afterWords(s.after)}`)
       if (s.sessions.length > 0) lines.push(`   Sessions: ${s.sessions.map(sessionWords).join('; ')}`)
       if (s.later.length > 0) lines.push(`   Can wait: ${s.later.join(', ')}`)
       if (s.files.length > 0) lines.push(`   Files: ${s.files.map(fileWords).join('; ')}`)
@@ -3494,7 +3510,8 @@ const textOf = (digest: Omit<Digest, 'text'>): string => {
 // The digest of an export: its open steps, or those of the keys asked for that are open, numbered in its
 // order up to CHECK_MAX, each with the sessions its text names; each of their stories with the sections
 // after the oldest of its steps' sections; the keys asked for that are no open step, and the open steps
-// past the limit; and the same in words. `stories` are the files the export was built from.
+// past the limit; and the same in words. `stories` are the files the export was built from, `threads` the questions kept
+// beside them, for the user's own words about a step (by nobody else, and not Ask's own question).
 // The sessions a text names, each once, with its state (knownOf).
 export const namerOf = (stories: readonly Story[], exported: Exported): ((text: string) => Named[]) => {
   const known = knownOf(stories, exported)
@@ -3505,7 +3522,7 @@ export const namerOf = (stories: readonly Story[], exported: Exported): ((text: 
     NAMES === null ? [] : [...new Set([...text.matchAll(NAMES)].map(m => m[0]))].map(n => known.get(n)).filter((s): s is Named => s !== undefined)
 }
 
-export const digestOf = (exported: Exported, stories: readonly Story[], keys?: readonly string[], look?: Look): Digest => {
+export const digestOf = (exported: Exported, stories: readonly Story[], keys?: readonly string[], look?: Look, threads?: ReadonlyMap<string, Thread>): Digest => {
   const named = namerOf(stories, exported)
   const asked = keys === undefined ? undefined : new Set(keys)
   const isOpen = (step: ExportedStep): boolean => (step as { ticked?: boolean }).ticked !== true && (asked === undefined || asked.has(step.key))
@@ -3526,7 +3543,12 @@ export const digestOf = (exported: Exported, stories: readonly Story[], keys?: r
         from: step.from,
         at: step.at,
         title: title ?? null,
+        said: (threads?.get(card.story)?.questions ?? [])
+          .filter(q => q.by === null && q.at >= step.origin.at && q.steps.includes(step.id) && q.text !== ASK_QUESTION)
+          .slice(-SAID_MAX)
+          .map(q => ({ at: q.at, text: aboutLine(q.text) })),
         requests: step.requests,
+        after: step.after,
         watch: step.watch,
         later: step.later,
         parts: step.parts,
@@ -3606,6 +3628,8 @@ How to read the facts:
 - A request's state is what a watch last saw of it or, for a request no watch looks at, what the forge last answered flowkit. merged and closed are facts. open is as last seen, and once that watch has ended it may be old. unknown means nothing could tell: no watch looked at it and the forge has not answered, or flowkit could not ask (why is given): never answer done on that ground alone.
 - A session that is closed wrote its close; working, needs-you and idle run now; ended stopped without a close; watching and watch-ended are a watch's; pending waits for the user to start it; discarded was dropped; named is only named.
 - What a section's words say is no proof that something happened; the states are.
+- A step's The user wrote is the user's own word about it, and ground: where it says that the thing was done, answer done; where it says that it is not wanted or no longer applies, outdated. A question or a plan of theirs is ground for neither.
+- A step's Waits for is what has to come first, and no part of what the step asks: a request that merged there, or a step that is over, means that the step can be done now, never that it is done.
 - Where the digest says that which sessions run now is not known, a task's state and a session's are no ground for done or outdated: answer unsure where nothing else decides.
 - A step that can wait (waits, optional, nothing-now) is not outdated for waiting.
 - A line of a watch is never outdated: answer done when a later section shows that what it reports was dealt with, else keep or unsure. An alarm stands whatever becomes of its request.
@@ -3789,6 +3813,7 @@ export const factsOf = (digest: Omit<Digest, 'text'>, stories: readonly Story[])
     steps.set(s.key, [
       `step|${s.key}|${s.at}`,
       ...s.requests.filter(r => r.state !== 'unknown').map(r => `req|${s.key}|${r.url ?? r.ref}|${r.state}`),
+      ...(s.said ?? []).map(w => `said|${s.key}|${w.at}`),
       ...(digest.isAgentsKnown ? s.sessions.map(x => `ses|${s.key}|${x.name}|${live(x.state)}`) : []),
       ...(s.files ?? []).map(f => `file|${s.key}|${f.path}|${f.isThere}|${f.isChanged}|${(f.holds ?? []).join('\u0000')}`),
     ])
@@ -3893,6 +3918,7 @@ export const askTextOf = (ask: {
     `From: ${step.origin.name}, ${ORIGIN_WORDS[step.origin.kind]}, ${stampOf(step.origin.at)}. It is ${isTicked ? 'ticked' : 'open'} on the To do list.`,
   ]
   if (step.requests.length > 0) lines.push(`Requests: ${step.requests.map(requestWords).join('; ')}`)
+  if (step.after.length > 0) lines.push(`Waits for: ${afterWords(step.after)}`)
   if (ask.sessions.length > 0) lines.push(`Sessions: ${ask.sessions.map(sessionWords).join('; ')}`)
   // its heading as parseStory reads one: a close's name may have a title before it and an aside after it
   const name = step.origin.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

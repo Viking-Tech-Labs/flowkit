@@ -1399,6 +1399,41 @@ class ToDoCheck(unittest.TestCase):
                          {"version": 1, "ticks": {BY_HAND: True}}, "the digest writes nothing")
         self.assertFalse((self.tmp / "args").exists(), "and starts no session")
 
+    def test_the_digest_tells_what_a_step_waits_for_apart_and_what_the_user_wrote_about_it(self):
+        """A request that a step waits for and that merged makes the step ready, and never reads as done; the user's own words about
+        a step are given as theirs, no session's are, nor any from before it was written."""
+        self.world()
+        self.fake(self.said(""))
+        story = self.claude / "stories" / "sign.md"
+        parts = "\n   What happened: a.\n   Why you: b.\n   What to do: c.\n   What to expect: d."
+        steps = f"1. Tag the release.{parts}\n   After: {MR}/12\n2. Order the signs.{parts}\n3. Hang the signs.{parts}\n"
+        story.write_text(f"## sign-s1 · 2026-12-07 10:00\nNext: none\n\nFOR ME\n{steps}", encoding="utf-8")
+        tag, order, hang = (f"sign|sign-s1|{line} the {what}." for line, what in (("tag", "release"), ("order", "signs"), ("hang", "signs")))
+        ids = {s["key"]: s["id"] for st in self.run_json("snapshot")["stories"] for s in st["steps"]}
+        story.write_text(story.read_text(encoding="utf-8") + f"   After: {MR}/12\n   After: #{ids[order]} Order the signs.\n   After: the landlord's yes\n", encoding="utf-8")
+        at = 1796641200000  # 2026-12-07 11:00
+        say = lambda n, text, **more: {"kind": "question", "id": f"0000000{n}", "at": at + n, "filed": at + n, "text": text, "steps": [ids[order]], "via": "hand",
+                                       "by": None, "name": "coord", "session": "x", **more}
+        (self.claude / "stories" / "sign.thread.jsonl").write_text("".join(json.dumps(row) + "\n" for row in (
+            say(1, "Say it before it was written.", at=at - 86400000), say(2, "It is ordered.", by="shop-s2"), say(3, "I ordered two\non Monday."),
+            say(4, "Is it raining?", steps=[]), say(5, "What is this step about, and what should I do about it?", via="ask"),
+            {"kind": "reply", "id": "00000003", "at": at + 9, "filed": at + 9, "text": "Done then.", "name": "coord", "session": "x"})))
+        digest = self.run_json("digest", tag, order, hang)
+        told = {s["key"]: s for s in digest["steps"]}
+        self.assertEqual([(told[key]["requests"], [a["open"] for a in told[key]["after"]]) for key in (tag, order, hang)],
+                         [([], [False]), ([], []), ([], [False, True, True])], "a request waited for is none the step asks about")
+        self.assertEqual([told[key]["said"] for key in (tag, order, hang)], [[], [{"at": at + 3, "text": "I ordered two on Monday."}], []])
+        merged = f"{MR}/12 merged (as app!12#2 saw it 2026-12-07 14:00; that watch has ended)"
+        for line in (f"   Waits for: {merged}: it can be done now", '   The user wrote 2026-12-07 11:00: "I ordered two on Monday."',
+                     f"   Waits for: {merged}; the step \"Order the signs.\", still open; \"the landlord's yes\", which nothing here can tell: it still waits"):
+            self.assertIn(f"\n{line}\n", digest["text"])
+        self.assertNotIn("Requests: ", digest["text"])
+        for never in ("It is ordered.", "Done then.", "before it was written", "raining", "What is this step about"):
+            self.assertNotIn(never, digest["text"])
+        self.fake(self.said("Tag it."))
+        self.run_json("ask", tag)
+        self.assertIn(f"\nWaits for: {merged}: it can be done now\n", (self.tmp / "read").read_text(), "a question about the step is told so too")
+
     def test_the_digest_tells_of_each_file_a_step_names_and_a_change_of_one_is_news_to_the_automatic_run(self):
         """Decision 189: for each path a step's What to do names, the digest says whether the file is there, whether it
         changed since the step and which of the step's lines in backticks it holds; a change of that is news to `check
