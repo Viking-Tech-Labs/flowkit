@@ -343,6 +343,7 @@ session's start.
 
 New in 0.56.0: an entry has `config`, the session's `CLAUDE_CONFIG_DIR` as it spells it, `null` when
 it has none: which login the session runs on ("Two logins on one config folder"), for `restart-check`.
+Only the session's own start writes it: a background session, which its launcher registers, has none.
 
 New in 0.15.1: a launch writes that file too. Before `flowkit-spawn` types a launch into a pane it
 writes, under the pane, the story the pane was opened for and when the launch was typed; the

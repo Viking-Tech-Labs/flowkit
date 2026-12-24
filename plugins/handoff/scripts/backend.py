@@ -581,7 +581,7 @@ def alive(pid):
     return True
 
 
-def register(sid, backend, place, story="", adhoc=False, pid=None, inside=(), workspace="", role="", asked=False, config=None):
+def register(sid, backend, place, story="", adhoc=False, pid=None, inside=(), workspace="", role="", asked=False, config=False):
     """A session's own entry, written at its start (a resume is one), or None: the place is the
     session's whose process is one of `inside`, the processes this one was started from (a
     `claude -p` a session runs), and it registers nothing. What was noted for the session stays.
@@ -596,7 +596,9 @@ def register(sid, backend, place, story="", adhoc=False, pid=None, inside=(), wo
     another process (a resume) keeps it too, but for a role given and a workspace `asked` for
     (flowkit-launch's own words), which count as a tag does. A session that becomes a listed
     workspace's coordinator is its only one (sole()). `config` is the session's CLAUDE_CONFIG_DIR as
-    it is spelled, None when it has none: which login it runs on, on a folder two logins share."""
+    it is spelled, None when it has none: which login it runs on, on a folder two logins share. Only
+    the session's own start knows it: registered from outside it (a background session), the entry
+    says nothing of its login, and keeps what it said itself."""
     now = time.time()
 
     def change(doc):
@@ -616,7 +618,7 @@ def register(sid, backend, place, story="", adhoc=False, pid=None, inside=(), wo
                 del entries[other]
         before = entries.get(sid, {})
         entry = entries[sid] = {**was, **before, "backend": backend, "place": place, "story": story, "adhoc": adhoc,
-                                "pid": pid, "at": int(now), "config": config}
+                                "pid": pid, "at": int(now), **({} if config is False else {"config": config})}
         record = doc["places"].pop(f"{backend} {place}", None) or {}
         tags = {"workspace": workspace, "role": role}
         if "story" in record:

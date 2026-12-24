@@ -485,7 +485,7 @@ A session's entry is written at its start and kept for a day after its process w
 runs, `story` which story it was started for (`""` outside one, and for a one-off, which has
 `"adhoc": true`), `born` when its launch was typed. New in 0.56.0, and not yet stable: `config`, its
 `CLAUDE_CONFIG_DIR` as it spells it, `null` when it has none, which is the login it runs on; an entry
-written before has no such key. `places` holds what a launch wrote for a place
+written before has no such key, nor has a background session's, which its launcher writes. `places` holds what a launch wrote for a place
 no session has registered in yet; since 0.19.0 with `name`, the session it starts there, and `by`,
 the launcher's pid, which make the place that launch's while the launcher runs and for three
 minutes from `born`. Stable to read: those keys, with those meanings. New in 0.22.0, and not
