@@ -19,7 +19,7 @@ export type Agent = {
   waitingFor?: string | null
   pid?: number
 }
-export type Stats = { ctx_pct?: number | null; cost_usd?: number | null }
+export type Stats = { ctx_pct?: number | null; cost_usd?: number | null; model_id?: string | null; updated?: string | null }
 export type Limit = { kind: string; percentUsed: number; resetsAt?: string }
 export type Ticks = Readonly<Record<string, true>>
 
@@ -967,6 +967,11 @@ const stateOf = (a: Agent): Chip['state'] => {
   return a.status === 'waiting' ? 'needs-you' : a.status === 'busy' ? 'working' : 'idle'
 }
 
+// The exact model a session runs, as its status line last recorded it. A record from before the session's process began says
+// nothing (the resume may have named another model), and neither does one with no time.
+const modelOf = (a: Agent, st: Stats | undefined): string | undefined =>
+  typeof st?.model_id === 'string' && Date.parse(st.updated ?? '') >= Math.floor((a.startedAt ?? 0) / 1000) * 1000 ? st.model_id || undefined : undefined
+
 const chipOf = (a: Agent, stats: ReadonlyMap<string, Stats>, reporter: string): Chip => {
   const st = stats.get(a.sessionId ?? '')
   const state = stateOf(a)
@@ -977,6 +982,7 @@ const chipOf = (a: Agent, stats: ReadonlyMap<string, Stats>, reporter: string): 
     detail: state === 'needs-you' ? (a.waitingFor ?? undefined) : state === 'ended' ? (a.state ?? 'ended') : undefined,
     ctx: st?.ctx_pct == null ? undefined : Math.round(st.ctx_pct),
     cost: st?.cost_usd == null ? undefined : st.cost_usd,
+    model: modelOf(a, st),
     startedAt: a.startedAt,
     repo: (a.cwd ?? '').split('/').pop() || undefined,
     cwd: a.cwd || undefined,
@@ -2623,6 +2629,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
         workspace,
         sessions: chips.map(c => ({
           ...c,
+          model: c.model ?? null,
           workspace,
           limit: limit(c.id),
           refused: refused(c.id),
@@ -2662,7 +2669,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
         })),
       }
     }),
-    loose: snap.loose.map(c => ({ ...c, workspace: named(beside.filed?.get(c.id)), limit: limit(c.id), refused: refused(c.id), ...freed(c) })),
+    loose: snap.loose.map(c => ({ ...c, model: c.model ?? null, workspace: named(beside.filed?.get(c.id)), limit: limit(c.id), refused: refused(c.id), ...freed(c) })),
     testQueues: (beside.queues ?? []).map(q => {
       const tests = linesOf(q.tests, q.name)
       const story = stories?.some(s => s.name === q.name) === true ? q.name : null

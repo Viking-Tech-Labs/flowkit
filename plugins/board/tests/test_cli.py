@@ -295,7 +295,7 @@ class BoardCommand(unittest.TestCase):
         self.assertEqual((story["story"], story["state"], story["why"], story["forMeFrom"], story["members"]),
                          ("a", "running", "a-s2 working", "a-s1", ["a-report", "a-s1", "a-s2"]))
         self.assertEqual(story["sessions"], [{"id": "x1", "name": "a-s2", "state": "working", "ctx": 34,
-                                              "cost": 2.5, "repo": "app", "cwd": "/w/app", "isReporter": False,
+                                              "cost": 2.5, "model": None, "repo": "app", "cwd": "/w/app", "isReporter": False,
                                               "workspace": "default", "limit": None, "refused": None, "closedAt": None,
                                               "stoppedAt": None, "lastWords": None, "watches": None}])
         self.assertEqual(story["steps"], [{"key": KEY, "text": "Push main.", "from": "a-s1", "at": STEP_AT, **MARKS, "ticked": False,
@@ -345,7 +345,8 @@ class BoardCommand(unittest.TestCase):
             (self.claude / "stories" / f"{name}.tests.md").write_text(text, encoding="utf-8")
         for folder in ("session-stats", "flowkit", "capacity"):
             (self.claude / folder).mkdir()
-        (self.claude / "session-stats" / f"{S2}.json").write_text('{"ctx_pct": 33.6, "cost_usd": 2.5}')
+        (self.claude / "session-stats" / f"{S2}.json").write_text(
+            '{"ctx_pct": 33.6, "cost_usd": 2.5, "model_id": "claude-opus-5-5", "updated": "2026-08-14T10:30:00Z"}')
         (self.claude / "flowkit" / "sessions.json").write_text(json.dumps(ENTRIES))
         (self.claude / "flowkit" / "handovers.jsonl").write_text("".join(json.dumps(  # an hour ago: a hand-over shows for 7 days
             {"id": hid, "at": int(time.time() * 1000) - 3600000 + n * 60000, "session": "66666666-5555-5555-5555-555555555555",

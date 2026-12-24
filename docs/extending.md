@@ -1965,6 +1965,10 @@ until a release's notes say they stay, and while they do `version` does not coun
   session with one gets neither a line box nor Stop: `flowkit-session tell` and `stop` refuse it on
   the same rule. Every case is one of `plugins/handoff/tests/fixtures/closed.json`, which the
   board's tests read too.
+- `model` on every session in `stories[].sessions` and `loose` (new in board 0.32.0, not yet stable): the exact id of the
+  model the session is set to, also while a fallback model answers, as `handoff`'s status line last wrote it into
+  `session-stats/<session id>.json` (`model_id`, for example `claude-opus-5-5`); `null` with no such record and with one from before the session's process began, never a guess.
+  It says nothing of newer versions: a session on an older one of a family than another live session is the reader's to tell.
 - `stoppedAt` and `lastWords` on every session in `stories[].sessions` (new in board 0.30.0, not yet
   stable), with `handoff` 0.55.0: a task's session that sits at its prompt with nobody told of it. Since
   when, epoch milliseconds (the end of its first turn after the last line you or another session sent it: a

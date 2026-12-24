@@ -7,6 +7,7 @@ export type Chip = {
   detail?: string
   ctx?: number
   cost?: number
+  model?: string
   startedAt?: number
   repo?: string
   cwd?: string
