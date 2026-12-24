@@ -1442,6 +1442,18 @@ Refused, with nothing written, exit 1 and one line that says why:
 - while you are away and typed nothing to the session in the last five minutes, as a question is
   denied then: the words say to close with the step under FOR ME, ended in `Starts: <next session>`.
 
+Your Done reaches it. `flowkit-start done <step>` with the step's key or its id, which is what an app's
+button runs, ticks the step and types `Done by me: "<its one line>"` into the session, with your answer
+after it where `--answer <one line>` gave one, and the session goes on. A session that takes no line now
+(it asks something, a line half typed stands in its box) is not told and the step stays open; the command
+says why ([docs/extending.md](../../docs/extending.md#flowkit-start-a-start-by-a-program)). A tick by any
+other road, a drop, or a Final report that leaves the step out reaches the session within a minute, from
+the tick, as a line of flowkit's. Nothing takes the step off by itself: a prompt you type into the
+session meanwhile comes to it with one line that names the open to-do and how to mark it done, since what
+you wrote may be about something else. A session that marks another one's to-do done (a coordinator that
+took your word) is named in the line; the waiting session's own `flowkit-start done` ticks the step and
+types nothing.
+
 The step stays a to-do like any other: no close removes it, and a close of the same session may list
 the same words again, now ended in `Starts:` (the same step, the same key; one that is ticked is not
 listed again). What ends is the wait: at the step's tick, at that session's close, or when the
@@ -2982,8 +2994,9 @@ flowkit-start session <workspace> --kind <kind> (--story <slug> | --single) [<pr
 flowkit-start waiting                             the sessions a close left for you to start
 flowkit-start found                               the coordinators outside a workspace, and what each launched
 flowkit-start next <name>                         one of them, on the rung its close picked
-flowkit-start done <step key>…                    the to-do that holds one of them, marked done: the
-                                                  session starts (new in 0.49.0)
+flowkit-start done <step>…                        the to-do that holds one of them, marked done: the
+                                                  session starts (new in 0.49.0); one a running
+                                                  session waits for: that session is told (new in 0.55.0)
 flowkit-start todo-walk [<workspace>]             a walkthrough of the To Do list, one at a time
                                                   (new in 0.39.0, "Walk Me Through" below)
 flowkit-start tmux <workspace>                    the workspace's tmux server, by your own tmux_cmd
