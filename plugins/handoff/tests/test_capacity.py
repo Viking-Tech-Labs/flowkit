@@ -4792,6 +4792,18 @@ class Capacity(unittest.TestCase):
         self.assertEqual(cost["text"], 'real work is lost: the agent "Check the build", 25 minutes in, would have to start over (a), and 2 more; '
                                        "1 session is cut off and carries on by itself (a)")
 
+    def test_a_forked_skill_in_the_foreground_and_an_agent_at_a_prompt_are_work_too(self):
+        rows = self.cost_world("a", "b", "c", status="busy", transcripts={
+            "a": [tool_use(T - 1200, "Skill", "t1", skill="code-review", args="xhigh")],
+            "b": [tool_use(T - 900, "Agent", "t1", description="Port the tests")],
+            "c": [tool_use(T - 30, "Skill", "t1", skill="queue"), tool_result(T - 30, "t1", success=True)]})
+        rows[1]["status"] = "waiting"  # its agent asks for a permission
+        cost = self.costs(rows)[0]
+        self.assertEqual([(x["name"], x["what"], x["title"], T - x["since"]) for x in cost["lost"]],
+                         [("a", "agent", "code-review", 1200), ("b", "agent", "Port the tests", 900)],
+                         "a skill that runs in the session has its result at once; a forked one is an agent with none yet")
+        self.assertEqual((cost["level"], [(s["name"], s["what"]) for s in cost["cut"]]), ("work", [("a", "turn"), ("b", "question"), ("c", "turn")]))
+
     def test_restart_check_tells_work_from_what_waits_or_serves(self):
         rows = self.cost_world("a", "b", transcripts={
             "a": [tool_use(T - 3000, "Bash", "t1", command="npm start", description="Start the server"), tool_result(T - 3000, "t1", backgroundTaskId="b1"),
