@@ -74,9 +74,12 @@ close in the same four blocks:
   three parts, add the fourth, `What to expect:`, last. A step may end in one line more,
   `Starts: <name>`: a saved session waits for that step and starts when the user marks it done. Copy
   that line with the rest, last and alone on its line; a list that leaves such a step out leaves
-  its session with nothing to start it. A step of your own (several folded into one) has the same
+  its session with nothing to start it. Copy the `Replaces:`, `After:` and `Unlocks:` lines above it
+  with their step too, as they stand. A step of your own (several folded into one) has the same
   four parts, each label on a line of its own indented three spaces, and holds the one session that
-  the steps it folds held; steps that hold two sessions stay two:
+  the steps it folds held; steps that hold two sessions stay two. Where you fold two steps into
+  one, the new one says `Replaces: #<id>` for each, a line each, the ids from `flowkit-board thread
+  <slug> --brief`:
 
       1. Approve the importer's plan.
          What happened: st-s2 wrote the plan and saved the prompt of the slice after it.

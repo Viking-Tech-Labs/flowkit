@@ -283,6 +283,20 @@ queue gave up leave the start the same way: `Next: pending <name>` and one step 
 <name>`. From 0.49.0 no step of any section holds a line that starts or resumes a session or adds a
 watch; one from before may.
 
+New in handoff 0.56.0 and board 0.31.0, and not yet stable: a FOR ME step may say what it does to other
+to-dos, each on a line of its own under `What to expect:`, indented as it is, above `Starts:`:
+`Replaces: <step>` and `After: <what>` (a line for each) and `Unlocks: <one sentence>`. `handoff.py
+record` writes a step that such a line names as `#<id> <its one line>` (`<story>#<id> …` for another
+task's) and a request as its URL, so a reader takes an id or a URL at the start of an `After:` as that
+step or request and anything else as words; it never looks a step up by its words. A step's `key` and
+`id` are the same with these lines and without. A close also says what became of a to-do that it does
+not replace, outside FOR ME, a list's `- ` in front or not: `Withdrawn: <step> — <why>` (over without
+being done) and `Stands: <step>` (yours to do still). They are written as the session wrote them and no
+reader takes them: `record` acts on them once, and what a reader sees is the drop (the `handoff`
+README, "What a close writes"; the `board` README, "What a step says of others"). Where a close has no
+`Did:` line, a task's page shows its first DONE item as what it did, so these stand behind DONE's items
+or under OPEN. The cases are `ties` in `plugins/handoff/tests/fixtures/for-me.json`.
+
 New in handoff 0.51.0, and not yet stable: a close's header may carry `Did: <one sentence>`, under its
 `Resume:` line: what that session did for the task, in words for whoever comes back to it.
 
@@ -1894,6 +1908,9 @@ until a release's notes say they stay, and while they do `version` does not coun
   New in board 0.29.0, not yet stable: `drop`, who dropped it and why, `{"at", "by", "why"}`, `null` for a step that is
   not dropped: `at` its `tickedAt`, `by` the session that did, `null` for you, `why` its line, `null` where nothing was
   said. `dropped` stays the boolean it is.
+  New in board 0.31.0, not yet stable: `drop.with`, and on every step `after` (what it waits for), `placed`,
+  `before` (the steps that wait for it), `unlocks`, `replaces` (the steps it took the place of) and `order` (which to
+  do first); `requests` leaves out what an `After:` names (the board README, "What a step says of others").
 
 One whole export is `plugins/board/tests/fixtures/snapshot.json`, which the board's tests assert:
 build your reader's tests from it.
@@ -1927,6 +1944,14 @@ More verbs, new and not yet stable too (the `board` README has each in full):
   join (a coordinator is of none); another's (else `refused`, `why` `chain`) within five minutes of a line of yours to that session, or with
   `"handover": "<id>"`, a hand-over of yours to it. Your own drop is refused for none of this (the board README,
   "A session's drop").
+  New in board 0.31.0, and not yet stable: `apply`'s `drop` takes `"with": "<step id>"`, the step that takes its
+  place; a session's drop is refused too (`why` `kept`) where you put the step back or chose Keep since it was
+  written; and `apply --dry-run -` answers the same and writes nothing. `flowkit-board after <step id> [<what>]…`
+  sets what an open step waits for (the board README, "`flowkit-board after`"). Both keep their part of the ticks'
+  file, by the step's `id`: `after` and `putBack`. `putBack` notes your own untick alone: not a session's, and not
+  one of flowkit's, which runs `untick` with `FLOWKIT_BOARD_BY=flowkit` and no `CLAUDECODE` to open again what it
+  had ticked for a Done that came to nothing. A program of yours that unticks on its own, not on your press, sets
+  that variable too.
 - `flowkit-board digest`, `check` and `apply` (new in board 0.9.0) are the To Do Check. `digest` prints
   the open FOR ME steps (every step that is not ticked, or those of the keys given) numbered, each with
   what happened since it was written: its story's state and the sections after it, the state of each
