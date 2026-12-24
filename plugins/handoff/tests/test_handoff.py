@@ -512,6 +512,7 @@ class Handoff(unittest.TestCase):
     def test_record_writes_a_step_another_names_by_its_id_and_a_request_by_its_url(self):
         record, ids, mr = self.tied()
         plan, sam, tag = ids["Approve plan."], ids["Send plan"], ids["Tag release."]
+        ticks = self.tmp / "claude" / "flowkit" / "board-ticks.json"  # taken away before a close that names by words a step an earlier one took off
         for wrote, stands in (
                 ("Replaces: Approve the plan.", f"Replaces: #{plan} Approve the plan."),
                 ("Replaces: 2.  send SAM the plan.", f"Replaces: #{sam} Send Sam the plan"),  # case, spacing, a number, the full stop
@@ -529,8 +530,10 @@ class Handoff(unittest.TestCase):
                 ("After: !12 and the review", "After: !12 and the review"),  # no request alone
                 ("After: the next release", "After: the next release"),
                 ("Unlocks: Send Sam the plan", "Unlocks: Send Sam the plan")):
+            ticks.unlink(missing_ok=True)
             self.assertEqual(record(wrote), [stands], wrote)
         # several, in any order, one over two lines and one in bold; a step of the same close, whose own label is in bold
+        ticks.unlink(missing_ok=True)
         bold = PARTS.replace("What to expect:", "**What to expect:**")
         self.assertEqual(
             record("Unlocks: the docs", "After: Say it", "**After:** the release notes", "   and the review", "Replaces: Approve the plan",
@@ -549,13 +552,13 @@ class Handoff(unittest.TestCase):
     def test_record_refuses_a_line_that_names_no_step_two_steps_or_the_step_itself(self):
         record, ids, _ = self.tied()
         for line, why in (
-                ("Replaces: the old plan", "no step that st lists above this close has that line"),
+                ("Replaces: the old plan", "no open step that st lists above this close has that line"),
                 ("Replaces: Approve", "two whole ones at least"),
-                ("Replaces: !12", "no step that st lists above this close has that line"),
+                ("Replaces: !12", "no open step that st lists above this close has that line"),
                 ("Replaces: Send Sam the", f"its words begin more than one step: #{ids['Send plan']} 'Send Sam the plan', #{ids['Send once.']} 'Send Sam the bill, once.'"),
                 ("After: Send Sam", "its words begin more than one step"),
-                ("Replaces: Send Sam the pl", "no step that st lists above this close has that line"),  # whole words
-                ("Replaces: Say it", "no step that st lists above this close"),  # this close's own is not above it
+                ("Replaces: Send Sam the pl", "no open step that st lists above this close has that line"),  # whole words
+                ("Replaces: Say it", "no open step that st lists above this close"),  # this close's own is not above it
                 ("Replaces: #0123456789", "no list of st has a step of that id above this close"),
                 ("After: #0123456789", "no list of st has a step of that id"),
                 ("After: shop#0123456789", "no list of shop has a step of that id"),
@@ -573,6 +576,8 @@ class Handoff(unittest.TestCase):
             self.assertIsInstance(said, str, line)
             self.assertIn(f"FOR ME step 'Tag the release.' says `{line}{'' if ' ' in line else ' '}`: ", said)
             self.assertIn(why, said, line)
+        # at the margin it is no step's line: no reader takes it, so nothing would come of it
+        self.assertIn("FOR ME has `Replaces:` at the margin, where no reader takes it", record(more="Replaces: Approve the plan\n"))
 
     def test_record_refuses_steps_that_would_wait_for_each_other(self):
         record, ids, _ = self.tied()
@@ -670,6 +675,12 @@ class Handoff(unittest.TestCase):
         self.assertEqual(record(says=f"Withdrawn: #{plan} the plan of st-s1 — he has it", more=report), [
             f"not taken off: #{plan} Send Sam the plan. (no list has it any more)", self.STAND.format(1),
             f"- #{book} Book the photographer for the shop page — on the third of May. · Final report, 2026-12-07 10:30"])
+        # words name an open step alone: those of one that is over stay words to an `After:`, and settle nothing
+        over = {"ticks": {key: True}, "at": {key: at}}
+        self.assertEqual(record(f"Paint the fence.{PARTS}\n   After: Send Sam the plan", **over)[0],
+                         "waits for words, which nothing ends but `flowkit-board after`: Paint the fence. · After: Send Sam the plan")
+        self.assertIn("no step that st lists above this close has that id, and no open one that line", record(says="Withdrawn: Send Sam the plan — he has it", **over))
+        self.assertIn("no open step that st lists above this close has that line", record(f"Paint the fence.{PARTS}\n   Replaces: Send Sam the plan", **over))
         # the dash of a step's own one line is no reason's, and what follows an id is not held against the step's words
         self.assertEqual(record(says="Withdrawn: Book the photographer for the shop page — on the third of May. — she said — yes\n"
                                 f"Withdrawn: #{plan} the plan, as sent — he has it")[:2],
@@ -678,6 +689,10 @@ class Handoff(unittest.TestCase):
         # a step that ends in the same start takes the place of one that holds it
         self.assertEqual(record(f"Approve st-s9 at opus/xhigh.{PARTS}\n   Replaces: #{held}\n   Starts: st-s9")[0],
                          f"replaced: #{held} Approve st-s9 at opus/max.")
+        # and where that `Starts:` ends the line of what the step says of another, it stays the step's last words
+        self.assertEqual(record(f"Approve st-s9 at opus/xhigh.{PARTS}\n   Replaces: #{held}\n   After: Send Sam the plan Starts: st-s9")[0],
+                         f"replaced: #{held} Approve st-s9 at opus/max.")
+        self.assertIn(f"   After: #{plan} Send Sam the plan. Starts: st-s9\n", self.story.read_text())
         # words an `After:` waits for are said, since nothing ends them
         said = record(f"Paint the fence.{PARTS}\n   After: the rain\n   After: Send Sam the plan\n   After: https://gitlab.com/g/p/-/merge_requests/3\n   Unlocks: the party")
         self.assertEqual(said, ["waits for words, which nothing ends but `flowkit-board after`: Paint the fence. · After: the rain",
@@ -694,9 +709,9 @@ class Handoff(unittest.TestCase):
                 ({**done("Withdrawn: Send Sam the plan — he has it"), "putBack": {plan: int(time.time() * 1000)}}, "the user put it back or chose Keep"),
                 (done("Withdrawn: Send Sam the plan"), "it gives no reason"),
                 (done("Withdrawn: Book the photographer for the shop page — on the third of May."), "it gives no reason"),  # the dash is the step's own
-                (done("Withdrawn: Send Bob the plan — he has it"), "no step that st lists above this close has that id or that line"),
-                (done("Stands: Send"), "no step that st lists above this close has that id or that line"),  # one word begins no step
-                (done("Stands: #0123456789"), "no step that st lists above this close has that id or that line"),
+                (done("Withdrawn: Send Bob the plan — he has it"), "no step that st lists above this close has that id, and no open one that line"),
+                (done("Stands: Send"), "no step that st lists above this close has that id, and no open one that line"),  # one word begins no step
+                (done("Stands: #0123456789"), "no step that st lists above this close has that id, and no open one that line"),
                 (done(f"Withdrawn: shop#{plan} — he has it"), "it names a step of shop, and a close settles the to-dos of its own task"),
                 (done("Withdrawn: none"), "a line that names nothing is left out"),
                 (done("Stands: Send Sam the plan", f"Withdrawn: #{plan} — he has it"), f"`Stands:` names #{plan} already, and one line settles a to-do")):
@@ -728,6 +743,8 @@ class Handoff(unittest.TestCase):
         for other in ("Send Bob the bill.", "Read what the plan is for.", "Merge https://gitlab.com/g/shop/-/merge_requests/15.",
                       "Print the shop page in large letters for him."):
             self.assertIsInstance(record(f"{other}{PARTS}"), list, other)
+        # a link that is no request's (no path before its number) is none
+        self.assertFalse(self.module().asks_again("Open http://localhost:3000/pull/5 and look.", "Merge PR 5 tonight."))
         # never asked about: another chain's, a watch's, one that holds a saved session, one the user put back or kept
         for line, marks in (("Pick a colour of the front door.", {}), ("Look at the pipeline of !12 again.", {}), ("Approve st-s9 at opus/xhigh.", {}),
                             ("Mail Sam the plan tonight.", {"putBack": {plan: int(time.time() * 1000)}})):
