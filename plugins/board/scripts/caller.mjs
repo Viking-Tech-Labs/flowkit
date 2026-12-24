@@ -44,11 +44,14 @@ export const coordinatorsIn = root => {
   return { ids, names }
 }
 
-// Whether the user wrote to the session, or answered its question, in the last five minutes (`typed` in handoff's mark of
-// it), or `handover` is the id of a line they handed it: one that another session handed on (`by`) is not their word.
+// Whether the user wrote to the session, or answered its question, in the last five minutes (`own` in handoff's mark of
+// it: no line another session had typed there; a session started before handoff 0.55.0 has no `own` and is read by
+// `typed`, which such a line stamps too), or `handover` is the id of a line they handed it: one that another session
+// handed on (`by`) is not their word.
 export const hasWord = (root, session, handover) => {
-  const typed = json(`${root}/flowkit/context/${session}.json`)?.typed
-  if (Number.isFinite(typed) && Date.now() - typed * 1000 < PRESENT_MS) return true
+  const mark = json(`${root}/flowkit/context/${session}.json`)
+  const said = mark?.own ?? mark?.typed
+  if (Number.isFinite(said) && Date.now() - said * 1000 < PRESENT_MS) return true
   if (handover == null) return false
   const lines = soft(() => readFileSync(`${root}/flowkit/handovers.jsonl`, 'utf8')) ?? ''
   return lines.split('\n').some(line => {

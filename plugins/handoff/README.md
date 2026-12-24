@@ -310,7 +310,11 @@ last minute.
 The tick's lock and what it keeps are `~/.claude/flowkit/tick.lock` and `tick.json`, and the hooks
 keep each session's state (the context steps it was told, when you last typed to it) in
 `~/.claude/flowkit/context/<session id>.json`, dropped 30 days after its last prompt; `board` reads
-from it when you last typed (`typed`, seconds), for a step that session drops. Before
+from it when you last typed (`own`, seconds, 0 for never; new in 0.55.0), for a step that session drops.
+`own` is `typed`, the question gate's, but for a line another session typed there with `flowkit-session
+hand` or `type`, and a question its `key` or `pick` answered: such a call leaves a note under
+`~/.claude/flowkit/relays/` before it types (a digest of the line's end, never its words; used up by the
+prompt it announces, void after ten minutes). Before
 0.14.0 all of these were in the temp folder, which a timer and a terminal do not always share.
 What an older version left there is ignored, except that a session started before the update is
 still read from there until it is resumed. A tmux.conf the kit wrote before 0.14.0 runs

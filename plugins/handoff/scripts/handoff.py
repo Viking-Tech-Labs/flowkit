@@ -241,6 +241,11 @@ REFUSED_CHARS = 8000  # characters of a refused command its record keeps; a long
 UNRUN = ("Permission for this action was denied by the Claude Code auto mode classifier.",
          "auto mode classifier gave no verdict")  # what the result of a call holds that auto mode did not let run
 ALLOW_ONCE = "Yes, run this exact command once, as one whole string:"  # Allow Once's line; the command follows, in quotes
+RELAYED = CLAUDE / "flowkit" / "relays"  # <session id>.<random>.json: a line another session types into that one; .keys: its keys
+RELAY_LIFE = 600  # seconds such a note counts
+RELAY_CHARS = 200  # characters of a line's end its note is made of
+RELAY_KEYS = 60  # seconds after another session's key or pick in which an answered question is not the user's word
+PASTED = re.compile(r"</?pasted_content\b[^>]*>")  # what Claude Code puts around a long paste in a prompt
 FROM_SESSION = re.compile(r"From (?:session \S+|a session), not the user\. ")  # how `tell` opens a line a session sends
 RETRY_KINDS = ("server_error", "overloaded")  # what the API-error waiter continues; rate_limit has limit_wait
 LOGIN_STOP = "authentication_failed"  # "Login reached its time limit": one continue, RETRY_STEPS[0] after it, then the user's
@@ -707,9 +712,11 @@ def away_nudge(wait=False):
 
 
 def mark_file(sid):
-    """A session's hook state: the context steps, whether it had a prompt, when the user last typed
-    to it, the away flag it last heard of. Under flowkit/context/, where a hook, the tick and a
-    timer all find it whatever temp folder each was given."""
+    """A session's hook state: the context steps, whether it had a prompt, when a line that reads as
+    typed last came (`typed`, the question gate's) and when one that no other session typed did
+    (`own`, the board's: 0 for none, no key where the hooks are older than 0.55.0), the away flag it
+    last heard of. Under flowkit/context/, where a hook, the tick and a timer all find it whatever
+    temp folder each was given."""
     return CLAUDE / "flowkit" / "context" / f"{sid}.json"
 
 
@@ -739,6 +746,59 @@ def typed_by_user(prompt, first):
     `wake: ` of a stopped worker is one)."""
     prompt = prompt.lstrip()
     return not first and not prompt.startswith(WRAPPERS) and not FROM_SESSION.match(prompt) and not FLOWKIT_LINE.match(prompt)
+
+
+def relay_end(text, chars=RELAY_CHARS):
+    """The end of a line that is compared with a prompt: each run of white space one space, the two tags Claude Code puts
+    around a long paste aside, at most `chars` characters."""
+    return " ".join(PASTED.sub(" ", text).split())[-chars:]
+
+
+def relay_put(name, text=""):
+    """A file of RELAYED written, the ones past their life taken out: its path, None where it could not be written (the line
+    is typed all the same: the note serves the mark of the user's own lines alone)."""
+    path = RELAYED / name
+    try:
+        RELAYED.mkdir(parents=True, exist_ok=True)
+        for old in RELAYED.iterdir():
+            with contextlib.suppress(OSError):
+                if time.time() - old.stat().st_mtime > RELAY_LIFE:
+                    old.unlink()
+        path.write_text(text)
+    except OSError:
+        return None
+    return path
+
+
+def relay_note(sid, text):
+    """A line that `flowkit-session hand` or `type` is about to type into the session `sid` for another session, noted
+    before its keys go in, so that its prompt hook finds the note however soon it runs: the digest of the line's end
+    (relay_end) and how long that end is, never its words. The note's path, which goes where the line was refused."""
+    end = relay_end(text)
+    return relay_put(f"{sid}.{os.urandom(4).hex()}.json",
+                     json.dumps({"chars": len(end), "sha256": hashlib.sha256(end.encode("utf-8", "replace")).hexdigest()}))
+
+
+def relayed(sid, prompt):
+    """Whether another session typed this prompt of the session `sid`: the note of it is used up."""
+    for path in RELAYED.glob(f"{sid}.*.json"):
+        try:
+            note = json.loads(path.read_text())
+            end = relay_end(prompt, note["chars"]).encode("utf-8", "replace")
+            if time.time() - path.stat().st_mtime < RELAY_LIFE and note["sha256"] == hashlib.sha256(end).hexdigest():
+                path.unlink()
+                return True
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return False
+
+
+def relay_keyed(sid):
+    """Whether another session pressed keys in the session `sid` (`key`, `pick`) in the last RELAY_KEYS seconds."""
+    try:
+        return time.time() - (RELAYED / f"{sid}.keys").stat().st_mtime < RELAY_KEYS
+    except OSError:
+        return False
 
 
 def present(sid):
@@ -1122,9 +1182,11 @@ def context_hook():
             refused_batch(sid, data.get("tool_calls"), str(data.get("prompt_id") or ""))
     seen = mark_read(sid)
     told = dict(seen)
-    if data.get("hook_event_name") == "PostToolUse":  # an answered question: the user is there
-        mark_write(sid, {**seen, "typed": time.time()})
+    if data.get("hook_event_name") == "PostToolUse":  # an answered question: the user is there, unless a session's keys answered
+        now = time.time()
+        mark_write(sid, {**seen, "typed": now, "own": seen.get("own", 0) if relay_keyed(sid) else now})
         return
+    seen.setdefault("own", 0)
     if prompt:
         seen.pop("quiet", None)
         if typed_by_user(str(data.get("prompt") or ""), not seen.get("prompted")):
@@ -1132,8 +1194,10 @@ def context_hook():
             idle_release()
             with contextlib.suppress(Exception):
                 refused_clear(sid)
-            with contextlib.suppress(Exception):
-                waits = need_line(sid)
+            if not relayed(sid, str(data.get("prompt") or "")):
+                seen["own"] = seen["typed"]
+                with contextlib.suppress(Exception):
+                    waits = need_line(sid)
         seen["prompted"] = True
     news = away_news(seen)
     if closing(data):
@@ -3730,20 +3794,38 @@ def session_cmd(argv):
                                       verb == "stop" or "--stop" in opts)
             print(said)
             return code
-        how = HOWS[opts.get("--how", "free")]
+        how, into = HOWS[opts.get("--how", "free")], None
+        # a session's call: what it types or presses in another one is not the user's (relayed). Keys ask the variable alone: the
+        # walk up the processes takes 30 ms, which every key an app passes on would wait for
+        if sender() if verb in ("type", "hand") else os.environ.get("CLAUDECODE"):
+            where = at.finder() if placed else None
+            into = row["sessionId"] if row else next(
+                (i["sessionId"] for i in sessions() if getattr(where(i["pid"]), "id", None) == found.id), None)
+
+        def put(line):
+            """The line typed, noted first where a session has it typed, the note taken back where it was refused for certain."""
+            note = relay_note(into, line) if into else None
+            if placed:
+                why = str(at.type(found, line, how) or "")
+                place = None if why else found.id
+            else:
+                place, why = send(row, line, how)
+            if note and why and not why.startswith("no answer"):
+                note.unlink(missing_ok=True)
+            return place, why
+
+        if into and verb in ("key", "pick"):
+            relay_put(f"{into}.keys")
         if verb == "key":
             place, why = found.id, at.raw(found, bytes.fromhex(opts["--hex"])) if hexed else at.key(found, words[-more:])
         elif verb == "pick":
             place, why = found.id, "" if at.pick(found) else \
                 "no client" if isinstance(at, backend.Tmux) and at.last_input() is None else "not picked"
-        elif placed:
-            why = at.type(found, words[-1], how)
-            place, why = (None, str(why)) if why else (found.id, "")
         elif verb == "hand":
             hid, sent = os.urandom(4).hex(), int(time.time() * 1000)
             while hid in {r["id"] for r in handovers()}:
                 hid = os.urandom(4).hex()
-            place, why = send(row, f"{words[-1].rstrip()} [hand-over {hid}]", how)
+            place, why = put(f"{words[-1].rstrip()} [hand-over {hid}]")
             if not why:
                 entry = backend.kept()["sessions"].get(row["sessionId"]) or {}
                 who = caller()  # a session that hands another one work: its words are not the user's
@@ -3760,7 +3842,7 @@ def session_cmd(argv):
                 except OSError as e:  # recorded and not filed: `about <id>` files it, a second `hand` would ask twice
                     why = f"typed and recorded as {hid}, not filed: {e}" if place == hid else f"typed, not recorded: {e}"
         else:
-            place, why = send(row, words[-1], how)
+            place, why = put(words[-1])
     except (OSError, subprocess.SubprocessError) as e:
         print(f"flowkit-session: {at.name} did not answer ({type(e).__name__})", file=sys.stderr)
         return 1

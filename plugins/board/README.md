@@ -998,8 +998,10 @@ the last line `apply` wrote decides.
   story file, and while it runs the `Next:` lines under its own name join none: it takes a step off on your word;
 - it takes off another chain's only on your word: you typed to that session, or answered its question, in the
   last five minutes, or the change names a hand-over of yours to it, `"handover": "<id>"` (one that another session
-  handed on is not yours). Else it is `refused`, `why` `chain`. Not yet told apart: a line that another session
-  types into it with `flowkit-session hand` or `type` counts as typed by you, as it does for `handoff`'s question gate;
+  handed on is not yours). Else it is `refused`, `why` `chain`. New in 0.30.0 with `handoff` 0.55.0: a line that
+  another session types into it with `flowkit-session hand` or `type`, and a question another session's `key` or
+  `pick` answered, are not yours (`own` in `handoff`'s mark of the session). `handoff`'s question gate still counts
+  them, and so does this rule for a session that started before that release;
 - a step that holds a session that waits is refused before all this (`starts`).
 
 Your own drop, from the app or a shell of yours, is refused for none of it. Like the rule for a tick it keeps a
