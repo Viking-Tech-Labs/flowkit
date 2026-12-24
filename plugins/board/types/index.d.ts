@@ -63,7 +63,7 @@ export type Served = {
   steps?: string | null
   part?: string | null
   // since when its session was to be told that nobody started (a lease has more of it), and the hours: when the tests will be on it, and
-  // when its session gives it back. A status.json of handoff 0.53.0 or older has none of the three; a lease has the hour its holder said
+  // when its session gives it back. A status.json of handoff 0.52.0 or older has none of the three; a lease has the hour its holder said
   unheard?: unknown
   readyAbout?: Hour | null
   endsAbout?: Hour | null
@@ -116,12 +116,12 @@ export type CapacityStatus = {
     // a status.json of handoff 0.33.0 or older has none
     group?: string
     // why it is held back until the user is there (`away`, `snoozed`) and until when, when the user pressed Prepare for it, and its
-    // place in the whole line: a status.json of handoff 0.53.0 or older has none
+    // place in the whole line: a status.json of handoff 0.52.0 or older has none
     held?: string | null
     held_until?: number | null
     pressed?: number | null
     place?: number
-    // when it starts: a status.json of handoff 0.53.0 or older has none
+    // when it starts: a status.json of handoff 0.52.0 or older has none
     startsAbout?: Hour | null
     // whose tests it serves, as on a resource, and when they would be on the devices it takes then
   } & Pick<Served, 'purpose' | 'serves' | 'readyAbout'>)[]

@@ -2990,7 +2990,7 @@ class Capacity(unittest.TestCase):
                              (capacity.QUEUED, "QUEUED #1 · id=1 · held back until you are back"))
             self.assertEqual(self.log_events()[-1]["eta"], None)
             (entry,) = capacity.entries()
-            self.assertEqual((entry["held"], entry["retry"]), ("away", t + capacity.DAY), "a drain of before 0.54.0 knows `retry` alone")
+            self.assertEqual((entry["held"], entry["retry"]), ("away", t + capacity.DAY), "a drain of before 0.53.0 knows `retry` alone")
             code, msg = capacity.gate([], "4242", app, "demo", "demo-rig", brief, ["rig"], me, t=t)
             self.assertEqual((code, msg), (capacity.ALREADY, "already queued as id=1 (#1, held back until you are back): "
                                                              "flowkit-capacity start 1 launches it first then"))

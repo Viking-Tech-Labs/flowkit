@@ -1690,7 +1690,7 @@ def held_back(waiting, t):
 
 def resting(e, t):
     """Whether waiting entry e is not tried now: a try of it failed less than RETRY ago. An entry the drain holds back has `held` and a
-    `retry` a day on as well, for a drain of before 0.54.0, which knows that alone and leaves it alone by it; to a newer one it says nothing."""
+    `retry` a day on as well, for a drain of before 0.53.0, which knows that alone and leaves it alone by it; to a newer one it says nothing."""
     return not e.get("held") and (e.get("retry") or 0) > t
 
 

@@ -974,7 +974,7 @@ the close's `Waits:` line (a sentence of its own without one), `by` the session 
 `at` when, in seconds. New in 0.49.0: `step` is the key of the open FOR ME step that holds the
 session, which `done` takes (the newest where two do, `null` where none does: you held it back
 yourself, or ticked its step), and `savedAt` is `at` in milliseconds. `purpose` and `serves` (new in
-0.54.0, not yet stable) say whose tests its launch will be for, as its saved prompt says now: `you` with each test's
+0.53.0, not yet stable) say whose tests its launch will be for, as its saved prompt says now: `you` with each test's
 `queue` and `item`, `none`, or `null`. A session waits no more, and
 its file goes, once `flowkit-spawn` started or queued a session of that name, once that session
 closed, once the session that left it closes again, and once `discard` ended it. Another session's close, a watch's section and the story's
@@ -1686,7 +1686,7 @@ until a release's notes say they stay, and while they do `version` does not coun
   test to do now: ring once per `readyAt`, show `readyUntil` as the time it waits until, and ask again while `askedAt` is set. A
   test line's own `readyAt` is older and another thing: since when it is built.
 - `rig` on each test line, `readyAbout` and `endsAbout` on each of `capacity.resources`, and `held`, `heldUntil`, `pressedAt`, `place` and
-  `startsAbout` on each of `capacity.queue` (new in board 0.29.0 with `handoff` 0.54.0, not yet stable): the session that puts a test on the
+  `startsAbout` on each of `capacity.queue` (new in board 0.28.0 with `handoff` 0.53.0, not yet stable): the session that puts a test on the
   devices and how near it is, and the hours of what is held and of what waits, each `{"from": <ms>, "to": <ms>, "overdue": <bool>}` or null.
   Show an hour as its range, say overdue where it says so, and show none for null: nobody knows. The `board` README ("What a To Do page
   reads") has each; `held.json` has a rig in each state.
@@ -1698,7 +1698,7 @@ until a release's notes say they stay, and while they do `version` does not coun
   `flowkit-capacity result <queue>#<item> passed|failed [--words <text>]`: the test's line and the hold that serves it keep the
   result; 1 where the queue has no such line. None of them types into a session: tell the holder yourself
   (`flowkit-session hand`).
-- What an app runs for a test that is not on the devices (new in `handoff` 0.54.0, not yet stable; "Prepare, and a rig that waits for
+- What an app runs for a test that is not on the devices (new in `handoff` 0.53.0, not yet stable; "Prepare, and a rig that waits for
   you" in its README). `flowkit-capacity prepare <queue>#<item>`: the rig that serves it is next. Exit 0 it is on its way or on the devices, 11 it waits,
   both with a line on stdout; 3 no rig is queued or saved for it: ask for one; 12 it is a saved start and the user is marked
   away (`flowkit-away back` first); 13 press again with `--confirm <model>/<effort>` once they said yes to that rung (the step's
