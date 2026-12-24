@@ -332,11 +332,12 @@ const beside = {
   retries,
   refusals,
   stopped,
-  // the restart hold, as handoff's capacity.py reads it: void once the machine has booted since
+  // the restart hold, as handoff's capacity.py reads it: void once the machine has booted since, or past its end
   restartHold: restartHoldOf(
     text(`${root}/capacity/restart-hold`),
     soft(() => statSync(`${root}/capacity/restart-hold`).mtimeMs),
     booted,
+    now,
   ),
   free,
   restore,

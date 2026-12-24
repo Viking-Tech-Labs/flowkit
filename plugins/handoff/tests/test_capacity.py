@@ -22,6 +22,7 @@ CAPACITY = PLUGIN / "scripts" / "capacity.py"
 FIXTURE = PLUGIN.parent / "board" / "tests" / "fixtures" / "capacity-status.ts"  # the board reads it in its own tests
 RUNNING_FIXTURE = FIXTURE.with_name("running.ts")  # running.json, which the board and backend.watches() read
 RESTORE_FIXTURE = FIXTURE.with_name("restore.ts")  # restore.json, which the board reads
+HOLD_FIXTURE = FIXTURE.with_name("restart-hold.ts")  # restart-hold, which the board reads
 spec = importlib.util.spec_from_file_location("capacity", CAPACITY)
 capacity = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(capacity)
@@ -5565,6 +5566,22 @@ class Capacity(unittest.TestCase):
         self.assertEqual((hold["limit"], hold["until"]), (T + 1200, T + 4800))
         self.assertEqual([(e["state"], e["t"], e.get("why")) for e in self.log_events() if e["event"] == "restart-hold"], [
             ("on", T, None), ("save", T + 1, None), ("save", T + 31, None), ("ready", T + 31, "quiet")])
+
+    def test_the_boards_restart_hold_fixture_is_what_the_pass_writes(self):
+        rows = self.cost_world("demo-s2", status="busy", conf=self.saver(), transcripts={"demo-s2": [
+            tool_use(T - 900, "Bash", "t1", command="npm run e2e", description="Run the E2E suite"), tool_result(T - 900, "t1", backgroundTaskId="b1")]})
+        self.record(51000, sid("0"), "busy", (T - 120) * 1000)
+        self.runs(60001, 51000, 900, 600, "npm run e2e", "b1")
+        lease = self.claude / "capacity" / "resources" / "emulator.json"
+        lease.parent.mkdir(parents=True)
+        lease.write_text(json.dumps({"session": "me", "name": "me", "story": "", "tree": "", "why": "test hold", "until": T + 9000, "taken": T}))
+        self.at(T)
+        capacity.hold_restart(rows, True, {}, minutes=20)
+        hold, board = self.passes(T + 1200, rows), fixture(HOLD_FIXTURE)
+        self.assertEqual(shape(board), shape(hold))  # change the fixture with the file, and the board with it
+        self.assertEqual(sorted(board), sorted(["at", "by", *capacity.HOLD_FIELDS, "looked", "panes"]))
+        told = lambda x: (x["why"], [w["what"] for w in x["waits"]], x["steps"], x["cost"]["level"], x["saved"]["code"], x["saved"]["said"])
+        self.assertEqual(told(board), told(hold))
 
     def test_getting_ready_with_nothing_to_wait_for_takes_one_pass_and_one_save_and_goes_on_without_a_save_cmd(self):
         rows = self.cost_world("a", conf=self.saver())

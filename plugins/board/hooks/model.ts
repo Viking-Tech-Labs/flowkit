@@ -1811,11 +1811,27 @@ export const stoppedOf = (
   return found
 }
 
-// capacity/restart-hold, which `flowkit-capacity restart-hold on` writes (handoff's capacity.py, restart_hold):
-// {at, by}, `at` in epoch milliseconds, while the file is there and not older than the last boot (`booted`,
-// epoch milliseconds; unknown, it holds), else null. A file that does not parse counts from its own time.
-export type RestartHold = { at: number; by: string }
-export const restartHoldOf = (text: string | undefined, mtimeMs: number | undefined, booted: number | undefined): RestartHold | null => {
+// capacity/restart-hold, which `flowkit-capacity restart-hold on` writes (handoff's capacity.py, restart_hold), its times
+// in epoch milliseconds, while the file is there, not older than the last boot (`booted`, epoch milliseconds;
+// unknown, it holds) and not past its `until`, else null. A file that does not parse counts from its own time. One that
+// gets the machine ready for a restart (`--minutes`) has a `limit` and all that follows it here, `waits`, `steps`, `cost`
+// and `saved` null until the tick's pass has looked and saved; a plain one has null for each. `panes` and `looked`
+// of the file are that pass's own: in no export.
+export type RestartHold = {
+  at: number
+  by: string
+  bootId: string | null
+  os: string | null
+  limit: number | null
+  until: number | null
+  readyAt: number | null
+  why: string | null
+  waits: { name: string; sessionId: string | null; what: string; since: number | null }[] | null
+  steps: string[] | null
+  cost: { level: string; text: string } | null
+  saved: { at: number | null; code: number | null; said: string | null } | null
+}
+export const restartHoldOf = (text: string | undefined, mtimeMs: number | undefined, booted: number | undefined, now: number): RestartHold | null => {
   if (text === undefined || mtimeMs === undefined) return null
   let data: unknown = null
   try {
@@ -1823,7 +1839,28 @@ export const restartHoldOf = (text: string | undefined, mtimeMs: number | undefi
   } catch {}
   const file = typeof data === 'object' && data !== null && !Array.isArray(data) ? (data as Record<string, unknown>) : {}
   const at = typeof file.at === 'number' && Number.isFinite(file.at) ? Math.round(file.at * 1000) : Math.round(mtimeMs)
-  return booted !== undefined && at < booted ? null : { at, by: typeof file.by === 'string' ? file.by : '' }
+  const until = msOfSec(file.until)
+  if ((booted !== undefined && at < booted) || (until !== null && now >= until)) return null
+  const word = (v: unknown): string | null => (typeof v === 'string' ? v : null)
+  const more = secOf(file.limit) === null ? {} : file
+  const cost = objOf(more.cost)
+  const saved = objOf(more.saved)
+  return {
+    at,
+    by: word(file.by) ?? '',
+    bootId: word(more.bootId),
+    os: word(more.os),
+    limit: msOfSec(more.limit),
+    until: msOfSec(more.until),
+    readyAt: msOfSec(more.readyAt),
+    why: word(more.why),
+    waits: Array.isArray(more.waits)
+      ? more.waits.map(objOf).map(w => ({ name: word(w.name) ?? '', sessionId: word(w.sessionId), what: word(w.what) ?? '', since: msOfSec(w.since) }))
+      : null,
+    steps: Array.isArray(more.steps) ? more.steps.filter((s): s is string => typeof s === 'string') : null,
+    cost: Object.keys(cost).length === 0 ? null : { level: word(cost.level) ?? '', text: word(cost.text) ?? '' },
+    saved: Object.keys(saved).length === 0 ? null : { at: msOfSec(saved.at), code: secOf(saved.code), said: word(saved.said) },
+  }
 }
 
 // capacity/running.json, which the tick's pass alone writes (handoff's capacity.py, pass_running), and
