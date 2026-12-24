@@ -1945,6 +1945,8 @@ class ToDoCheck(unittest.TestCase):
         took = "0123456789"
         self.assertEqual([dry(**{"with": took, **more})["results"][0]["why"] for more in ({}, {"starts": "shop-s4"}, {"starts": "shop-s3"})], ["starts", "starts", None],
                          "a dry run is told what the step will hold: it is not written yet")
+        listed = next(s["id"] for st in self.snapshot("--agents", "-", agents=[])["stories"] for s in st["steps"] if s["key"] == label)
+        self.assertIsNone(dry(**{"with": listed, "starts": "shop-s3"})["results"][0]["why"], "nor is an older listing of its words the step")
         self.assertEqual(drop(plan, why="It changed.", **{"with": took, "starts": "shop-s3"}), ("refused", "starts"), "a drop that counts reads the file")
         self.assertFalse(ticks.exists() or (self.claude / "flowkit" / "board-ticks.json.lock").exists(), "a dry run writes nothing")
         story.write_text(story.read_text() + new)

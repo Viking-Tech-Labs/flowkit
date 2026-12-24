@@ -192,11 +192,13 @@ const holds = key => {
   return name !== null && !live.has(name) && waiting.some(w => w.name === name && w.story === story.name) ? name : null
 }
 // The step that takes a dropped one's place (its change's `with`) holds the same start: the session loses nothing. A dry run is
-// told so of a step not written yet (`starts`).
+// told what that step will hold (`starts`), and goes by it.
 const holdsToo = (c, isTicked) => {
+  // an older listing of the same words is not the step the close is about to write
+  if (isDry && c.with != null && c.starts !== undefined) return c.starts === holds(c.key)
   const story = stories.find(s => s.name === c.key.split('|')[0])
   const step = c.with == null || story === undefined ? undefined : stepsOf(story).find(s => idOf(story.name, s.text) === c.with)
-  return step === undefined ? isDry && c.with != null && c.starts === holds(c.key) : !isTicked(step.key) && startOf(story, step) === holds(c.key)
+  return step !== undefined && !isTicked(step.key) && startOf(story, step) === holds(c.key)
 }
 // The session that drops a step or sets what one waits for (undefined for the user's own call, which is refused none), whether
 // the step is its own chain's, and whether the user's word is with it.
