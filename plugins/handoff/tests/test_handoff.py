@@ -477,6 +477,127 @@ class Handoff(unittest.TestCase):
                 text = "\n".join(lines)
                 self.assertIsNone(handoff.relay_in_for_me(text) or handoff.message_unsaved("shop", text), name)
 
+    def tied(self):
+        """A task whose first close lists four steps, and what `record` makes of a second one's: (its file, what a step's lines
+        say, the ids by the first words). `shop` has a step of its own."""
+        story = self.tmp / "claude" / "stories" / "st.md"
+        story.parent.mkdir(parents=True, exist_ok=True)
+        (story.parent / "shop.md").write_text("## shop-s1 · 2026-12-07 09:00\nNext: none\nFOR ME\n1. Pick the colour." + PARTS + "\n")
+        mr = "https://gitlab.com/g/p/-/merge_requests"
+        earlier = (f"# st\n\n## s1 · 2026-12-07 10:00\nNext: started s2\nMRs: {mr}/12 {mr}/13 https://gitlab.com/g/other/-/merge_requests/13\n\n"
+                   "FOR ME\n" + "".join(f"{n}. {line}{PARTS}\n" for n, line in enumerate((
+                       "Approve the plan.", "Send Sam the plan", "Send Sam the bill, once.", "Run it: After: the build"), 1)))
+        loader = importlib.machinery.SourceFileLoader("flowkit_handoff", str(HANDOFF))
+        handoff = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(handoff)
+        ids = {line.split()[0] + " " + line.split()[-1]: handoff.step_id("st", line) for line in (
+            "Approve the plan.", "Send Sam the plan", "Send Sam the bill, once.", "Run it: After: the build", "Tag the release.", "Say it.")}
+        ids["shop"] = handoff.step_id("shop", "Pick the colour.")
+
+        def record(*lines, name="s2", more=""):
+            """The lines of the step `Tag the release.` of a close of that name as they stand in the file, or why it was refused."""
+            story.write_text(earlier)
+            said = "".join(f"\n   {line}" for line in lines)
+            out = self.handoff("record", "st", stdin=f"## {name} · 2026-12-07 11:00\nNext: none\nFOR ME\n1. Tag the release.{PARTS}{said}\n{more}")
+            if out.returncode:
+                self.assertTrue(out.stderr.startswith("nothing recorded: "), out.stderr)
+                self.assertEqual(story.read_text(), earlier, "a refused record writes nothing")
+                return out.stderr
+            wrote = story.read_text()[len(earlier):]
+            self.assertIn(f"1. Tag the release.{PARTS}\n", wrote, "the step and its parts are as they were")
+            return [line.strip() for line in wrote.split("   What to expect: d.\n")[1].split("\n2. ")[0].split("\n") if line.startswith("   ")]
+
+        return record, ids, mr
+
+    def test_record_writes_a_step_another_names_by_its_id_and_a_request_by_its_url(self):
+        record, ids, mr = self.tied()
+        plan, sam, tag = ids["Approve plan."], ids["Send plan"], ids["Tag release."]
+        for wrote, stands in (
+                ("Replaces: Approve the plan.", f"Replaces: #{plan} Approve the plan."),
+                ("Replaces: 2.  send SAM the plan.", f"Replaces: #{sam} Send Sam the plan"),  # case, spacing, a number, the full stop
+                ("Replaces: Approve the", f"Replaces: #{plan} Approve the plan."),  # its beginning, two whole words
+                (f"Replaces: #{sam}", f"Replaces: #{sam} Send Sam the plan"),
+                (f"After: st#{sam} whatever it said", f"After: #{sam} Send Sam the plan"),
+                ("After: Run it", f"After: #{ids['Run build']} Run it:"),  # its one line, up to a word a reader would take
+                (f"After: shop#{ids['shop']}", f"After: shop#{ids['shop']} Pick the colour."),
+                (f"After: #{ids['shop']}", f"After: shop#{ids['shop']} Pick the colour."),  # an id says whose it is
+                ("After: !12", f"After: {mr}/12"),
+                ("After: p!12 merges", f"After: {mr}/12"),
+                ("After: MR 12 is merged.", f"After: {mr}/12"),
+                ("After: http://GitLab.com/g/p/merge_requests/40 lands", f"After: {mr}/40"),
+                ("After: Approve", "After: Approve"),  # one word begins no step: words, as written
+                ("After: !12 and the review", "After: !12 and the review"),  # no request alone
+                ("After: the next release", "After: the next release"),
+                ("Unlocks: Send Sam the plan", "Unlocks: Send Sam the plan")):
+            self.assertEqual(record(wrote), [stands], wrote)
+        # several, in any order, one over two lines and one in bold; a step of the same close, whose own label is in bold
+        bold = PARTS.replace("What to expect:", "**What to expect:**")
+        self.assertEqual(
+            record("Unlocks: the docs", "After: Say it", "**After:** the release notes", "   and the review", "Replaces: Approve the plan",
+                   "Replaces: Send Sam the", "  plan", more=f"2. Say it.{bold}\n   After: Send Sam the bill\n"),
+            ["Unlocks: the docs", f"After: #{ids['Say it.']} Say it.", "**After:** the release notes", "and the review",
+             f"Replaces: #{plan} Approve the plan.", f"Replaces: #{sam} Send Sam the plan"])
+        self.assertIn(f"   After: #{ids['Send once.']} Send Sam the bill, once.\n", (self.tmp / "claude" / "stories" / "st.md").read_text())
+        # a final report's steps are copies: written as they are
+        self.assertEqual(record("Replaces: no such step", "After: Approve the plan", name="Final report"), ["Replaces: no such step", "After: Approve the plan"])
+        self.assertNotIn(tag, (self.tmp / "claude" / "stories" / "st.md").read_text())
+
+    def test_record_refuses_a_line_that_names_no_step_two_steps_or_the_step_itself(self):
+        record, ids, _ = self.tied()
+        for line, why in (
+                ("Replaces: the old plan", "no step that st lists above this close has that line"),
+                ("Replaces: Approve", "two whole ones at least"),
+                ("Replaces: !12", "no step that st lists above this close has that line"),
+                ("Replaces: Send Sam the", f"its words begin more than one step: #{ids['Send plan']} 'Send Sam the plan', #{ids['Send once.']} 'Send Sam the bill, once.'"),
+                ("After: Send Sam", "its words begin more than one step"),
+                ("Replaces: Send Sam the pl", "no step that st lists above this close has that line"),  # whole words
+                ("Replaces: Say it", "no step that st lists above this close"),  # this close's own is not above it
+                ("Replaces: #0123456789", "no list of st has a step of that id above this close"),
+                ("After: #0123456789", "no list of st has a step of that id"),
+                ("After: shop#0123456789", "no list of shop has a step of that id"),
+                (f"After: gone#{ids['shop']}", "no list of gone has a step of that id"),
+                (f"Replaces: shop#{ids['shop']}", "it names a step of shop, and a step takes the place of one of its own task"),
+                ("After: !99", "st names no request of that number by its URL, or two: give its URL"),
+                ("After: !13", "st names no request of that number by its URL, or two: give its URL"),
+                ("After: Tag the release", "it names the step itself"),
+                (f"After: #{ids['Tag release.']}", "it names the step itself"),
+                ("After: nothing", "a line that names nothing is left out"),
+                ("Replaces: none", "a line that names nothing is left out"),
+                ("Unlocks: Nothing.", "a line that names nothing is left out"),
+                ("After:", "a line that names nothing is left out")):
+            said = record(line, more=f"2. Say it.{PARTS}\n")
+            self.assertIsInstance(said, str, line)
+            self.assertIn(f"FOR ME step 'Tag the release.' says `{line}{'' if ' ' in line else ' '}`: ", said)
+            self.assertIn(why, said, line)
+
+    def test_record_refuses_steps_that_would_wait_for_each_other(self):
+        record, ids, _ = self.tied()
+        say = lambda *lines: f"2. Say it.{PARTS}" + "".join(f"\n   {line}" for line in lines) + "\n"
+        round_ = "would wait for itself"
+        self.assertIn(round_, record("After: Say it", more=say("After: Tag the release.")))
+        self.assertIn(round_, record("Replaces: Approve the plan", "After: Approve the plan"), "the one it replaces is this one now")
+        self.assertIn(round_, record("Replaces: Approve the plan", "After: Say it", more=say("After: Approve the plan")), "through the one it replaces")
+        self.assertEqual(record("After: Say it", more=say("After: Approve the plan")), [f"After: #{ids['Say it.']} Say it."], "a line of them is none")
+        # through a step of another task, by its own line or by what `flowkit-board after` set in its place
+        shop, ticks = self.tmp / "claude" / "stories" / "shop.md", self.tmp / "claude" / "flowkit" / "board-ticks.json"
+        ticks.parent.mkdir(exist_ok=True)
+        text, tag, colour = shop.read_text(), ids["Tag release."], ids["shop"]
+        waits, key = f"After: shop#{colour}", "shop|shop-s1|pick the colour."
+        shop.write_text(text.rstrip("\n") + f"\n   After: st#{tag} Tag the release.\n")
+        self.assertIn(round_, record(waits))
+        ticks.write_text(json.dumps({"version": 1, "ticks": {key: True}, "at": {key: 5}}))
+        self.assertEqual(len(record(waits)), 1, "ticked: it waits for nothing more")
+        after = lambda what, at: {"after": {colour: {"story": "shop", "what": what, "at": at, "by": None}}}
+        ticks.write_text(json.dumps({"version": 1, "ticks": {}, **after([], 5)}))
+        self.assertEqual(len(record(waits)), 1, "set to wait for nothing")
+        shop.write_text(text)
+        ticks.write_text(json.dumps({"version": 1, "ticks": {}, **after([f"st#{tag}"], 5)}))
+        self.assertIn(round_, record(waits))
+        # asked again after a tick: what was set for the to-do before it is over
+        shop.write_text(text + "\n## shop-s2 · 2026-12-07 10:00\nNext: none\nFOR ME\n1. Pick the colour." + PARTS + "\n")
+        ticks.write_text(json.dumps({"version": 1, "ticks": {key: True}, "at": {key: 6}, **after([f"st#{tag}"], 5)}))
+        self.assertEqual(len(record(waits)), 1)
+
     def test_record_refuses_a_step_that_tells_the_user_to_tell_a_session(self):
         """182: what a session can be told, the closing session sends itself (`flowkit-session tell`); an approval stays a
         step that asks for the user's word and names no session to type it into. A step whose one line or What to do
@@ -6962,6 +7083,9 @@ esac
                 ("Tell the coordinator to go on" + PARTS, "session"),
                 ("Tap Allow (auto)" + PARTS, "taken alone"),
                 ("Tap Allow" + PARTS + "\n   Starts: st-s2", "starts no session"),
+                ("Tap Allow" + PARTS + "\n   Replaces: Tap Deny", "it takes no other's place"),
+                ("Tap Allow" + PARTS + "\n   After: !12", "waits for nothing"),
+                ("Tap Allow" + PARTS + "\n   Unlocks: the build.", "Leave `Replaces:`, `After:` and `Unlocks:` out"),
                 ("Tap Allow" + PARTS + "\n2. Tap Deny" + PARTS, "one to-do at a time"),
                 ("Tap Allow" + PARTS.replace("c.", "\n1. unlock it\n2. tap Allow"), "stdin holds 3 steps (a line that begins with a number is read as a step")):
             out = self.handoff("need", "st", stdin=step)
