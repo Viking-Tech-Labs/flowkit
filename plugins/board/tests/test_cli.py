@@ -219,10 +219,11 @@ def module(name):
 
 
 def moved(value, by):
-    """`value`, a restart hold as its file or the export has it, with every time in it moved by `by`."""
+    """`value`, a restart hold, running.json or restore.json as its file or the export has it, with every time in it
+    moved by `by`."""
     if isinstance(value, list):
         return [moved(v, by) for v in value]
-    times = ("at", "limit", "until", "readyAt", "since")
+    times = ("at", "limit", "until", "readyAt", "since", "boot", "turned", "seen", "started", "ended")
     return {k: v + by if k in times and v is not None else moved(v, by) for k, v in value.items()} if isinstance(value, dict) else value
 
 
@@ -385,16 +386,21 @@ class BoardCommand(unittest.TestCase):
                  "words": "The three signs are drawn.\n\nWhich one goes on the door?"}))
         self.save(SAVED)
         (self.tmp / ".claude.json").write_text(json.dumps({"oauthAccount": {"accountUuid": "acct-1", "emailAddress": "me@example.com"}}))
-        # a restart is prepared: the hold ends by the clock, so its times are moved to it, and the export's back
+        # sessions came back by themselves after the last restart, the next one is prepared: both go by the clock, so
+        # their times are moved to it, and the export's back
         late = int(time.time()) - AT // 1000
         self.env["FLOWKIT_CAPACITY_BOOT"] = str(AT // 1000 - 86400 + late)
-        (self.claude / "capacity" / "restart-hold").write_text(json.dumps(moved(module("restart-hold.ts"), late)))
+        restore, running = module("restore.ts"), module("running.ts")
+        ran = [s["id"] for s in restore["sessions"]]  # they were all that ran before the boot
+        running["before"]["sessions"] = [s for s in running["before"]["sessions"] if s["id"] in ran]
+        for name, file in (("restart-hold", module("restart-hold.ts")), ("running.json", running), ("restore.json", restore)):
+            (self.claude / "capacity" / name).write_text(json.dumps(moved(file, late)))
         out = self.snapshot("--agents", "-", agents=WORLD_AGENTS)
         self.assertEqual(json.loads((self.claude / "flowkit" / "board-ticks.json").read_text()), TICKS, "the export writes nothing")
         self.assertLess(abs(out["at"] / 1000 - time.time()), 60)
         out["at"] = AT
         out["handovers"][0]["at"], out["handovers"][1]["at"] = AT - 3600000, AT - 3540000
-        out["capacity"]["restartHold"] = moved(out["capacity"]["restartHold"], -late * 1000)
+        out["capacity"]["restartHold"], out["restore"] = (moved(x, -late * 1000) for x in (out["capacity"]["restartHold"], out["restore"]))
         if os.environ.get("FLOWKIT_RENEW_FIXTURES"):
             GOLDEN.write_text(json.dumps(out, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         self.assertEqual(out, json.loads(GOLDEN.read_text(encoding="utf-8")))
@@ -783,8 +789,9 @@ class BoardCommand(unittest.TestCase):
         self.assertEqual(out["command"], True)
         self.assertEqual([(s["name"], s["restorable"], s["tried"]) for s in out["missing"]],
                          [("s1", True, True), ("s2", False, False), ("s4", True, False)], "s3's close is recorded")
-        self.assertEqual(out["run"], {"state": "done", "started": round((now - 60) * 1000), "ended": None, "result": None,
-                                      "said": None}, "its worker is gone: ended with no result")
+        self.assertEqual(out["run"], {"state": "done", "started": round((now - 60) * 1000), "ended": None, "result": None, "said": None,
+                                      "by": None, "sessions": [{"id": old[0], "name": "", "role": None, "story": None, "back": False, "as": None,
+                                                                "login": None}]}, "its worker is gone: ended with no result")
         self.assertIsNone(out["hold"], "the board turned the file itself: nothing holds")
         restore["pid"] = os.getpid()
         (self.claude / "capacity" / "restore.json").write_text(json.dumps(restore))

@@ -2447,7 +2447,16 @@ test('the restore lists who ran before the boot and is missing: not back, not li
       { id: UUID(2), name: 'notes', cwd: '/w/notes/', pane: null, restorable: false, tried: false, role: null, story: null },
     ],
     command: true,
-    run: { state: 'done', started: NOW - 600_000, ended: NOW - 500_000, result: 'partly', said: null },
+    // a restore.json of a handoff before 0.56.0 says neither who asked nor of any login
+    run: {
+      state: 'done',
+      started: NOW - 600_000,
+      ended: NOW - 500_000,
+      result: 'partly',
+      said: null,
+      by: null,
+      sessions: [{ id: UUID(1), name: '', role: null, story: null, back: false, as: null, login: null }],
+    },
     hold: null,
   })
   expect(restoreLine(said as NonNullable<typeof said>)).toMatch(
@@ -2483,13 +2492,13 @@ test('a running.json written before the boot is turned as the pass would turn it
     ['f-s1', false],
   ])
   // begun before this boot: its worker is gone whatever its pid
-  expect(said?.run).toEqual({ state: 'done', started: booted - 120_000, ended: null, result: null, said: null })
+  expect({ ...said?.run, sessions: [] }).toEqual({ state: 'done', started: booted - 120_000, ended: null, result: null, said: null, by: null, sessions: [] })
   // the board turned the file itself: no role is known, and nothing holds
   expect([said?.missing.every(s => s.role === null && s.story === null), said?.hold]).toEqual([true, null])
   // of this boot: running while its worker lives, ended with no result once it is gone
   const now = (alive: boolean) => restoreOf(JSON.stringify(BEFORE), JSON.stringify(running), AGENTS, new Set(), NOW, NOW - DAY, () => alive)?.run
-  expect(now(true)).toEqual({ state: 'running', started: NOW - 30_000, ended: null, result: null, said: null })
-  expect(now(false)).toEqual({ state: 'done', started: NOW - 30_000, ended: null, result: null, said: null })
+  expect(now(true)).toEqual({ state: 'running', started: NOW - 30_000, ended: null, result: null, said: null, by: null, sessions: [] })
+  expect(now(false)).toEqual({ state: 'done', started: NOW - 30_000, ended: null, result: null, said: null, by: null, sessions: [] })
   expect(restoreLine({ before: null, missing: [], command: true, run: now(false) ?? null, hold: null })).toMatch(/^last restore \d\d:\d\d ended with no result$/)
   expect(restoreLine({ before: null, missing: [], command: true, run: now(true) ?? null, hold: null })).toMatch(/^restore running since \d\d:\d\d$/)
 })
@@ -2511,10 +2520,27 @@ test('running.json and restore.json as handoff writes them (running, restore): o
       { id: '00000000-0000-4000-8000-000000000002', name: 'b-s1', cwd: '/Users/me/notes', pane: 'main:@1.%2', restorable: true, tried: true, role: 'slice', story: 'b' },
     ],
     command: true,
-    run: { state: 'done', started: restoreFile.started * 1000, ended: restoreFile.ended * 1000, result: 'partly', said: 'restored 1 window' },
+    run: {
+      state: 'done',
+      started: restoreFile.started * 1000,
+      ended: restoreFile.ended * 1000,
+      result: 'partly',
+      said: 'restored 1 window',
+      by: 'prepared',
+      sessions: [
+        { id: '00000000-0000-4000-8000-000000000002', name: 'b-s1', role: 'slice', story: 'b', back: false, as: null, login: null },
+        { id: '00000000-0000-4000-8000-000000000003', name: 'coord-1', role: 'coordinator', story: null, back: true, as: null, login: 'out' },
+      ],
+    },
     hold: null,
   })
   expect(restoreLine(said as NonNullable<typeof said>)).toMatch(/^2 sessions from before the restart missing \(2 slices\) · 2 in a tmux pane \(1 tried\) · /)
+  // one started afresh in its place runs as another id; of a run in another boot nobody asks the login any more
+  const [away, back] = restoreFile.sessions
+  const afresh = restoreOf(running, JSON.stringify({ ...restoreFile, sessions: [away, { ...back, as: 'n1' }] }), [coord], closed, now, runningFile.boot * 1000, () => false)
+  expect(afresh?.run?.sessions[1]).toEqual({ id: back?.id, name: 'coord-1', role: 'coordinator', story: null, back: true, as: 'n1', login: 'out' })
+  const older = restoreOf(running, JSON.stringify({ ...restoreFile, bootId: 'boot-1' }), [coord], closed, now, runningFile.boot * 1000, () => false)
+  expect([older?.run?.by, older?.run?.sessions.map(s => [s.back, s.login])]).toEqual(['prepared', [[false, null], [true, null]]])
 })
 
 test('after a restart launches wait for the sessions from before it until they are back, a restore ended, it is lifted or a quarter hour passed', () => {
@@ -2583,7 +2609,7 @@ test('the RESTORE line counts the missing by role once every role is known, and 
   expect(line(['one-off', 'reporter', 'one-off', 'slice'])).toMatch(/^4 sessions from before the restart missing \(1 slice, 1 reporter, 2 one-offs\) · /)
   expect(line(['slice', null])).toMatch(/^2 sessions from before the restart missing · /)
   expect(line(['slice', 'helper'])).toMatch(/^2 sessions from before the restart missing · /)
-  const declined: RestoreRun = { state: 'done', started: NOW - 2 * MIN, ended: NOW - MIN, result: 'declined', said: 'a tmux server runs already' }
+  const declined: RestoreRun = { state: 'done', started: NOW - 2 * MIN, ended: NOW - MIN, result: 'declined', said: 'a tmux server runs already', by: 'prepared', sessions: [] }
   expect(line(['slice', 'slice'], declined, NOW - HOUR)).toBe(
     `2 sessions from before the restart missing (2 slices) · 2 in a tmux pane · restore_cmd declined at ${at(NOW / 1000 - 60)}: a tmux server runs already`,
   )

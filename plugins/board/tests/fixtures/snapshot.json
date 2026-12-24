@@ -1555,7 +1555,53 @@
       }
     }
   },
-  "restore": null,
+  "restore": {
+    "before": {
+      "at": 1786698900000
+    },
+    "missing": [
+      {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "name": "b-s1",
+        "cwd": "/Users/me/notes",
+        "pane": "main:@1.%2",
+        "restorable": true,
+        "tried": true,
+        "role": "slice",
+        "story": "b"
+      }
+    ],
+    "command": true,
+    "run": {
+      "state": "done",
+      "started": 1786699700000,
+      "ended": 1786699760000,
+      "result": "partly",
+      "said": "restored 1 window",
+      "by": "prepared",
+      "sessions": [
+        {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "b-s1",
+          "role": "slice",
+          "story": "b",
+          "back": false,
+          "as": null,
+          "login": null
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000003",
+          "name": "coord-1",
+          "role": "coordinator",
+          "story": null,
+          "back": true,
+          "as": null,
+          "login": "out"
+        }
+      ]
+    },
+    "hold": null
+  },
   "todoCheck": null,
   "todoWalk": null
 }

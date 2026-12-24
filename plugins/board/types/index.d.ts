@@ -166,7 +166,17 @@ export type RestoreSession = {
   role: string | null
   story: string | null
 }
-export type RestoreRun = { state: 'running' | 'done'; started: number | null; ended: number | null; result: string | null; said: string | null }
+// `by` who asked for the run (`press`, or `prepared` for one that began by itself; null of a handoff before
+// 0.56.0), and whom it was for: whether it saw each back, the id it runs as when that is another, and its login (`ok`, `out`)
+export type RestoreRun = {
+  state: 'running' | 'done'
+  started: number | null
+  ended: number | null
+  result: string | null
+  said: string | null
+  by: string | null
+  sessions: { id: string; name: string; role: string | null; story: string | null; back: boolean; as: string | null; login: string | null }[]
+}
 export type Restore = {
   before: { at: number | null } | null
   missing: RestoreSession[]

@@ -1916,7 +1916,8 @@ export const freeWatchesOf = (running: string | undefined, record: string | unde
 // capacity/restart-hold-off). Null when nothing is missing and no run is known. The board has no boot id: a
 // running.json written before this boot (`booted`) is turned as a pass would turn it (capacity.py's
 // turned()), with no role, and holds nothing; the off mark counts by its time. A run that says `running`
-// while its worker is gone, or that began before this boot, ended with no result.
+// while its worker is gone, or that began before this boot, ended with no result; its `sessions` are as it saw
+// them at its end, but for `login`, which the tick asks again while one is out, in this boot alone.
 const BOOT_HOLD = 15 * 60_000 // capacity.py's BOOT_HOLD: how long after the boot's first pass launches wait at most
 export const restoreOf = (
   runningText: string | undefined,
@@ -1974,6 +1975,16 @@ export const restoreOf = (
           ended: isGone ? null : msOfSec(run.ended),
           result: isGone || typeof run.result !== 'string' ? null : run.result,
           said: textOf(objOf(run.ran).said),
+          by: textOf(run.by),
+          sessions: listed(run.sessions).map(s => ({
+            id: s.id as string,
+            name: textOf(s.name) ?? '',
+            role: textOf(s.role),
+            story: textOf(s.story),
+            back: textOf(s.status) !== null,
+            as: textOf(s.as),
+            login: isThisBoot ? textOf(s.login) : null,
+          })),
         }
       : null
   // The hold after the boot, once the boot's first pass wrote the file: a missing session ran in a tmux pane
