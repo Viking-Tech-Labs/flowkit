@@ -22,6 +22,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unicodedata
 from datetime import datetime, timedelta
@@ -3049,7 +3050,7 @@ def work_words(work):
 
 def restart_check(rows, me, t=None):
     """`restart-check`: whether this machine can restart now, read and never written (no refresh, no
-    status.json, no log line): a dead launching marker, an in-flight queue entry whose flowkit-spawn
+    status.json, no log line; but the kept answers of restore_reasons() and login_answers()): a dead launching marker, an in-flight queue entry whose flowkit-spawn
     is gone and a lease that is over are left out as they are read, and the session asking (me) is
     left out. Every other live session `claude agents` lists, and every launch on its way, is a row
     with its reasons, each a wait (it ends first; `until` says when), a step (yours to do first) or a
@@ -3070,6 +3071,9 @@ def restart_check(rows, me, t=None):
     log_events = events()
     med, began = medians(log_events), {s["name"]: s["t"] for s in starts(log_events)}
     tx = transcript_reader()
+    checked = []  # the user's own check may take its time: the rest is read meanwhile
+    beside = threading.Thread(target=lambda: checked.extend(restore_reasons(cfg.get("restore_check"), t)))
+    beside.start()
     found, holders_of, notes, live, launches = [], {}, [], [], []
     queue = entries() + [e for e in entries(True) if not pid_alive(e["flight"].get("pid"))]
     flying = {str(e["flight"].get("pid")) for e in entries(True)}
@@ -3167,7 +3171,8 @@ def restart_check(rows, me, t=None):
                 f"{len(queue)} {'launch' if len(queue) == 1 else 'launches'} queued" if queue else ""]
         add(None, "note", f"{', '.join(filter(None, said))}: they go on after login once the tick runs and, with "
                           f"driver=tmux, a tmux server is up")
-    notes += restore_reasons(cfg.get("restore_check"), t)
+    beside.join()
+    notes += checked
     asked = "claude agents" if rows is None else "ps" if table is None else ""  # what did not answer
     cost, said = restart_cost(live, launches, leased, table or {}, bool(cfg.get("restore_cmd")), me.get("sessionId"), asked, t)
     for sid, why, more in said:
@@ -3215,6 +3220,8 @@ def restart_cost(live, launches, held, table, restores, asker, unknown, t):
             if call["tool"] in ("Agent", "Task"):
                 lose(s, "agent", one_line(call["title"]) or "an agent", call["at"] or t)
     for name, since in launches:
+        if any(s["name"] == name for s in live):
+            continue  # its session is up already; its flowkit-spawn only sees it start
         lose({"name": name, "sessionId": None, "kind": "launch"}, "launch", "the launch", since)
     staged_by = {}
     for n, lease in sorted(held.items()):
@@ -3336,21 +3343,23 @@ def commands(live, table, t):
             if s["sessionId"] not in forks:
                 forks[s["sessionId"]] = fork_calls(s["path"], t - max(table[p][1] for x, p in found if x is s) - FORKS_BACK)
             call = call_of(forks[s["sessionId"]], task and task.group(1), line)
+        if call and call["tool"] == "Monitor":
+            continue  # told by its text, where no stdout is known
         title = one_line(call["title"]) or one_line(call["command"], 60) if call else ""
         out.append((s, title or "a command", t - age, sum(table[p][2] + ended_cpu(p) for p in tree(pid)) >= max(age, 60) / 60))
     return out
 
 
 def call_of(calls, task, line):
-    """Of transcripts.py's calls(), the one a shell runs: its task's, else the one still running whose text is
-    in the shell's own command line, the longest such; None for none."""
+    """Of transcripts.py's calls(), the one a shell runs: its task's, else the one still running (with no
+    `task` known any, a Monitor too) whose text is in the shell's own command line, the longest such; None for none."""
     tasks, running = calls
     if task in tasks:
         return tasks[task]
     text, fits = UNPLAIN.sub("", line), []
-    for call in running:
+    for call in running if task else [*running, *tasks.values()]:
         own = UNPLAIN.sub("", call["command"])
-        if call["tool"] == "Bash" and own and own in text:
+        if call["tool"] in ("Bash", "Monitor") and own and own in text:
             fits.append((len(own), call))
     return max(fits, key=lambda fit: fit[0])[1] if fits else None
 
@@ -5118,8 +5127,8 @@ def main(argv=None):
     p.add_argument("which", nargs="?", metavar="ID|NAME", help="its queue id, or the name of the one queued launch so named")
     p.add_argument("state", metavar="on|off")
     p.add_argument("--story", default="", help="the task to mark, whether it runs or waits, in place of ID|NAME")
-    p = sub.add_parser("restart-check", help="whether this machine can restart now: safe (exit 0), after what "
-                       "(exit 20), unknown (exit 21); writes nothing")
+    p = sub.add_parser("restart-check", help="what a restart costs now, and what to wait for or do first: nothing (exit 0), "
+                       "something (exit 20), unknown (exit 21); writes nothing")
     p.add_argument("--json", action="store_true", help="print it as JSON (new, not yet stable)")
     p = sub.add_parser("restart-hold", help="on: queue every launch until the next restart; off: launch again")
     p.add_argument("state", choices=["on", "off"])

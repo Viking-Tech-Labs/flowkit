@@ -4459,11 +4459,11 @@ class Capacity(unittest.TestCase):
         self.agents(rows)
         self.login("unset", ends=T + 3 * 3600)
         self.login(".claude", ends=T - 83 * 60)
-        with mock.patch.dict(os.environ, {"CLAUDE_PID": "1"}):
+        with mock.patch.dict(os.environ, {"CLAUDE_PID": "1", "TZ": "UTC"}):
             out = self.cli("restart-check", "--json", at=T)
         data = json.loads(out.stdout)
         self.assertEqual((out.returncode, data["verdict"]), (0, "safe"), "a login moves neither the verdict nor the exit code")
-        soon, gone = capacity.clock(T + 3 * 3600), capacity.clock(T - 83 * 60)
+        soon, gone = "06:20", "01:57"  # UTC; T is 03:20
         self.assertEqual([x["why"] for x in data["notes"] if x.get("from") == "login"], [
             f"the login of a expires at {soon}: type /login in it before the restart",
             f"the login of 3 sessions expired at {gone}: type /login in one of them (b) before the restart"], "two logins on one folder")
@@ -4565,6 +4565,10 @@ class Capacity(unittest.TestCase):
                                  'a: "Test", 50 minutes in, would have to start over'], "never a Monitor's: the restore has it armed again")
         self.stdout_file.write_text(self.stdout_file.read_text().replace("60002 ", "60009 "))
         self.assertEqual(self.costs(rows)[0]["lost"], [], "a shell that ended before its stdout was asked")
+        lines = [tool_use(T - 3000, "Monitor", "t4", command="tail -f log"), tool_result(T - 3000, "t4", taskId="m4")]
+        (self.claude / "projects" / "-repo" / f"{sid('1')}.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
+        with mock.patch.object(capacity, "outputs", return_value=None):
+            self.assertEqual([x["title"] for x in self.costs(rows)[0]["lost"]], ["Test"], "lsof did not answer: each is told by its text")
 
     def test_restart_check_counts_what_the_asking_session_runs_but_not_its_turn(self):
         rows = self.cost_world("me", "b", status="busy", transcripts={"me": [
@@ -4626,6 +4630,8 @@ class Capacity(unittest.TestCase):
         self.assertEqual((cost["level"], [(x["name"], x["what"], x["since"]) for x in cost["lost"]]),
                          ("work", [("a-s2", "launch", T - 40), ("solo", "launch", None)]), "one the queue holds is launched again")
         self.assertEqual(cost["text"], "real work is lost: the launch, which is in no queue, would have to be started again (a-s2), and 1 more")
+        self.assertEqual([x["name"] for x in self.costs([*rows, {**rows[1], "sessionId": sid("9"), "name": "solo", "pid": 51009}])[0]["lost"]],
+                         ["a-s2"], "one whose session is up already is not lost")
         ps.write_text("")
         (state / "launching" / f"{alive}.json").unlink()
         self.story("demo.tests", "- login on the phone · !1 · ios · ready · \n")
@@ -5189,8 +5195,8 @@ class Capacity(unittest.TestCase):
             spawned.assert_not_called()
         data = capacity.restart_check(rows, {}, t=T + 120)  # it names the hold, and the busy slice waits for its own end alone
         self.assertEqual(([x["kind"] for s in data["sessions"] for x in s["reasons"]], data["hold"]), (["wait"], {"at": T, "by": "you"}))
-        self.assertEqual(data["notes"][0]["why"], f"restart hold set at {capacity.clock(T)} by you: every launch waits in the "
-                                                  "queue until the restart; flowkit-capacity restart-hold off lifts it")
+        self.assertIn(f"restart hold set at {capacity.clock(T)} by you: every launch waits in the queue until the restart; "
+                      "flowkit-capacity restart-hold off lifts it", [x["why"] for x in data["notes"]])
         with mock.patch.object(capacity, "spawn", side_effect=lambda e: self.sleeper()) as spawned:
             self.assertEqual(capacity.hold_restart(rows, False, {}, t=T + 180), (0, "restart hold lifted: the queue drains again"))
             self.assertEqual(spawned.call_args_list[0][0][0]["name"], "demo-fix-1", "the watch's launch first")
