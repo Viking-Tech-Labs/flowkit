@@ -292,10 +292,12 @@ is not installed, stops no other. Two things can run it:
   `claude`, `tmux` and code host's command are found through it) and `CLAUDE_CONFIG_DIR`,
   `XDG_CONFIG_HOME` and `LANG` where your shell sets them. The timer ticks the one config folder
   the setup ran in; run the setup again after you change any of those and it shows the difference.
-  New in 0.20.1: the job's `ProcessType` is `Standard`. Until then the setup wrote `Background`, a
-  class a busy Mac gives almost no processor, and what the tick starts keeps its class: a minute
-  pass that had the capacity lock kept every launch waiting for minutes. Run the setup again once;
-  it shows the changed line and loads the job anew.
+  New in 0.56.0: the job's `ProcessType` is `Interactive`, the class of an app. What the tick starts keeps
+  the class of its job: with `Standard`, which the setup wrote since 0.20.1, a tmux server that comes up
+  from it after a restart, and every session and build in it, would run below the rest of the Mac
+  (priority 20, not 31) until the next restart; with `Background`, before that, a minute pass that had the
+  capacity lock kept every launch waiting for minutes. Run the setup again once: it shows the changed
+  line and loads the job anew. Until then no session comes back by itself after a restart ("After a restart").
   Two limits of a job launchd starts. It has none of your shell's other variables: a token your
   code host's command reads from the environment has to be in that command's own config. And it
   is not your terminal: macOS may ask once, for `python3`, before the tick's work reads a

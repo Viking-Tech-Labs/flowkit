@@ -58,6 +58,7 @@ HOLD_KEEP = 60  # minutes launches stay held after its limit, without --keep
 HOLD_WAITS = 60 * 60  # seconds a command, an agent, a workflow or a launch has run from which on it does not wait for it: nine of ten end within 50 minutes
 HOLD_AGAIN = 60  # seconds between two of its looks while nobody's status changes, and between two saves for a session that no save has
 NEXT_SLICE = "a slice's close starts the next one: hold launches first (flowkit-capacity restart-hold on)"
+OLD_TIMER = "run /handoff:setup once and install its timer anew: with the one that runs now the sessions do not come back by themselves"
 WORK = {"monitor": ("Monitor", "Monitors"), "bash": ("background command", "background commands"),
         "agent": ("background agent", "background agents"), "workflow": ("workflow", "workflows"), "cron": ("cron", "crons"),
         "wakeup": ("wakeup", "wakeups")}
@@ -134,6 +135,7 @@ COORDINATOR = re.compile(r"^Coordinator: (\S+)", re.M)  # a coordination board n
 COORD_NAME = re.compile(r"(?:^|-)coord(?:inator)?(?:-\d+)?$")  # coord-1, story-coord, story-coordinator
 CONSOLE = re.compile(r"^(\S+) +console +(\w+ \w+ +\d+ \d+ \d+:\d+) +(?:- (\S+))?", re.M)  # a login at the screen, as `last -y` lists it on
 # macOS: who, when it began, and its end: a time, `shutdown`, `crash` or none yet
+SPAWN_TYPE = re.compile(r"^\s*spawn type = (\w+)", re.M)  # the class of a loaded job, as `launchctl print` tells it: `daemon` for Standard
 SECTION = re.compile(r"^\[(.+)\]$")
 RESOURCE = re.compile(r"^resource\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*=\s*(.*)$")
 SETTING = re.compile(r"^([a-z_]+)\s*=\s*(\S+)$")
@@ -3997,6 +3999,21 @@ def region_locale():
     return f"{region}.UTF-8" if region and f"{region}.UTF-8" in listed else "en_US.UTF-8"
 
 
+def timer_lags():
+    """Whether launchd runs the tick's timer in a class below an app's. What the tick starts keeps that class: a tmux
+    server that a restore starts from it, and every session and build in it, would run below the rest of this computer
+    until the next restart. The class is the one launchd loaded (`spawn type` in `launchctl print`), which
+    `/handoff:setup` writes as `Interactive` since 0.56.0. False where no timer is loaded, there is no launchd or
+    the answer does not say. FLOWKIT_LAUNCHCTL names another program in tests."""
+    try:
+        said = subprocess.run([os.environ.get("FLOWKIT_LAUNCHCTL") or "launchctl", "print", f"gui/{os.getuid()}/flowkit.tick"],
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    kind = SPAWN_TYPE.search(said)
+    return kind is not None and kind[1] != "interactive"
+
+
 def restore_env():
     """restore_cmd's environment, from an allowlist (RESTORE_ENV, every XDG_ and LC_ name): a tmux
     server the command starts hands its environment to every pane, so to every session it brings
@@ -4099,7 +4116,8 @@ def move_hold(at, rows):
     hold = read_hold() or {}
     if hold.get("at") != at:
         return
-    command, saved, ready = load_config().get("save_cmd"), hold.get("saved"), hold.get("readyAt")
+    config = load_config()
+    command, saved, ready = config.get("save_cmd"), hold.get("saved"), hold.get("readyAt")
     t, here, looked = now(), in_panes(rows), hold.get("looked") or {"at": 0}
     late = ready is None and t >= hold["limit"]
     saves = saved is None or late or bool(command and here - set(hold.get("panes") or [])) and not 0 <= t - saved["at"] < HOLD_AGAIN
@@ -4114,9 +4132,11 @@ def move_hold(at, rows):
                 if not keep_hold(at, saved=saved, **({"panes": sorted(here)} if saved["code"] in (0, NOTHING_RESTORED) else {})):
                     return
             rows = snapshot() if done and command else rows
-        owed = f"tmux waits to be saved: {why}" if why else \
-            f"tmux was not saved: {saved['said']}" if command and saved["code"] not in (0, NOTHING_RESTORED) else None
-        new, quiet = look_hold(rows, hold.get("waits") or [], [owed] if owed else [])
+        owed = [f"tmux waits to be saved: {why}"] if why else \
+            [f"tmux was not saved: {saved['said']}"] if command and saved["code"] not in (0, NOTHING_RESTORED) else []
+        if config.get("restore_cmd") and timer_lags():
+            owed.append(OLD_TIMER)
+        new, quiet = look_hold(rows, hold.get("waits") or [], owed)
         quiet = quiet and not why
         if again or saves or ready or not quiet or not command:
             break

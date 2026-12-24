@@ -108,7 +108,8 @@ class Capacity(unittest.TestCase):
         stub.write_text(f"#!/bin/sh\nfor a; do last=$a; done\necho \"$last\" >> {self.tmp / 'told'}\n")
         stub.chmod(0o755)
         self.env = {"CLAUDE_CONFIG_DIR": str(self.claude), "XDG_CONFIG_HOME": str(self.tmp / "xdg"),
-                    "PATH": f"{self.tmp / 'bin'}:{os.environ['PATH']}", "FLOWKIT_CAPACITY_AGENTS_TIMEOUT": "3"}
+                    "PATH": f"{self.tmp / 'bin'}:{os.environ['PATH']}", "FLOWKIT_CAPACITY_AGENTS_TIMEOUT": "3",
+                    "FLOWKIT_LAUNCHCTL": str(self.tmp / "bin" / "launchctl")}  # none, until timer() makes one
         patch = mock.patch.dict(os.environ, self.env)
         patch.start()
         self.addCleanup(patch.stop)
@@ -132,6 +133,14 @@ class Capacity(unittest.TestCase):
         `more` a line the stub runs first."""
         answer = {"loggedIn": loggedin, "loginExpiresAt": ends and stamped(ends), "email": "me@example.com", "orgName": "Example Org"}
         (self.tmp / f"login-{name}").write_text(f"{more}\necho '{json.dumps(answer)}'\n")
+
+    def timer(self, kind):
+        """The stub `launchctl`, as it prints a loaded timer of that class; None: none is loaded."""
+        stub = self.tmp / "bin" / "launchctl"
+        stub.write_text(f"#!/bin/sh\n[ \"$*\" = print\\ gui/{os.getuid()}/flowkit.tick ] || exit 64\n" + (
+            f"printf 'gui/501/flowkit.tick = {{\\n\\tstate = not running\\n\\tspawn type = {kind}\\n}}\\n'\n" if kind else
+            "echo 'Could not find service' >&2; exit 113\n"))
+        stub.chmod(0o755)
 
     def configs(self, by_letter):
         """flowkit/sessions.json with the sessions of those letters (sid()), each with the `config` given."""
@@ -5823,6 +5832,25 @@ class Capacity(unittest.TestCase):
         self.assertEqual((hold["saved"]["code"], hold["steps"], hold["readyAt"]), (75, [], T + 62), "nothing to save is no failure")
         self.passes(T + 130, rows)
         self.assertEqual(self.saves(), 3)
+
+    def test_a_timer_of_an_older_class_is_a_step_while_this_machine_gets_ready(self):
+        rows = self.cost_world("a", conf=self.saver())
+        for t, kind, lags in ((0, "daemon (3)", True), (100, "background (5)", True), (200, "interactive (4)", False), (300, None, False)):
+            self.timer(kind)
+            self.assertIs(capacity.timer_lags(), lags, kind)
+            self.at(T + t)
+            capacity.hold_restart(rows, True, {}, minutes=20)
+            hold = self.passes(T + t + 1, rows)
+            self.assertEqual((hold["steps"], hold["why"]), ([capacity.OLD_TIMER] if lags else [], "quiet"), "it holds nothing back")
+        (self.tmp / "bin" / "launchctl").write_text("#!/bin/sh\necho 'state = running'\n")
+        self.assertIs(capacity.timer_lags(), False, "an answer that does not say the class")
+        (self.tmp / "bin" / "launchctl").unlink()
+        self.assertIs(capacity.timer_lags(), False, "no launchd")
+        self.timer("daemon (3)")
+        self.assertEqual(capacity.restart_check(rows, {})["verdict"], "safe", "no step of restart-check's: it would move the exit code")
+        self.conf.write_text(self.conf.read_text().replace("restore_cmd = /x/restore\n", ""))
+        capacity.hold_restart(rows, True, {}, minutes=20)
+        self.assertEqual(self.passes(T + 401, rows)["steps"], [], "with no restore_cmd nothing comes back by itself anyway")
 
     def test_one_pass_at_a_time_and_one_that_finds_nothing_changed_costs_no_look(self):
         rows = self.cost_world("a", "b", status="busy", conf=self.saver())
