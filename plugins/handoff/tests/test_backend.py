@@ -605,7 +605,7 @@ class State(Case):
         self.assertEqual(self.b.kept(), {"sessions": {}, "places": {}}, "no file")
         entry = self.b.register(SID, "tmux", "%7", "my-story", pid=os.getpid())
         self.assertEqual(entry, {"backend": "tmux", "place": "%7", "story": "my-story", "adhoc": False, "pid": os.getpid(),
-                                 "at": entry["at"], "config": None})
+                                 "at": entry["at"]})
         self.assertAlmostEqual(entry["at"], time.time(), delta=5)
         self.assertEqual((self.b.registered("tmux", "%7"), self.b.registered("tmux", "%8"), self.b.registered("background", "%7")),
                          (entry, None, None))
@@ -716,11 +716,21 @@ class State(Case):
         self.b.register("g", "tmux", "%6", pid=os.getppid(), workspace="studio", role="coordinator")
         self.assertEqual(roles(), "cdefg", "one that becomes studio's coordinator takes it from b, which ended")
 
+    def test_an_entry_says_a_login_only_when_the_session_told_it(self):
+        """`config` comes from the session's own start: one registered from outside it, as a background session
+        is, says nothing of its login, so capacity.py claims nothing of it (logins_of())."""
+        self.assertNotIn("config", self.b.register("bg-1", "background", "bg-1", pid=os.getpid()))
+        told = self.b.register(SID, "tmux", "%7", pid=os.getpid(), config="/Users/me/.claude-b")
+        self.assertEqual(told["config"], "/Users/me/.claude-b", "as its own start spelled it")
+        self.assertEqual(self.b.register(SID, "tmux", "%7", pid=os.getpid())["config"], "/Users/me/.claude-b",
+                         "registered again from outside it: what it said itself stays")
+        self.assertIsNone(self.b.register(SID, "tmux", "%7", pid=os.getpid(), config=None)["config"], "no variable: the default login")
+
     def test_a_thread_registers_under_remote_at_its_own_id_and_takes_no_one_s_place(self):
         self.b.register("in-the-pane", "tmux", "%7", "st", pid=os.getpid())
         entry = self.b.register("thread-1", "remote", "thread-1", pid=os.getpid(), workspace="notes")
         self.assertEqual(entry, {"backend": "remote", "place": "thread-1", "story": "", "adhoc": False, "pid": os.getpid(),
-                                 "at": entry["at"], "config": None, "workspace": "notes"})
+                                 "at": entry["at"], "workspace": "notes"})
         self.b.register("thread-2", "remote", "thread-2", pid=os.getpid())
         self.assertEqual(sorted(self.sessions()), ["in-the-pane", "thread-1", "thread-2"], "two threads of one bridge, and its pane's own")
         self.assertEqual((self.b.registered("remote", "thread-1"), self.b.registered("tmux", "thread-1")), (entry, None))
