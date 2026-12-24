@@ -271,6 +271,7 @@ first condition that keeps it open on each way the tick closes: `pane:` (its sli
 Some of the plugin's work happens while nobody types, in a pass every 15 seconds that
 
 - drains the capacity queue, stops a resource left free and keeps the clock of what is staged for your test ("Capacity");
+- moves on the hold that gets this machine ready for a restart ("Before a restart");
 - starts again a watch poller or a usage-limit waiter whose process went ("Watches", "Usage
   limits");
 - brings Remote Control back after the account of a login changed ("Two logins on one config
@@ -1648,6 +1649,7 @@ gh = /Users/me/bin/gh       # optional: the same for GitHub
 forge_hosts = gitlab.example   # optional: the hosts it asks so beside gitlab.com and github.com
 restore_check = /Users/me/bin/check-tmux-save   # optional: restart-check's word on tmux's save
 restore_cmd = /Users/me/bin/restore-sessions     # optional: what `restore` runs to bring the sessions back after a restart
+save_cmd = /Users/me/bin/save-sessions           # optional: what saves tmux for it while this machine gets ready for a restart
 priority = /Users/me/work   # optional, any number: launches into repos under it wait among the priority ones
 wait_minutes = 120          # the wait limit: a launch queued this long joins priority and is passed by none
 
@@ -1699,6 +1701,10 @@ restart"). It brings the sessions back in their panes (tmux's own restore, `clau
 through `flowkit-spawn`: after a restart every launch waits for the sessions from before it, so a
 launch of the restore's would wait for the restore itself. New in 0.41.0: it exits 75, on purpose
 only, to say it restored nothing here.
+`save_cmd =` (new in 0.56.0) is the command of yours that saves tmux now, as `restore_cmd` restores it, while
+this machine gets ready for a restart: above the first section, taken whole and run like that one. It exits
+0 when it saved, 75, on purpose only, when there is nothing to save here and it left the save it found alone,
+and with anything else when the save does not hold (see "Before a restart").
 `priority =` and `wait_minutes =` (new in 0.34.0) order the queue, above the first section too
 (see "Priority, and what passes in the queue").
 
@@ -1842,8 +1848,9 @@ read high until the chains started that way reach their next slice.
 | `flowkit-capacity priority <id\|name> on\|off` | New in 0.34.0: puts a waiting launch among the priority ones (`on`) or the rest (`off`), over what its folder says, and prints its place as `status` does, `id=7 demo-s1 (demo) · priority on · queue priority #3`; one of the rest also says when it joins priority, and one a watch launches or `start` put first that it goes first anyway. It stops nothing and starts nothing over the slots: a launch it moves up starts once the drain finds room. It drains right after, and a launch that starts then gets the drain's line under its place, `launched #7 demo-s1 (flowkit-spawn pid 4242)`. Refused, as `drop` is, for one the drain is starting and when the lock stays busy (exit 1), and exit 2 the same way. Logged as `priority` with `on` and who ran it. A coordinator runs it only on your explicit word ("make X priority", "X can wait"). New in 0.46.0, and not yet stable: it writes the launch's task's `> priority` line too, and `priority --story <slug> on\|off` marks a task whether it runs or waits, with each of its waiting launches ("Priority, and what passes in the queue"); `story demo · priority on · 1 waiting launch marked`, exit 2 for a story with no file. |
 | `flowkit-capacity restart-check [--json]` | What a restart costs now, in one line (`Restart: nothing is lost`, `Restart: 3 sessions are cut off and carry on by themselves (a, b, c)`, `Restart: real work is lost: …`), then a line for each thing to wait for, to do first or that it costs. Exit 0: nothing to wait for or to do first; 20: something is; 21: `claude agents` did not answer. Writes nothing but a restore check's answer and the logins'. See "Before a restart" below. |
 | `flowkit-capacity restart-hold on\|off` | on: every launch waits in the queue until the machine has booted again; off: launches go on, and the queue drains (new in 0.41.0: it also lifts the hold after a restart for the rest of that boot). Exit 0. See "Before a restart" and "After a restart" below. |
+| `flowkit-capacity restart-hold on --minutes <n> [--keep <n>] [--json]` | New in 0.56.0: gets this machine ready for a restart: saves tmux (`capacity.conf`'s `save_cmd`), waits at most `<n>` minutes for what runs, says when it is ready, holds launches `--keep` minutes more (60) and then ends by itself. `off` lifts it. Exit 0; 2 for flags that do not go together. See "Getting ready" under "Before a restart" below. |
 | `flowkit-capacity restore [--json] [--detach]` | New in 0.37.0: brings back the sessions that ran before the last restart and are missing, by `capacity.conf`'s `restore_cmd`: exit 0 (all back, nothing to bring back, or started with `--detach`), 22 (not all came back), 23 (not run), 24 (`claude agents` did not answer at the end), and new in 0.41.0 25 (`restore_cmd` declined: it restored nothing here). See "After a restart" below. |
-| `flowkit-capacity running` | New in 0.37.0: the tick's pass, which writes `capacity/running.json`: which sessions in a terminal only keep a watch, and which ran before the boot (the tick runs it; see "A session that only keeps a watch"). New in 0.41.0: with `claude agents` unknown it still writes a new boot's turn. |
+| `flowkit-capacity running` | New in 0.37.0: the tick's pass, which writes `capacity/running.json`: which sessions in a terminal only keep a watch, and which ran before the boot (the tick runs it; see "A session that only keeps a watch"). New in 0.41.0: with `claude agents` unknown it still writes a new boot's turn. New in 0.56.0: it moves a restart hold with `--minutes` on. |
 | `flowkit-capacity idle` | The minute pass: stops a resource with a `stop` line that sat free for its minutes (the tick runs it, see "A free resource is stopped"), and new in 0.52.0 keeps the clock of what is staged for your test ("Whose test a device is held for"). |
 | `flowkit-capacity waves a=/Users/me/app:2:simulator b=/Users/me/lib [--story s --write]` | Plans a batch (`NAME=TREE[:SLICES[:NEEDS[:KIND]]]`, needs joined by `+`, in launch order; `b=/Users/me/lib:1::review` names a kind and no need): each item's wave, start and ready times, and one plan line. See "Waves" below. |
 | `flowkit-capacity testq <story> [set\|drop <item>] [--state …] [--eta HH:MM] [--mr …] [--device …] [--gate …] [--launch name]` | The story's test queue, `<story>.tests.md`, one line at a time under the lock, each change logged as `test`. The file goes once its last line does. `--gate` sets what the item waits for before it merges ("The test queue's fields" below). `--launch` ties a line to a queued launch: its drain sets it `running` with its ready time. |
@@ -2302,6 +2309,29 @@ without one, or with none of them missing, the queue drains as before.
 `restart-hold off` lifts it by hand and drains the queue; `on` while a hold is in effect leaves it as
 it is, and `flowkit-capacity status` has a line for it until then. Both exit 0, and each change is logged as `restart-hold`. A `--single` launch never meets the
 gate, so the hold does not stop it.
+
+**Getting ready** (new in 0.56.0). `flowkit-capacity restart-hold on --minutes 20` is that hold with an end:
+it gets this machine ready, and you restart it. Launches wait in the queue at once, and the tick's pass
+moves it on, one pass at a time (`restart-hold.lock`), the first as soon as it is set:
+
+- **It saves tmux** by `capacity.conf`'s `save_cmd`, run as `restore_cmd` is ("After a restart"), locale
+  included, for 120 seconds at most: at the first pass, once more when it gets ready, for a session in a pane
+  that began after the last save, and again a minute after a save that failed. Never while a restore runs or
+  sessions from before the last boot are awaited: the save has them.
+- **It waits** for every session in the middle of a turn, and for the commands that work, the agents, the
+  workflows and the launches in no queue that `restart-check` calls lost, but one that has run for an hour.
+  Never for a session at an open question.
+- **It is ready** once nothing is left, or when the 20 minutes are over, whatever still works. A turn that
+  begins later does not take that back: the cost, renewed until the end, says it.
+- **It ends by itself** `--keep` minutes after the limit (60), when no restart came: launches go on at that
+  moment, whoever looks, and the next tick removes the file (logged `expired`).
+
+`flowkit-capacity status` says how far it is (`getting ready until 14:52 at most, waits for a-s1`, `ready since
+14:40`), and `restart-hold off` lifts it at any time. What is yours to do first (a save that failed, a test
+hold of yours) is in `steps` and holds nothing back. A session that sets such a hold should end its turn
+then, since it waits for that turn too. Where no tick runs it makes its first pass alone, and still
+ends at its time. The file's fields, how to read them and `save_cmd`'s exit codes: `docs/extending.md`, "Getting
+ready".
 
 **A session that only keeps a watch** (new in 0.37.0). A session whose turn has ended while a
 Monitor, a cron or a wakeup of its own runs on is listed by `claude agents` as busy, and nothing
