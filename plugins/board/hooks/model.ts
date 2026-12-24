@@ -1452,21 +1452,27 @@ type Marks = { ticks?: Ticks; tickedAt?: TickTimes; dropNotes?: DropNotes; place
 // of it is asked for. A step waits while one of these is open:
 // - a step, while its task lists it, it is not ticked, and no listing of its words was ticked since the line that names it was
 //   written (words asked again later are another to-do). One that was replaced (its drop's `with`) stands for the step that
-//   took its place. One that waits, in turn, for the step it is named on is over: a circle would hide them all for good;
+//   took its place, and so does one that no list has any more and nothing ticked, where a step listed now says `Replaces:` of its
+//   id (a final report's, which takes nothing off). One that waits, in turn, for the step it is named on is over: a circle would
+//   hide them all for good;
 // - a request, until it is merged or closed: one whose state nobody knows is open;
 // - words, always.
 export const waitsIn = (stories: readonly Story[], marks: Marks, { named, request }: Requests) => {
   type Listed = Step & { id: string }
-  type File = { story?: Story; now: Map<string, Step>; all: Map<string, Listed>; ticks: Map<string, { at: number; with: string | null }[]> }
+  type File = { story?: Story; now: Map<string, Step>; all: Map<string, Listed>; ticks: Map<string, { at: number; with: string | null }[]>; folded: Map<string, string> }
   const files = new Map<string, File>()
   const fileOf = (name: string): File => {
     const held = files.get(name)
     if (held !== undefined) return held
     const story = stories.find(s => s.name === name)
-    const file: File = { now: new Map(), all: new Map(), ticks: new Map(), ...(story === undefined ? {} : { story }) }
+    const file: File = { now: new Map(), all: new Map(), ticks: new Map(), folded: new Map(), ...(story === undefined ? {} : { story }) }
     files.set(name, file)
     if (story === undefined) return file
-    for (const step of stepsOf(story).reverse()) file.now.set(idOf(name, step.text), step)
+    for (const step of stepsOf(story).reverse()) {
+      file.now.set(idOf(name, step.text), step)
+      // the steps it says it takes the place of, by their ids
+      for (const m of tiesOf(step.text).replaces.map(said => STEP_REF.exec(said))) if (m !== null && (m[1] ?? name) === name) file.folded.set(m[2] ?? '', idOf(name, step.text))
+    }
     // every listing of the file, its last one of each step
     for (const s of listingsOf(story)) {
       for (const text of s.forMe) {
@@ -1486,12 +1492,14 @@ export const waitsIn = (stories: readonly Story[], marks: Marks, { named, reques
   }
   // the step that stands for the one an id names, in a line written at `since`, and whether it is still to be done
   const standing = (story: string, id: string, since: number, past: readonly string[] = []): NonNullable<After['step']> & { open: boolean } => {
-    const { now, all, ticks } = fileOf(story)
+    const { now, all, ticks, folded } = fileOf(story)
     const step = now.get(id)
     const isOpen = step !== undefined && marks.ticks?.[step.key] !== true
     const ended = ticks.get(id) ?? []
     const end = ended.find(t => t.at >= since) ?? (isOpen ? undefined : ended[ended.length - 1])
     if (end != null && end.with !== null && end.with !== id && !past.includes(end.with)) return standing(story, end.with, end.at, [...past, id])
+    const into = step === undefined && end === undefined ? folded.get(id) : undefined
+    if (into !== undefined && into !== id && !past.includes(into)) return standing(story, into, since, [...past, id])
     return { story, id, key: (step ?? all.get(id))?.key ?? null, text: lineOf(story, id), open: isOpen && end === undefined }
   }
   type Read = TieRef & { on: (NonNullable<After['step']> & { open: boolean }) | null; asked: After['request']; open: boolean }
