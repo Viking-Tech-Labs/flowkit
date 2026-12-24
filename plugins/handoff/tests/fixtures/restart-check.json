@@ -314,5 +314,17 @@
       "why": "files under /private/tmp go with a restart, every session's scratchpad among them",
       "until": null
     }
+  ],
+  "reasons": [
+    {
+      "kind": "update",
+      "why": "macOS 27.3.1 waits in Software Update",
+      "since": 1796440800.0
+    },
+    {
+      "kind": "own",
+      "why": "the network buffers are nearly full",
+      "since": 1796699100.0
+    }
   ]
 }

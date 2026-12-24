@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 import os
+import plistlib
 import pwd
 import shutil
 import signal
@@ -4142,8 +4143,8 @@ class Capacity(unittest.TestCase):
     # restart-check and the restart hold
 
     def restart_env(self):
-        """restart-check's stand-ins: the boot a day before T, its id, the system's build, and empty process
-        lists and record of logins, so that no test reads this machine's."""
+        """restart-check's stand-ins: the boot a day before T, its id, the system's build and version, empty process
+        lists and record of logins, and no record of updates (updates()), so that no test reads this machine's."""
         ps, self.shells_file, self.stdout_file, self.last_file = (
             self.tmp / name for name in ("ps.txt", "shells.txt", "stdout.txt", "last.txt"))
         for file in (ps, self.shells_file, self.stdout_file, self.last_file):
@@ -4151,7 +4152,8 @@ class Capacity(unittest.TestCase):
         patch = mock.patch.dict(os.environ, {"FLOWKIT_CAPACITY_BOOT": str(T - 86400), "FLOWKIT_CAPACITY_BOOT_ID": "boot-1",
                                              "FLOWKIT_CAPACITY_PS": str(ps), "FLOWKIT_CAPACITY_SHELLS": str(self.shells_file),
                                              "FLOWKIT_CAPACITY_STDOUT": str(self.stdout_file), "FLOWKIT_CAPACITY_OS": "26B131",
-                                             "FLOWKIT_CAPACITY_LAST": str(self.last_file)})
+                                             "FLOWKIT_CAPACITY_LAST": str(self.last_file), "FLOWKIT_CAPACITY_VERSION": "27.2.1",
+                                             "FLOWKIT_CAPACITY_UPDATES": str(self.tmp / "updates")})
         patch.start()
         self.addCleanup(patch.stop)
         return ps
@@ -4183,7 +4185,8 @@ class Capacity(unittest.TestCase):
         your test hold on the backend, a watch and two queued launches. side-1 and idle-1 are on a login
         that ended 83 minutes ago, demo-s3 and the coordinator on another, which holds; of the rest none
         is kept. What is over is there too and left out: a dead session, a dead marker, a dead in-flight
-        entry, an expired test hold and a lease of a dead launch."""
+        entry, an expired test hold and a lease of a dead launch. The last look at why a restart is needed found an
+        update and a reason of the user's own."""
         ps = self.restart_env()
         self.conf.write_text("restore_cmd = /Users/me/bin/restore-sessions\n")
         self.configs({"0": None, "c": None, "e": "/Users/me/.claude", "7": "/Users/me/.claude"})
@@ -4246,6 +4249,9 @@ class Capacity(unittest.TestCase):
         (state / "queue" / "5.json").write_text(json.dumps({**entry, "name": "q-s1"}))
         (state / "queue" / "6.json").write_text(json.dumps({**entry, "name": "q-s2", "flight": {"pid": dead, "log_at": 0, "at": T - 40}}))
         self.arm("app!12", "demo", T)
+        (state / "restart-reasons.json").write_text(json.dumps({"version": 1, "at": T - 300, "bootId": "boot-1", "reasons": [
+            {"kind": "update", "why": "macOS 27.3.1 waits in Software Update", "since": T - 3 * 86400},
+            {"kind": "own", "why": "the network buffers are nearly full", "since": T - 900}]}))
         ps.write_text(f"{alive} /usr/bin/python3 /Users/me/plugins/handoff/bin/flowkit-spawn --from-queue 3 --name demo-fix-1\n"
                       "61001 /opt/homebrew/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python -u "
                       "/Users/me/plugins/handoff/bin/flowkit-spawn --repo /Users/me/repo --name late-s1 --story late\n"
@@ -4301,8 +4307,9 @@ class Capacity(unittest.TestCase):
         self.assertEqual(lines[1:6], [f"wait · late-s1's launch, about {c(T + 600)}: not started yet, and a reboot loses it",
                                       f"wait · side-1 finishes its turn, about {c(T + 600)}", f"wait · demo-s2 closes about {c(T + 2400)}",
                                       f"wait · demo-fix-1's launch: its slice closes about {c(T + 2700)}", f"step · {nxt}"])
-        self.assertEqual(len(lines), 1 + 4 + 2 + 15 + (sys.platform == "darwin"), "each line once: the two slices' step is one, "
+        self.assertEqual(len(lines), 1 + 4 + 2 + 15 + (sys.platform == "darwin") + 2, "each line once: the two slices' step is one, "
                          "and the cost's note is the first line")
+        self.assertEqual(lines[-2:], ["reason · macOS 27.3.1 waits in Software Update", "reason · the network buffers are nearly full"])
         # a load hold puts the launch with no marker to sleep in it
         (self.claude / "load-hold").write_text("free memory 9%\n")
         late = next(s for s in capacity.restart_check(rows, {"sessionId": sid("0")}, t=T)["sessions"] if s["name"] == "late-s1")
@@ -4427,6 +4434,215 @@ class Capacity(unittest.TestCase):
         self.assertLess(time.time() - started, 8)
         self.assertEqual(said[0]["why"], "the restore check failed: it did not answer in 0.5 s")
         os.kill(int(child.read_text()), signal.SIGKILL)
+
+    def updates(self, *entries, first=None, **more):
+        """macOS's record of the updates that wait, as com.apple.SoftwareUpdate.plist has them: each (its version, its product
+        key), or a whole entry; `first` are the first offers by product key, in UTC and with no zone, as plistlib reads them."""
+        record = {"RecommendedUpdates": [e if isinstance(e, dict) else {
+            "Display Name": f"macOS {e[0]}", "Display Version": e[0], "Identifier": e[1], "MobileSoftwareUpdate": True, "Product Key": e[1]}
+            for e in entries], "FirstOfferDateDictionary": first or {}, "LastResultCode": 2, **more}
+        (self.tmp / "updates").write_bytes(plistlib.dumps(record, fmt=plistlib.FMT_BINARY))
+
+    def test_an_update_of_the_system_that_is_newer_than_it_is_a_reason_and_no_other_programs(self):
+        self.restart_env()
+        tools = {"Display Name": "Command Line Tools for Xcode 27.3", "Display Version": "27.3", "Identifier": "Command Line Tools for Xcode 27.3",
+                 "Product Key": "142-28105"}
+        waits = lambda version: f"macOS {version} waits in Software Update"
+        said = lambda: [(x["kind"], x["why"], x["since"]) for x in capacity.waiting_updates()]
+        patch = capacity.version_of
+        self.assertEqual([patch(v) for v in ("27.3.1", "27.3", "28", "27.3.1 (a)", "Tahoe", "", None)],
+                         [(27, 3, 1), (27, 3, 0), (28, 0, 0), (27, 3, 1), None, None, None])
+        with mock.patch.object(capacity.sys, "platform", "darwin"):
+            self.assertEqual(said(), [], "no record, as on this machine without one: no reason")
+            key, offered = "MSU_UPDATE_26C91_patch_27.3.1_minor", datetime(2026, 12, 21, 23, 8, 6)
+            self.updates(tools, ("27.3.1", key), first={key: offered, "MSU_UPDATE_26C62_patch_27.3_minor": datetime(2026, 12, 14, 22, 43, 4)})
+            self.assertEqual(said(), [("update", waits("27.3.1"), 1797894486.0)], "the tools are newer by their number, and another program's")
+            self.assertEqual(datetime.fromtimestamp(1797894486, timezone.utc).replace(tzinfo=None), offered, "its first offer, told in UTC")
+            for here in ("27.3.1", "27.4", "28.0"):
+                with mock.patch.dict(os.environ, {"FLOWKIT_CAPACITY_VERSION": here}):
+                    self.assertEqual(said(), [], f"{here} is as new or newer: the record outlives the update")
+            self.updates(("27.10", "a"), ("28.0", "b"), ("27.10", "c"), first={"b": offered})
+            with mock.patch.dict(os.environ, {"FLOWKIT_CAPACITY_VERSION": "27.9.3"}):
+                self.assertEqual(said(), [("update", waits("27.10"), None), ("update", waits("28.0"), 1797894486.0)],
+                                 "by its numbers, not its letters; each once; one with no first offer has no since")
+            self.updates(("27.3", "a"))
+            with mock.patch.dict(os.environ, {"FLOWKIT_CAPACITY_VERSION": "27.3.0"}):
+                self.assertEqual(said(), [], "27.3 is no newer than 27.3.0")
+
+    def test_what_cannot_be_read_of_the_updates_is_no_reason(self):
+        self.restart_env()
+        record = self.tmp / "updates"
+        with mock.patch.object(capacity.sys, "platform", "darwin"):
+            for text in (b"", b"no plist", b"<?xml version='1.0'?><plist><dict>", plistlib.dumps(["27.3.1"]), plistlib.dumps({"LastResultCode": 2}),
+                         plistlib.dumps({"RecommendedUpdates": ["27.3.1"]})):
+                record.write_bytes(text)
+                self.assertEqual(capacity.waiting_updates(), [], text)
+            self.updates(("27.3.1", "a"), ("soon", "b"), {"MobileSoftwareUpdate": True}, first={"a": "yesterday"})
+            self.assertEqual([(x["why"], x["since"]) for x in capacity.waiting_updates()], [("macOS 27.3.1 waits in Software Update", None)],
+                             "an entry with no version, or a first offer that is no time, takes nothing from the others")
+            record.chmod(0)
+            if os.getuid():
+                self.assertEqual(capacity.waiting_updates(), [], "not ours to read")
+            record.chmod(0o600)
+            os.environ.pop("FLOWKIT_CAPACITY_VERSION")
+            with mock.patch.object(capacity.subprocess, "run", side_effect=subprocess.TimeoutExpired("sysctl", 5)):
+                self.assertEqual(capacity.waiting_updates(), [], "newer than what is not known: not claimed")
+            with mock.patch.object(capacity.subprocess, "run", return_value=mock.Mock(stdout="27.2.1\n")) as run:
+                self.assertEqual(len(capacity.waiting_updates()), 1)
+            self.assertEqual(run.call_args[0][0], ["sysctl", "-n", "kern.osproductversion"])
+
+    def test_on_linux_an_update_waits_while_its_package_tools_say_a_reboot_is_required(self):
+        self.restart_env()
+        with mock.patch.object(capacity.sys, "platform", "linux"):
+            self.assertEqual(capacity.waiting_updates(), [])
+            (self.tmp / "updates").write_text("*** System restart required ***\n")
+            os.utime(self.tmp / "updates", (T - 7200, T - 7200))
+            self.assertEqual(capacity.waiting_updates(), [
+                {"kind": "update", "why": "an update waits for a restart (/var/run/reboot-required)", "since": T - 7200}])
+            os.environ.pop("FLOWKIT_CAPACITY_UPDATES")
+            with mock.patch.object(capacity.Path, "stat", autospec=True, return_value=mock.Mock(st_mtime=T)) as stat:
+                self.assertEqual(len(capacity.waiting_updates()), 1)
+            self.assertEqual(str(stat.call_args[0][0]), "/var/run/reboot-required")
+        with mock.patch.object(capacity.sys, "platform", "darwin"), \
+                mock.patch.object(capacity.Path, "read_bytes", autospec=True, side_effect=OSError) as read:
+            self.assertEqual(capacity.waiting_updates(), [])
+        self.assertEqual(str(read.call_args[0][0]), "/Library/Preferences/com.apple.SoftwareUpdate.plist")
+
+    def test_reason_cmd_gives_a_reason_a_line_and_one_that_fails_claims_nothing(self):
+        self.restart_env()
+        self.conf.write_text("  reason_cmd =  echo buffers   # nearly full  \n[/w]\nreason_cmd = false\n")
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            self.assertEqual(capacity.load_config()["reason_cmd"], "echo buffers   # nearly full", "taken whole")
+        self.assertIn("capacity.conf:3: reason_cmd belongs above the first [<repo path>] section", err.getvalue())
+        old = [{"kind": "own", "why": "memory ran out", "since": T - 900}]
+        for command, want in (
+                ("printf '  the network buffers\tare nearly full \n\nmemory ran out\nmemory ran out\n'; echo aside >&2",
+                 [("the network buffers are nearly full", T), ("memory ran out", T - 900)]),
+                ("true", []), ("seq 1 12", [(str(n), T) for n in range(1, 11)]), (f"printf '%0300d' 0", [("0" * 200, T)])):
+            self.assertEqual(capacity.own_reasons(command, old, T), [{"kind": "own", "why": why, "since": since} for why, since in want], command)
+        self.assertEqual(self.log_events(), [], "exit 0 is no failure, with lines or none")
+        failed = [("echo memory ran out; exit 1", 1, ""), ("echo memory ran out; echo cannot read it >&2; exit 3", 3, "cannot read it"),
+                  ("/x/no-such-check 2>/dev/null", 127, "")]
+        for command, _, _ in failed:
+            self.assertEqual(capacity.own_reasons(command, old, T), [], command)
+        left = self.tmp / "left.pid"
+        with mock.patch.object(capacity, "RESTORE_WAIT", 2):
+            self.assertEqual(capacity.own_reasons(f"echo memory ran out; sleep 30 & echo $! > {left}; wait", old, T), [])
+        deadline = time.time() + 5
+        while time.time() < deadline and capacity.pid_alive(int(left.read_text())):
+            time.sleep(0.05)
+        self.assertFalse(capacity.pid_alive(int(left.read_text())), "its whole process group went")
+        self.assertEqual(self.log_events(), [{"t": T, "event": "restart-reasons", "code": code, "why": why}
+                                             for _, code, why in [*failed, (None, None, "it did not answer in 2 s")]])
+
+    def reasons(self):
+        """capacity/restart-reasons.json as it is written."""
+        return json.loads((self.claude / "capacity" / "restart-reasons.json").read_text())
+
+    def test_the_pass_looks_at_a_boots_first_and_every_ten_minutes_why_a_restart_is_needed(self):
+        self.restart_env()
+        ran, says = self.tmp / "ran", self.tmp / "says"
+        says.write_text("memory ran out\n")
+        self.conf.write_text(f"reason_cmd = echo $FLOWKIT_OWN_COMMAND in $PWD >> {ran}; cat {says}\n")
+        own = lambda why, since: {"kind": "own", "why": why, "since": since}
+
+        def passes(at):
+            out = self.cli("running", at=at)
+            self.assertEqual((out.returncode, out.stdout, out.stderr), (0, "", ""))
+            return self.reasons()
+        self.assertEqual(passes(T), {"version": 1, "at": T, "bootId": "boot-1", "reasons": [own("memory ran out", T)]})
+        self.assertEqual(ran.read_text(), f"reason_cmd in {os.path.realpath(Path.home())}\n")
+        says.write_text("the network buffers are nearly full\nmemory ran out\n")
+        self.assertEqual(passes(T + 599)["at"], T, "not yet")
+        self.assertEqual(passes(T + 600), {"version": 1, "at": T + 600, "bootId": "boot-1", "reasons": [
+            own("the network buffers are nearly full", T + 600), own("memory ran out", T)]}, "its words stand: so does its since")
+        says.write_text("memory ran out again\n")
+        self.assertEqual(passes(T + 1200)["reasons"], [own("memory ran out again", T + 1200)], "other words are another reason")
+        self.assertEqual(passes(T + 900)["at"], T + 900, "a clock put back does not stop it")
+        with self.booting(2, T + 1000):
+            self.assertEqual(passes(T + 1010), {"version": 1, "at": T + 1010, "bootId": "boot-2", "reasons": [
+                own("memory ran out again", T + 1010)]}, "a boot's first pass, whenever the last look was: nothing is carried over")
+            self.agents([], mode="fail")
+            self.assertEqual(passes(T + 1610)["at"], T + 1610, "it needs no `claude agents`")
+            line = self.conf.read_text()
+            self.conf.write_text("")
+            self.assertEqual(passes(T + 2210)["reasons"], [], "its line is gone from capacity.conf, and so is what it said")
+            self.assertEqual(len(ran.read_text().splitlines()), 6, "nothing is run")
+            self.conf.write_text(line)
+            self.assertEqual(passes(T + 2810)["reasons"], [own("memory ran out again", T + 2810)])
+            says.unlink()
+            self.assertEqual(passes(T + 3410)["reasons"], [], "one that fails claims nothing, nor what it said before")
+        with mock.patch.object(capacity, "boot_id", return_value=None):
+            self.at(T + 9000)
+            capacity.pass_reasons()
+        self.assertEqual(self.reasons()["at"], T + 3410, "the boot's id unknown: nobody could tell whose it is")
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS's record")
+    def test_the_pass_writes_the_update_that_waits_and_the_users_own_after_it(self):
+        self.restart_env()
+        self.conf.write_text("reason_cmd = echo memory ran out\n")
+        self.updates(("27.3.1", "a"), first={"a": datetime(2026, 12, 21, 23, 8, 6)})
+        self.assertEqual(self.cli("running", at=T).returncode, 0)
+        self.assertEqual(self.reasons()["reasons"], [
+            {"kind": "update", "why": "macOS 27.3.1 waits in Software Update", "since": 1797894486.0},
+            {"kind": "own", "why": "memory ran out", "since": T}])
+
+    def test_reason_cmd_runs_once_at_a_time_and_under_no_lock(self):
+        self.restart_env()
+        self.at(T)
+        state, tries = self.claude / "capacity", self.tmp / "locks.py"
+        tries.write_text("import fcntl, glob, sys\nfor path in [sys.argv[1] + '/.lock', *glob.glob(sys.argv[1] + '/*.lock')]:\n"
+                         "    try:\n        fcntl.flock(open(path), fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+                         "    except BlockingIOError:\n        print(path)\nprint('looked')\n")
+        self.conf.write_text(f"reason_cmd = {sys.executable} {tries} {state}\n")
+        capacity.hold_restart([], True, {}, minutes=20)
+        self.assertEqual(self.cli("running", at=T).returncode, 0)
+        self.assertEqual([x["why"] for x in self.reasons()["reasons"]], ["looked"], "every lock of flowkit's is free meanwhile")
+        self.assertEqual(sorted(p.name for p in state.glob("*.lock")), [".lock", "restart-hold.lock", "running.lock"])
+        seen, answer = [], {"code": 0, "lines": ["memory ran out"], "why": ""}
+
+        def check(command, own):  # while the user's command runs, another pass comes by
+            seen.append(self.reasons())
+            if len(seen) < 3:
+                capacity.pass_reasons()
+            return answer
+        self.at(T + 600)
+        waits = [{"kind": "update", "why": "macOS 27.3.1 waits in Software Update", "since": None}]
+        capacity.write_json(state / "restart-reasons.json", {**self.reasons(), "reasons": waits + self.reasons()["reasons"]})
+        with mock.patch.object(capacity, "run_check", side_effect=check), mock.patch.object(capacity, "waiting_updates", return_value=waits):
+            capacity.pass_reasons()
+            self.assertEqual(seen, [{"version": 1, "at": T + 600, "bootId": "boot-1", "reasons": [
+                *waits, {"kind": "own", "why": "looked", "since": T}]}], "one look, whoever comes by; a reader has the last one's until it is over")
+            self.assertEqual(self.reasons()["reasons"], [*waits, {"kind": "own", "why": "memory ran out", "since": T + 600}])
+            self.at(T + 1200)
+            with open(state / ".lock", "w") as held:
+                capacity.fcntl.flock(held, capacity.fcntl.LOCK_EX)
+                capacity.pass_reasons()
+            self.assertEqual((len(seen), self.reasons()["at"]), (1, T + 600), "without the lock it is left to the next tick")
+            real = capacity.read_reasons
+            with mock.patch.object(capacity, "read_reasons", side_effect=[{}, real("boot-1") | {"at": T + 1200}]):
+                capacity.pass_reasons()
+            self.assertEqual(len(seen), 1, "another pass was first between its look at the file and the lock")
+
+    def test_restart_check_says_why_a_restart_is_needed_and_its_verdict_does_not_ask(self):
+        self.restart_env()
+        path, goes = self.claude / "capacity" / "restart-reasons.json", [f"note · {GOES}"] if sys.platform == "darwin" else []
+        path.parent.mkdir()
+        found = {"version": 1, "at": T - 300, "bootId": "boot-1", "reasons": [
+            {"kind": "update", "why": "macOS 27.3.1 waits in Software Update", "since": None}, {"kind": "own", "why": "memory ran out", "since": T - 900}]}
+        for reasons in (found["reasons"], []):
+            path.write_text(json.dumps({**found, "reasons": reasons}))
+            out, data = self.cli("restart-check", at=T), json.loads(self.cli("restart-check", "--json", at=T).stdout)
+            self.assertEqual((out.returncode, data["verdict"], data["until"], data["reasons"]), (0, "safe", None, reasons), out.stderr)
+            self.assertEqual(out.stdout.splitlines(), [
+                "Restart: nothing is lost", "note · tmux's save is not checked: capacity.conf names no restore_check",
+                *(f"reason · {x['why']}" for x in reasons)])
+        for text in (json.dumps({**found, "bootId": "boot-0"}), json.dumps({**found, "version": 2}), "[]", "{"):
+            path.write_text(text)
+            self.assertEqual(json.loads(self.cli("restart-check", "--json", at=T).stdout)["reasons"], [], text)
+        path.unlink()
+        self.assertEqual(json.loads(self.cli("restart-check", "--json", at=T).stdout)["reasons"], [])
+        self.assertFalse(path.exists(), "it writes nothing: the pass alone looks")
 
     def test_restart_check_writes_nothing(self):
         self.restart_machine()
