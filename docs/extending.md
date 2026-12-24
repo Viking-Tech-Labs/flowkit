@@ -15,7 +15,7 @@ the words of its warnings.
 |---|---|---|
 | [The flag files](#the-flag-files) | tell every session that you are away, or out but reachable | stable |
 | [The launch hold](#the-launch-hold) | make every launch wait while the machine is short of something | stable |
-| [Before a restart](#before-a-restart-restart-check-and-the-restart-hold) | ask whether this machine can restart now, as text or JSON, and make every launch wait until it has | new, not yet stable |
+| [Before a restart](#before-a-restart-restart-check-and-the-restart-hold) | ask what a restart of this machine costs now and what to wait for, as text or JSON, and make every launch wait until it has | new, not yet stable |
 | [After a restart](#after-a-restart-restore) | bring back the sessions that ran before the last restart and are missing, by a command of yours, and read how it went, as text or JSON | new, not yet stable |
 | [The story file's lines](#the-story-files-lines) | read what happened in a story, and add a line of your own | stable |
 | [The sessions file](#the-sessions-file) | read where each session runs and which story it is filed under | stable to read, never to write |
@@ -95,22 +95,32 @@ since an older one is taken for stale and ignored. The launch says `> held <name
 ## Before a restart: `restart-check` and the restart hold
 
 New, and not yet stable: both commands, their lines, their exit codes and the JSON.
-`flowkit-capacity restart-check` reads whether this machine can restart now and writes nothing (but the
-answer of your restore check, below), so
-a program of yours (a script that restarts the machine at night, an update tool) can run it first
-and go on only on exit 0:
+`flowkit-capacity restart-check` reads what a restart of this machine costs now and what to wait for, and
+writes nothing (but the answer of your restore check and those of the logins, below), so
+a program of yours (a script that restarts the machine at night, an update tool) can run it first:
 
-| Exit | First line | Means |
-|---|---|---|
-| 0 | `Restart: safe now` | nothing to wait for, nothing to do first |
-| 20 | `Restart: after <the waits and steps>, about HH:MM` | wait for what it names; each wait comes without its own time, and the time is the latest wait's |
-| 21 | `Restart: unknown (claude agents did not answer)` | the sessions are not known: ask again |
+| Exit | Means |
+|---|---|
+| 0 | nothing to wait for, nothing to do first |
+| 20 | something should end first, or is yours to do first |
+| 21 | the sessions are not known (`claude agents` did not answer): ask again |
+
+**Exit 0 does not promise that no command starts over**: a session whose turn is over waits for
+nothing while a test run of its own is 40 minutes in. New in `handoff` 0.56.0: a script that must not
+lose work goes on only on exit 0 with `cost.level` `none` or `cut` in `--json`. The text's first line is
+the cost since then (`Restart: nothing is lost`), no longer the verdict: read the exit code, not the line.
 
 A crash exits 1 and a usage error 2, as with any command. `--json` prints one object, with the
 same exit code:
 
 ```json
 {"version": 1, "at": 1796700000.0, "verdict": "after", "until": 1796702400.0, "hold": null,
+ "cost": {"level": "work", "text": "real work is lost: \"Run the E2E suite\", 40 minutes in, would have to …",
+          "cut": [{"name": "demo-coord", "sessionId": "cccccccc-…", "kind": "coordinator", "what": "turn"}],
+          "lost": [{"name": "demo-s2", "sessionId": "dddddddd-…", "kind": "slice", "what": "command",
+                    "title": "Run the E2E suite", "since": 1796697600.0,
+                    "why": "\"Run the E2E suite\", 40 minutes in, would have to start over"}],
+          "byHand": [{"name": "bg-1", "sessionId": "99999999-…", "kind": "one-off", "why": "it runs in the background"}]},
  "sessions": [{"name": "demo-s2", "sessionId": "dddddddd-2222-2222-2222-222222222222",
                "pane": "main:@1.%2", "kind": "slice",
                "reasons": [{"kind": "wait", "why": "demo-s2 closes about 04:00", "until": 1796702400.0}]}],
@@ -127,13 +137,29 @@ the session, null for none; `reasons` may be empty. A reason's `kind` is `wait` 
 `why` is for people and may be reworded. `notes` holds the reasons of no session: your test hold,
 the restart hold, open watches and queued launches. Pass over a key or a `kind` you do not know.
 
+`cost` (new in `handoff` 0.56.0, not yet stable) is what a restart would cost at this moment, whatever the
+verdict. `level`: `none`; `cut` (sessions are cut off or need you after it, or something under 10
+minutes old starts over); `work` (real work is lost); `unknown` (`claude agents` or `ps` did not answer).
+`text` is the sentence of the first line, for people; the first of `notes` has it too, `from: "cost"`.
+`cut` has the sessions in the middle of a turn (`what` `turn`) or at an open question (`question`) that
+come back by themselves: in a tmux pane, with a `restore_cmd`, on a login that is not out. `lost`, the
+longest first, is what would have to start over: `what` is `command` (one that works: it uses the CPU),
+`agent`, `workflow`, `launch` (a `flowkit-spawn` on its way that is in no queue; `sessionId` null) or
+`staged` (devices ready for your test), `title` what it calls itself, `since` when it started (epoch
+seconds, null when that is not known). `byHand` has the sessions, idle ones too, that need you after the
+restart, `why` in words. A command that only waits or serves is a note of its session, and so is every
+entry of `lost` but a launch. The session that asks has no row in `sessions` and is never in `cut`; what it
+runs is in `lost`, its notes in `notes`. A login that is out, or ends within 12 hours, is a note with `from:
+"login"`; it moves neither the verdict nor the exit code. How each is told: the `handoff` README, "Before a
+restart".
+
 New in `handoff` 0.31.0, and not yet stable: tmux's save. `capacity.conf`'s `restore_check =
 <command>` (above its first section, the value taken whole, a `#` included) is a command of yours
 that says whether the save the restore after login reads holds. `restart-check` runs it from your
 home folder with `FLOWKIT_OWN_COMMAND=restore_check` set, and runs none itself under that variable,
 so a check that asks `restart-check` gets a note instead of a loop; its process group goes after 10
-seconds, and its answer is kept for 60 seconds in `capacity/restore-check.json`, the one file
-`restart-check` writes. Exit 0: the save holds, and each line it prints is a `note`. Exit 1: it does
+seconds, and its answer is kept for 60 seconds in `capacity/restore-check.json` (beside it
+`login-check.json`, what the logins answered: whether each holds and until when, nothing else). Exit 0: the save holds, and each line it prints is a `note`. Exit 1: it does
 not, and each line is a `step` (one, `tmux's save does not hold (restore_check): save it first`, when
 it prints none). Anything else: one `step`, `the restore check failed: <why>`. Without the key, one
 `note`: `tmux's save is not checked: capacity.conf names no restore_check`. Each of these reasons is
@@ -343,7 +369,9 @@ keep for it:
 A session's entry is written at its start and kept for a day after its process went: `backend`
 (`tmux`, `background`, or an outside driver's name) and `place` (the place's id there) say where it
 runs, `story` which story it was started for (`""` outside one, and for a one-off, which has
-`"adhoc": true`), `born` when its launch was typed. `places` holds what a launch wrote for a place
+`"adhoc": true`), `born` when its launch was typed. New in 0.56.0, and not yet stable: `config`, its
+`CLAUDE_CONFIG_DIR` as it spells it, `null` when it has none, which is the login it runs on; an entry
+written before has no such key. `places` holds what a launch wrote for a place
 no session has registered in yet; since 0.19.0 with `name`, the session it starts there, and `by`,
 the launcher's pid, which make the place that launch's while the launcher runs and for three
 minutes from `born`. Stable to read: those keys, with those meanings. New in 0.22.0, and not
@@ -1558,7 +1586,9 @@ tmux set-option -g @flowkit_restored "$(date +%s)"     # the restore is over
 tmux set-option -gu @flowkit_restored                  # a restore starts
 ```
 
-`capacity.conf`'s `restore_cmd` (new in `handoff` 0.37.0, beside `restore_check`) is the command
+`capacity.conf`'s `restore_cmd` (new in `handoff` 0.37.0, beside `restore_check`; it should tell a session
+that was cut off in the middle of a turn to carry on and to arm its Monitors, crons and wakeups again,
+since `restart-check` says of such a session that it carries on by itself) is the command
 `flowkit-capacity restore` runs to bring your sessions back after a restart (the `handoff` README,
 "After a restart"): it starts what it needs, a tmux server too, from an allowlisted environment and
 with no terminal. A restore it starts is one these lines are for: set the option at its end, so
