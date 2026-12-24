@@ -355,7 +355,7 @@ test('a session named in two stories belongs to the one whose newest section nam
 
 test("a session's story is the one handoff's net finds for it (fixtures/owner.ts)", () => {
   for (const { case: what, stories: files, name, story } of ownerCases) {
-    const read = Object.entries(files as Record<string, string>).map(([slug, text]) => parseStory(slug, text, 0, true)).filter((x): x is Story => x !== undefined)
+    const read = Object.entries<string | undefined>(files).map(([slug, text]) => parseStory(slug, text ?? '', 0, true)).filter((x): x is Story => x !== undefined)
     const s = buildSnapshot(read, [{ kind: 'interactive', status: 'idle', name, sessionId: 'x' }], new Map(), NOW)
     expect([what, s.cards.find(c => c.chips.length > 0)?.story ?? null]).toEqual([what, story])
   }
