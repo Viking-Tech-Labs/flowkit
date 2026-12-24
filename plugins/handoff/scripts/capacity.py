@@ -82,6 +82,7 @@ RESTORE_RUN = 120  # seconds restore_cmd has before its process group goes
 RESTORE_QUIET = 30  # seconds the wait for the sessions goes on with none new once the command is over
 RESTORE_MOST = 120  # seconds that wait takes at most
 RESTORE_LOOK = 3  # seconds between two looks; a session counts as back when listed at two in a row
+PREPARED_RUN, PREPARED_QUIET, PREPARED_MOST = 300, 60, 300  # the three times of a run nobody pressed (restore_prepared()): at the login all is slower
 RESTORE_VERSION = 1  # restore.json's schema, and restore --json's; the board reads it, its tests/fixtures/restore.ts shows it
 RESTORE_PARTLY = 22  # `restore`'s exit code when a session did not come back
 RESTORE_REFUSED = 23  # `restore`'s exit code when it ran nothing: no command, one at work already, `claude agents` unknown
@@ -4030,14 +4031,15 @@ def restore_env():
     return env
 
 
-def run_restore(command, own=None):
+def run_restore(command, own=None, limit=None):
     """restore_cmd through the shell from the home folder, with no terminal and restore_env() (and
     save_cmd the same way, named by `own` in OWN_MARK):
     {code, why, lines, said}. Its output goes to files and its process is waited for, not its output: a
-    process it leaves behind (a tmux server) holds nothing of ours open. After RESTORE_RUN seconds
+    process it leaves behind (a tmux server) holds nothing of ours open. After `limit` seconds, else RESTORE_RUN,
     its process group goes and code is None; a tmux server it started has a group of its own and
     stays, its restore maybe still at work. lines are its output's first, why its last error line, said
     the last line it printed (last_line()): its errors' first when it exited other than 0, else its output's."""
+    limit = limit or RESTORE_RUN
     ran = {"code": None, "why": "", "lines": [], "said": None}
     with tempfile.TemporaryFile("w+", errors="replace") as out, tempfile.TemporaryFile("w+", errors="replace") as err:
         try:
@@ -4045,12 +4047,12 @@ def run_restore(command, own=None):
                                     env={**restore_env(), **({OWN_MARK: own} if own else {})},
                                     stdin=subprocess.DEVNULL, stdout=out, stderr=err)
             try:
-                ran["code"] = proc.wait(timeout=RESTORE_RUN)
+                ran["code"] = proc.wait(timeout=limit)
             except subprocess.TimeoutExpired:
                 with contextlib.suppress(OSError):
                     os.killpg(proc.pid, signal.SIGKILL)
                 proc.wait()
-                ran["why"] = f"it did not end in {RESTORE_RUN} s"
+                ran["why"] = f"it did not end in {limit} s"
         except OSError as e:
             ran["why"] = str(e)
         out.seek(0)
@@ -4218,16 +4220,44 @@ def restore_view(s, row=None):
             "as": row["sessionId"] if row and row["sessionId"] != s["id"] else None, "status": row.get("status") if row else None}
 
 
-def restore(rows, detach=False, t=None):
+NO_RUN = {"version": RESTORE_VERSION, "result": "refused", "why": None, "by": None, "state": None, "pid": None, "bootId": None,
+          "started": None, "ended": None, "sessions": [], "ran": None}  # restore.json's fields, as `restore` tells of no run
+
+
+def restore_prepared(data, rows):
+    """The tick's pass after a restart the user had got ready for (`before.prepared` of `data`, pass_running()'s, None
+    when another pass is at work): starts the restore by itself, detached, once `claude agents` answers, while the boot's
+    first pass is younger than BOOT_HOLD and restore.json has no run of this boot, whoever began it. So one
+    preparation is one run: what went wrong with it, or goes wrong here, is in restore.json, and the user presses then.
+    None while the timer's class would stay with what it starts (timer_lags())."""
+    t, before = now(), (data or {}).get("before") or {}
+    if rows is None or not before.get("prepared") or t >= before["turned"] + BOOT_HOLD or \
+            read_restore().get("bootId") == data["bootId"] or not data["command"] or timer_lags():
+        return
+    try:
+        restore(rows, detach=True, t=t, by="prepared")
+    except Exception as e:  # nobody reads this process's output
+        with contextlib.suppress(OSError):
+            write_json(restore_path(), failed_run({**NO_RUN, "by": "prepared", "bootId": data["bootId"], "started": t}, e))
+
+
+def failed_run(run, e):
+    """The `run` of restore.json that ended on the exception `e`, of flowkit's own: nobody knows who is back."""
+    return {**run, "state": "done", "ended": now(), "result": "unknown",
+            "ran": {"code": None, "why": f"the restore failed: {e}"[:RESTORE_WIDTH], "lines": [], "said": None}}
+
+
+def restore(rows, detach=False, t=None, by="press"):
     """`restore`: brings back the sessions that ran before the boot and are missing (missing()), by
     capacity.conf's restore_cmd, which a detached worker runs (restore --worker, restore_run()) so
     that its caller may go at any time: the worker holds capacity/restore.lock, handed over, for its
     whole life, and a run is refused while it lives. It runs only for a restorable one. With
     `detach` it returns as soon as the worker has its job (`started`), else once the worker ends.
+    `by` is who asked for the run: `press`, or `prepared` for restore_prepared(), whose second look under the lock at
+    whether this boot had a run is here: two of its passes at once make one.
     Returns (exit code, one object: restore.json's fields with `result` and `why`)."""
     t = now() if t is None else t
-    said = {"version": RESTORE_VERSION, "result": "refused", "why": None, "state": None, "pid": None, "bootId": None,
-            "started": None, "ended": None, "sessions": [], "ran": None}
+    said = {**NO_RUN}
     state_dir().mkdir(parents=True, exist_ok=True)
     with open(state_dir() / "restore.lock", "w") as held:
         try:
@@ -4239,7 +4269,7 @@ def restore(rows, detach=False, t=None):
         data = running_now(rows, t)
         gone = missing(data, rows, t)
         said.update(bootId=data.get("bootId"), sessions=[restore_view(s) for s in gone])
-        if not any(s["restorable"] for s in gone):
+        if not any(s["restorable"] for s in gone) or by == "prepared" and read_restore().get("bootId") == said["bootId"]:
             return 0, {**said, "result": "nothing"}
         command = load_config().get("restore_cmd")
         if not command:
@@ -4247,7 +4277,7 @@ def restore(rows, detach=False, t=None):
         proc = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "restore", "--worker"],
                                 pass_fds=(held.fileno(),), start_new_session=True, stdin=subprocess.PIPE,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True)
-        run = {**said, "result": None, "state": "running", "pid": proc.pid, "started": t}
+        run = {**said, "result": None, "by": by, "state": "running", "pid": proc.pid, "started": t}
         write_json(restore_path(), run)  # before the worker has its job, so before anything it writes
         with contextlib.suppress(OSError):
             proc.stdin.write(json.dumps({"command": command, "sessions": gone, "run": run}))
@@ -4275,8 +4305,7 @@ def restore_worker():
     try:
         done = restore_run(command, gone, run)
     except Exception as e:  # nobody reads this process's output: restore.json says it
-        done = {**run, "state": "done", "ended": now(), "result": "unknown",
-                "ran": {"code": None, "why": f"the restore failed: {e}"[:RESTORE_WIDTH], "lines": [], "said": None}}
+        done = failed_run(run, e)
     write_json(restore_path(), done)
     return 0
 
@@ -4287,10 +4316,16 @@ def restore_run(command, gone, run):
     id, else its name and folder: returned()), or RESTORE_QUIET seconds pass with none new, or
     RESTORE_MOST seconds. Returns `run` done: its result (done; partly, the rest now `tried`; unknown
     when `claude agents` did not answer the last look; declined, at once, when the command exited
-    NOTHING_RESTORED: nobody looked for, nobody tried anew) and each session's view."""
-    ran = run_restore(command)
-    if ran["code"] == NOTHING_RESTORED:
-        log("restore", now(), result="declined", code=ran["code"])
+    NOTHING_RESTORED: nobody looked for, nobody tried anew) and each session's view. A run nobody pressed (`by`
+    `prepared`) has longer times (PREPARED_RUN) and looks for them after a declined command too: the terminal's own
+    restore was first then, and brings them back. It is declined all the same while one is not back, with nobody
+    tried, so that launches wait on (boot_hold())."""
+    alone = run.get("by") == "prepared"
+    limit, quiet, most = (PREPARED_RUN, PREPARED_QUIET, PREPARED_MOST) if alone else (RESTORE_RUN, RESTORE_QUIET, RESTORE_MOST)
+    ran = run_restore(command, limit=limit)
+    declined = ran["code"] == NOTHING_RESTORED
+    if declined and not alone:
+        log("restore", now(), result="declined", code=ran["code"], by=run.get("by"))
         return {**run, "state": "done", "ended": now(), "result": "declined", "sessions": [restore_view(s) for s in gone], "ran": ran}
     want = {s["id"] for s in gone if s["restorable"]}
     back, first, rows = {}, {}, None
@@ -4304,13 +4339,13 @@ def restore_run(command, gone, run):
                 if k not in back:
                     last = time.monotonic()
                 (back if k in back or k in first else first)[k] = r
-        if want <= back.keys() or time.monotonic() - last >= RESTORE_QUIET or time.monotonic() - start >= RESTORE_MOST:
+        if want <= back.keys() or time.monotonic() - last >= quiet or time.monotonic() - start >= most:
             break
         time.sleep(RESTORE_LOOK)
-    result = "done" if want <= back.keys() else "partly" if rows is not None else "unknown"
+    result = "done" if want <= back.keys() else "declined" if declined else "partly" if rows is not None else "unknown"
     sessions = [restore_view({**s, "tried": s["id"] in want - back.keys() and (result == "partly" or s["tried"])},
                              back.get(s["id"])) for s in gone]
-    log("restore", now(), result=result, code=ran["code"], back=len(want & back.keys()), missing=len(want - back.keys()))
+    log("restore", now(), result=result, code=ran["code"], back=len(want & back.keys()), missing=len(want - back.keys()), by=run.get("by"))
     return {**run, "state": "done", "ended": now(), "result": result, "sessions": sessions, "ran": ran}
 
 
@@ -5429,7 +5464,7 @@ def main(argv=None):
     sub.add_parser("idle", help="the minute pass: keep the clock of what is staged for the user's test, and stop a resource "
                    "with a `stop` line that sat free for its minutes")
     sub.add_parser("running", help="the tick's pass: which sessions in a terminal only keep a watch, and which ran "
-                   "before the last restart; it moves a restart hold with --minutes on")
+                   "before the last restart; it moves a restart hold with --minutes on, and starts the restore after that restart")
     p = sub.add_parser("restore", help="bring back the sessions that ran before the last restart, by capacity.conf's "
                        "restore_cmd: exit 0 all back, nothing to bring back or started, 22 not all, 23 not run, 24 unknown, "
                        "25 declined")
@@ -5510,7 +5545,7 @@ def main(argv=None):
         return restore_worker()
     rows = snapshot()  # before the lock, never under it
     if args.cmd == "running":
-        pass_running(rows, now())
+        restore_prepared(pass_running(rows, now()), rows)
         pass_hold(rows)
         return 0
     if args.cmd == "restore":
