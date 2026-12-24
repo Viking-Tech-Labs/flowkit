@@ -1,0 +1,33 @@
+{
+  "result": "told",
+  "exit": 0,
+  "refused": null,
+  "text": "s4 was told",
+  "kind": null,
+  "model": null,
+  "effort": null,
+  "rung": null,
+  "confirm": null,
+  "name": "s4",
+  "story": "st",
+  "workspace": "default",
+  "role": null,
+  "repo": null,
+  "driver": null,
+  "session": {
+    "name": "s4",
+    "id": "5e55f00d-0000-0000-0000-000000000000",
+    "backend": "tmux",
+    "place": "%7",
+    "rc": null,
+    "listed": true,
+    "parked": null
+  },
+  "reporter": null,
+  "queue": null,
+  "plan": null,
+  "step": "st|s4|tap allow",
+  "ticked": true,
+  "tickError": null,
+  "told": "s4"
+}

@@ -7041,6 +7041,164 @@ esac
         self.handoff("needs-pass")
         self.assertFalse((needs / f"{self.SID}.json").exists(), "its session is gone: so is the file")
 
+    NEED_KEY = "st|s4|tap allow"
+
+    def waiting_session(self, screen="│ > \n", in_mode="0", status="idle", more=""):
+        """The session s4 in pane %7 that waits for the to-do `Tap Allow` of the story st, a minute old; `more` follows its
+        line in the story's file. The test process is no session. Returns the to-do's id."""
+        self.retry_setup(autoretry="off", away=False, screen=screen, in_mode=in_mode, status=status)
+        self.env = {k: v for k, v in self.env.items() if k not in ("CLAUDE_PID", "TMUX_PANE")}  # the user's own tools call here
+        (self.tmp / "claude" / "stories").mkdir(exist_ok=True)
+        self.story = self.tmp / "claude" / "stories" / "st.md"
+        self.story.write_text(f"# st\n> need s4 · 2026-12-01 10:00 · {self.SID} · Tap Allow What to do: c.\n{more}")
+        (self.tmp / "claude" / "flowkit" / "board-ticks.json").unlink(missing_ok=True)
+        self.needs = self.tmp / "claude" / "flowkit" / "needs" / f"{self.SID}.json"
+        self.needs.parent.mkdir(parents=True, exist_ok=True)
+        ident = self.need_module().step_id("st", "Tap Allow What to do: c.")
+        self.needs.write_text(json.dumps({"story": "st", "id": ident, "key": self.NEED_KEY, "name": "s4", "session": self.SID,
+                                          "text": "Tap Allow", "at": time.time() - 60}))
+        return ident
+
+    def start_done(self, *args):
+        """(exit code, the answer) of `flowkit-start done`."""
+        out = self.handoff("start", "done", *args)
+        return out.returncode, json.loads(out.stdout)
+
+    def keys_typed(self):
+        """The lines typed into the panes, each as tmux was given it."""
+        return re.findall(r"send-keys -t %7 -l -- (.*?) ; run-shell", self.calls.read_text()) if self.calls.exists() else []
+
+    def ticked(self):
+        path = self.tmp / "claude" / "flowkit" / "board-ticks.json"
+        return sorted(json.loads(path.read_text())["ticks"]) if path.exists() else []
+
+    def test_done_ticks_a_to_do_and_tells_the_session_that_waits_for_it(self):
+        ident = self.waiting_session()
+        code, answer = self.start_done(self.NEED_KEY, "--dry-run")
+        self.assertEqual((code, answer["result"], answer["told"], answer["session"]["id"], self.ticked(), self.keys_typed()),
+                         (0, "dry-run", None, self.SID, [], []))
+        self.set_flag(time.time() - 600)  # nothing is started, so no gate applies
+        code, answer = self.start_done(self.NEED_KEY)
+        self.assertEqual((code, answer["result"], answer["told"], answer["name"], answer["story"], answer["step"], answer["ticked"]),
+                         (0, "told", "s4", "s4", "st", self.NEED_KEY, True))
+        self.assertEqual((self.keys_typed(), self.ticked()), (['Done by me: "Tap Allow"'], [self.NEED_KEY]))
+        self.assertEqual(answer, json.loads((PLUGIN / "tests" / "fixtures" / "start" / "done-told.json").read_text()))
+        self.assertFalse(self.needs.exists(), "the wait is over: the minute tick has nobody to tell")
+        self.assertRegex(self.story.read_text().splitlines()[-1], r'^> told s4 · \d{4}-\d\d-\d\d \d\d:\d\d · Done by me: "Tap Allow"$')
+        self.assertEqual(self.handoff("needs-pass").stdout, "")
+        self.assertEqual(self.start_done(self.NEED_KEY)[1]["refused"], "gone", "nobody waits for it any more")
+        # by its id, with an answer; at work it reads the line at its next step
+        self.waiting_session(status="busy")
+        code, answer = self.start_done(ident, "--answer", "- 42, and no more")
+        self.assertEqual((code, answer["result"], answer["step"], self.ticked()), (0, "told", self.NEED_KEY, [self.NEED_KEY]))
+        self.assertEqual(self.keys_typed(), ['Done by me: "Tap Allow" — - 42, and no more'])
+
+    def test_done_opens_the_to_do_again_where_the_session_takes_no_line(self):
+        for screen, in_mode, why in (("│ > \n  Do you want to go on?\n ❯ 1. Yes\n   2. No\n", "0", "it asks something now"),
+                                     ("│ > half a line\n", "0", "a line half typed stands in its prompt box"),
+                                     ("│ > \n", "1", "its pane is in tmux's copy mode")):
+            ident = self.waiting_session(screen, in_mode)
+            before = self.story.read_text()
+            code, answer = self.start_done(ident)
+            self.assertEqual((code, answer["result"], answer["refused"], answer["ticked"], answer["told"]), (20, "refused", "untold", False, None), why)
+            self.assertEqual(answer["text"], f"s4 was not told, and the to-do stays open: {why}")
+            if "asks" in why:
+                self.assertEqual(answer, json.loads((PLUGIN / "tests" / "fixtures" / "start" / "refused-done-untold.json").read_text()))
+            self.assertEqual((self.ticked(), self.keys_typed(), self.needs.exists(), self.story.read_text()), ([], [], True, before), why)
+            told = self.tmp / "claude" / "flowkit" / "told.jsonl"
+            self.assertEqual(told.read_text() if told.exists() else "", "", "a line that was refused is noted nowhere")
+
+    def test_done_leaves_the_tick_where_the_terminal_gave_no_answer_and_the_minute_tick_tells(self):
+        self.waiting_session()
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            handoff = self.need_module()
+            with mock.patch.object(handoff, "send", return_value=(None, "no answer (TimeoutExpired)")), contextlib.redirect_stdout(out):
+                self.assertEqual(handoff.start(["done", self.NEED_KEY]), 0)
+        answer = json.loads(out.getvalue())
+        self.assertEqual((answer["result"], answer["told"], answer["ticked"], self.ticked()), ("ticked", None, True, [self.NEED_KEY]))
+        self.assertIn("s4 is told within a minute", answer["text"])
+        self.assertTrue(self.needs.exists())
+        self.assertEqual(self.handoff("needs-pass").stdout, "need s4: told that it is ticked\n")
+        self.assertEqual(self.keys_typed(), ['flowkit: your to-do "Tap Allow" is ticked on the board (who ticked is not kept): go on if that settles it'])
+        self.assertFalse(self.needs.exists())
+
+    def test_a_session_s_done_is_not_the_user_s(self):
+        self.waiting_session()
+        sessions = self.tmp / "claude" / "sessions"
+        (sessions / f"{os.getpid()}.json").write_text(json.dumps({"sessionId": self.NEED_SID, "name": "st-coord", "kind": "interactive"}))
+        before = self.story.read_text()
+        code, answer = self.start_done(self.NEED_KEY)
+        self.assertEqual((code, answer["result"]), (0, "told"))
+        self.assertEqual(self.keys_typed(), ['flowkit: session st-coord marked your to-do done: "Tap Allow"'])
+        self.assertEqual(self.story.read_text(), before, "a told line is one of the user's")
+        # its own: ticked, and nothing is typed into it
+        self.waiting_session()
+        (sessions / f"{self.pid}.json").rename(sessions / f"{os.getpid()}.json")
+        code, answer = self.start_done(self.NEED_KEY)
+        self.assertEqual((code, answer["result"], answer["told"], self.ticked(), self.keys_typed(), self.needs.exists()),
+                         (0, "ticked", None, [self.NEED_KEY], [], False))
+        (sessions / f"{os.getpid()}.json").unlink()
+
+    def test_done_and_the_minute_tick_never_both_tell_a_session(self):
+        self.waiting_session()
+        stub = self.tmp / "bin" / "tmux"
+        stub.write_text(stub.read_text().replace("*) echo tmux", f"*) touch {self.tmp / 'typing'}; sleep 0.6; echo tmux"))
+        done = subprocess.Popen(["python3", str(HANDOFF), "start", "done", self.NEED_KEY], stdout=subprocess.PIPE, text=True, env=self.env)
+        deadline = time.time() + 20
+        while not (self.tmp / "typing").exists() and time.time() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(self.ticked(), [self.NEED_KEY], "ticked first, so the pass below finds a to-do whose session may not know")
+        said = self.handoff("needs-pass").stdout
+        self.assertEqual((json.loads(done.communicate(timeout=20)[0])["result"], said, self.keys_typed()), ("told", "", ['Done by me: "Tap Allow"']))
+
+    def test_done_takes_an_answer_to_a_session_that_waits_and_one_to_do_at_a_time(self):
+        parts = " What happened: a. Why you: b. What to do: c. What to expect: d."
+        self.waiting_session(more=f"## st-s1 · 2026-12-01 10:05\nFOR ME\n1. Buy milk{parts}\nNext: none\n")
+        milk = "st|st-s1|buy milk"
+        code, answer = self.start_done(milk, "--answer", "two litres")
+        self.assertEqual((code, answer["refused"], self.ticked()), (16, "gone", []))
+        self.assertIn("nobody takes the answer", answer["text"])
+        for wrong in ((self.NEED_KEY, milk), (self.NEED_KEY, "--answer", " "), (self.NEED_KEY, "--answer", "two\nlines")):
+            code, answer = self.start_done(*wrong)
+            self.assertEqual((code, answer["refused"], self.ticked(), self.keys_typed()), (2, "usage", [], []), wrong)
+        code, answer = self.start_done("0123456789")
+        self.assertEqual((code, answer["refused"], answer["text"]), (16, "gone", "no story lists a to-do of the id 0123456789 any more"))
+
+    def test_the_minute_tick_says_a_to_do_withdrawn_or_left_out(self):
+        self.waiting_session()
+        drop = json.dumps([{"key": self.NEED_KEY, "do": "drop", "why": "the phone broke", "by": "st-coord"}])
+        board = PLUGIN / "shims" / "flowkit-board"
+        self.assertEqual(subprocess.run([str(board), "apply", "-"], input=drop, capture_output=True, text=True, env=self.env).returncode, 0)
+        self.assertEqual(self.handoff("needs-pass").stdout, "need s4: told that it is ticked\n")
+        self.assertEqual(self.keys_typed(), ['flowkit: your to-do "Tap Allow" was withdrawn by st-coord: the phone broke; it was not marked '
+                                             "done: go on without it, or close (/handoff:close)"])
+        self.waiting_session()
+        self.assertEqual(subprocess.run([str(board), "apply", "-"], input=json.dumps([{"key": self.NEED_KEY, "do": "drop"}]), capture_output=True,
+                                        text=True, env=self.env).returncode, 0)
+        self.handoff("needs-pass")
+        self.assertEqual(self.keys_typed(), ['flowkit: your to-do "Tap Allow" was withdrawn by the user; it was not marked done: go on '
+                                             "without it, or close (/handoff:close)"], "a drop with no name is theirs")
+        self.waiting_session(more="## Final report · 2026-12-01 11:00\nDONE\n- all\nNext: none\n", screen="│ > half\n")
+        self.assertEqual(self.handoff("needs-pass").stdout, "need s4: draft\n", "tried again a minute on")
+        self.assertTrue(self.needs.exists())
+        (self.tmp / "screen").write_text("│ > \n")
+        self.assertEqual(self.handoff("needs-pass").stdout, "need s4: told that it is gone\n")
+        self.assertEqual(self.keys_typed(), ['flowkit: your to-do "Tap Allow" is no longer listed in st: it was not marked done; go on '
+                                             "without it, or close (/handoff:close)"])
+
+    def test_a_prompt_of_the_user_s_names_the_to_do_its_session_waits_for(self):
+        ident = self.waiting_session()
+        said = lambda prompt: self.context(10, prompt, sid=self.SID, name="s4")
+        self.assertIsNone(said("The brief."), "a first prompt is a launch's")
+        for theirs in ("<task-notification>done</task-notification>", "From session b, not the user. Go on.", "flowkit: close now"):
+            self.assertIsNone(said(theirs), theirs)
+        self.assertEqual(said("What does the build do?"), (
+            'This session waits for a to-do of the user\'s, still open on their list: "Tap Allow" (key st|s4|tap allow). Where what they '
+            f"wrote settles it, mark it done with `flowkit-start done {ident}`; nothing else takes it off."))
+        self.no_ticks(**{self.NEED_KEY: True})
+        self.assertIsNone(said("Did it."), "ticked: it is done, and the session is told by whoever marked it")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,33 @@
+{
+  "result": "refused",
+  "exit": 20,
+  "refused": "untold",
+  "text": "s4 was not told, and the to-do stays open: it asks something now",
+  "kind": null,
+  "model": null,
+  "effort": null,
+  "rung": null,
+  "confirm": null,
+  "name": "s4",
+  "story": "st",
+  "workspace": "default",
+  "role": null,
+  "repo": null,
+  "driver": null,
+  "session": {
+    "name": "s4",
+    "id": "5e55f00d-0000-0000-0000-000000000000",
+    "backend": "tmux",
+    "place": "%7",
+    "rc": null,
+    "listed": true,
+    "parked": null
+  },
+  "reporter": null,
+  "queue": null,
+  "plan": null,
+  "step": "st|s4|tap allow",
+  "ticked": false,
+  "tickError": null,
+  "told": null
+}

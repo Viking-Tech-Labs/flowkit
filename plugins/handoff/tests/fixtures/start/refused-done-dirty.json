@@ -20,5 +20,6 @@
   "plan": null,
   "step": "st|st-s1|approve the plan.",
   "ticked": false,
-  "tickError": null
+  "tickError": null,
+  "told": null
 }
