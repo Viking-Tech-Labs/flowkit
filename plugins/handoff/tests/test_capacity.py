@@ -6313,6 +6313,24 @@ class Capacity(unittest.TestCase):
         self.passes(T + 130, rows)
         self.assertEqual(self.saves(), 3)
 
+    def test_a_save_that_fails_after_one_that_worked_is_tried_again_too(self):
+        rows = self.cost_world("a", status="busy", conf=self.saver())
+        self.at(T)
+        capacity.hold_restart(rows, True, {}, minutes=20)
+        self.passes(T + 1, rows)
+        self.saver("echo busy >&2; exit 1")
+        rows[0]["status"] = "idle"
+        hold = self.passes(T + 31, rows)
+        self.assertEqual((self.saves(), hold["readyAt"], hold["steps"]), (2, T + 31, ["tmux was not saved: busy"]),
+                         "the save at ready failed; the first one has the session")
+        self.passes(T + 60, rows)
+        self.assertEqual(self.saves(), 2, "a minute apart")
+        self.saver()
+        hold = self.passes(T + 92, rows)
+        self.assertEqual((self.saves(), hold["saved"]["code"], hold["steps"]), (3, 0, []), "tried again though no session is new: its step goes")
+        self.passes(T + 200, rows)
+        self.assertEqual(self.saves(), 3, "one that worked is not made again")
+
     def test_a_timer_of_an_older_class_is_a_step_while_this_machine_gets_ready(self):
         rows = self.cost_world("a", conf=self.saver())
         for t, kind, lags in ((0, "daemon (3)", True), (100, "background (5)", True), (200, "interactive (4)", False), (300, None, False)):
