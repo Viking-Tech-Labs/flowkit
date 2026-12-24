@@ -3307,8 +3307,8 @@ def restart_cost(live, launches, held, table, restores, asker, unknown, t):
         for what, task, since, _ in s["work"]:
             if what in ("agent", "workflow"):
                 lose(s, what, one_line(tasks.get(task, {}).get("title")) or f"{'an' if what == 'agent' else 'a'} {what}", since or t)
-        for call in running if s["what"] == "turn" else ():
-            if call["tool"] in ("Agent", "Task"):
+        for call in running if s["what"] else ():  # at a prompt too: its agent may be the one that asks
+            if call["tool"] in ("Agent", "Task", "Skill"):  # a skill with no result yet is a forked one: an agent's work
                 lose(s, "agent", one_line(call["title"]) or "an agent", call["at"] or t)
     for name, since in launches:
         if any(s["name"] == name for s in live):
