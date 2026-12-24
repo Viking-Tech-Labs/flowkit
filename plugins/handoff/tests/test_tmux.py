@@ -1262,5 +1262,30 @@ class Transcripts(unittest.TestCase):
         self.tx.look(self.path, start - 60, cache)
         self.assertEqual(len(read), 4, "an entry another version of the reader wrote is read again")
 
+    def test_the_calls_that_run_have_the_title_they_gave_themselves(self):
+        begun = lambda ago, tid, **given: {"type": "call-started", "timestamp": at(ago), "toolUseId": tid, "name": "Bash", "input": given}
+        rows = [used(900, "Bash", "t1", command="make all", description="Build it all"), got(890, "t1", backgroundTaskId="b1"),
+                used(880, "Bash", "t2", command="make test"), got(700, "t2", backgroundTaskId="b2", timedOutAfterMs=120000),
+                used(690, "Agent", "t3", description="Review the diff", prompt="TEXT"), got(689, "t3", isAsync=True, agentId="a3"),
+                used(600, "SendMessage", "t4", to="a3", summary="Go on"), got(599, "t4", resumedAgentId="a3"),
+                used(590, "SendMessage", "t5", to="a5", summary="Go on"), got(589, "t5", resumedAgentId="a5"),
+                *workflow(580, "w6"), used(570, "Skill", "t7", skill="code-review"), got(569, "t7", status="forked", agentId="a7"),
+                *monitor(560, "m8"), used(550, "Read", "t9", file_path="TEXT"), got(549, "t9", type="text")]
+        tasks, running = self.tx.calls(rows)
+        self.assertEqual({k: (c["tool"], c["title"], c["command"]) for k, c in tasks.items()}, {
+            "b1": ("Bash", "Build it all", "make all"), "b2": ("Bash", "", "make test"), "a3": ("Agent", "Review the diff", ""),
+            "a5": ("SendMessage", "Go on", ""), "w6": ("Workflow", "TEXT", ""), "a7": ("Skill", "code-review", ""),
+            "m8": ("Monitor", "TEXT", "echo hi")}, "an agent taken up again keeps its title")
+        self.assertEqual(running, [])
+        two = [used(60, "Bash", "t20", command="ls", description="List"), used(60, "Bash", "t21", command="sleep 9", description="Wait"), got(59, "t20")]
+        titles = lambda lines: [c["title"] for c in self.tx.calls(lines)[1]]
+        self.assertEqual(titles(two), ["Wait"], "two calls of one message, one still running")
+        self.assertEqual(titles([begun(60, "t21", command="sleep 9", description="Wait")]), ["Wait"], "it started before its message was written")
+        self.assertEqual(titles([{**row, "isSidechain": True} for row in two]), ["Wait"], "a subagent's own transcript")
+        later = used(50, "Bash", "t22", command="pwd", description="Where")
+        later["message"]["id"] = "msg_02TOOL"
+        self.assertEqual(titles([*two, later]), ["Where"], "the model wrote on: the call before is over, its result never written")
+        self.assertEqual(titles([*two, asked(50, "[Request interrupted by user for tool use]")]), [])
+
 if __name__ == "__main__":
     unittest.main()
