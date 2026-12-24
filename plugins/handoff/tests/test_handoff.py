@@ -6850,6 +6850,189 @@ esac
             self.assertEqual(rung(), 3, "ten minutes on, the same reminder is tried again")
             self.assertNotIn("failed", json.loads(said.read_text()), "delivered: nothing left to try")
 
+    NEED_SID = "0a1b2c3d-0000-4000-8000-0000000000aa"
+    NEED_STEP = "Tap Allow on the phone" + PARTS
+
+    def need_setup(self, name="st-s1", story="# st\n> launched st-s1 · 2026-12-01 10:00 · by you\n", listener=True):
+        """A story file, this test process as the live session that calls (the sessions file of its pid), a stub
+        `osascript` that records what it is given, and a listener for the answers named unless `listener` is False."""
+        (self.tmp / "claude" / "stories").mkdir(exist_ok=True)
+        self.story = self.tmp / "claude" / "stories" / "st.md"
+        self.story.write_text(story)
+        (self.tmp / "claude" / "sessions").mkdir(exist_ok=True)
+        (self.tmp / "claude" / "sessions" / f"{os.getpid()}.json").write_text(json.dumps(
+            {"sessionId": self.NEED_SID, "kind": "interactive", "status": "busy", **({"name": name} if name else {})}))
+        (self.tmp / "flowkit").mkdir(exist_ok=True)
+        (self.tmp / "flowkit" / "handoff.conf").write_text("ask_listener=made-up\n" if listener else "")
+        self.env["XDG_CONFIG_HOME"] = str(self.tmp)
+        stub = self.tmp / "bin" / "osascript"
+        stub.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" >> {self.tmp / 'mac'}\nexit 0\n")
+        stub.chmod(0o755)
+        self.needs = self.tmp / "claude" / "flowkit" / "needs" / f"{self.NEED_SID}.json"
+
+    def need_module(self):
+        loader = importlib.machinery.SourceFileLoader("flowkit_handoff_need", str(HANDOFF))
+        handoff = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(handoff)
+        return handoff
+
+    def no_ticks(self, **ticks):
+        path = self.tmp / "claude" / "flowkit" / "board-ticks.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"version": 1, "ticks": ticks}))
+
+    def test_need_appends_one_line_with_no_heading_and_keeps_what_the_session_waits_for(self):
+        self.need_setup()
+        out = self.handoff("need", "st", stdin="1. **Tap Allow on the phone**" + PARTS + "\n")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        lines = self.story.read_text().splitlines()
+        stamp = time.strftime("%Y-%m-%d")
+        self.assertRegex(lines[-1], rf"^> need st-s1 · {stamp} \d\d:\d\d · {self.NEED_SID} · Tap Allow on the phone What happened: a\. "
+                         r"Why you: b\. What to do: c\. What to expect: d\.$", "the step as a close's reader makes it, on one line")
+        self.assertEqual(len(lines), 3, "one line, and no heading: a section would be this session's close")
+        said = out.stdout.splitlines()
+        self.assertRegex(said[0], r"^need: [0-9a-f]{10}$")
+        self.assertEqual(said[1], "key: st|st-s1|tap allow on the phone")
+        kept = json.loads(self.needs.read_text())
+        self.assertEqual({k: kept[k] for k in ("story", "id", "key", "name", "session", "text")},
+                         {"story": "st", "id": said[0][6:], "key": "st|st-s1|tap allow on the phone", "name": "st-s1",
+                          "session": self.NEED_SID, "text": "Tap Allow on the phone"})
+        self.assertFalse((self.tmp / "mac").exists(), "a listener for the answers is named: the app rings, flowkit sends nothing")
+
+    def test_need_sends_one_notification_where_no_app_listens(self):
+        self.need_setup(listener=False)
+        self.assertEqual(self.handoff("need", "st", stdin=self.NEED_STEP).returncode, 0)
+        self.assertIn("st-s1 waits for you: Tap Allow on the phone (st)", (self.tmp / "mac").read_text())
+
+    def test_need_is_read_as_a_step_of_its_session_and_closes_nothing(self):
+        self.need_setup()
+        self.assertEqual(self.handoff("need", "st", stdin=self.NEED_STEP).returncode, 0)
+        handoff = self.need_module()
+        story = handoff.story_read(self.story.read_bytes())
+        self.assertEqual(story["sections"], [], "no section: nothing closed")
+        self.assertEqual([(n["name"], n["session"], n["after"]) for n in story["needs"]], [("st-s1", self.NEED_SID, 0)])
+        steps = handoff.story_steps("st", story)
+        self.assertEqual([(step["key"], step["section"]["name"], bool(step["section"].get("need"))) for step in steps],
+                         [("st|st-s1|tap allow on the phone", "st-s1", True)])
+        self.assertEqual(handoff.step_id("st", steps[0]["text"]), json.loads(self.needs.read_text())["id"])
+        self.assertIsNone(handoff.story_read(b"# st\nwords\n"), "a file with no section, launch or need is no story")
+        self.assertIsNotNone(handoff.story_read(f"# st\n> need a · 2026-12-01 10:00 · {self.NEED_SID} · Tap\n".encode()),
+                             "a need alone makes the file a story")
+        # a merge request named in a need is no link of the section above it
+        text = (f"## st-s0 · 2026-12-01 09:00\nNext: none\n> need st-s1 · 2026-12-01 10:00 · {self.NEED_SID} · "
+                "Approve https://gitlab.com/g/p/-/merge_requests/7 What to do: c.\n")
+        self.assertEqual(handoff.story_read(text.encode())["sections"][0]["links"], [])
+        # below a Final report a need counts, above it the report's list stands for it
+        final = "## Final report · 2026-12-01 11:00\nFOR ME\n1. Other" + PARTS + "\nNext: none\n"
+        need = f"> need st-s1 · 2026-12-01 10:00 · {self.NEED_SID} · Tap What to do: c.\n"
+        keys = lambda body: [step["key"] for step in handoff.story_steps("st", handoff.story_read(body.encode()))]
+        self.assertEqual(keys(need + final), ["st|Final report|other"])
+        self.assertEqual(keys(final + need), ["st|st-s1|tap", "st|Final report|other"])
+
+    def test_need_refuses_what_a_close_refuses_of_a_step_and_what_is_its_own(self):
+        self.need_setup()
+        before = self.story.read_text()
+        for step, why in (
+                ("", "the step goes on stdin"),
+                ("Tap Allow\n   What happened: a.\n   Why you: b.\n   What to expect: d.", "lacks What to do:"),
+                ("What happened: a.\nWhy you: b.\nWhat to do: c.\nWhat to expect: d.", "no line of its own"),
+                ("Send the reply" + PARTS.replace("c.", "the reply text is in my previous message."), "in the session or in a message"),
+                ("Tell the coordinator to go on" + PARTS, "session"),
+                ("Tap Allow (auto)" + PARTS, "taken alone"),
+                ("Tap Allow" + PARTS + "\n   Starts: st-s2", "starts no session"),
+                ("Tap Allow" + PARTS + "\n2. Tap Deny" + PARTS, "one to-do at a time")):
+            out = self.handoff("need", "st", stdin=step)
+            self.assertEqual((out.returncode, out.stdout), (1, ""), step)
+            self.assertIn("nothing written: ", out.stderr)
+            self.assertIn(why, out.stderr, step)
+            self.assertEqual(self.story.read_text(), before, step)
+            self.assertFalse(self.needs.exists(), step)
+        out = self.handoff("need", "other", stdin=self.NEED_STEP)
+        self.assertEqual((out.returncode, out.stderr), (1, "nothing written: no story file named other\n"))
+
+    def test_need_is_for_a_named_session_that_waits_for_nothing_else(self):
+        self.need_setup(name="two words")
+        out = self.handoff("need", "st", stdin=self.NEED_STEP)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("is no one word ('two words')", out.stderr)
+        self.need_setup(name="")
+        self.assertIn("it has none", self.handoff("need", "st", stdin=self.NEED_STEP).stderr)
+        (self.tmp / "claude" / "sessions" / f"{os.getpid()}.json").unlink()
+        out = self.handoff("need", "st", stdin=self.NEED_STEP)
+        self.assertEqual((out.returncode, out.stderr), (1, "nothing written: `need` is for the session that waits, and no Claude "
+                                                        "Code session runs this\n"))
+        self.need_setup()
+        self.no_ticks()
+        self.assertEqual(self.handoff("need", "st", stdin=self.NEED_STEP).returncode, 0)
+        out = self.handoff("need", "st", stdin="Unlock the laptop" + PARTS)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("waits for a to-do already, 'Tap Allow on the phone' in st: one at a time", out.stderr)
+        self.need_setup(name="st-s2", story=self.story.read_text())
+        out = self.handoff("need", "st", stdin=self.NEED_STEP)
+        self.assertIn("FOR ME asks again 'Tap Allow on the phone', which the FOR ME of st-s1", out.stderr,
+                      "another session's words, still open: one to-do, so that its id names one session that waits")
+        self.need_setup(story=self.story.read_text())
+        self.no_ticks(**{"st|st-s1|tap allow on the phone": True})
+        out = self.handoff("need", "st", stdin="Unlock the laptop" + PARTS)
+        self.assertEqual(out.returncode, 0, "the first is ticked: the session may wait for another\n" + out.stderr)
+        self.assertEqual(json.loads(self.needs.read_text())["text"], "Unlock the laptop")
+
+    def test_need_is_refused_while_the_user_is_away_as_a_question_is(self):
+        self.need_setup()
+        self.set_flag(time.time() - 600)
+        out = self.handoff("need", "st", stdin=self.NEED_STEP)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("the user is away and has typed nothing to this session in the last 5 minutes", out.stderr)
+        self.assertIn("close instead (/handoff:close) with the step under FOR ME, ended in `Starts: <next session>`", out.stderr)
+        self.assertNotIn("> need", self.story.read_text())
+        self.mark(self.NEED_SID).write_text(json.dumps({"typed": time.time() - 60}))
+        self.assertEqual(self.handoff("need", "st", stdin=self.NEED_STEP).returncode, 0, "they typed to it a minute ago")
+
+    def test_a_close_lists_its_own_need_again_and_ends_the_wait(self):
+        self.need_setup()
+        self.no_ticks()
+        self.assertEqual(self.handoff("need", "st", stdin=self.NEED_STEP).returncode, 0)
+        close = lambda name: f"## {name} · 2026-12-24 10:00\nDONE\n- built\nFOR ME\n1. Tap Allow on the phone{PARTS}\nNext: none\n"
+        out = self.handoff("record", "st", stdin=close("st-s9"))
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("FOR ME asks again 'Tap Allow on the phone', which the FOR ME of st-s1", out.stderr, "another session's close")
+        self.assertTrue(self.needs.exists())
+        out = self.handoff("record", "st", stdin=close("st-s1"))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertFalse(self.needs.exists(), "its close ends the wait; the step stays, under the same key")
+
+    def test_needs_pass_tells_an_idle_session_to_close_once_its_to_do_waited(self):
+        self.retry_setup(autoretry="off", away=False)
+        stories = self.tmp / "claude" / "stories"
+        stories.mkdir(exist_ok=True)
+        (stories / "st.md").write_text(f"# st\n> need s4 · 2026-12-01 10:00 · {self.SID} · Tap Allow What to do: c.\n")
+        needs = self.tmp / "claude" / "flowkit" / "needs"
+        needs.mkdir(parents=True, exist_ok=True)
+        rec = {"story": "st", "id": self.need_module().step_id("st", "Tap Allow What to do: c."), "key": "st|s4|tap allow",
+               "name": "s4", "session": self.SID, "text": "Tap Allow"}
+        put = lambda **more: (needs / f"{self.SID}.json").write_text(json.dumps({**rec, **more}))
+        typed = lambda: self.calls.read_text() if self.calls.exists() else ""
+        put(at=time.time() - 60)
+        self.assertEqual(self.handoff("needs-pass").stdout, "", "a minute old: it waits")
+        self.assertEqual(typed(), "")
+        put(at=time.time() - 21 * 60)
+        self.session(status="busy")
+        self.assertEqual(self.handoff("needs-pass").stdout, "", "at work: never told mid-turn")
+        self.session(status="idle")
+        self.assertEqual(self.handoff("needs-pass").stdout, "need s4: told to close\n")
+        self.assertIn("flowkit: your to-do 'Tap Allow' waits and nobody marked it done in 20 minutes: close now (/handoff:close)", typed())
+        self.assertIn("nudged", json.loads((needs / f"{self.SID}.json").read_text()))
+        self.calls.unlink()
+        self.assertEqual(self.handoff("needs-pass").stdout, "", "told once")
+        put(at=time.time() - 60)
+        self.set_flag(time.time() - 600)
+        self.assertEqual(self.handoff("needs-pass").stdout, "need s4: told to close\n", "the user went away: at once")
+        self.assertIn("the user is away, so nobody marks it done", typed())
+        self.flag.unlink()
+        (self.tmp / "claude" / "sessions" / f"{self.pid}.json").unlink()
+        self.handoff("needs-pass")
+        self.assertFalse((needs / f"{self.SID}.json").exists(), "its session is gone: so is the file")
+
 
 if __name__ == "__main__":
     unittest.main()

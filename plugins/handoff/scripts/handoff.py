@@ -30,6 +30,16 @@ saved prompts and story files. The skills call this with plain arguments; nothin
                                                  it itself), and, but in a Final report, when one asks for
                                                  a message to a person and names no saved text under What
                                                  to do
+  handoff.py need <story>                        stdin: one FOR ME step, its one line and its four parts, that
+                                                 this running session waits for; appended to the story's file
+                                                 as one `> need` line, no heading (a section is a close), and
+                                                 kept in ~/.claude/flowkit/needs/<session id>.json until it is
+                                                 ticked or the session closes. Refused as `record` refuses a
+                                                 step, and with `Starts:`, with a step of its words open, with
+                                                 another to-do of this session open, outside a session, and
+                                                 while the user is away
+  handoff.py needs-pass                          the minute tick's: a session whose to-do waited 20 minutes,
+                                                 or whose user went away, is told once to close with it
   handoff.py chain-end <story> [<value|words>]   the story file's `Chain end:` line (what the chain's last
                                                  slice leaves behind): print it, or none; with a chain_end=
                                                  value or your own words, write it into the header
@@ -2941,7 +2951,7 @@ def handover_about(hid, about):
         why = storyless(about)
         for a in [] if why else about:
             story = story_at(a["story"]) or {"sections": []}
-            if a["step"] and a["step"] not in {step_id(a["story"], text) for s in story["sections"] for text in s["forMe"]}:
+            if a["step"] and a["step"] not in {step_id(a["story"], text) for s in story_listings(story) for text in s["forMe"]}:
                 why = why or f"no step {a['step']} in {a['story']}"
         if why:
             return 5, why
@@ -4177,7 +4187,7 @@ def remind_found(now):
     prefixes whose said keys stay kept though nothing found holds them: `parked:` while parked.json is
     too old to say anything, `reply:` while the board cannot be read. At once: what Claude Code's own
     pushes cannot see (a pane parked at a start-up prompt, a usage-limit stop flowkit cannot continue,
-    an item turning ready for a device test) and a reply ready for a person (a step `(message to …)` of
+    an item turning ready for a device test, a to-do a running session waits for) and a reply ready for a person (a step `(message to …)` of
     a chain a person asked for, open and waiting for nothing), keyed by its story and words so that a
     close that lists it again says nothing new, and a test that is on the phones and waits for the user's
     Start (capacity.served), keyed by when it was staged, so a second staging is said again; once the user is
@@ -4201,6 +4211,8 @@ def remind_found(now):
             found.append((f"limit:{path.stem}:{rec.get('at')}", True,
                           f"{rec.get('name') or path.stem[:8]} stopped on the usage limit and flowkit cannot continue it"
                           + (f" (story {rec['story']})" if rec.get("story") else "")))
+    for rec in needs_open():
+        found.append((f"need:{rec['session']}:{rec['id']}", True, f"{rec['name']} waits for you: {rec['text']} ({rec['story']})"))
     board = remind_board()
     stale += () if board is not None else ("reply:",)
     first, people = [], {}  # what a person waits on: their replies, then the sessions of their chains
@@ -4478,6 +4490,10 @@ def record(story):
     with path.open("a") as f:
         f.write(f"{head}\n{text}\n")
     print(path)
+    row = None if section.group(1) in FINAL_NAMES or section.group(1).endswith(" — findings") else caller()
+    if row and (NEEDS / f"{row['sessionId']}.json").exists():  # a close ends its session's wait for a to-do: the step stays
+        with need_lock():
+            need_put(row["sessionId"], None)
     if section.group(1) not in FINAL_NAMES:
         print(f"reporter: {ring(slug, section.group(1))}")
     left = waits(slug, re.sub(r"\s*\(.*\)\s*$", "", section.group(1)), text)
@@ -4485,6 +4501,150 @@ def record(story):
         print(f"waiting: {', '.join(left)}")
     drain(text)
     watch_poller()
+
+
+NEEDS = CLAUDE / "flowkit" / "needs"  # <session id>.json: the one to-do a running session waits for (`handoff.py need`)
+NEED_WAIT = 20  # minutes a session waits for the user's Done before it is told to close with its to-do: under capacity.py's IDLE
+NEED_AWAY = ("the user is away and has typed nothing to this session in the last {present} minutes, so nobody is there to mark a "
+             "to-do done: close instead (/handoff:close) with the step under FOR ME, ended in `Starts: <next session>`, so that "
+             "their Done starts that session")
+
+
+@contextlib.contextmanager
+def need_lock():
+    """The one lock of the needs folder: `need`, the minute's look, a Done and a close change a file under it."""
+    NEEDS.mkdir(parents=True, exist_ok=True)
+    with open(NEEDS / ".lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def need_read(sid):
+    """What a session waits for, its needs file: {"story", "id", "key", "name", "session", "at", "text" (the step's one
+    line)}, and "nudged" once it was told to close; None for none, or for a file that is not one."""
+    try:
+        rec = json.loads((NEEDS / f"{sid}.json").read_text())
+    except (OSError, ValueError):
+        return None
+    return rec if isinstance(rec, dict) and all(isinstance(rec.get(key), str) for key in ("story", "id", "key", "name", "text")) \
+        and type(rec.get("at")) in (int, float) else None
+
+
+def need_put(sid, rec):
+    """A session's needs file, written whole: None takes it away."""
+    path = NEEDS / f"{sid}.json"
+    if rec is None:
+        path.unlink(missing_ok=True)
+        return
+    NEEDS.mkdir(parents=True, exist_ok=True)
+    part = path.with_name(f".{sid}.{os.getpid()}")
+    part.write_text(json.dumps(rec))
+    os.replace(part, path)
+
+
+def need_state(rec):
+    """What became of the to-do a needs file names: `open`; `ticked` (on the board, a drop too); `gone` where its story
+    lists no step of its id any more (a Final report left it out, the file is gone)."""
+    story = story_at(rec["story"])
+    step = next((step for step in story_steps(rec["story"], story) if step_id(rec["story"], step["text"]) == rec["id"]), None)
+    if step is None:
+        return "gone"
+    return "ticked" if step["key"] in ticked_steps(rec["story"], story, board_tick_marks()) else "open"
+
+
+def needs_open():
+    """Every needs file whose to-do is open, the oldest first."""
+    found = [rec for rec in (need_read(path.stem) for path in NEEDS.glob("*.json")) if rec and need_state(rec) == "open"]
+    return sorted(found, key=lambda rec: rec["at"])
+
+
+def need(story):
+    """`handoff.py need <story>`: the to-do a running session waits for, its one line and its four parts on stdin as a
+    close writes a FOR ME step. One line, `> need <session> · <time> · <session id> · <the step>`, is appended to the
+    story's file, with no heading: a section would be this session's close. The session's needs file names it until it
+    is ticked, dropped, or the session closes. Refused, nothing written, as `record` refuses a step, and: outside a
+    session, for a session whose name is no one word, with no story file, with `Starts:` in the step, while a step of
+    these words is open in the story, while this session waits for another, and while the user is away."""
+    slug = slugify(story)
+    path = STORIES / f"{safe(slug, 'the story slug')}.md"
+    row = caller()
+    if not row:
+        fail("nothing written: `need` is for the session that waits, and no Claude Code session runs this")
+    name, sid = str(row.get("name") or ""), row["sessionId"]
+    if not SAFE.match(name):
+        fail(f"nothing written: this session's name is no one word ({name or 'it has none'!r}), and a to-do is listed under "
+             "the name of its session: name it first (/rename)")
+    if not path.is_file():
+        fail(f"nothing written: no story file named {slug}")
+    lines = [line.strip() for line in sys.stdin.read().splitlines() if line.strip()]
+    if not lines:
+        fail("nothing written: the step goes on stdin, its one line, then What happened:, Why you:, What to do: and What to "
+             "expect:, each on a line of its own")
+    item = STORY_ITEM.match(lines[0])
+    now = time.strftime("%Y-%m-%d %H:%M")
+    close = f"## {name} · {now}\nFOR ME\n1. " + "\n   ".join([item.group(1) if item else lines[0], *lines[1:]]) + "\nNext: none"
+    steps = (story_read(close.encode("utf-8", errors="replace")) or {"sections": [{"forMe": []}]})["sections"][0]["forMe"]
+    if len(steps) != 1:
+        fail("nothing written: stdin holds no step" if not steps else "nothing written: one to-do at a time, and stdin holds "
+             f"{len(steps)} steps")
+    text = steps[0]
+    line = f"> need {name} · {now} · {sid} · {text}"
+    if STEP_STARTS_WORD.search(text):
+        fail("nothing written: a to-do of `need` starts no session, this one goes on at the user's Done: leave `Starts:` out; "
+             "where the work goes on in another session, close with the step under FOR ME (/handoff:close)")
+    unreached = steps_unwhole(close) or texts_unreached(slug, close) or alone_in_for_me(close) or relay_in_for_me(close) \
+        or message_unsaved(slug, close) or launch_in_for_me(close) or for_me_again(slug, path, close) \
+        or (None if STORY_NEED.match(line) else "the step holds a line break no story line holds")
+    if unreached:
+        fail(f"nothing written: {unreached}")
+    since = away_since()
+    if since and not present(sid):
+        fail("nothing written: " + NEED_AWAY.format(present=PRESENT))
+    with need_lock():
+        held = need_read(sid)
+        if held and need_state(held) == "open":
+            fail(f"nothing written: this session waits for a to-do already, {held['text']!r} in {held['story']}: one at a "
+                 "time. Tick it where it is done (`flowkit-board tick <key>`), or close with both under FOR ME")
+        data = path.read_bytes()
+        with path.open("a", encoding="utf-8") as f:
+            f.write(("\n" if data and not data.endswith(b"\n") else "") + line + "\n")
+        rec = {"story": slug, "id": step_id(slug, text), "key": f"{slug}|{name}|{step_words(step_head(text))}", "name": name,
+               "session": sid, "at": time.time(), "text": step_head(text)}
+        need_put(sid, rec)
+    print(f"need: {rec['id']}")
+    print(f"key: {rec['key']}")
+    print("The user is rung now. End the turn, or go on with what does not wait for it: their Done comes as a prompt, "
+          f"\"Done by me: …\"; after {NEED_WAIT} minutes with none you are told to close with the step under FOR ME.")
+    if not setting(ask.LISTENER, ""):  # no app listens: one notification here, as a question has Claude Code's own
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import capacity
+        capacity.tell(f"{name} waits for you: {rec['text']} ({slug})")
+
+
+def needs_pass():
+    """The minute tick's look at the to-dos sessions wait for. A file whose session is gone goes. A session that is idle
+    with its to-do open NEED_WAIT minutes after the later of the to-do's writing and its last turn's end, or while the
+    user is away, is told once to close with it: tried again each minute until the line went in."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import capacity
+    rows, away, now = {row["sessionId"]: row for row in sessions()}, away_since(), time.time()
+    for path in sorted(NEEDS.glob("*.json")):
+        with need_lock():
+            rec, row = need_read(path.stem), rows.get(path.stem)
+            if rec is None or row is None:
+                path.unlink(missing_ok=True)
+                continue
+            if rec.get("nudged") or row.get("status") != "idle" or need_state(rec) != "open":
+                continue
+            if not away and now - max(rec["at"], capacity.last_touch(row) or 0) < NEED_WAIT * 60:
+                continue
+            why = ("the user is away, so nobody marks it done" if away else f"nobody marked it done in {NEED_WAIT} minutes")
+            _, refused = send(row, f"flowkit: your to-do {rec['text']!r} waits and {why}: close now (/handoff:close) with it "
+                              "under FOR ME, ended in `Starts: <next session>`, so that your slot and what you hold are free "
+                              "and the user's Done starts that session")
+            print(f"need {rec['name']}: {refused or 'told to close'}")
+            if not refused:
+                need_put(path.stem, {**rec, "nudged": now})
 
 
 CLOSE_BLOCK = re.compile(r"^[\s#*_`]*(DONE|FOR ME|OPEN|LEFT)\b[*_`]*:?\s*(.*)$")  # a block's heading, its first words after
@@ -4734,11 +4894,12 @@ def report_ticks(slug, story, ticks, at, unticked):
     for text in sections[finals[-1]]["forMe"] if finals else []:
         words = step_words(step_head(text))
         key = f"{slug}|{sections[finals[-1]]['name']}|{words}"
-        lists = [x for x in sections if not x["final"] and any(step_words(step_head(t)) == words for t in x["forMe"])]
+        lists = lambda x: not x["final"] and any(step_words(step_head(t)) == words for t in x["forMe"])
         since = at.get(key)
-        if key in ticks and since is not None and any(after(x, since) for x in lists):
+        if key in ticks and since is not None and any(lists(x) and after(x, since) for x in story_listings(story)):
             stale.add(key)
-        source = next((x for x in reversed(sections[:finals[-1]]) if x in lists), None)
+        source = next((x for x in reversed(story_listings(story)[:finals[-1] + sum(
+            need["after"] <= finals[-1] for need in story.get("needs") or ())]) if lists(x)), None)
         src = source and f"{slug}|{source['name']}|{words}"
         if (key not in ticks or key in stale) and src in ticks and not unticked.get(key, -math.inf) > at.get(src, -math.inf):
             carried.add(key)
@@ -4877,7 +5038,8 @@ def for_me_again(slug, path, text):
     ticks file (board_ticks): without it nothing can be ticked, and nothing is refused. A step of
     the close, as the board reads it (story_read), is refused when its head repeats word for word (case,
     spacing and a leading number aside) a step of the story's cut (story_steps) that is not ticked,
-    which that close's FOR ME still asks; and when its key under this close's own name is ticked,
+    which that close's FOR ME still asks, but for the to-do its own session waits for (`need`), which
+    its close lists again; and when its key under this close's own name is ticked,
     which the board would hide as done. A Final report (its list stands for the closes before it)
     and a watch's section (its `Watch:` line) are not checked."""
     marks = board_tick_marks()
@@ -4898,6 +5060,8 @@ def for_me_again(slug, path, text):
         for said in section["forMe"]:
             words = step_words(step_head(said))
             earlier = held.get(step_bare(said))
+            if earlier and earlier["section"].get("need") and earlier["section"]["name"] == section["name"]:
+                continue  # its own to-do of `need`, open: the close it gives way to lists it, with `Starts:` now
             if earlier:
                 return (f"FOR ME asks again {step_head(said)!r}, which the FOR ME of {earlier['section']['name']} · "
                         f"{earlier['section']['at']} still holds, not ticked on the board: leave it out of FOR ME and "
@@ -5692,7 +5856,10 @@ STORY_MORE = re.compile(rf"{JS_S}+[^{JS_S[1:-1]}]")
 STORY_BLOCK_END = re.compile(rf"(?:\*\*)?(?:DONE|OPEN|LEFT)(?:\*\*)?(?:{JS_S}*\Z|{JS_S}*:|{JS_S}+[—–(-])|## |Next:")
 STORY_NOTHING = re.compile(rf"(?:nothing|none|n/a|no steps)\b[^.;:]*[.;:]?{JS_S}*\Z", re.I | re.A)
 STORY_LINK = re.compile(rf"https?://[^{JS_S[1:-1]})>\]]+/(?:merge_requests|pull)/[0-9]+")  # a section's request links, parseStory's LINK
-STORY_SAID = re.compile(r"> (?:about|told|stopped|handover|asked|question) ")  # people's words in a story file: no link of a section
+STORY_SAID = re.compile(r"> (?:about|told|stopped|handover|asked|question|need) ")  # people's words in a story file: no link of a section
+# `> need <session> · <YYYY-MM-DD HH:MM> · <session id> · <the step on one line>`, as `handoff.py need` writes it: a to-do a
+# running session waits for, no part of a section and no close (the board's NEED)
+STORY_NEED = re.compile(rf"> need ([^{JS_S[1:-1]}]+) · ([0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}} [0-9]{{2}}:[0-9]{{2}}) · ([0-9a-f-]{{36}}) · ({JS_DOT}*)\Z")
 STORY_HANDOVER = re.compile(r"> handover ([0-9a-f]{8}) · (into|[A-Za-z0-9][A-Za-z0-9._-]*) · [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}\Z")
 FOUND_QUIET = 7 * 86400  # the board's QUIET_DAYS: a story not over and this long unchanged is shown no more
 FOUND_TOOLS = (b"flowkit-spawn", b"flowkit-start", b"flowkit-watch")  # a transcript's lines that can hold a launch call
@@ -5715,18 +5882,20 @@ def story_next(text):
 
 
 def story_named(data):
-    """The sessions a story file's lines name, the board's namedIn: its `> launched` and `> handover` lines and the
-    names of its `Next:` lines."""
+    """The sessions a story file's lines name, the board's namedIn: its `> launched`, `> handover` and `> need` lines and
+    the names of its `Next:` lines."""
     names = set()
     for line in data.decode("utf-8", errors="replace").split("\n"):
-        begun, handed, said = STORY_LAUNCH.match(line), STORY_HANDOVER.match(line), STORY_NEXT.match(line)
-        names.update([begun.group(1)] if begun else [handed.group(2)] if handed else story_next(said.group(1))[1] if said else [])
+        begun, handed, said, needs = STORY_LAUNCH.match(line), STORY_HANDOVER.match(line), STORY_NEXT.match(line), STORY_NEED.match(line)
+        names.update([begun.group(1)] if begun else [handed.group(2)] if handed else [needs.group(1)] if needs
+                     else story_next(said.group(1))[1] if said else [])
     return names
 
 
 def story_read(data, whole=None):
-    """A story file's bytes as the board reads them, None for a file with no section and no
-    `> launched` line: {"creator" (its first `> launched` line's, with no section's heading above
+    """A story file's bytes as the board reads them, None for a file with no section, no `> launched`
+    line and no `> need` line: {"needs" ([{"name", "session", "at", "text", "after" (the sections above its line)}] of its
+    `> need` lines, the to-dos a running session waits for, which are no section's and close nothing), "creator" (its first `> launched` line's, with no section's heading above
     it, as the board's `creatorOf` gives it), "launched" ([(name, "YYYY-MM-DD HH:MM" or None)]),
     "sections" ([{"name", "at" ("YYYY-MM-DD HH:MM"), "final", "watch" (a `Watch:` line right under
     its heading), "next": (kind, names) of its last `Next:` line, "nexts" ([(kind, names)] of every
@@ -5736,12 +5905,18 @@ def story_read(data, whole=None):
     below it})}. A line ends at a line feed alone. A close with a title in front of its session's name
     (`## <title> · <session> · <time>`, with a `Next:` line as every close) has that session's name
     where the file names it (story_named, of `whole` when `data` is a part of it)."""
-    found = {"creator": None, "launched": [], "sections": [], "discarded": [], "dropped": set()}
+    found = {"creator": None, "launched": [], "sections": [], "discarded": [], "dropped": set(), "needs": []}
     past = launch = block = under = False
     cur, closes, titled, names = None, 0, None, None
     aside = lambda title: re.sub(rf"{JS_S}*\({JS_DOT}*\){JS_S}*\Z", "", title)
     for line in data.decode("utf-8", errors="replace").split("\n"):
         was_under, under = under, False
+        waits = STORY_NEED.match(line)
+        if waits:
+            name, at, sid, text = waits.groups()
+            if js_trim(text):
+                found["needs"].append({"name": name, "session": sid, "at": at, "text": js_trim(text), "after": len(found["sections"])})
+            continue
         begun = STORY_LAUNCH.match(line)
         if begun:
             found["launched"].append((begun.group(1), begun.group(2)))
@@ -5802,7 +5977,20 @@ def story_read(data, whole=None):
                 cur["forMe"][-1] += " " + js_trim(line.replace("**", ""))
     for section in found["sections"]:
         section["forMe"] = [step for step in section["forMe"] if step and not STORY_NOTHING.match(step)]
-    return found if found["sections"] or found["launched"] else None
+    return found if found["sections"] or found["launched"] or found["needs"] else None
+
+
+def story_listings(story, start=0, above=True):
+    """A story's sections from `start` on with its needs among them, in the file's order (the board's listingsOf): each
+    need as a section that lists its one step, with `need` its session's id, and that is no close. `above`: whether the
+    needs above the first of those sections count."""
+    sections, found = story["sections"] if story else [], []
+    for n in range(start, len(sections) + 1):
+        found += [{"name": need["name"], "at": need["at"], "final": False, "watch": False, "next": ("none", []), "nexts": [],
+                   "forMe": [need["text"]], "links": [], "early": False, "need": need["session"]}
+                  for need in (story.get("needs") or () if story else ()) if need["after"] == n and (above or n > start)]
+        found += sections[n:n + 1]
+    return found
 
 
 def story_windows(data):
@@ -5917,11 +6105,12 @@ def story_steps(slug, story):
     folded into its newest section, each with its tick key `<slug>|<section name>|<step_words>` of its
     head (step_head), so a step listed again with its parts reworded is the same step. A watch's
     section that a later watch's section of its name follows lists none: that one is the watch added
-    again (watch.py's rearmed), which took over what its end left the user, the board's listing."""
-    sections = story["sections"] if story else []
-    finals = [n for n, section in enumerate(sections) if section["final"]]
+    again (watch.py's rearmed), which took over what its end left the user, the board's listing. A
+    need (story_listings) lists its step as a section of its session's name would: a close of that session that lists the
+    words again is the same step."""
+    finals = [n for n, section in enumerate(story["sections"] if story else []) if section["final"]]
     steps, later = {}, set()
-    for section in reversed(sections[finals[-1] if finals else 0:]):
+    for section in reversed(story_listings(story, finals[-1] if finals else 0, not finals)):
         if section["watch"]:
             if section["name"] in later:
                 continue
@@ -6203,7 +6392,7 @@ def done_step(keys):
         story = story_at(slug)
         if story is None:
             return 2, "story", f"no story {slug!r} in {home_short(STORIES)}"
-        for section in reversed(story["sections"]):
+        for section in reversed(story_listings(story)):
             text = next((t for t in section["forMe"] if f"{slug}|{section['name']}|{step_words(step_head(t))}" == key), None)
             name = text and step_start(story, {"text": text, "section": section})
             if name:
@@ -7313,6 +7502,10 @@ def main(argv):
         whoami()
     elif cmd == "record" and len(args) == 1:
         record(*args)
+    elif cmd == "need" and len(args) == 1:
+        need(*args)
+    elif cmd == "needs-pass" and not args:
+        needs_pass()
     elif cmd == "chain-end" and len(args) in (1, 2):
         chain_end(*args)
     elif cmd in ("away", "awake", "back") and (not args or (len(args) == 2 and args[0] == "--by")):
