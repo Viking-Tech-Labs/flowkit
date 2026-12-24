@@ -385,6 +385,14 @@ entries, still shows it under that story.
 New in 0.10.0, and not yet stable: `restartHold` in `capacity`, the restart hold `{at, by}` (`at` in
 epoch milliseconds) while `~/.claude/capacity/restart-hold` is set and the machine has not booted
 since, else `null`. It is read from that file, as `handoff`'s gate reads it, not from `status.json`.
+New in 0.30.0, with `handoff` 0.56.0: what a hold that gets the machine ready for a restart
+(`restart-hold on --minutes`) says of itself, each null for a plain one: `bootId` and `os`, the boot and
+the system's build it was set in; `limit` and `until`, when it stops waiting and when it is over (past
+that `restartHold` is `null`); `readyAt` and `why` (`quiet` or `limit`); `waits` (`{name, sessionId,
+what, since}`), who it waits for; `steps`, what is yours to do first; `cost` (`{level, text}`); and `saved`
+(`{at, code, said}`), tmux's last save. Every time is in epoch milliseconds, and `waits`, `steps`,
+`cost` and `saved` are null until the tick's pass has looked and saved. How to read them:
+`docs/extending.md`, "Getting ready".
 
 New in 0.10.0, and not yet stable: `limit` on every session, in `stories` and in `loose`: why a
 session stopped and what becomes of it, from `handoff`'s record of the stop

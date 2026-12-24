@@ -128,7 +128,8 @@ same exit code:
 ```
 
 `verdict` is `safe`, `after` or `unknown`; `until` is the latest wait's time in epoch seconds with
-`after`, else null; `hold` is the restart hold in effect (`at`, `by`) or null. `sessions` has a
+`after`, else null; `hold` is the restart hold in effect or null: `at` and `by`, and for one with `--minutes` all its
+file says ([below](#getting-ready-restart-hold-on---minutes)). `sessions` has a
 row for every live session `claude agents` lists but the one asking, and one for each launch on
 its way, sorted by name. A row's `kind` is `slice` (a story's session), `one-off`, `coordinator`,
 `reporter` or `launch` (with a null `sessionId`); `pane` is the tmux pane Claude Code recorded for
@@ -177,6 +178,59 @@ know that a restart is planned; write it only through the command. New in `hando
 "bootId": "<the boot's id>"}`, which lifts the hold after a restart for the rest of that boot; a
 reader with no boot id takes it as of this boot when its `at` is at or after the boot. Full text: the
 `handoff` README, "Before a restart".
+
+### Getting ready: `restart-hold on --minutes`
+
+New in `handoff` 0.56.0, and not yet stable: the flags, the file's fields and `save_cmd`.
+`flowkit-capacity restart-hold on --minutes <n> [--keep <n>]` is the same hold with an end of its own. It
+saves tmux, waits for what runs, `<n>` minutes at most, says when this machine is ready, and holds the
+launches `--keep` minutes more (60). Then it is over, restarted or not; the restart itself is yours. Over a
+hold that stands it takes that one's place, with new times and a new save; a plain `on` over it changes
+nothing, and `off` lifts either. Exit 2 for a number under 1, for either flag with `off`, and for `--keep`
+alone. With `--json` every `restart-hold` prints `{"version": 1, "hold": <the hold after it, or null>, "said":
+"<the line it prints without>"}`. A session that sets such a hold should end its turn then: that turn is
+waited for like any other.
+
+`~/.claude/capacity/restart-hold` says how far it is, and so do `hold` in `restart-check --json` and the
+board's `capacity.restartHold` (its times in milliseconds):
+
+```json
+{"at": 1786698500.0, "by": "you", "bootId": "boot-1", "os": "26B131",
+ "limit": 1786699700.0, "until": 1786703300.0, "readyAt": 1786699704.5, "why": "limit",
+ "waits": [{"name": "demo-s2", "sessionId": "aaaaaaaa-…", "what": "turn", "since": 1786699100.25}],
+ "steps": ["release your test hold (emulator): flowkit-capacity release --for me"],
+ "cost": {"level": "work", "text": "real work is lost: \"Run the E2E suite\", 25 minutes in, would have to …"},
+ "saved": {"at": 1786699704.0, "code": 0, "said": "saved 3 panes"}}
+```
+
+| Field | Written by | Says |
+|---|---|---|
+| `at`, `by` | the command | when it was set, and by whom |
+| `bootId`, `os` | the command | the boot and the system's build it was set in (on Linux the kernel's release) |
+| `limit`, `until` | the command | when it stops waiting, and when it is over; neither moves after |
+| `readyAt`, `why` | the tick's pass | when it got ready, null before that: `quiet`, nothing was left to wait for, or `limit` |
+| `waits` | the tick's pass | who it waits for, and once it is ready who still worked then: `what` is `turn`, `command`, `agent`, `workflow` or `launch` (its `sessionId` null), `since` null when not known. Never a session at an open question, nor what has run for an hour |
+| `steps` | the tick's pass | what is yours to do first, a sentence each: a save that failed, then `restart-check`'s steps |
+| `cost` | the tick's pass | `level` and `text` of `restart-check`'s `cost` |
+| `saved` | the tick's pass | the last save: when it was over, `save_cmd`'s exit code (null when it did not end in time, or there is none) and what it said |
+
+The pass runs every 15 seconds where the tick does, looks again when a session's status changed and once a
+minute, and `waits`, `steps`, `cost` and `saved` are null until it has. Read the file, never write it, by
+three rules. **`readyAt` is ready**, not an empty `waits`; a turn that begins later takes nothing back, and
+`cost`, renewed until the end, says so. **`steps` hold nothing back**: ready with one left reads "ready, 1
+step is yours first". **Past `until` there is no hold**, whatever the file says: the next tick removes it.
+Its `panes` and `looked` are the pass's own. `plugins/board/tests/fixtures/restart-hold.ts` is one such file,
+which handoff's tests hold to the writer.
+
+`capacity.conf`'s `save_cmd = <command>` (above its first section, taken whole) is a command of yours that
+saves tmux now, for your `restore_cmd` to read after the restart. It runs as that one does ([After a
+restart](#after-a-restart-restore)), with `FLOWKIT_OWN_COMMAND=save_cmd`, and its process group goes after 120
+seconds. Exit 0: saved. Exit 75, on purpose only: there is nothing to save here (no tmux server runs, say)
+and it left the save it found alone. Anything else: not saved, which is a step, `tmux was not saved: <its
+last line, of its errors first>`. It runs at the first pass, once more when it gets ready, for a session in a
+pane that began after the last save, and again a minute after one that failed; never while a restore runs
+or sessions from before the last boot are awaited, when a step says what the save waits for and only the
+limit makes it ready. Without the key nothing is saved, and `saved.said` says so.
 
 ## After a restart: `restore`
 
@@ -1801,7 +1855,10 @@ until a release's notes say they stay, and while they do `version` does not coun
 - `restartHold` in `capacity` (new in board 0.10.0, not yet stable): the restart hold, `{"at": <ms>,
   "by": "<who>"}`, read from `capacity/restart-hold` itself (not from `status.json`) and `null` once the
   machine has booted since it was set, as `flowkit-capacity restart-hold` and the gate read it ([Before
-  a restart](#before-a-restart-restart-check-and-the-restart-hold)); `null` without one.
+  a restart](#before-a-restart-restart-check-and-the-restart-hold)); `null` without one. New in board
+  0.30.0: `bootId`, `os`, `limit`, `until`, `readyAt`, `why`, `waits`, `steps`, `cost` and `saved`, what
+  the file of one that gets the machine ready says ([Getting ready](#getting-ready-restart-hold-on---minutes)),
+  every time in milliseconds, each null for a plain one; and `null` past its `until`.
 - `limit` on every session, in `stories[].sessions` and in `loose` (new in board 0.10.0, not yet
   stable), with `handoff` 0.31.0: why the session stopped and what becomes of it, from its record of
   the stop (`~/.claude/flowkit/retry/<session id>.json`, [the hand-off at a usage
