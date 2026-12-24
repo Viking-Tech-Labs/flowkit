@@ -1518,7 +1518,42 @@
       }
     ],
     "stalled": [],
-    "restartHold": null
+    "restartHold": {
+      "at": 1786698500000,
+      "by": "you",
+      "bootId": "boot-1",
+      "os": "26B131",
+      "limit": 1786699700000,
+      "until": 1786703300000,
+      "readyAt": 1786699704500,
+      "why": "limit",
+      "waits": [
+        {
+          "name": "demo-s2",
+          "sessionId": "aaaaaaaa-5555-5555-5555-555555555555",
+          "what": "turn",
+          "since": 1786699100250
+        },
+        {
+          "name": "demo-s2",
+          "sessionId": "aaaaaaaa-5555-5555-5555-555555555555",
+          "what": "command",
+          "since": 1786698204000
+        }
+      ],
+      "steps": [
+        "release your test hold (emulator): flowkit-capacity release --for me"
+      ],
+      "cost": {
+        "level": "work",
+        "text": "real work is lost: \"Run the E2E suite\", 25 minutes in, would have to start over (demo-s2); 1 session is cut off and carries on by itself (demo-s2)"
+      },
+      "saved": {
+        "at": 1786699704000,
+        "code": 0,
+        "said": "saved 3 panes"
+      }
+    }
   },
   "restore": null,
   "todoCheck": null,

@@ -218,6 +218,14 @@ def module(name):
     return json.loads((FIXTURES / name).read_text(encoding="utf-8").split("\nexport default ", 1)[1])
 
 
+def moved(value, by):
+    """`value`, a restart hold as its file or the export has it, with every time in it moved by `by`."""
+    if isinstance(value, list):
+        return [moved(v, by) for v in value]
+    times = ("at", "limit", "until", "readyAt", "since")
+    return {k: v + by if k in times and v is not None else moved(v, by) for k, v in value.items()} if isinstance(value, dict) else value
+
+
 def gone():
     """The id of a process that has ended."""
     child = subprocess.Popen(["true"])
@@ -377,11 +385,16 @@ class BoardCommand(unittest.TestCase):
                  "words": "The three signs are drawn.\n\nWhich one goes on the door?"}))
         self.save(SAVED)
         (self.tmp / ".claude.json").write_text(json.dumps({"oauthAccount": {"accountUuid": "acct-1", "emailAddress": "me@example.com"}}))
+        # a restart is prepared: the hold ends by the clock, so its times are moved to it, and the export's back
+        late = int(time.time()) - AT // 1000
+        self.env["FLOWKIT_CAPACITY_BOOT"] = str(AT // 1000 - 86400 + late)
+        (self.claude / "capacity" / "restart-hold").write_text(json.dumps(moved(module("restart-hold.ts"), late)))
         out = self.snapshot("--agents", "-", agents=WORLD_AGENTS)
         self.assertEqual(json.loads((self.claude / "flowkit" / "board-ticks.json").read_text()), TICKS, "the export writes nothing")
         self.assertLess(abs(out["at"] / 1000 - time.time()), 60)
         out["at"] = AT
         out["handovers"][0]["at"], out["handovers"][1]["at"] = AT - 3600000, AT - 3540000
+        out["capacity"]["restartHold"] = moved(out["capacity"]["restartHold"], -late * 1000)
         if os.environ.get("FLOWKIT_RENEW_FIXTURES"):
             GOLDEN.write_text(json.dumps(out, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         self.assertEqual(out, json.loads(GOLDEN.read_text(encoding="utf-8")))
@@ -716,11 +729,17 @@ class BoardCommand(unittest.TestCase):
 
         self.assertIsNone(held(1786690000), "no hold")
         hold.write_text(json.dumps({"at": 1786700000.5, "by": "you"}))
-        self.assertEqual(held(1786690000), {"at": 1786700000500, "by": "you"})
+        plain = dict.fromkeys(("bootId", "os", "limit", "until", "readyAt", "why", "waits", "steps", "cost", "saved"))
+        self.assertEqual(held(1786690000), {"at": 1786700000500, "by": "you", **plain})
         self.assertIsNone(held(1786700100), "set before the last boot: void")
         hold.write_text("not json")
         os.utime(hold, (1786700200, 1786700200))
-        self.assertEqual(held(1786690000), {"at": 1786700200000, "by": ""}, "a file that does not parse counts from its own time")
+        self.assertEqual(held(1786690000), {"at": 1786700200000, "by": "", **plain}, "a file that does not parse counts from its own time")
+        ready = {**module("restart-hold.ts"), "at": time.time() - 60, "until": time.time() + 60}
+        hold.write_text(json.dumps(ready))
+        self.assertEqual(held(1786690000)["cost"], ready["cost"])
+        hold.write_text(json.dumps({**ready, "until": time.time() - 1}))
+        self.assertIsNone(held(1786690000), "one that got this machine ready ends by itself")
 
     def test_running_json_and_restore_json_give_the_free_sessions_and_the_restore(self):
         (self.claude / "stories").mkdir(parents=True)

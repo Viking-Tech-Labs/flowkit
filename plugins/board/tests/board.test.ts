@@ -16,6 +16,7 @@ import limitRecords from './fixtures/limit-records'
 import ownerCases from './fixtures/owner'
 import refusedRecords from './fixtures/refused-records'
 import requestUrls from './fixtures/request-urls'
+import restartHoldFile from './fixtures/restart-hold'
 import restoreFile from './fixtures/restore'
 import runningFile from './fixtures/running'
 import testLineCases from './fixtures/test-lines'
@@ -961,10 +962,9 @@ test('the export carries the open watches and the capacity of status.json, each 
   expect([lease({})?.phase, lease({ phase: 'ready' })?.phase, lease({ serves: serves?.slice(1) })?.phase]).toEqual(['preparing', 'ready', null])
   expect([lease({ askedAt: 1786702400 }), lease({ askedAt: 1786702400, keptAt: 1786702500 })].map(r => r?.askedAt)).toEqual([1786702400000, null])
   expect([lease({ serves: 'Login screen' }), lease({ serves: [null, { queue: 'demo' }] }), lease({ session: 'another' })].map(r => r?.serves)).toEqual([[], [], []])
-  expect(exportOf(stories(), snap(), { status: STATUS, restartHold: { at: 1786700000000, by: 'you' } }).capacity?.restartHold).toEqual({
-    at: 1786700000000,
-    by: 'you',
-  })
+  const hold = restartHoldOf('{"at": 1786700000, "by": "you"}', 1, 0, 1786700100000)
+  expect(hold?.at).toBe(1786700000000)
+  expect(exportOf(stories(), snap(), { status: STATUS, restartHold: hold }).capacity?.restartHold).toEqual(hold)
   // a launch's group; a status.json of handoff 0.33.0 or older has none: worked out from who queued it and `first`
   const ungrouped = { ...first, group: undefined }
   const groups = [{ ...first, group: 'priority' }, { ...ungrouped, by: 'watch' }, { ...ungrouped, first: true }, ungrouped, { ...first, group: 'later' }]
@@ -2333,11 +2333,43 @@ test('a step names its requests, each once, with what the watches last saw of it
 })
 
 test('the restart hold is its file until the machine has booted since; one that does not parse counts from its own time', () => {
-  expect(restartHoldOf(undefined, undefined, 5000)).toBeNull()
-  expect(restartHoldOf('{"at": 10, "by": "you"}', 1, 5000)).toEqual({ at: 10000, by: 'you' })
-  expect(restartHoldOf('{"at": 10, "by": "you"}', 1, 20000)).toBeNull()
-  expect(restartHoldOf('{"at": 10, "by": "you"}', 1, undefined)).toEqual({ at: 10000, by: 'you' })
-  expect(restartHoldOf('nope', 30000, 20000)).toEqual({ at: 30000, by: '' })
+  const none = { bootId: null, os: null, limit: null, until: null, readyAt: null, why: null, waits: null, steps: null, cost: null, saved: null }
+  expect(restartHoldOf(undefined, undefined, 5000, 60000)).toBeNull()
+  expect(restartHoldOf('{"at": 10, "by": "you"}', 1, 5000, 60000)).toEqual({ at: 10000, by: 'you', ...none })
+  expect(restartHoldOf('{"at": 10, "by": "you"}', 1, 20000, 60000)).toBeNull()
+  expect(restartHoldOf('{"at": 10, "by": "you"}', 1, undefined, 60000)).toEqual({ at: 10000, by: 'you', ...none })
+  expect(restartHoldOf('nope', 30000, 20000, 60000)).toEqual({ at: 30000, by: '', ...none })
+})
+
+test('a restart hold that gets the machine ready says how far it is, as handoff writes it, until it ends', () => {
+  const { panes, looked, ...file } = restartHoldFile
+  const read = (more: object, now = 1786700000000) => restartHoldOf(JSON.stringify({ ...restartHoldFile, ...more }), 1, 1786690000000, now)
+  expect([panes.length, Object.keys(looked)]).toEqual([1, ['at', 'of']]) // the pass's own, in the file alone
+  const said = read({})
+  expect(Object.keys(said ?? {}).sort()).toEqual(Object.keys(file).sort())
+  expect(said).toEqual({
+    ...file,
+    at: 1786698500000,
+    limit: 1786699700000,
+    until: 1786703300000,
+    readyAt: 1786699704500,
+    waits: file.waits.map(w => ({ ...w, since: w.since * 1000 })),
+    saved: { ...file.saved, at: 1786699704000 },
+  })
+  expect(read({}, 1786703299999)).toEqual(said)
+  expect(read({}, 1786703300000)).toBeNull()
+  // set a moment ago: no pass has looked or saved yet; then one waits for a launch, which has no session, and its save failed
+  const first = { readyAt: null, why: null, waits: null, steps: null, cost: null, saved: null }
+  expect(read(first)).toEqual({ ...said, ...first })
+  const launch = { name: 'late-s1', sessionId: null, what: 'launch', since: null }
+  expect(read({ ...first, waits: [launch], steps: [], saved: { at: 1786698503.5, code: null, said: 'it did not end in 120 s' } })).toEqual({
+    ...said,
+    ...first,
+    waits: [launch],
+    steps: [],
+    saved: { at: 1786698503500, code: null, said: 'it did not end in 120 s' },
+  })
+  expect(read({ waits: 'x', steps: {}, cost: [], saved: 3 })).toEqual({ ...said, waits: null, steps: null, cost: null, saved: null })
 })
 
 // running.json as handoff's tick pass writes it: s3 (c-s3, pid 703) keeps a Monitor with no end and a wakeup that is past
