@@ -6904,6 +6904,14 @@ esac
         self.assertEqual(self.handoff("need", "st", stdin=self.NEED_STEP).returncode, 0)
         self.assertIn("st-s1 waits for you: Tap Allow on the phone (st)", (self.tmp / "mac").read_text())
 
+    def test_the_reminder_says_a_need_at_once_until_it_is_ticked(self):
+        self.need_setup()
+        self.no_ticks()
+        self.assertEqual(self.handoff("need", "st", stdin=self.NEED_STEP).returncode, 0)
+        self.assertIn("- st-s1 waits for you: Tap Allow on the phone (st)", self.handoff("remind", "--dry-run").stdout)
+        self.no_ticks(**{"st|st-s1|tap allow on the phone": True})
+        self.assertNotIn("waits for you", self.handoff("remind", "--dry-run").stdout)
+
     def test_need_is_read_as_a_step_of_its_session_and_closes_nothing(self):
         self.need_setup()
         self.assertEqual(self.handoff("need", "st", stdin=self.NEED_STEP).returncode, 0)

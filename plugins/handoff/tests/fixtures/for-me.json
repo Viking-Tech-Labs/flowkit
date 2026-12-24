@@ -656,5 +656,76 @@
       }
     ],
     "ids": ["44e77c5349", "1ba3faac57", "44e77c5349", "82579aeab8"]
+  },
+  {
+    "case": "a need alone below a launch line: a step of its session's name, in a file with no section",
+    "story": "# st\n> launched s1 · 2026-12-07 09:00 · by you\n> need s1 · 2026-12-07 10:00 · 0a1b2c3d-0000-4000-8000-0000000000aa · Tap Allow on the phone What happened: the build is on the phone. Why you: a device. What to do: tap Allow. What to expect: the run goes on.\n",
+    "steps": [
+      {
+        "key": "st|s1|tap allow on the phone",
+        "text": "Tap Allow on the phone What happened: the build is on the phone. Why you: a device. What to do: tap Allow. What to expect: the run goes on."
+      }
+    ],
+    "ids": [
+      "b680c70858"
+    ]
+  },
+  {
+    "case": "a need is no part of the FOR ME above it; its session's close that lists the words again is the same step, with the close's text; another session's need stands between them",
+    "story": "## s0 · 2026-12-07 09:00\nNext: started s1\n\nFOR ME\n1. Read the plan.\n> need s1 · 2026-12-07 10:00 · 0a1b2c3d-0000-4000-8000-0000000000aa · Tap Allow on the phone What happened: the build is on the phone. Why you: a device. What to do: tap Allow. What to expect: the run goes on.\n> need s2 · 2026-12-07 10:30 · 0a1b2c3d-0000-4000-8000-0000000000bb · Unlock the laptop What to do: type the password.\n## s1 · 2026-12-07 11:00\nNext: pending s3\n\nFOR ME\n1. Tap Allow on the phone\n   What happened: the build is on the phone.\n   Why you: a device.\n   What to do: tap Allow.\n   What to expect: the run goes on.\n   Starts: s3\n",
+    "starts": [
+      "s3",
+      null,
+      null
+    ],
+    "steps": [
+      {
+        "key": "st|s1|tap allow on the phone",
+        "text": "Tap Allow on the phone What happened: the build is on the phone. Why you: a device. What to do: tap Allow. What to expect: the run goes on. Starts: s3"
+      },
+      {
+        "key": "st|s2|unlock the laptop",
+        "text": "Unlock the laptop What to do: type the password."
+      },
+      {
+        "key": "st|s0|read the plan.",
+        "text": "Read the plan."
+      }
+    ],
+    "ids": [
+      "b680c70858",
+      "0d4164b1dc",
+      "7b5b78651f"
+    ]
+  },
+  {
+    "case": "a need above a final report is the report's to list, and its copy there is ticked as the need was; a need below the report counts; a line that is no need (no session id, no step) is none",
+    "story": "> launched s1 · 2026-12-07 09:00 · by you\n> need s1 · 2026-12-07 10:00 · 0a1b2c3d-0000-4000-8000-0000000000aa · Tap Allow What to do: tap it.\n> need s1 · 2026-12-07 10:10 · 0a1b2c3d-0000-4000-8000-0000000000aa · Sign the form What to do: sign it.\n## Final report · 2026-12-07 12:00\nFOR ME\n1. Tap Allow What to do: tap it.\n\n> need s2 · 2026-12-07 13:00 · 0a1b2c3d-0000-4000-8000-0000000000bb · Plug the cable in What to do: plug it.\n> need s2 · 2026-12-07 13:05 · no-id · Not a need\n> need s2 · 2026-12-07 13:06 · 0a1b2c3d-0000-4000-8000-0000000000bb ·  \n",
+    "ticks": {
+      "version": 1,
+      "ticks": {
+        "st|s1|tap allow": true
+      },
+      "at": {
+        "st|s1|tap allow": 1796641200000
+      }
+    },
+    "steps": [
+      {
+        "key": "st|s2|plug the cable in",
+        "text": "Plug the cable in What to do: plug it."
+      },
+      {
+        "key": "st|Final report|tap allow",
+        "text": "Tap Allow What to do: tap it."
+      }
+    ],
+    "ids": [
+      "d9e49e2724",
+      "e85fcba8c5"
+    ],
+    "reportTicks": [
+      "st|Final report|tap allow"
+    ]
   }
 ]

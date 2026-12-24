@@ -1,6 +1,8 @@
 returns: Customers return an order from their account page.
 
-Open to-dos: 2
+Open to-dos: 3
+- #7e7e8928a9 Sign in to the carrier's test account (returns-fix, 2026-12-02 10:20)
+  key: returns|returns-fix|sign in to the carrier's test account
 - #04200e8b0a Send Dana the draft of the page (message to Dana) (Final report, 2026-12-01 17:00)
   key: returns|Final report|send dana the draft of the page (message to dana)
 - #f487e6d647 Try a return on your phone (optional) (Final report, 2026-12-01 17:00)
