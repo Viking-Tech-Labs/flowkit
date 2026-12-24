@@ -50,8 +50,8 @@ under a workspace when the story's file names none (filed): the one that lists i
 else that of the session that added it.
 
 The poller also asks GitLab or GitHub, about every ten minutes, about each request that an open FOR
-ME step of a story file writes out by URL, or a hand-over of the last seven days names in its targets'
-sections, and no open watch looks at (decision 127): through
+ME step of a story file writes out by URL or `flowkit-board after` set such a step to wait for, or a
+hand-over of the last seven days names in its targets' sections, and no open watch looks at (decision 127): through
 capacity.conf's `glab =` or `gh =`, else the CLI of the newest watch on that host, the one that last
 answered there, the one on the PATH. It asks gitlab.com, github.com and the hosts capacity.conf's
 `forge_hosts =` names, no other: a URL in a step's text sends no CLI to a host of its choosing. What

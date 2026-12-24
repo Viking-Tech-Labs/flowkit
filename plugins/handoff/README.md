@@ -1363,6 +1363,70 @@ FOR ME
   session ticks with `flowkit-board tick <key>` and names under DONE; one with any part left for
   you it never ticks.
 
+  New in 0.56.0, and not yet stable: a step says what it does to other to-dos in up to three more lines under the four, indented as
+  they are, above `Starts:`, in any order:
+
+```
+FOR ME
+1. Send Sam the new plan (message to Sam).
+   What happened: the prices changed.
+   Why you: Sam is a person.
+   What to do: send `/Users/me/.claude/stories/shop.sam-2.md`.
+   What to expect: a yes, or two remarks.
+   Replaces: Send Sam the plan
+   After: !12 is merged
+   Unlocks: Sam can send the link out.
+```
+
+  `Replaces: <step>` (a line for each) takes the place of an open to-do, `After: <what>` (a line for each) holds this one back until
+  that is over, and `Unlocks: <one sentence>` (one) says what follows from it. The close names a step by its one line (the beginning
+  of it in whole words, two at least) or by its id, `#<id>`, which `handoff.py state` and `flowkit-board thread <story> --brief`
+  print. `record` looks it up once and writes `#<id> <its one line>` into the story (`<story>#<id>` for another task's step), and a
+  request as its URL, so that no reader ever looks for words. `Replaces:` names a step the story lists above this close, `After:` one
+  of this close too, or another task's by its id; a request is `!12`, `shop!12` or `PR 12` alone (`is merged` may follow) or its URL;
+  anything else in an `After:` is words, which nothing ends but `flowkit-board after`, and `record` says so when it records them.
+  `record` refuses, writing nothing: a label in the middle of a line, above What to expect, or a second `Unlocks:` (so a sentence
+  that only holds `After:` is worded another way); a line that names nothing (`After: nothing`); an id no list has; `Replaces:` words
+  that no step begins with; words that begin two steps; another task's step under `Replaces:`; a request it cannot place (give its
+  URL); the step itself; and a circle. A Final report copies the lines with the step and `record` changes none: its `Replaces:` takes
+  nothing off, though a step that waited for the old one follows it. What a reader makes of the lines is in the board README, "What
+  a step says of others".
+
+- **What a close says of older to-dos** (new in 0.56.0, and not yet stable): a to-do that your work made untrue should not stand. A
+  close takes it off with `Replaces:` on the step that takes its place, or with a line outside FOR ME, under DONE behind its items or
+  under OPEN, a list's `- ` in front or not:
+
+```
+Withdrawn: #<id> — <why it is over>
+Stands: #<id>
+```
+
+  `Withdrawn:` is for a to-do that is over without being done; `Stands:` (a reason may follow) says you still have it to do. A to-do
+  whose whole action the session did is ticked instead (`flowkit-board tick`, above). The step is named by its id, its one line or the
+  beginning of it, as above, and one line settles one to-do. `record` asks the board what it may take off before it writes anything
+  (`flowkit-board apply --dry-run`, "A session's drop" in the board README), writes the section, then takes the to-dos off and prints
+  what became of each: `replaced: #<id> …`, `withdrawn: #<id> …`, or `not taken off: #<id> … (<why>)`. Then it prints the open to-dos
+  that stand, `open to-dos of this session's chain in <story>: <n>` with a `- #<id> <one line> · <session>, <when>` line for each, and
+  `open to-dos of others in <story>: <n>, of <sessions>`. A session's chain is it and the sessions its story's `Next:` lines join to
+  it. `handoff.py state`, the close's first command, prints the same lists (`open to-dos in <story>: none` for none), so that the close
+  is written with them in sight.
+
+  A close is refused, nothing written, for:
+  - a `Replaces:`, `Withdrawn:` or `Stands:` that names no step above the close, or two, or nothing; another task's step; a to-do
+    named twice; one that this close's FOR ME lists (but `Stands:`); a `Withdrawn:` with no reason; either line inside FOR ME;
+  - a drop the board would refuse: the to-do is another chain's (which a session takes off on your word alone), you put it back or
+    chose Keep, it holds the start of a saved session (only a step that ends in the same `Starts:` takes its place), or it is a
+    watch's line;
+  - a to-do of its own chain that it says nothing of, in two cases only: a FOR ME step of this close asks for it again in other words
+    (both name the same request, or share half of the shorter one's content words, two at least), or it is the one this session waits
+    for (`need`). Name it in `Replaces:`, `After:`, `Withdrawn:` or `Stands:`, or, for the second, list it again. Every other open
+    to-do stands without a word. One you put back or chose Keep on, a watch's and one that holds a saved session are never asked about,
+    and a coordinator's close is asked nothing.
+
+  With no `board` plugin, or one that gives no answer, the close is recorded, takes nothing off and says so (`open to-dos in <story>:
+  not known (<why>)`). A close recorded outside any session drops as your own call would and is asked nothing; a Final report, a
+  watch's or the queue's section and a review's findings are not asked and take nothing off.
+
 - **A to-do that holds a start** (new in 0.49.0, and not yet stable). A saved session that waits for you
   waits for one thing, and that thing is the to-do: you mark it done, and the session starts. The step
   says so in a line of its own after `What to expect:`, indented as its four labels are:
@@ -1440,6 +1504,7 @@ Refused, with nothing written, exit 1 and one line that says why:
   tells you to tell a session something, a line that starts a session, a call taken alone
   ("(auto)"), a message to a person with no saved text;
 - `Starts:` in it: a to-do of `need` starts nothing, its own session goes on;
+- new in 0.56.0, `Replaces:`, `After:` or `Unlocks:` in it: it is asked for now, so it takes no other's place and waits for nothing;
 - outside a session, for a session whose name is not one word, and for a story with no file;
 - while a step of the same words is open in the story, whoever wrote it, and while this session
   waits for another to-do: one at a time;
@@ -1460,9 +1525,10 @@ you wrote may be about something else. A session that marks another one's to-do 
 took your word) is named in the line; the waiting session's own `flowkit-start done` ticks the step and
 types nothing.
 
-The step stays a to-do like any other: no close removes it, and a close of the same session may list
-the same words again, now ended in `Starts:` (the same step, the same key; one that is ticked is not
-listed again). What ends is the wait: at the step's tick, at that session's close, or when the
+The step stays a to-do like any other, and a close of the same session may list the same words again,
+now ended in `Starts:` (the same step, the same key; one that is ticked is not listed again). New in
+0.56.0, a close of the session that waits for it says what becomes of it: it lists it again, or settles
+it with `Replaces:`, `After:`, `Withdrawn:` or `Stands:` ("What a close writes"), else it is refused. What ends is the wait: at the step's tick, at that session's close, or when the
 session is gone. The session holds its slot and its devices meanwhile as any idle session does, so
 the wait has an end: 20 minutes after the later of the to-do's writing and the session's last turn
 end, and at once while you are away and typed nothing to it in the last five minutes, the tick types one
@@ -2834,7 +2900,7 @@ which stands for no promise.
 hand, with no watch on it or after its watch ended, used to keep the state the watches last saw,
 and its FOR ME step stayed under "Review and merge". Now the poller asks GitLab or GitHub about it:
 each request an open FOR ME step names (a step not ticked on the board, in any story file) and no
-open watch looks at: by its URL, and new in 0.38.0 by a name without it, `PR 28`, `!12` or `app!31`, as
+open watch looks at (new in 0.56.0, also each request `flowkit-board after` set such a step to wait for): by its URL, and new in 0.38.0 by a name without it, `PR 28`, `!12` or `app!31`, as
 the board resolves one (the request the watch of that name looked at, else the one of that number
 among its story's links, of its repository and forge where the name says them; none with none or
 several), about every ten minutes; a merged one never again, a closed one
