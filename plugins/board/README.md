@@ -777,8 +777,9 @@ of these lines is written `#<id>`, or `<story>#<id>` for another task's, and a r
 there, so a reader never looks for words. A step waits while one of the things it waits for is open:
 
 - a step, while its task lists it, it is not ticked, and no listing of its words was ticked since the line that names it was written (the
-  same words asked again later are another to-do). One that was replaced (`drop.with`) stands for the step that took its place. An id no
-  list has is over, and so is one that leads back to the step itself;
+  same words asked again later are another to-do). One that was replaced (`drop.with`) stands for the step that took its place, and so does
+  one that no list has any more and nothing ticked, where a step listed now says `Replaces: #<id>` of it (a final report's folded
+  step, which takes nothing off). Any other id no list has is over, and so is one that leads back to the step itself;
 - a request, until it is merged or closed; one whose state nobody knows is open;
 - words, always: nothing ends them but `flowkit-board after`.
 

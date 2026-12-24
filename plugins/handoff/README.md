@@ -1381,15 +1381,17 @@ FOR ME
   `Replaces: <step>` (a line for each) takes the place of an open to-do, `After: <what>` (a line for each) holds this one back until
   that is over, and `Unlocks: <one sentence>` (one) says what follows from it. The close names a step by its one line (the beginning
   of it in whole words, two at least) or by its id, `#<id>`, which `handoff.py state` and `flowkit-board thread <story> --brief`
-  print. `record` looks it up once and writes `#<id> <its one line>` into the story (`<story>#<id>` for another task's step), and a
+  print. Words name an open step alone, since a line of words may begin one that was done long ago: a step that is over is named by
+  its id. `record` looks it up once and writes `#<id> <its one line>` into the story (`<story>#<id>` for another task's step), and a
   request as its URL, so that no reader ever looks for words. `Replaces:` names a step the story lists above this close, `After:` one
   of this close too, or another task's by its id; a request is `!12`, `shop!12` or `PR 12` alone (`is merged` may follow) or its URL;
   anything else in an `After:` is words, which nothing ends but `flowkit-board after`, and `record` says so when it records them.
-  `record` refuses, writing nothing: a label in the middle of a line, above What to expect, or a second `Unlocks:` (so a sentence
-  that only holds `After:` is worded another way); a line that names nothing (`After: nothing`); an id no list has; `Replaces:` words
-  that no step begins with; words that begin two steps; another task's step under `Replaces:`; a request it cannot place (give its
+  `record` refuses, writing nothing: a label in the middle of a line, above What to expect, at the margin (a step's lines are
+  indented), or a second `Unlocks:` (so a sentence that only holds `After:` is worded another way); a line that names nothing (`After: nothing`); an id no list has; `Replaces:` words
+  that no open step begins with; words that begin two steps; another task's step under `Replaces:`; a request it cannot place (give its
   URL); the step itself; and a circle. A Final report copies the lines with the step and `record` changes none: its `Replaces:` takes
-  nothing off, and a step that waited for a to-do the report leaves out waits for it no more. What a reader makes of the lines is in
+  nothing off, but a step that waited for the to-do it names (`#<id>`) waits for the new step from then on; one that waited for a
+  to-do the report leaves out with no such line waits for it no more. What a reader makes of the lines is in
   the board README, "What a step says of others".
 
 - **What a close says of older to-dos** (new in 0.56.0, and not yet stable): a to-do that your work made untrue should not stand. A
@@ -1403,7 +1405,7 @@ Stands: #<id>
 
   `Withdrawn:` is for a to-do that is over without being done; `Stands:` (a reason may follow) says you still have it to do. A to-do
   whose whole action the session did is ticked instead (`flowkit-board tick`, above). The step is named by its id, its one line or the
-  beginning of it, as above, and one line settles one to-do. `record` asks the board what it may take off before it writes anything
+  beginning of it, as above (words: an open step's), and one line settles one to-do. `record` asks the board what it may take off before it writes anything
   (`flowkit-board apply --dry-run`, "A session's drop" in the board README), writes the section, then takes the to-dos off and prints
   what became of each: `replaced: #<id> …`, `withdrawn: #<id> …`, or `not taken off: #<id> … (<why>)`. Then it prints the open to-dos
   that stand, `open to-dos of this session's chain in <story>: <n>` with a `- #<id> <one line> · <session>, <when>` line for each, and
