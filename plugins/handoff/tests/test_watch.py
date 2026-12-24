@@ -2599,6 +2599,21 @@ class Forge(Watch):
         self.assertEqual(self.asked(T0), f"not asked yet · {MR}\nopen · {mr}16\n")
         self.assertEqual(self.asks(), [self.api(16)])
 
+    def test_a_request_that_after_set_a_step_to_wait_for_is_asked_while_the_step_is_open(self):
+        """`flowkit-board after` writes what a step waits for into the ticks' file: nothing else names that request."""
+        mr = MR[:-2]
+        self.steps("Order the signs.", "Paint the door.", "Sweep.")
+        ids = [subprocess.run([sys.executable, "-c", f"import sys; sys.path.insert(0, {str(PLUGIN / 'scripts')!r}); import handoff; "
+                               f"print(handoff.step_id('fs', {line!r}))"], capture_output=True, text=True, env=self.env).stdout.strip()
+               for line in ("Order the signs.", "Paint the door.", "Sweep.")]
+        entry = lambda *what, at=9: {"story": "fs", "what": list(what), "at": at, "by": None}
+        (self.claude / "flowkit" / "board-ticks.json").write_text(json.dumps(
+            {"version": 1, "ticks": {"fs|fs-s1|paint the door.": True, "fs|fs-s0|sweep.": True}, "at": {"fs|fs-s0|sweep.": 10},
+             "after": {ids[0]: entry(f"{mr}16", "the landlord's yes", f"fs#{ids[2]}"), ids[1]: entry(f"{mr}17"), ids[2]: entry(f"{mr}18"),
+                       "0123456789": entry(f"{mr}19"), ids[0][::-1]: "no entry"}}))
+        self.says({"state": "opened"})
+        self.assertEqual(self.asked(T0), f"open · {mr}16\n", "not a ticked step's, nor one set for a to-do ticked since, nor one of no step")
+
     def test_a_final_reports_step_is_ticked_for_the_asks_as_the_board_ticks_it(self):
         """A step a final report copies from a close where it is ticked counts as ticked, and the report's own tick of
         a step a close asked again after it does not (handoff.py's report_ticks, the board's reportTicksOf)."""
