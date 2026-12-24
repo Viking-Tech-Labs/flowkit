@@ -5028,7 +5028,7 @@ class Capacity(unittest.TestCase):
         os.kill(int(left.read_text()), signal.SIGKILL)
         with mock.patch.object(capacity, "RESTORE_RUN", 0.5):
             ran = capacity.run_restore(f"sleep 30 & echo $! > {left}; wait")
-        self.assertEqual(ran, {"code": None, "why": "it did not end in 0.5 s", "lines": [], "said": None})
+        self.assertEqual((ran["code"], ran["why"], ran["lines"]), (None, "it did not end in 0.5 s", []), "its shell may still say Killed")
         deadline = time.time() + 5
         while time.time() < deadline and capacity.pid_alive(int(left.read_text())):
             time.sleep(0.05)
