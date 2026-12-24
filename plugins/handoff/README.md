@@ -1463,6 +1463,28 @@ end, and at once when you go away, the tick types one line into the session, onc
 telling it to close with the step under FOR ME, ended in `Starts: <next session>`; your Done then
 starts that session. The line opens with `flowkit: `, so it never counts as your word.
 
+**A step left in a reply.** A session that asks you for something in its reply alone is stopped once.
+Where the reply lists a step under FOR ME that its story does not list (by its words), the Stop hook
+(`handoff.py api-ok`) sends the turn on with the command above, the story's name filled in, before it
+notes anything of the turn; Claude Code shows `stop hook problem` beside that turn. While you are away
+and typed nothing to the session in the last five minutes, it is told to close with the step instead. A
+turn is stopped once: a session that finds it was no step for you, or that your list holds it in other
+words, ends the turn as it is. The reply is read as a close's FOR ME is, its heading plain, in `**` or a
+Markdown one, and a line that says Nothing, whatever follows, is no step. Only a session of a story is
+stopped (the story whose newest close or `> launched` line names it, as the board files it), and never
+one that runs a close or has closed since its launch, one that waits for a to-do already, a reporter, a
+session with a role, one whose name is not one word, or a subagent. A turn you interrupt ends with no
+Stop hook, so nothing stops it.
+
+**A session that just stopped.** A question in plain words rings for nobody. At every other turn end the
+hook keeps since when the session sits at its prompt, and the first 600 characters of its last reply, in
+`~/.claude/flowkit/stopped/<session id>.json`, readable by you alone: `since` (the end of its first turn
+after the last line you or another session sent it), `at` (its newest turn's end), both in epoch seconds,
+and `words`. A line you or a session sends it takes the file away, and so does a question you answer; a
+task's notice and a line of flowkit's leave it, so a session that a finished build woke still says since
+when it waits. The board shows such a session with its last words in grey, with no sound, and its export
+has `stoppedAt` and `lastWords` (the board README). The file goes 30 days after the session's last turn.
+
 ## Where a chain ends
 
 New in 0.7.3. A chain of spawned sessions used to stop short of what you meant by done: every brief
