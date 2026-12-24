@@ -3099,6 +3099,18 @@ esac
         self.assertIsNone(self.context(45), "the prompt told step 40")
         self.assertIn("~45%", self.context(45, "/handoff:away"), "away does not latch")
 
+    def test_context_a_coordinator_hands_the_user_no_compact_line(self):
+        """By the role flowkit noted, else by the name; the role taken away, it is a session like any other."""
+        kept = self.tmp / "claude" / "flowkit" / "sessions.json"
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        for role, name, own in ((None, "shop-coordinator", True), ("coordinator", "shop", True), ("", "shop-coordinator", False),
+                                (None, "shop-s3", False)):
+            kept.write_text(json.dumps({"version": 1, "sessions": {"s1": {} if role is None else {"role": role}}}))
+            with self.subTest(role=role, name=name):
+                line = self.context(45, "hi", name=name)
+                self.assertTrue(line.startswith("Context ~45%. " + ("A coordinator compacts itself" if own else "Repo work: ")), line)
+                self.assertEqual("/compact Keep:" in line, not own)
+
     def test_context_mid_run_steps(self):
         self.assertIsNotNone(self.context(41))
         self.assertIsNone(self.context(48))
