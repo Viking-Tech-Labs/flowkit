@@ -5316,8 +5316,8 @@ def steps_unwhole(text):
 def ties_unread(text):
     """Why a close's FOR ME says something of other steps (step_ties) where no reader takes it, or holds words that one
     takes for it, or None. Read by its lines, which a step's text has lost: each tie begins a line of its own under the
-    step's What to expect:, stands in the middle of no line there, and one Unlocks: is read. A Final report copies its steps
-    as they are."""
+    step's What to expect:, indented as a step's lines are, stands in the middle of no line there, and one Unlocks: is read. A
+    Final report copies its steps as they are."""
     close = story_read(text.encode("utf-8", errors="replace"))
     if not close or any(section["final"] for section in close["sections"]):
         return None
@@ -5331,8 +5331,10 @@ def ties_unread(text):
         for m in STEP_TIE.finditer(line) if block else ():
             above, tie = [label.group(1) for label in STEP_LABEL.finditer(line, 0, m.start())], m.group(1)
             begins, here = not js_trim(line[:m.start()]), above[-1] == STEP_LABELS[-1] if above else under
-            if begins != here or here and tie == "Unlocks" and told:
-                return (f"FOR ME has `{tie}:` " + ("in the middle of a line, where a reader takes it for what the step says of others"
+            margin = begins and here and not heading and not STORY_ITEM.match(line) and not STORY_MORE.match(line)
+            if begins != here or margin or here and tie == "Unlocks" and told:
+                return (f"FOR ME has `{tie}:` " + ("at the margin, where no reader takes it for the step's (a step's lines are indented)" if margin else
+                                                   "in the middle of a line, where a reader takes it for what the step says of others"
                                                    if here and not begins else "a second time in one step, and one sentence is read"
                                                    if here else "above the step's What to expect:, where no reader takes it")
                         + f": {js_trim(line)[:80]!r}. What a step says of others stands under its What to expect:, each on a line of its "
@@ -5366,12 +5368,23 @@ def close_ties(text):
                 ties[-1][0].append(n)
                 ties[-1][2] = js_trim(f"{ties[-1][2]} {said}")
             steps[-1][0] += f" {said}"
+    for _, ties in steps:  # `Starts:` at the end of a tie's line is the step's last words, none of the tie's
+        for tie in ties:
+            tie[2] = js_trim(STEP_STARTS.sub("", tie[2]))
     return steps
 
 
 def tie_steps(slug, story):
     """Every step a story's file lists, {its id: its one line as listed last}."""
     return {step_id(slug, said): step_head(said) for section in story_listings(story) for said in section["forMe"]}
+
+
+def tie_open(slug, story, listed):
+    """Of the steps a story's file lists (`listed`, as tie_steps gives them), those still open, which words may name: the ones of
+    its cut (story_steps) that the board does not count ticked. One that is over is named by its id."""
+    ticked = ticked_steps(slug, story, board_tick_marks())
+    still = {step_id(slug, step["text"]) for step in story_steps(slug, story) if step["key"] not in ticked}
+    return {sid: line for sid, line in listed.items() if sid in still}
 
 
 def tie_found(slug, words, listed):
@@ -5425,7 +5438,8 @@ def ties_settled(slug, text):
     `After:` line names, by its id, its one line or the beginning of it, stands there as `#<id> <its one line>`, another task's
     as `<story>#<id> …`, and a request alone (`!12`, `shop!12 is merged`, `PR 12`) as its URL, so that no reader ever looks for
     words, whose steps change with the next close. `Replaces:` names a step the story lists above this close, `After:` one of
-    this close too, or a step of another task by its id; what an `After:` holds beside is words, which nothing ends. Refused: a
+    this close too, or a step of another task by its id; words name an open step alone, since a line of words may begin one
+    that was done long ago; what an `After:` holds beside is words, which nothing ends. Refused: a
     `Replaces:` that names no step or two, an `After:` whose words begin two, an id no list has, a request with no URL to be
     found, the step itself, a circle, and a line of the three that says "nothing", since a reader would wait for that word. A
     Final report copies its steps as they are."""
@@ -5433,8 +5447,10 @@ def ties_settled(slug, text):
     steps = [(said, ties) for said, ties in close_ties(text) if ties]
     if not steps or not close or any(section["final"] for section in close["sections"]):
         return text, None
-    above = tie_steps(slug, story_at(slug))
+    story = story_at(slug)
+    above = tie_steps(slug, story)
     listed = {**above, **tie_steps(slug, close)}
+    still = tie_open(slug, story, above)
     lines, waits, taken = text.split("\n"), {}, {}
 
     def named(label, words):
@@ -5459,7 +5475,7 @@ def ties_settled(slug, text):
                 links = [*watch.forge_links(slug), *watch.forge_linked(close["sections"])]
                 url = watch.forge_urls(words, list(dict.fromkeys(links)), None if "://" in words else watch.forge_watched())
                 return (None, None, url[0]) if url else f"{slug} names no request of that number by its URL, or two: give its URL"
-        has = above if label == "Replaces" else listed
+        has = still if label == "Replaces" else {**still, **tie_steps(slug, close)}
         ids = tie_found(slug, words, has)
         if len(ids) > 1:
             return "its words begin more than one step: " + ", ".join(f"#{sid} {has[sid][:60]!r}" for sid in ids[:4]) \
@@ -5467,7 +5483,7 @@ def ties_settled(slug, text):
         if ids:
             return slug, ids[0], has[ids[0]]
         return None if label == "After" else (
-            f"no step that {slug} lists above this close has that line, or begins with those words (two whole ones at least). Name it "
+            f"no open step that {slug} lists above this close has that line, or begins with those words (two whole ones at least). Name it "
             f"by its one line or by its id, `#<id>` (`flowkit-board thread {slug} --brief` lists the open ones)")
 
     for said, ties in steps:
@@ -5486,7 +5502,8 @@ def ties_settled(slug, text):
             elif sid:
                 waits.setdefault(own, []).append((name, sid))
             settled = f"{'' if name == slug else name}#{sid} {tie_line(line)}".rstrip() if sid else line
-            lines[at[0]] = f"{re.match(rf'{JS_S}*', lines[at[0]]).group(0)}{label}: {settled}"
+            starts = STEP_STARTS.search(lines[at[-1]].replace("**", ""))
+            lines[at[0]] = f"{re.match(rf'{JS_S}*', lines[at[0]]).group(0)}{label}: {settled}{starts.group(0) if starts else ''}"
             for more in at[1:]:
                 lines[more] = None
     round_ = tie_circle(slug, waits, taken)
@@ -5533,15 +5550,16 @@ def says_misplaced(text):
                        "`Stands: <step>` stand outside FOR ME, under DONE or OPEN, each on a line of its own")
 
 
-def said_step(slug, words, listed):
-    """What the words of a `Withdrawn:` or `Stands:` line name: (the ids of its steps, of those `listed` as tie_steps gives them; the
-    reason behind a dash). The longest beginning of the words that names a step is it, since a step's one line may hold a dash of
-    its own; an id names its step whatever stands behind it, up to the first dash."""
+def said_step(slug, words, listed, still):
+    """What the words of a `Withdrawn:` or `Stands:` line name: (the ids of its steps, of those `listed` as tie_steps gives them, by
+    words of the open ones alone (`still`, tie_open's); the reason behind a dash). The longest beginning of the words that names a
+    step is it, since a step's one line may hold a dash of its own; an id names its step whatever stands behind it, up to the
+    first dash."""
     cuts = [(words, "")] + [(words[:m.start()], words[m.end():]) for m in reversed(list(SAYS_WHY.finditer(words)))]
     ref = STEP_REF.match(words)
     for said, why in cuts:
         line = js_trim(said[ref.end():]) if ref else said
-        ids = tie_found(slug, line, listed if not ref else {ref.group(2): listed.get(ref.group(2), "")}) or \
+        ids = tie_found(slug, line, still if not ref else {ref.group(2): listed.get(ref.group(2), "")}) or \
             ([ref.group(2)] if ref and not line else [])
         if ids:
             return ids, js_trim(why)
@@ -5556,6 +5574,7 @@ def close_settles(slug, lines, close, story):
     and one taken off that this close lists. A step that another takes the place of goes with that one's What happened as the
     reason."""
     listed, settled, drops = tie_steps(slug, story), {}, []
+    still = tie_open(slug, story, listed)
     keys = {step_id(slug, said): f"{slug}|{section['name']}|{step_words(step_head(said))}"  # its last listing's: the board's now, where it has it
             for section in story_listings(story) for said in section["forMe"]}
     mine = {step_id(slug, said) for section in close for said in section["forMe"]}
@@ -5567,8 +5586,8 @@ def close_settles(slug, lines, close, story):
         if ref and ref.group(1) not in (None, slug):
             return f"it names a step of {ref.group(1)}, and a close settles the to-dos of its own task"
         if not ids or ids[0] not in listed:
-            return (f"no step that {slug} lists above this close has that id or that line, or begins with those words (two whole ones at "
-                    f"least): `flowkit-board thread {slug} --brief` lists the open ones with their ids")
+            return (f"no step that {slug} lists above this close has that id, and no open one that line or its beginning (two whole words "
+                    f"at least): `flowkit-board thread {slug} --brief` lists the open ones with their ids")
         if len(ids) > 1:
             return "its words begin more than one step: " + ", ".join(f"#{sid} {listed[sid][:60]!r}" for sid in ids[:4]) + ". Name the one by its id"
         if ids[0] in settled:
@@ -5578,7 +5597,7 @@ def close_settles(slug, lines, close, story):
         return "it gives no reason: `Withdrawn: <step> — <why>`" if label == "Withdrawn" and not reason else None
 
     for label, words, by in lines:
-        ids, reason = said_step(slug, words, listed)
+        ids, reason = said_step(slug, words, listed, still)
         why = unsaid(label, words, ids, reason)
         if why:
             return None, None, f"`{label}: {words[:120]}`: {why}"
@@ -5602,7 +5621,8 @@ def asks_again(old, new):
     def requests(line):
         for link, _, word_n, repo, short_n in watch.FORGE_REF.findall(line):
             url = watch.FORGE_URL.match(link)
-            yield (url.group(2).rpartition("/")[2] if url else repo).lower(), int(url.group(4) if url else word_n or short_n)
+            if url or not link:  # a link the request reader takes for none (no path before its number) is none
+                yield (url.group(2).rpartition("/")[2] if url else repo).lower(), int(url.group(4) if url else word_n or short_n)
 
     def content(line):
         words = (word.strip(".,;:!?'\"()[]`*") for word in step_words(line).split())
