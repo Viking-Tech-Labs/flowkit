@@ -1273,6 +1273,20 @@ def state(data, repo):
     print(f"report-to: {setting('report_to', 'off')}")
     print(f"spawned-dir: {SPAWNED}")
     print(f"stories-dir: {STORIES}")
+    for line in to_dos_open():
+        print(line)
+
+
+def to_dos_open():
+    """The lines of `state` on the open to-dos of the story that the calling session works for (story_holding), as `record` says
+    them after a close (open_lines), so that the close is written with them in sight: `none` where none is open, no line
+    for a session of no story, and why where the board gives no answer."""
+    row = caller()
+    slug, story = story_holding(row["name"]) if row and row.get("name") else (None, None)
+    if not slug:
+        return []
+    brief, why = board_json("thread", slug, "--brief", "--json") if story_steps(slug, story) else ({"steps": []}, None)
+    return [f"open to-dos in {slug}: not known ({why})"] if brief is None else open_lines(slug, brief["steps"]) or [f"open to-dos in {slug}: none"]
 
 
 def pickup_doc(data, repo, doc):
@@ -4615,21 +4629,27 @@ def record(story):
     if section.group(1) not in FINAL_NAMES and section.group(1).startswith("Final report"):
         fail("nothing recorded: a Final report is headed `## Final report · YYYY-MM-DD HH:MM`, which may end in "
              f"` (asked early)`, and with no other words, not {text.splitlines()[0]!r}")
-    unreached = texts_unreached(slug, text) or alone_in_for_me(text) or for_me_again(slug, path, text) or steps_unwhole(text) or ties_unread(text) \
-        or relay_in_for_me(text) or message_unsaved(slug, text) or launch_in_for_me(text) or starts_unheld(slug, text)
+    unreached = texts_unreached(slug, text) or alone_in_for_me(text) or for_me_again(slug, path, text) or says_misplaced(text) \
+        or steps_unwhole(text) or ties_unread(text) or relay_in_for_me(text) or message_unsaved(slug, text) or launch_in_for_me(text) \
+        or starts_unheld(slug, text)
     if unreached:
         fail(f"nothing recorded: {unreached}")
+    row = None if section.group(1) in FINAL_NAMES or section.group(1).endswith(" — findings") else caller()
     text, unsettled = ties_settled(slug, text)
+    drops, told = [], []
+    if not unsettled:
+        drops, told, unsettled = accounted(slug, text, row)
     if unsettled:
         fail(f"nothing recorded: {unsettled}")
     head = "" if path.exists() else f"# {slug}\n"
     with path.open("a") as f:
         f.write(f"{head}\n{text}\n")
     print(path)
-    row = None if section.group(1) in FINAL_NAMES or section.group(1).endswith(" — findings") else caller()
     if row and (NEEDS / f"{row['sessionId']}.json").exists():  # a close ends its session's wait for a to-do: the step stays
         with need_lock():
             need_put(row["sessionId"], None)
+    for line in [*taken_off(drops), *told]:
+        print(line)
     if section.group(1) not in FINAL_NAMES:
         print(f"reporter: {ring(slug, section.group(1))}")
     left = waits(slug, re.sub(r"\s*\(.*\)\s*$", "", section.group(1)), text)
@@ -5466,6 +5486,212 @@ def ties_settled(slug, text):
         return None, (f"FOR ME step {listed[round_][:80]!r} would wait for itself: what it waits for (`After:`) waits for it in turn, so "
                       "none of them could ever be done first. Leave one of those `After:` lines out")
     return "\n".join(line for line in lines if line is not None), None
+
+
+def session_close(text):
+    """The section of a session's close, in a list as story_read gives it: none of a Final report, of a watch's or the launch
+    queue's section (its `Watch:` line), nor of a review's findings."""
+    close = story_read(text.encode("utf-8", errors="replace"))
+    sections = close["sections"] if close else []
+    return [] if any(section["final"] or section["watch"] for section in sections) else sections
+
+
+def close_says(text):
+    """What a close says of its story's to-dos outside its FOR ME: ([(label, words)] of its `Withdrawn:` and `Stands:` lines, an
+    indented line under one going on with it, the first such line that stands inside FOR ME or None)."""
+    said, inside, block, on = [], None, False, False
+    for line in text.replace("**", "").split("\n"):
+        heading = STORY_FOR_ME.match(line)
+        if heading or STORY_BLOCK_END.match(line):
+            block, on = bool(heading), False
+            line = heading.group(1) or "" if heading else re.sub(rf"^(?:DONE|OPEN|LEFT){JS_S}*[:—–-]{JS_S}*", "", line)
+        says = CLOSE_SAYS.match(line)
+        if says and block:
+            inside = inside or js_trim(line)
+        elif says:
+            said.append((says.group(1), js_trim(line[says.end():])))
+        elif on and STORY_MORE.match(line) and not CLOSE_ITEM.match(line):
+            said[-1] = said[-1][0], js_trim(f"{said[-1][1]} {js_trim(line)}")
+            continue
+        on = bool(says) and not block
+    return said, inside
+
+
+def says_misplaced(text):
+    """Why a close that says inside its FOR ME what became of a to-do is refused, or None: a reader takes the line there for a
+    step's words, and nothing acts on it."""
+    inside = close_says(text)[1] if session_close(text) else None
+    return inside and (f"FOR ME holds {inside[:120]!r}, which a reader takes there for a step's words. `Withdrawn: <step> — <why>` and "
+                       "`Stands: <step>` stand outside FOR ME, under DONE or OPEN, each on a line of its own")
+
+
+def said_step(slug, words, listed):
+    """What the words of a `Withdrawn:` or `Stands:` line name: (the ids of its steps, of those `listed` as tie_steps gives them; the
+    reason behind a dash). The longest beginning of the words that names a step is it, since a step's one line may hold a dash of
+    its own; an id names its step whatever stands behind it, up to the first dash."""
+    cuts = [(words, "")] + [(words[:m.start()], words[m.end():]) for m in reversed(list(SAYS_WHY.finditer(words)))]
+    ref = STEP_REF.match(words)
+    for said, why in cuts:
+        line = js_trim(said[ref.end():]) if ref else said
+        ids = tie_found(slug, line, listed if not ref else {ref.group(2): listed.get(ref.group(2), "")}) or \
+            ([ref.group(2)] if ref and not line else [])
+        if ids:
+            return ids, js_trim(why)
+    return ([ref.group(2)], js_trim(cuts[-1][1])) if ref else ([], "")
+
+
+def close_settles(slug, lines, close, story):
+    """The to-dos of its story that a session's close settles, by its `lines` (a label, `Replaces`, `Withdrawn` or `Stands`, its
+    words, and the step of the close that a `Replaces:` stands under): ({a step's id: its label}, [the steps taken off, each
+    {"id", "text" (its one line), "said" (the label), "change" (as `flowkit-board apply` takes a drop)}], None), or (None, None, why
+    the close is refused): a line that names no step above this close, or two, a `Withdrawn:` with no reason, a step named twice,
+    and one taken off that this close lists. A step that another takes the place of goes with that one's What happened as the
+    reason."""
+    listed, settled, drops = tie_steps(slug, story), {}, []
+    keys = {step_id(slug, said): f"{slug}|{section['name']}|{step_words(step_head(said))}"  # its last listing's: the board's now, where it has it
+            for section in story_listings(story) for said in section["forMe"]}
+    mine = {step_id(slug, said) for section in close for said in section["forMe"]}
+
+    def unsaid(label, words, ids, reason):
+        ref = STEP_REF.match(words)
+        if not words or STORY_NOTHING.match(words):
+            return "a line that names nothing is left out"
+        if ref and ref.group(1) not in (None, slug):
+            return f"it names a step of {ref.group(1)}, and a close settles the to-dos of its own task"
+        if not ids or ids[0] not in listed:
+            return (f"no step that {slug} lists above this close has that id or that line, or begins with those words (two whole ones at "
+                    f"least): `flowkit-board thread {slug} --brief` lists the open ones with their ids")
+        if len(ids) > 1:
+            return "its words begin more than one step: " + ", ".join(f"#{sid} {listed[sid][:60]!r}" for sid in ids[:4]) + ". Name the one by its id"
+        if ids[0] in settled:
+            return f"`{settled[ids[0]]}:` names #{ids[0]} already, and one line settles a to-do"
+        if label != "Stands" and ids[0] in mine:
+            return "this close's FOR ME lists that step itself"
+        return "it gives no reason: `Withdrawn: <step> — <why>`" if label == "Withdrawn" and not reason else None
+
+    for label, words, by in lines:
+        ids, reason = said_step(slug, words, listed)
+        why = unsaid(label, words, ids, reason)
+        if why:
+            return None, None, f"`{label}: {words[:120]}`: {why}"
+        settled[ids[0]] = label
+        if label == "Stands":
+            continue
+        change = {"key": keys[ids[0]], "do": "drop", "why": reason, "by": close[0]["name"]}
+        if by:
+            starts = STEP_STARTS.search(by)
+            change.update({"why": step_part(by, STEP_LABELS[0]) or step_head(by), "with": step_id(slug, by), "starts": starts and starts.group(1)})
+        drops.append({"id": ids[0], "text": listed[ids[0]], "said": label, "change": change})
+    return settled, drops, None
+
+
+def asks_again(old, new):
+    """Whether two steps' one lines ask for one thing in other words: both name the same request, or they share half of the
+    shorter one's content words, two at least."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import watch  # its port of the board's request reader
+
+    def requests(line):
+        for link, _, word_n, repo, short_n in watch.FORGE_REF.findall(line):
+            url = watch.FORGE_URL.match(link)
+            yield (url.group(2).rpartition("/")[2] if url else repo).lower(), int(url.group(4) if url else word_n or short_n)
+
+    def content(line):
+        words = (word.strip(".,;:!?'\"()[]`*") for word in step_words(line).split())
+        return {word for word in words if re.search(r"\w", word)} - SMALL_WORDS
+
+    a, b = content(old), content(new)
+    return len(a & b) >= max(2, min(len(a), len(b)) / 2) or any(
+        n == m and (not one or not other or one == other) for one, n in requests(old) for other, m in requests(new))
+
+
+def unaccounted(slug, close, story, row, steps, spoken):
+    """Why a session's close is refused for open to-dos of its own chain that it says nothing of, or None. `steps`: the story's
+    open ones, as the board's brief has them; `spoken`: the ids of those the close lists or names. Two alone are asked about: one
+    that a step of the close asks for again in other words (asks_again), and the one this session itself waits for (`need`).
+    Never one the user put back or kept, a watch's, or one that holds a saved session; and nothing of a coordinator."""
+    if coordinating(row["sessionId"], row.get("name")):
+        return None
+    need, held = need_read(row["sessionId"]), {entry["name"] for entry in waiting() if entry["story"] == slug}
+    starts = {step_id(slug, step["text"]): step_start(story, step) for step in story_steps(slug, story)}
+    watched = {step_id(slug, said) for section in story_listings(story) if section["watch"] for said in section["forMe"]}
+    asked, left = [step_head(said) for section in close for said in section["forMe"]], []
+    for step in steps:
+        sid = step["id"]
+        if sid in spoken or sid in watched or not step.get("own") or step.get("kept") or starts.get(sid) in held:
+            continue
+        again = next((line for line in asked if asks_again(step["text"], line)), None)
+        if again or need and (need["story"], need["id"]) == (slug, sid):
+            left.append(f"`#{sid} {step['text'][:120]}` ({step['from']}, {minute_of(step['at'])}), " + (
+                f"which FOR ME step {again[:120]!r} asks for again in other words" if again else "which this session itself waits for: list it "
+                "again under FOR ME, ended in `Starts: <next session>` where its Done is to start one, or say what becomes of it"))
+    return (f"the close says nothing of {'a to-do' if len(left) == 1 else f'{len(left)} to-dos'} of this session's chain still open: {'; '.join(left)}. "
+            "Name each by its id: `Replaces: #<id>` under the new step's What to expect: where that one takes its place, `After: #<id>` there where "
+            "it waits for it; or, outside FOR ME, `Withdrawn: #<id> — <why>` where it is over, `Stands: #<id>` where the user still has it to do"
+            ) if left else None
+
+
+def accounted(slug, text, row):
+    """What a session's close (`text`, its lines settled by ties_settled; `row`: the session that records it, caller's) does to the
+    open to-dos of its story, asked of the board before anything is written: (its drops, for taken_off, [the lines that say what
+    stays open], None), or (None, None, why nothing is written): close_settles' reasons, a drop the board would refuse, and
+    unaccounted's. What a session may take off is the board's to say (`flowkit-board apply --dry-run`), and so is which to-dos are its
+    own chain's (`thread --brief`): neither is worked out here. With no answer from the board the close is recorded, takes
+    nothing off, and says so."""
+    close, story = session_close(text), story_at(slug)
+    if not close:
+        return [], [], None
+    ties = [(label, words, said) for said, ties in close_ties(text) for _, label, words in ties]
+    settled, drops, why = close_settles(slug, [tie for tie in ties if tie[0] == "Replaces"] + [
+        (label, words, None) for label, words in close_says(text)[0]], close, story)
+    if why:
+        return None, None, why
+    after = [(words, said, STEP_REF.match(words)) for label, words, said in ties if label == "After"]
+    told = [f"waits for words, which nothing ends but `flowkit-board after`: {step_head(said)} · After: {words}"
+            for words, said, ref in after if not ref and not STORY_LINK.fullmatch(words)]
+    mine = {step_id(slug, said) for section in close for said in section["forMe"]}
+    if not drops and not (row and story and story_steps(slug, story)):
+        return [], told, None
+    brief, unasked = board_json("thread", slug, "--brief", "--json")
+    dry, unasked = board_json("apply", "--dry-run", "-", said=[drop["change"] for drop in drops]) if brief and drops else (None, unasked)
+    for drop, answer in zip(drops, dry["results"] if dry else ()):
+        if answer["result"] == "refused":
+            return None, None, (f"`{drop['said']}: #{drop['id']} {drop['text'][:120]}`: {DROP_REFUSED.get(answer['why'], answer['why'])}. Leave the "
+                                "line out and say under OPEN what you found")
+    why = brief and row and unaccounted(slug, close, story, row, brief["steps"], {*mine, *settled, *(ref.group(2) for *_, ref in after if ref)})
+    if why:
+        return None, None, why
+    told += [f"open to-dos in {slug}: not known ({unasked})"] if not brief else open_lines(slug, [
+        step for step in brief["steps"] if step["id"] not in mine and settled.get(step["id"], "Stands") == "Stands"])
+    return [{**drop, "unasked": unasked} for drop in drops], told, None
+
+
+def taken_off(drops):
+    """Takes off what a close replaced or withdrew (accounted's drops), its section written: a line for what became of each."""
+    if not drops:
+        return []
+    unasked, lines = drops[0]["unasked"], []
+    made, why = (None, unasked) if unasked else board_json("apply", "-", said=[drop["change"] for drop in drops])
+    for drop, answer in zip(drops, made["results"] if made else [{"result": None, "why": why}] * len(drops)):
+        step, result = f"#{drop['id']} {drop['text']}", answer["result"]
+        over = {"already": "ticked or taken off before", "gone": "no list has it any more"}.get(result)
+        lines.append(f"{'replaced' if drop['said'] == 'Replaces' else 'withdrawn'}: {step}" if result == "applied" else
+                     f"not taken off: {step} ({over or DROP_REFUSED.get(answer['why'], answer['why'])})")
+    return lines
+
+
+def minute_of(ms):
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(ms / 1000))
+
+
+def open_lines(slug, steps):
+    """A story's open to-dos (`steps`, as the board's brief has them) as a session that closes is told of them: its own chain's
+    a line each, the others' as a number and the names of their sessions; none for none."""
+    own, others = [step for step in steps if step.get("own")], [step for step in steps if not step.get("own")]
+    lines = [f"open to-dos of this session's chain in {slug}: {len(own)}"] if own else []
+    lines += [f"- #{step['id']} {step['text']} · {step['from']}, {minute_of(step['at'])}" for step in own]
+    return lines + ([f"open to-dos of others in {slug}: {len(others)}, of {', '.join(dict.fromkeys(step['from'] for step in others))}"]
+                    if others else [])
 
 
 # A line that starts or resumes a session, or adds a watch (launch_in_for_me): `claude` with a name, a session to go on
@@ -6595,6 +6821,20 @@ def step_ties(text):
 STEP_REF = re.compile(r"([A-Za-z0-9][A-Za-z0-9_-]*)?#([0-9a-f]{10})(?![A-Za-z0-9_])")
 # What stands beside a request's name in a line that is a request alone, `!12 is merged` (the board's REQUEST_ALONE).
 REQUEST_ALONE = re.compile(rf"{JS_S}*(?:(?:merges|is merged|lands){JS_S}*)?\.?{JS_S}*\Z", re.I)
+# What a close says became of a to-do of its story, a line of its own outside FOR ME (close_says) with a list's mark in front or
+# none; and what stands between that step and the reason.
+CLOSE_ITEM = re.compile(rf"{JS_S}*(?:[-*•]|[0-9]+[.)]){JS_S}+")
+CLOSE_SAYS = re.compile(rf"(?:{CLOSE_ITEM.pattern})?{JS_S}*(Withdrawn|Stands):(?={JS_S}|\Z)")
+SAYS_WHY = re.compile(rf"{JS_S}+(?:[—–]|--?){JS_S}+")
+SMALL_WORDS = frozenset(  # words two steps may share whatever they ask for (asks_again)
+    "a an and are as at be before by can for from give has have if in into is it its look more new no not now of on once one only open optional "
+    "or out over read say send so that the their them then there these they this to up us was what when where whether which while who will with "
+    "word you your after merge message pipeline green decide ship".split())
+DROP_REFUSED = {  # why the board lets this session take a step off its list no way (`flowkit-board apply`), in words
+    "chain": "it is another chain's, which a session takes off on the user's word alone (a line of theirs to it in the last five minutes)",
+    "kept": "the user put it back or chose Keep, so it is theirs to take off",
+    "starts": "it holds the start of a saved session, so only a step that ends in the same `Starts:` takes its place",
+    "watch": "it is a watch's line, which the user ticks"}
 
 
 def step_head(text):
@@ -6992,21 +7232,38 @@ def done_step(keys):
         "<key>` marks it done")
 
 
+def board_run(*args, said="", env=None):
+    """The board's own command, reached as todo_check reaches it, with `said` on its stdin: (what it printed, None), or (None, why
+    it gave no answer)."""
+    try:
+        done = subprocess.run([sys.executable, str(Path(__file__).resolve().parent.parent / "shims" / "flowkit-board"), *args],
+                              input=said, capture_output=True, text=True, errors="replace", timeout=BOARD_TICK, env=env)
+    except subprocess.TimeoutExpired:
+        return None, f"flowkit-board gave no answer in {BOARD_TICK} seconds"
+    except (OSError, ValueError) as e:
+        return None, f"flowkit-board could not be run ({e})"
+    if done.returncode == 2:
+        return None, f"flowkit-board does not take `{' '.join(args[:2])}` (exit 2): the board plugin is older than this handoff"
+    return (done.stdout, None) if done.returncode == 0 else (
+        None, (done.stderr.strip().splitlines() or [f"flowkit-board ended with exit {done.returncode}"])[-1])
+
+
+def board_json(*args, said=None):
+    """What the board's command answers, asked in this process's own environment, by which it knows the session that calls:
+    (the JSON object it printed, None), or (None, why there is none)."""
+    out, why = board_run(*args, said="" if said is None else json.dumps(said))
+    try:
+        return (None, why) if out is None else (json.loads(out), None)
+    except ValueError:
+        return None, "flowkit-board printed no JSON"
+
+
 def board_tick(keys, verb="tick"):
-    """The keys ticked on the board (`untick`: unticked), through its own command as todo_check reaches it: {"ticked", "tickError" (why
+    """The keys ticked on the board (`untick`: unticked), through its own command: {"ticked", "tickError" (why
     not)}. With no CLAUDECODE: the board refuses a session's own tick of a step whose session waits, and here that start
     is settled, also where flowkit-spawn alone found the session running or queued and its entry is still there. Told that
     flowkit calls, the board takes no untick here for a Put Back of the user's."""
-    try:
-        done = subprocess.run([sys.executable, str(Path(__file__).resolve().parent.parent / "shims" / "flowkit-board"), verb, *keys],
-                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
-                              errors="replace", timeout=BOARD_TICK,
-                              env={**{key: value for key, value in os.environ.items() if key != "CLAUDECODE"}, "FLOWKIT_BOARD_BY": "flowkit"})
-        why = None if done.returncode == 0 else (done.stderr.strip().splitlines() or [f"flowkit-board ended with exit {done.returncode}"])[-1]
-    except subprocess.TimeoutExpired:
-        why = f"flowkit-board gave no answer in {BOARD_TICK} seconds"
-    except (OSError, ValueError) as e:
-        why = f"flowkit-board could not be run ({e})"
+    _, why = board_run(verb, *keys, env={**{key: value for key, value in os.environ.items() if key != "CLAUDECODE"}, "FLOWKIT_BOARD_BY": "flowkit"})
     return {"ticked": why is None, "tickError": why}
 
 

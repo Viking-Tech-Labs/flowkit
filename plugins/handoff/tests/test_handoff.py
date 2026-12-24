@@ -602,6 +602,216 @@ class Handoff(unittest.TestCase):
         ticks.write_text(json.dumps({"version": 1, "ticks": {key: True}, "at": {key: 6}, **after([f"st#{tag}"], 5)}))
         self.assertEqual(len(record(waits)), 1)
 
+    def closing(self):
+        """A task whose chain is st-s1, st-s2 (this test's process, a live session) and the watch p!12, beside another chain's
+        other-s1, and the real board: (what `record` makes of a close of st-s2, given its steps and what it says under DONE: its
+        lines but the first and the reporter's, or why it is refused; the ids of the steps by their first words; the ticks' file)."""
+        self.need_setup(name="st-s2", story=(
+            "# st\n\n## st-s1 · 2026-12-07 10:00\nNext: started st-s2\nNext: watching p!12\n\nFOR ME\n"
+            f"1. Send Sam the plan.{PARTS}\n2. Approve the price list of p!15.{PARTS}\n3. Book the photographer for the shop page — on the third of May.{PARTS}\n"
+            f"4. Approve st-s9 at opus/max.{PARTS}\n   Starts: st-s9\n\n## other-s1 · 2026-12-07 10:05\nNext: none\nFOR ME\n"
+            f"1. Pick the colour of the door.{PARTS}\n\n## p!12 · 2026-12-07 10:10\nWatch: pipeline red 10:09 · sha abc1234 · 5 min · "
+            f"https://gitlab.com/g/p/-/merge_requests/12\nNext: none\nFOR ME - Look at the red pipeline of !12.{PARTS}\n"))
+        self.env["CLAUDECODE"] = "1"
+        ticks, waiting = (self.tmp / "claude" / "flowkit" / name for name in ("board-ticks.json", "waiting"))
+        waiting.mkdir(parents=True, exist_ok=True)
+        (self.tmp / "s9.md").write_text("Go on.")
+        (waiting / "st-s9.json").write_text(json.dumps({"name": "st-s9", "story": "st", "prompt": str(self.tmp / "s9.md"), "at": time.time()}))
+        handoff, whole, kept = self.module(), self.story.read_text(), {"version": 1, "ticks": {}}
+        ids = {line.split()[0] + " " + line.split()[2]: handoff.step_id("st", line) for line in (
+            "Send Sam the plan.", "Approve the price list of p!15.", "Book the photographer for the shop page — on the third of May.", "Approve st-s9 at opus/max.",
+            "Pick the colour of the door.", "Look at the red pipeline of !12.")}
+
+        def record(*steps, says="- built it", head="## st-s2 · 2026-12-07 11:00", more="", **marks):
+            """`marks`: fields of the ticks' file as it is before this close; `more`: what the story has beside."""
+            self.story.write_text(whole + more)
+            ticks.write_text(json.dumps({**kept, **marks}))
+            before = self.story.read_text(), ticks.read_text()
+            text = f"{head}\nNext: none\n\nDONE\n{says}\n\nFOR ME\n" + "".join(f"{n}. {said}\n" for n, said in enumerate(steps, 1))
+            out = self.handoff("record", "st", stdin=text)
+            if "needs bun" in out.stdout:
+                self.skipTest(out.stdout)
+            if out.returncode:
+                self.assertTrue(out.stderr.startswith("nothing recorded: "), out.stderr)
+                self.assertEqual((self.story.read_text(), ticks.read_text()), before, "a refused close writes nothing and takes nothing off")
+                return out.stderr[len("nothing recorded: "):].strip()
+            self.assertEqual((out.stderr, self.story.read_text().count("\nDONE\n" + says)), ("", 1))
+            return [line for line in out.stdout.splitlines()[1:] if not line.startswith("reporter: ")]
+
+        return record, ids, ticks
+
+    STAND = "open to-dos of this session's chain in st: {}"  # the head of the list a closing session gets
+
+    def test_a_close_takes_off_what_it_replaces_or_withdraws_and_says_what_stands(self):
+        record, ids, ticks = self.closing()
+        plan, price, book, held, door, red = ids.values()
+        new = self.module().step_id("st", "Send Sam the plan with prices.")
+        stands = {book: "- #%s Book the photographer for the shop page — on the third of May. · st-s1, 2026-12-07 10:00", held: "- #%s Approve st-s9 at opus/max. · st-s1, 2026-12-07 10:00",
+                  red: "- #%s Look at the red pipeline of !12. · p!12, 2026-12-07 10:10", plan: "- #%s Send Sam the plan. · st-s1, 2026-12-07 10:00",
+                  price: "- #%s Approve the price list of p!15. · st-s1, 2026-12-07 10:00"}
+        lines = lambda *some: [self.STAND.format(len(some)), *(stands[sid] % sid for sid in some), "open to-dos of others in st: 1, of other-s1"]
+        parts = PARTS.replace("happened: a.", "happened: the prices changed.")
+        said = record(f"Send Sam the plan with prices.{parts}\n   Replaces: Send Sam the plan",
+                      says="- built it\n- **Withdrawn:** Approve the price list — he approved it\n  on the phone.\n- Stands: Book the photographer for the shop page — on the third of May.")
+        self.assertEqual(said, [f"replaced: #{plan} Send Sam the plan.", f"withdrawn: #{price} Approve the price list of p!15.", *lines(red, book, held)])
+        kept = json.loads(ticks.read_text())
+        notes = kept["dropNotes"]
+        self.assertEqual({key: {k: v for k, v in note.items() if k != "at"} for key, note in notes.items()}, {
+            "st|st-s1|send sam the plan.": {"by": "st-s2", "why": "the prices changed.", "with": new},
+            "st|st-s1|approve the price list of p!15.": {"by": "st-s2", "why": "he approved it on the phone."}})
+        self.assertEqual((set(kept["ticks"]), set(kept["drops"])), (set(notes),) * 2)
+        # nothing said of any: they stand; a coordinator's own list of the chain is none, and one of another story's session has none
+        self.assertEqual(record(), lines(red, plan, price, book, held))
+        # one that is over already is no refusal: said, and nothing else happens
+        key, at = "st|st-s1|send sam the plan.", int(time.time() * 1000)
+        self.assertEqual(record(says=f"Withdrawn: #{plan} — he has it", ticks={key: True}, at={key: at})[0],
+                         f"not taken off: #{plan} Send Sam the plan. (ticked or taken off before)")
+        report = f"\n## Final report · 2026-12-07 10:30\nFOR ME\n1. Book the photographer for the shop page — on the third of May.{PARTS}\n"
+        self.assertEqual(record(says=f"Withdrawn: #{plan} the plan of st-s1 — he has it", more=report), [
+            f"not taken off: #{plan} Send Sam the plan. (no list has it any more)", self.STAND.format(1),
+            f"- #{book} Book the photographer for the shop page — on the third of May. · Final report, 2026-12-07 10:30"])
+        # the dash of a step's own one line is no reason's, and what follows an id is not held against the step's words
+        self.assertEqual(record(says="Withdrawn: Book the photographer for the shop page — on the third of May. — she said — yes\n"
+                                f"Withdrawn: #{plan} the plan, as sent — he has it")[:2],
+                         [f"withdrawn: #{book} Book the photographer for the shop page — on the third of May.", f"withdrawn: #{plan} Send Sam the plan."])
+        self.assertEqual([note["why"] for note in json.loads(ticks.read_text())["dropNotes"].values()], ["she said — yes", "he has it"])
+        # a step that ends in the same start takes the place of one that holds it
+        self.assertEqual(record(f"Approve st-s9 at opus/xhigh.{PARTS}\n   Replaces: #{held}\n   Starts: st-s9")[0],
+                         f"replaced: #{held} Approve st-s9 at opus/max.")
+        # words an `After:` waits for are said, since nothing ends them
+        said = record(f"Paint the fence.{PARTS}\n   After: the rain\n   After: Send Sam the plan\n   After: https://gitlab.com/g/p/-/merge_requests/3\n   Unlocks: the party")
+        self.assertEqual(said, ["waits for words, which nothing ends but `flowkit-board after`: Paint the fence. · After: the rain",
+                                *lines(red, plan, price, book, held)])
+
+    def test_a_close_that_settles_a_to_do_it_may_not_or_none_at_all_is_refused(self):
+        record, ids, _ = self.closing()
+        plan, price, book, held, door, red = ids.values()
+        done = lambda *lines: {"says": "\n".join(f"- {line}" for line in lines)}
+        for says, why in (
+                (done(f"Withdrawn: #{door} — it is red"), f"`Withdrawn: #{door} Pick the colour of the door.`: it is another chain's"),
+                (done(f"Withdrawn: #{held} — not wanted"), "it holds the start of a saved session"),
+                (done(f"Withdrawn: #{red} — green again"), "it is a watch's line"),
+                ({**done("Withdrawn: Send Sam the plan — he has it"), "putBack": {plan: int(time.time() * 1000)}}, "the user put it back or chose Keep"),
+                (done("Withdrawn: Send Sam the plan"), "it gives no reason"),
+                (done("Withdrawn: Book the photographer for the shop page — on the third of May."), "it gives no reason"),  # the dash is the step's own
+                (done("Withdrawn: Send Bob the plan — he has it"), "no step that st lists above this close has that id or that line"),
+                (done("Stands: Send"), "no step that st lists above this close has that id or that line"),  # one word begins no step
+                (done("Stands: #0123456789"), "no step that st lists above this close has that id or that line"),
+                (done(f"Withdrawn: shop#{plan} — he has it"), "it names a step of shop, and a close settles the to-dos of its own task"),
+                (done("Withdrawn: none"), "a line that names nothing is left out"),
+                (done("Stands: Send Sam the plan", f"Withdrawn: #{plan} — he has it"), f"`Stands:` names #{plan} already, and one line settles a to-do")):
+            self.assertIn(why, record(**says), says)
+        more = f"\n## st-s1 · 2026-12-07 10:20\nNext: none\nFOR ME\n1. Send Sam the bill.{PARTS}\n"
+        self.assertIn("its words begin more than one step: ", record(says="Stands: Send Sam the", more=more))
+        two = record(f"Send Sam a plan for May.{PARTS}\n   Replaces: #{plan}", f"Send Sam a plan for June.{PARTS}\n   Replaces: #{plan}")
+        self.assertIn(f"`Replaces:` names #{plan} already", two, "one step takes a step's place")
+        self.assertIn("it is another chain's", record(f"Pick a colour.{PARTS}\n   Replaces: #{door}"))
+        for inside in (f"Paint it.{PARTS}\n   Stands: Send Sam the plan", f"Paint it.{PARTS}\n- Withdrawn: Send Sam the plan — he has it"):
+            self.assertIn("which a reader takes there for a step's words", record(inside))
+
+    def test_a_close_that_asks_for_an_open_to_do_again_in_other_words_says_what_becomes_of_it(self):
+        record, ids, ticks = self.closing()
+        plan, price, book, held, door, red = ids.values()
+        ask = f"Mail Sam the plan tonight.{PARTS}"
+        said = record(ask)
+        self.assertTrue(said.startswith(
+            f"the close says nothing of a to-do of this session's chain still open: `#{plan} Send Sam the plan.` (st-s1, 2026-12-07 10:00), which "
+            "FOR ME step 'Mail Sam the plan tonight.' asks for again in other words. Name each by its id: "), said)
+        for word in ("`Replaces: #<id>`", "`After: #<id>`", "`Withdrawn: #<id> — <why>`", "`Stands: #<id>`"):
+            self.assertIn(word, said)
+        said = record(ask, f"Merge MR 15.{PARTS}")
+        self.assertIn("nothing of 2 to-dos of this session's chain still open: ", said, "all of them at once")
+        self.assertIn(f"`#{price} Approve the price list of p!15.` (st-s1, 2026-12-07 10:00), which FOR ME step 'Merge MR 15.' asks", said, "the same request")
+        for step, says in ((f"{ask}\n   Replaces: #{plan}", ""), (f"{ask}\n   After: #{plan}", ""), (ask, f"Withdrawn: #{plan} — he has it"), (ask, f"Stands: #{plan}")):
+            self.assertIsInstance(record(step, says=says or "- built it"), list, (step, says))
+        # other things: one word in common, small words, a request of the same number in another repository, two words of six
+        for other in ("Send Bob the bill.", "Read what the plan is for.", "Merge https://gitlab.com/g/shop/-/merge_requests/15.",
+                      "Print the shop page in large letters for him."):
+            self.assertIsInstance(record(f"{other}{PARTS}"), list, other)
+        # never asked about: another chain's, a watch's, one that holds a saved session, one the user put back or kept
+        for line, marks in (("Pick a colour of the front door.", {}), ("Look at the pipeline of !12 again.", {}), ("Approve st-s9 at opus/xhigh.", {}),
+                            ("Mail Sam the plan tonight.", {"putBack": {plan: int(time.time() * 1000)}})):
+            self.assertIsInstance(record(f"{line}{PARTS}", **marks), list, line)
+        # its Final report's copy of a watch's step is the watch's
+        report = f"\n## Final report · 2026-12-07 10:30\nFOR ME\n1. Look at the red pipeline of !12.{PARTS}\n"
+        self.assertIsInstance(record(f"Look at the pipeline of !12 again.{PARTS}", more=report), list)
+        # what is no session's close, and a coordinator's, are asked nothing
+        holds = f"Approve st-s9 at opus/max.{PARTS}\n   Starts: st-s9"
+        gone = f"Withdrawn: #{price} — he approved it"
+        for *steps, head in ((ask, holds, "## Final report · 2026-12-07 11:00"), ("## st-s2 — findings · 2026-12-07 11:00",),
+                             (ask, "## p!12 · 2026-12-07 11:00\nWatch: pipeline green 10:58 · sha abc1234 · 5 min · x")):
+            self.assertEqual((record(*steps, says=gone, head=head), json.loads(ticks.read_text())["ticks"]), ([], {}), head)
+        roles = self.tmp / "claude" / "flowkit" / "sessions.json"
+        roles.write_text(json.dumps({"version": 1, "sessions": {self.NEED_SID: {"role": "coordinator", "at": time.time()}}}))
+        self.assertIsInstance(record(ask), list)
+        roles.unlink()
+        self.need_setup(name="st-coord")  # one that has no role, by its name
+        signs = f"\n## st-coord · 2026-12-07 10:20\nNext: none\nFOR ME\n1. Order the two signs.{PARTS}\n"
+        self.assertIn(f"- #{self.module().step_id('st', 'Order the two signs.')} Order the two signs. · st-coord, 2026-12-07 10:20",
+                      record(f"Order two signs today.{PARTS}", head="## st-coord · 2026-12-07 11:00", more=signs))
+
+    def test_a_close_says_what_becomes_of_the_to_do_its_session_waits_for(self):
+        record, ids, ticks = self.closing()
+        need = self.module().step_id("st", "Tap Allow on the phone")
+        line = f"\n> need st-s2 · 2026-12-07 10:40 · {self.NEED_SID} · {' '.join(self.NEED_STEP.split())}\n"
+
+        def close(*steps, **more):
+            self.needs.parent.mkdir(exist_ok=True)
+            self.needs.write_text(json.dumps({"story": "st", "id": need, "key": "st|st-s2|tap allow on the phone", "name": "st-s2",
+                                              "session": self.NEED_SID, "pid": os.getpid(), "at": time.time(), "text": "Tap Allow on the phone"}))
+            said = record(*steps, more=line, **more)
+            self.assertEqual(self.needs.exists(), isinstance(said, str), "a close that is recorded ends the wait, a refused one does not")
+            return said
+
+        said = close()
+        self.assertIn(f"still open: `#{need} Tap Allow on the phone` (st-s2, 2026-12-07 10:40), which this session itself waits for: list it again under "
+                      "FOR ME, ended in `Starts: <next session>`", said)
+        self.assertNotIn(need, "".join(close(self.NEED_STEP)), "listed again: this close's own step")
+        self.assertIn(f"- #{need} Tap Allow on the phone · st-s2, 2026-12-07 10:40", close(says=f"Stands: #{need}"))
+        self.assertIn(f"withdrawn: #{need} Tap Allow on the phone", close(says="- Withdrawn: Tap Allow on the phone — the build signs itself"))
+        self.assertIn(f"replaced: #{need} Tap Allow on the phone", close(f"Press OK on the phone.{PARTS}\n   Replaces: Tap Allow on the phone"))
+        self.assertIn("this close's FOR ME lists that step itself", close(self.NEED_STEP, says=f"Withdrawn: #{need} — the build signs itself"))
+        self.assertIsInstance(close(putBack={need: int(time.time() * 1000)}), list, "the user kept it: nobody is asked about it")
+        self.assertIsInstance(close(ticks={"st|st-s2|tap allow on the phone": True}, at={"st|st-s2|tap allow on the phone": 1}), list, "ticked: over")
+
+    def test_with_no_answer_from_the_board_a_close_is_recorded_and_says_so(self):
+        record, ids, ticks = self.closing()
+        plan = ids["Send the"]
+        text = (f"## st-s2 · 2026-12-07 11:00\nNext: none\nDONE\n- Withdrawn: Send Sam the plan — he has it\n\nFOR ME\n1. Read the price list of !15.{PARTS}\n")
+        whole = self.story.read_text()
+        brief = json.dumps({"steps": [{"id": plan, "text": "Send Sam the plan.", "from": "st-s1", "at": 0, "own": True, "kept": False}]})
+        old = "flowkit-board does not take `{}` (exit 2): the board plugin is older than this handoff"
+        for body, off, stand in (
+                ("echo 'flowkit-board: the board plugin is not installed' >&2; exit 1", "flowkit-board: the board plugin is not installed",
+                 "open to-dos in st: not known (flowkit-board: the board plugin is not installed)"),
+                ("echo usage >&2; exit 2", old.format("thread st"), f"open to-dos in st: not known ({old.format('thread st')})"),
+                ("echo hello", "flowkit-board printed no JSON", "open to-dos in st: not known (flowkit-board printed no JSON)"),
+                (f"[ $1 = thread ] && echo '{brief}' || {{ echo usage >&2; exit 2; }}", old.format("apply --dry-run"), None)):
+            self.todo_board(body)
+            self.story.write_text(whole)
+            out = subprocess.run(["python3", str(self.tmp / "plugin" / "scripts" / "handoff.py"), "record", "st"], input=text, capture_output=True,
+                                 text=True, env=self.env)
+            self.assertEqual((out.returncode, self.story.read_text().endswith(text)), (0, True), out.stderr)
+            self.assertEqual([line for line in out.stdout.splitlines()[1:] if not line.startswith("reporter: ")],
+                             [f"not taken off: #{plan} Send Sam the plan. ({off})", *([stand] if stand else [])], body)
+
+    def test_state_lists_the_open_to_dos_of_the_closing_session_s_chain(self):
+        _, ids, ticks = self.closing()
+        repo = self.tmp / "repo"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        state = lambda: self.handoff("state", str(self.tmp / "data"), str(repo)).stdout.split("stories-dir: ")[1].splitlines()[1:]
+        self.assertEqual(state(), [self.STAND.format(5), f"- #{ids['Look the']} Look at the red pipeline of !12. · p!12, 2026-12-07 10:10",
+                                   f"- #{ids['Send the']} Send Sam the plan. · st-s1, 2026-12-07 10:00",
+                                   f"- #{ids['Approve price']} Approve the price list of p!15. · st-s1, 2026-12-07 10:00",
+                                   f"- #{ids['Book photographer']} Book the photographer for the shop page — on the third of May. · st-s1, 2026-12-07 10:00",
+                                   f"- #{ids['Approve at']} Approve st-s9 at opus/max. · st-s1, 2026-12-07 10:00",
+                                   "open to-dos of others in st: 1, of other-s1"])
+        self.story.write_text("# st\n\n## st-s1 · 2026-12-07 10:00\nNext: started st-s2\n")
+        self.assertEqual(state(), ["open to-dos in st: none"])
+        self.story.write_text("# st\n\n## st-s1 · 2026-12-07 10:00\nNext: none\n")
+        self.assertEqual(state(), [], "a session no story names")
+
     def test_record_refuses_a_step_that_tells_the_user_to_tell_a_session(self):
         """182: what a session can be told, the closing session sends itself (`flowkit-session tell`); an approval stays a
         step that asks for the user's word and names no session to type it into. A step whose one line or What to do
