@@ -13,6 +13,7 @@ import launchedBy from './fixtures/launched-by'
 import launchedRuns from './fixtures/launched-runs'
 import priorityMarkCases from './fixtures/priority-marks'
 import limitRecords from './fixtures/limit-records'
+import ownerCases from './fixtures/owner'
 import refusedRecords from './fixtures/refused-records'
 import requestUrls from './fixtures/request-urls'
 import restoreFile from './fixtures/restore'
@@ -350,6 +351,14 @@ test('a session named in two stories belongs to the one whose newest section nam
   const s = buildSnapshot([older, newer].filter((x): x is Story => x !== undefined), agents, new Map(), NOW)
   expect(s.cards.find(c => c.story === 'newer')?.chips.map(c => c.name)).toEqual(['shared-s1'])
   expect(s.cards.find(c => c.story === 'older')?.chips).toEqual([])
+})
+
+test("a session's story is the one handoff's net finds for it (fixtures/owner.ts)", () => {
+  for (const { case: what, stories: files, name, story } of ownerCases) {
+    const read = Object.entries(files as Record<string, string>).map(([slug, text]) => parseStory(slug, text, 0, true)).filter((x): x is Story => x !== undefined)
+    const s = buildSnapshot(read, [{ kind: 'interactive', status: 'idle', name, sessionId: 'x' }], new Map(), NOW)
+    expect([what, s.cards.find(c => c.chips.length > 0)?.story ?? null]).toEqual([what, story])
+  }
 })
 
 test('the session that needs a person leads, with what it waits for, and no line passes the width', () => {
@@ -716,6 +725,8 @@ test('the export for scripts names each card\'s sessions, the section of its new
       limit: null,
       refused: null,
       closedAt: null,
+      stoppedAt: null,
+      lastWords: null,
       watches: null,
     },
   ])
@@ -1141,6 +1152,47 @@ test('the FOR ME steps of a story and their keys are what handoff reads in it', 
       expect([what, Object.keys(carried.ticks).sort(), [...carried.stale].sort()]).toEqual([what, more.reportTicks, stale])
     }
   }
+})
+
+test('a task\'s session that sits at its prompt with nobody told says since when, and what it said last', () => {
+  const sid = '0a1b2c3d-0000-4000-8000-0000000000aa'
+  const launch = `${close('n-s1', 3 * HOUR, 'started n-s2')}> launched n-s2 · ${stamp(2 * HOUR)} · by you\n`
+  const at = (msAgo: number): number => (NOW - msAgo) / 1000
+  const words = 'The build runs.\n\nIt takes ten minutes.'
+  const record = { session: sid, since: at(25 * MIN), at: at(5 * MIN), words }
+  const said = { stoppedAt: NOW - 25 * MIN, lastWords: words }
+  const nothing = { stoppedAt: null, lastWords: null }
+  type Beside = NonNullable<Parameters<typeof exportOf>[2]>
+  const of = (text = launch, agent: Partial<Agent> = {}, beside: Beside = {}, held: unknown = record) => {
+    const story = parseStory('n', text, NOW, true) as Story
+    const agents: Agent[] = [{ kind: 'interactive', status: 'idle', name: 'n-s2', sessionId: sid, pid: 7, startedAt: NOW - 2 * HOUR, ...agent }]
+    const out = exportOf([story], buildSnapshot([story], agents, new Map(), NOW), { stopped: new Map([[sid, held]]), ...beside })
+    const { stoppedAt, lastWords } = out.stories[0]?.sessions[0] ?? {}
+    return { stoppedAt, lastWords }
+  }
+  expect(of()).toEqual(said)
+  expect(of(launch, {}, {}, null)).toEqual(nothing) // hooks from before the release write none
+  expect(of(launch, {}, {}, { ...record, since: 'yesterday' })).toEqual(nothing)
+  expect(of(launch, {}, {}, { ...record, words: '' })).toEqual({ ...said, lastWords: null })
+  expect(of(launch, { status: 'busy' })).toEqual(nothing) // at work
+  expect(of(launch, { status: 'busy' }, { free: new Map([[sid, 1]]) })).toEqual(said) // which only keeps a watch
+  expect(of(launch, { status: 'waiting', waitingFor: 'input needed' })).toEqual(nothing) // it asks: needs you already
+  // closed: since its launch, in a process of before too; a close of its name before the launch is an earlier session's
+  const closed = `${launch}${close('n-s2', HOUR, 'none')}`
+  expect(of(closed)).toEqual(nothing)
+  expect(of(closed, { startedAt: NOW - 10 * MIN })).toEqual(nothing)
+  expect(of(`${close('n-s2', 3 * HOUR, 'none')}${launch}`)).toEqual(said)
+  // something else says it: a to-do it waits for, a limit, a refused command
+  const need = `${launch}> need n-s2 · ${stamp(HOUR)} · ${sid} · Tap Allow on the phone\n`
+  expect(of(need)).toEqual(nothing)
+  expect(of(need, {}, { ticks: { 'n|n-s2|tap allow on the phone': true } })).toEqual(said)
+  const limit = { record: { pid: 7, at: at(MIN), kind: 'rate_limit' }, pid: 7, isWaiterAlive: false, account: undefined }
+  expect(of(launch, {}, { retries: new Map([[sid, limit]]) })).toEqual(nothing)
+  expect(of(launch, {}, { refusals: new Map([[sid, { record: { pid: 7, since: at(MIN), tool: 'Bash', command: 'x' }, pid: 7 }]]) })).toEqual(nothing)
+  // a reporter waits for closes, and a session of no task has no such field
+  expect(of(launch, { name: 'n-report' })).toEqual(nothing)
+  const loose = exportOf([], buildSnapshot([], [{ kind: 'interactive', status: 'idle', name: 'x', sessionId: sid }], new Map(), NOW), { stopped: new Map([[sid, record]]) }).loose[0]
+  expect(loose !== undefined && 'stoppedAt' in loose).toBe(false)
 })
 
 test('a to-do a running session waits for says who waits: while it is open, that session is live and no close of it stands below', () => {
@@ -2886,6 +2938,57 @@ test('the pane says which working session only keeps watches, and who from befor
   const all = (await ui.findAll({ type: 'Text' })).map(t => t.text).join('\n')
   expect(all).toContain('c-s3 · working · free, 1 watch only')
   expect(all).toMatch(/RESTORE 4 sessions from before the restart missing · 3 in a tmux pane \(1 tried\) · `flowkit-capacity restore` brings them back · last restore \d\d:\d\d partly/)
+})
+
+test('the pane says who waits for a step, and shows a session that stopped ten minutes ago with its last words, in grey', async ($, on) => {
+  const sid = UUID(5)
+  const agents = [
+    ...AGENTS.map(a => (a.sessionId === 's3' ? { ...a, pid: 703 } : a)),
+    { kind: 'interactive', status: 'idle', name: 'w-s1', sessionId: sid, pid: 710, startedAt: NOW - HOUR },
+    { kind: 'interactive', status: 'idle', name: 'w-s2', sessionId: 's11', pid: 711, startedAt: NOW - HOUR },
+    { kind: 'interactive', status: 'idle', name: 'w-s3', sessionId: 's12', pid: 712, startedAt: NOW - HOUR },
+    { kind: 'interactive', status: 'idle', name: 'w-s4', sessionId: 's13', pid: 713, startedAt: NOW - HOUR },
+    { kind: 'interactive', status: 'idle', name: 'w-s5', sessionId: 's14', pid: 714, startedAt: NOW - HOUR },
+  ]
+  const { files, mtimes } = stubWorld(on, JSON.stringify(agents))
+  mtimes['waits.md'] = NOW - 5 * MIN
+  const launched = ['w-s1', 'w-s2', 'w-s3', 'w-s4', 'w-s5'].map(n => `> launched ${n} · ${stamp(HOUR)} · by you\n`).join('')
+  files['/home/n/.claude/stories/waits.md'] = `${launched}> need w-s1 · ${stamp(5 * MIN)} · ${sid} · Tap Allow on the phone\n`
+  files['/home/n/.claude/capacity/running.json'] = JSON.stringify(RUNNING)
+  files['/home/n/.claude/sessions/703.json'] = SHELL
+  const stopped = (id: string, msAgo: number, words: string): void => {
+    files[`/home/n/.claude/flowkit/stopped/${id}.json`] = JSON.stringify({ session: id, since: (NOW - msAgo) / 1000, at: NOW / 1000, words })
+  }
+  stopped(sid, 30 * MIN, 'I wait for the tap.') // its to-do says it
+  stopped('s11', 25 * MIN, 'The build is done.\n\nWhich of the two  icons stays?')
+  stopped('s12', 9 * MIN, 'Too soon.')
+  stopped('s13', 30 * MIN, 'It hit the limit.')
+  stopped('s14', 30 * MIN, 'A coordinator.')
+  stopped('s3', 20 * MIN, 'It watches the pipeline.')
+  files['/home/n/.claude/flowkit/retry/s13.json'] = JSON.stringify({ pid: 713, at: NOW / 1000 - 60, kind: 'rate_limit' })
+  files['/home/n/.claude/flowkit/sessions.json'] = JSON.stringify({ sessions: { s14: { role: 'coordinator' } }, places: {} })
+  await $.session.start({ cwd: '/w/app', surface: 'terminal', isInteractive: true })
+  await $.command.run({ ...run, command: 'board' })
+  const ui = await $.ui.mount({
+    plugin: 'board',
+    surface: 'terminal',
+    component: 'Pane',
+    requestId: 'board',
+    props: { title: 'Board', isFocused: false, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
+    viewport: { columns: 100, rows: 40, isFullscreen: true },
+  })
+  const texts = await ui.findAll({ type: 'Text' })
+  const rows = texts.filter(t => / · stopped \d+m ago| waits for this$/.test(t.text))
+  expect(rows.map(t => [t.text.trim(), t.props.dimColor, t.props.color]).sort()).toEqual([
+    ['w-s1 waits for this', true, undefined],
+    ['○ c-s3 · stopped 20m ago · free, 1 watch only · It watches the pipeline.', true, undefined],
+    ['○ w-s2 · stopped 25m ago · The build is done. Which of the two icons stays?', true, undefined],
+  ])
+  const all = texts.map(t => t.text).join('\n')
+  expect(all).toContain('idle at the prompt: w-s1, w-s3, w-s4, w-s5')
+  expect(all).not.toContain('c-s3 · working')
+  await ui.press({ key: 'step:waits|w-s1|tap allow on the phone' })
+  expect((await ui.findAll({ type: 'Text' })).some(t => t.text.includes('waits for this'))).toBe(false) // ticked: the minute tick tells it
 })
 
 test('the pane has no RESTORE line once nobody is missing and no restore runs, whatever the last run was', async ($, on) => {

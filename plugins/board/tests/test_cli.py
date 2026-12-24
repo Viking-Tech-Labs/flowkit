@@ -45,7 +45,8 @@ WORKSPACES = "[billing]\ntarget = default/billing\nfolder = /Users/me/app\n\n[no
 # Who made each, by its first launch: billing's coordinator demo and rerun, you side and smoke, a watch
 # next, a session whose name is not one word fresh; held's line is from before, plan's comes after a
 # close, late has none. What each is for: demo's from its launch (its link no request of demo's), side's
-# from the To Do Check, written below a section; the rest have none.
+# from the To Do Check, written below a section; the rest have none. signs' session ended a turn with a question in words
+# and sits at its prompt, which only its last words say.
 WORLD = {
     "demo": ("> workspace demo-s1 · 2026-08-13 09:00 · billing\n> launched demo-s1 · 2026-08-13 09:00 · by billing-coord "
              "(66666666-5555-5555-5555-555555555555)\n"
@@ -77,6 +78,7 @@ WORLD = {
     "rerun": ("> workspace rerun-s1 · 2026-08-14 08:20 · billing\n> launched rerun-s1 · 2026-08-14 08:20 · by billing-coord "
               "(66666666-5555-5555-5555-555555555555)\n## rerun-s1 · 2026-08-14 09:00\nNext: watching rerun-cut\n", 1786698000),
     "smoke": ("> launched smoke-s1 · 2026-08-12 08:30 · by you\n## smoke-s1 · 2026-08-12 09:00\nNext: watching smoke-up\n", 1786525200),
+    "signs": ("> launched signs-s1 · 2026-08-14 08:30 · by you\n", 1786692500),
     "shipped": ("## sh-s1 · 2026-08-13 08:00\nNext: watching lib!11\n\nFOR ME\n1. Merge it.\n\n"
                 "## Final report · 2026-08-13 09:00\nDONE\n- all of it\n\n**FOR ME**\n- Tell the team.\n\n"
                 "## lib!11 · 2026-08-13 10:00\nWatch: pipeline green\nNext: none\n", 1786692000),
@@ -107,6 +109,7 @@ SCRATCH, ADHOC = "cccccccc-5555-5555-5555-555555555555", "dddddddd-5555-5555-555
 ASKER = "77777777-5555-5555-5555-555555555555"
 COORD = "66666666-5555-5555-5555-555555555555"
 FRESH = "88888888-5555-5555-5555-555555555555"
+SIGNS = "55555555-5555-5555-5555-555555555555"
 
 
 def session(name, ident, status, cwd, started, **more):
@@ -121,6 +124,7 @@ WORLD_AGENTS = [
     session("side-fix-1", "99999999-5555-5555-5555-555555555555", "waiting", "/Users/me/lib", 1786698300000,
             waitingFor="permission prompt"),
     session("fresh-s1", FRESH, "idle", "/Users/me/notes", 1786693000000, pid=4305),
+    session("signs-s1", SIGNS, "idle", "/Users/me/app", 1786692600000, pid=4306),
     session("scratch", SCRATCH, "idle", "/Users/me/notes", 1786695000000),
     session("adhoc-1", ADHOC, "busy", "/Users/me/elsewhere", 1786699500000),
     session("asker", ASKER, "waiting", "/Users/me/app", 1786699600000, waitingFor="input needed"),
@@ -155,6 +159,8 @@ ASK_PENDING = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtu
 LAST_CLOSE = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "last-close.json"
 # Story files and when a session's close is recorded in one: the board's copy, and handoff's own.
 CLOSED = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "closed.json"
+# Story files and the story a session of a name works for: the board's copy, and handoff's own.
+OWNER = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "owner.json"
 # Story files and who launched each: the board's copy, and handoff's own.
 LAUNCHED_BY = Path(__file__).resolve().parents[2] / "handoff" / "tests" / "fixtures" / "launched-by.json"
 # Story files, the sessions that run and what a task reads while one it launched runs: the board's copy, and handoff's own.
@@ -279,7 +285,7 @@ class BoardCommand(unittest.TestCase):
         self.assertEqual(story["sessions"], [{"id": "x1", "name": "a-s2", "state": "working", "ctx": 34,
                                               "cost": 2.5, "repo": "app", "cwd": "/w/app", "isReporter": False,
                                               "workspace": "default", "limit": None, "refused": None, "closedAt": None,
-                                              "watches": None}])
+                                              "stoppedAt": None, "lastWords": None, "watches": None}])
         self.assertEqual(story["steps"], [{"key": KEY, "text": "Push main.", "from": "a-s1", "at": STEP_AT, **MARKS, "ticked": False,
                                            "tickedAt": None, "dropped": False, "drop": None, "title": None, "titledAt": None, "sentAt": None}])
         (self.claude / "flowkit").mkdir()
@@ -360,6 +366,12 @@ class BoardCommand(unittest.TestCase):
             {**REVIEW_STOP, "session": REVIEW, "continues_at": {"at": 1786703580, "pid": os.getpid(), "stop": 1786700100.5}}))
         (self.claude / "flowkit" / "refused").mkdir()
         (self.claude / "flowkit" / "refused" / f"{FRESH}.json").write_text(json.dumps(FRESH_REFUSAL))
+        # handoff notes it of every session at a turn's end: of these, signs-s1 alone sits there with nobody told
+        (self.claude / "flowkit" / "stopped").mkdir()
+        for agent in WORLD_AGENTS:
+            (self.claude / "flowkit" / "stopped" / f"{agent['sessionId']}.json").write_text(json.dumps(
+                {"session": agent["sessionId"], "since": 1786699000.5, "at": 1786699900.0,
+                 "words": "The three signs are drawn.\n\nWhich one goes on the door?"}))
         self.save(SAVED)
         (self.tmp / ".claude.json").write_text(json.dumps({"oauthAccount": {"accountUuid": "acct-1", "emailAddress": "me@example.com"}}))
         out = self.snapshot("--agents", "-", agents=WORLD_AGENTS)
@@ -658,6 +670,9 @@ class BoardCommand(unittest.TestCase):
     def test_the_closed_cases_are_handoff_s_own_fixture(self):
         self.assertEqual(module("closed.ts"), json.loads(CLOSED.read_text(encoding="utf-8")))
 
+    def test_the_owner_cases_are_handoff_s_own_fixture(self):
+        self.assertEqual(module("owner.ts"), json.loads(OWNER.read_text(encoding="utf-8")))
+
     def test_the_launched_by_cases_are_handoff_s_own_fixture(self):
         self.assertEqual(module("launched-by.ts"), json.loads(LAUNCHED_BY.read_text(encoding="utf-8")))
 
@@ -770,6 +785,29 @@ class BoardCommand(unittest.TestCase):
 
     def test_the_refusal_record_cases_are_handoff_s_own_fixture(self):
         self.assertEqual(module("refused-records.ts"), json.loads(REFUSED_RECORDS.read_text(encoding="utf-8")))
+
+    def test_a_session_that_sits_at_its_prompt_says_since_when_by_handoff_s_record_and_changes_no_state(self):
+        stopped = self.claude / "flowkit" / "stopped"
+        agents = [{**AGENTS[0], "pid": 501, "status": "idle"}, session("scratch", "x2", "idle", "/w/notes", 1786699000000, pid=502)]
+        (self.claude / "stories").mkdir(parents=True)
+        (self.claude / "stories" / "a.md").write_text(STORY)
+        export = lambda: self.snapshot("--agents", "-", agents=agents)
+        before = export()
+        stopped.mkdir(parents=True)
+        for sid, held in (("x1", "x1"), ("x2", "x2"), ("x1.old", "x1")):
+            (stopped / f"{sid}.json").write_text(json.dumps({"session": held, "since": 1786699000.25, "at": 1786699600.0,
+                                                             "words": "The build runs.\n\nIt takes ten minutes."}))
+        after = export()
+        mine = after["stories"][0]["sessions"][0]
+        self.assertEqual((mine.pop("stoppedAt"), mine.pop("lastWords")), (1786699000250, "The build runs.\n\nIt takes ten minutes."))
+        was = before["stories"][0]["sessions"][0]
+        self.assertEqual((was.pop("stoppedAt"), was.pop("lastWords")), (None, None))
+        self.assertNotIn("stoppedAt", after["loose"][0], "a session of no task")
+        for out in (before, after):
+            out.pop("at")
+        self.assertEqual(after, before, "nothing else changes: the card's state, needsYou, the rest")
+        (stopped / "x1.json").write_text('{"session": "x1", "sin')
+        self.assertIsNone(export()["stories"][0]["sessions"][0]["stoppedAt"], "a file no reader can parse is none")
 
     def test_a_session_s_refused_is_the_refusal_record_of_its_live_process_and_changes_no_state(self):
         refused = self.claude / "flowkit" / "refused"

@@ -28,6 +28,8 @@
           "limit": null,
           "refused": null,
           "closedAt": 1786546800000,
+          "stoppedAt": null,
+          "lastWords": null,
           "watches": null
         },
         {
@@ -43,6 +45,8 @@
           "limit": null,
           "refused": null,
           "closedAt": null,
+          "stoppedAt": null,
+          "lastWords": null,
           "watches": null
         }
       ],
@@ -264,6 +268,8 @@
             "reason": "Destructive or Unwanted Actions"
           },
           "closedAt": null,
+          "stoppedAt": null,
+          "lastWords": null,
           "watches": null
         }
       ],
@@ -276,6 +282,55 @@
         "kind": "session",
         "name": null,
         "session": "12121212-5555-5555-5555-555555555555"
+      },
+      "about": null,
+      "markedPriority": false,
+      "thread": {
+        "questions": 0,
+        "lastAt": null,
+        "lastReplyAt": null
+      },
+      "aboutProposed": null,
+      "asks": []
+    },
+    {
+      "story": "signs",
+      "state": "stalled",
+      "why": "signs-s1 sits idle, no close",
+      "closes": 0,
+      "touchedMs": 1786692500000,
+      "next": "",
+      "steps": [],
+      "links": [],
+      "tests": [],
+      "workspace": "default",
+      "sessions": [
+        {
+          "id": "55555555-5555-5555-5555-555555555555",
+          "name": "signs-s1",
+          "state": "idle",
+          "startedAt": 1786692600000,
+          "repo": "app",
+          "cwd": "/Users/me/app",
+          "isReporter": false,
+          "workspace": "default",
+          "limit": null,
+          "refused": null,
+          "closedAt": null,
+          "stoppedAt": 1786699000500,
+          "lastWords": "The three signs are drawn.\n\nWhich one goes on the door?",
+          "watches": null
+        }
+      ],
+      "forMeFrom": null,
+      "members": [
+        "signs-report",
+        "signs-s1"
+      ],
+      "creator": {
+        "kind": "you",
+        "name": null,
+        "session": null
       },
       "about": null,
       "markedPriority": false,
@@ -479,6 +534,8 @@
           "limit": null,
           "refused": null,
           "closedAt": null,
+          "stoppedAt": null,
+          "lastWords": null,
           "watches": null
         },
         {
@@ -495,6 +552,8 @@
           "limit": null,
           "refused": null,
           "closedAt": null,
+          "stoppedAt": null,
+          "lastWords": null,
           "watches": null
         },
         {
@@ -524,6 +583,8 @@
           },
           "refused": null,
           "closedAt": null,
+          "stoppedAt": null,
+          "lastWords": null,
           "watches": null
         }
       ],
