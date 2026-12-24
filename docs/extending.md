@@ -15,7 +15,7 @@ the words of its warnings.
 |---|---|---|
 | [The flag files](#the-flag-files) | tell every session that you are away, or out but reachable | stable |
 | [The launch hold](#the-launch-hold) | make every launch wait while the machine is short of something | stable |
-| [Before a restart](#before-a-restart-restart-check-and-the-restart-hold) | ask what a restart of this machine costs now and what to wait for, as text or JSON, and make every launch wait until it has | new, not yet stable |
+| [Before a restart](#before-a-restart-restart-check-and-the-restart-hold) | ask what a restart of this machine costs now, what to wait for and why one is needed, as text or JSON, and make every launch wait until it has | new, not yet stable |
 | [After a restart](#after-a-restart-restore) | bring back the sessions that ran before the last restart and are missing, by a command of yours, and read how it went, as text or JSON | new, not yet stable |
 | [The story file's lines](#the-story-files-lines) | read what happened in a story, and add a line of your own | stable |
 | [The sessions file](#the-sessions-file) | read where each session runs and which story it is filed under | stable to read, never to write |
@@ -124,7 +124,8 @@ same exit code:
  "sessions": [{"name": "demo-s2", "sessionId": "dddddddd-2222-2222-2222-222222222222",
                "pane": "main:@1.%2", "kind": "slice",
                "reasons": [{"kind": "wait", "why": "demo-s2 closes about 04:00", "until": 1796702400.0}]}],
- "notes": [{"kind": "note", "why": "1 watch open: they go on after login …", "until": null}]}
+ "notes": [{"kind": "note", "why": "1 watch open: they go on after login …", "until": null}],
+ "reasons": [{"kind": "update", "why": "macOS 27.3.1 waits in Software Update", "since": 1796440800.0}]}
 ```
 
 `verdict` is `safe`, `after` or `unknown`; `until` is the latest wait's time in epoch seconds with
@@ -136,7 +137,8 @@ its way, sorted by name. A row's `kind` is `slice` (a story's session), `one-off
 the session, null for none; `reasons` may be empty. A reason's `kind` is `wait` (with `until`),
 `step` (yours to do first, no `until`) or `note` (what the restart costs: never in the verdict);
 `why` is for people and may be reworded. `notes` holds the reasons of no session: your test hold,
-the restart hold, open watches and queued launches. Pass over a key or a `kind` you do not know.
+the restart hold, open watches and queued launches. `reasons`, at the top, is another list: [why a restart
+is needed](#why-a-restart-is-needed-reasons), new in `handoff` 0.56.0. Pass over a key or a `kind` you do not know.
 
 `cost` (new in `handoff` 0.56.0, not yet stable) is what a restart would cost at this moment, whatever the
 verdict. `level`: `none`; `cut` (sessions are cut off or need you after it, or something under 10
@@ -178,6 +180,40 @@ know that a restart is planned; write it only through the command. New in `hando
 "bootId": "<the boot's id>"}`, which lifts the hold after a restart for the rest of that boot; a
 reader with no boot id takes it as of this boot when its `at` is at or after the boot. Full text: the
 `handoff` README, "Before a restart".
+
+### Why a restart is needed: `reasons`
+
+New in `handoff` 0.56.0, and not yet stable: the file, its fields and `reason_cmd`. The tick's pass looks whether
+this machine needs a restart, at its first run in a boot and every ten minutes after, and writes what it found to
+`~/.claude/capacity/restart-reasons.json` (under `$CLAUDE_CONFIG_DIR` when that is set):
+
+```json
+{"version": 1, "at": 1786700100.0, "bootId": "boot-1",
+ "reasons": [{"kind": "update", "why": "macOS 27.3.1 waits in Software Update", "since": 1786406886.0},
+             {"kind": "own", "why": "the network buffers are nearly full", "since": 1786698900.5}]}
+```
+
+`restart-check --json` has the same list as `reasons`, its text a line `reason · <why>` for each, the last ones,
+and the board's export as `restartReasons`, `since` in milliseconds. A reason moves neither the verdict nor the
+exit code nor the cost, and an empty list means that nothing asks for a restart. Its `kind`:
+
+- `update` is flowkit's own. On macOS: an update of the system that waits in Software Update and is newer than what
+  runs, by macOS's own record (`/Library/Preferences/com.apple.SoftwareUpdate.plist`), `since` its first offer, null
+  where the record has none; never another program's. On Linux: `/var/run/reboot-required` is there, `since` the
+  file's time. What cannot be read is no reason.
+- `own` is yours: each line that `capacity.conf`'s `reason_cmd = <command>` (above its first section, taken whole)
+  prints at exit 0, 10 lines of 200 characters at most. flowkit judges no memory and no network by itself: say it here.
+
+The tick alone runs `reason_cmd`, one at a time, as `restart-check` runs `restore_check` (above): from your home folder,
+its process group gone after 10 seconds, with `FLOWKIT_OWN_COMMAND=reason_cmd`; the rest of its environment is the
+tick's, and a timer has none of your shell's variables. When it exits with anything but 0 it claims nothing, whatever
+it printed, and leaves a line in `capacity/log.jsonl` (`restart-reasons`, with its `code` and `why`). A reason is its
+words: `since` stands while your command prints the same line, and a page where you can put one off knows it by them,
+so a figure that moves at every look makes a new reason each time.
+
+Read the file, never write it. One of another boot counts for nothing (its `bootId`, or an `at` before the boot), and
+where no tick runs there is none. Show a `kind` you do not know by its `why`.
+`plugins/board/tests/fixtures/restart-reasons.ts` is one such file, which handoff's tests hold to the writer.
 
 ### Getting ready: `restart-hold on --minutes`
 
@@ -1883,6 +1919,9 @@ until a release's notes say they stay, and while they do `version` does not coun
   0.31.0: `bootId`, `os`, `limit`, `until`, `readyAt`, `why`, `waits`, `steps`, `cost` and `saved`, what
   the file of one that gets the machine ready says ([Getting ready](#getting-ready-restart-hold-on---minutes)),
   every time in milliseconds, each null for a plain one; and `null` past its `until`.
+- `restartReasons` at the top (new in board 0.31.0, not yet stable), with `handoff` 0.56.0: why this machine needs a
+  restart, each `{"kind", "why", "since"}` as [`restart-check`'s `reasons`](#why-a-restart-is-needed-reasons) has it but
+  for `since`, in milliseconds or null. Always a list, empty while nothing asks for one, whatever `status.json` says.
 - `limit` on every session, in `stories[].sessions` and in `loose` (new in board 0.10.0, not yet
   stable), with `handoff` 0.31.0: why the session stopped and what becomes of it, from its record of
   the stop (`~/.claude/flowkit/retry/<session id>.json`, [the hand-off at a usage

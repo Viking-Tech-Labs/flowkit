@@ -107,6 +107,8 @@ are. It changes no state and no count.
   `~/.claude/capacity/restart-hold-off` too, which `flowkit-capacity restart-hold off` writes. To know
   the boot (once) and whether a run's worker lives, it asks the system (`sysctl kern.boottime`,
   `/proc/stat`, `kill -0`) while either file is there.
+- `~/.claude/capacity/restart-reasons.json`, when it exists (new in 0.31.0), for the export alone: why this machine needs a
+  restart, as `handoff`'s tick pass last wrote it (0.56.0).
 - `~/.claude/flowkit/parked.json`, when it exists: the panes the `handoff` tmux kit found parked
   at a start-up prompt (its README's "Start-up prompts"), by story. The kit rewrites the file
   every few seconds while a pane waits and removes it after, so the card goes back once the
@@ -257,6 +259,7 @@ pending records of `handoff`'s [answer channel](../../docs/ask.md), `~/.claude/f
 | `watches` | new, not yet stable: the open watches, each as a watch below |
 | `capacity` | new, not yet stable: the capacity gate's slots, queue and resources, as below |
 | `restore` | new in 0.14.0, not yet stable: the sessions from before the last restart that are missing, and the last restore, as below; `null` when nothing is missing and no run is known |
+| `restartReasons` | new in 0.31.0, not yet stable: why this machine needs a restart (`handoff` 0.56.0, its README's "Before a restart"), each `{kind, why, since}`: `kind` `update` or `own`, `why` the sentence to show, `since` in epoch milliseconds or `null`; `[]` while nothing asks for one, and for what was found before the last boot |
 | `todoCheck` | new in 0.15.0, not yet stable: where the To Do Check's automatic run stands, for a page's head line: `at`, `state`, `error`, `text` and `next` ("The To Do Check by itself" below); `null` while no run has left its file |
 | `todoWalk` | new in 0.16.0, not yet stable: the walkthrough of the To Do list started last (an app's Walk Me Through…), for a page's head line: `name`, `at`, `workspace`, `state`, `task`, `taskAt`, `order` and `endedAt` (below); `null` while none was started |
 
