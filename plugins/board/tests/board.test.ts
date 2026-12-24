@@ -1195,6 +1195,12 @@ test('a step waits while what its After: names is to come: a step until its tick
   expect(go({ a: old + say('s2', 10, waits(plan)) + again }, { 'a|s1|approve the plan.': 11 })[0]).toEqual([])
   expect(go({ a: old + say('s2', 10, waits('#0123456789')) })).toEqual([[], [['#0123456789', false, 'a null']]])
   expect(go({ a: old + say('Final report', 11, waits(plan)) })).toEqual([[], [['Approve the plan.', false, 'a Approve the plan.']]])
+  // but one that the report folded into a step of new words, which says so, is waited for as that step: nothing was taken off
+  const folded = say('Final report', 11, waits(plan), `Approve both plans.${PARTS} Replaces: ${plan}`)
+  expect(go({ a: old + folded })).toEqual([['waits'], [['Approve the plan.', true, 'a Approve both plans.']]])
+  expect(go({ a: old + folded }, { 'a|Final report|approve both plans.': 12 })[0]).toEqual([])
+  expect(go({ a: old + say('s2', 10, waits(plan), `Approve both plans.${PARTS} Replaces: ${plan}`) })[1]).toEqual([['Approve the plan.', true, 'a Approve the plan.']])
+  expect(go({ a: old + say('Final report', 11, `${waits(plan)} Replaces: ${plan}`) })[0]).toEqual([])
   // replaced, before the line was written or since: the step that took its place, and the one in that one's
   const next = say('s3', 12, `Approve the new plan.${PARTS}`, `Approve the last plan.${PARTS}`)
   const [NEW, LAST] = [id('Approve the new plan.'), id('Approve the last plan.')]
