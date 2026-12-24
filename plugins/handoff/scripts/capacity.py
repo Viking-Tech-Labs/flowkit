@@ -4235,7 +4235,8 @@ def move_hold(at, rows):
     command, saved, ready = config.get("save_cmd"), hold.get("saved"), hold.get("readyAt")
     t, here, looked = now(), in_panes(rows), hold.get("looked") or {"at": 0}
     late = ready is None and t >= hold["limit"]
-    saves = saved is None or late or bool(command and here - set(hold.get("panes") or [])) and not 0 <= t - saved["at"] < HOLD_AGAIN
+    had = set(hold.get("panes") or []) if saved and saved["code"] in (0, NOTHING_RESTORED) else set()  # a save that failed has nobody
+    saves = saved is None or late or bool(command and here - had) and not 0 <= t - saved["at"] < HOLD_AGAIN
     if not saves and (ready or hold.get("waits")) and looked.get("of") == statuses(rows) and 0 <= t - looked["at"] < HOLD_AGAIN:
         return
     for again in (False, True):
