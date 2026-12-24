@@ -7117,23 +7117,38 @@ esac
         with mock.patch.dict(os.environ, self.env, clear=True):
             handoff = self.need_module()
             with mock.patch.object(handoff, "send", return_value=(None, "no answer (TimeoutExpired)")), contextlib.redirect_stdout(out):
-                self.assertEqual(handoff.start(["done", self.NEED_KEY]), 0)
+                self.assertEqual(handoff.start(["done", self.NEED_KEY, "--answer", "two litres"]), 0)
         answer = json.loads(out.getvalue())
         self.assertEqual((answer["result"], answer["told"], answer["ticked"], self.ticked()), ("ticked", None, True, [self.NEED_KEY]))
         self.assertIn("s4 is told within a minute", answer["text"])
         self.assertTrue(self.needs.exists())
+        stopped = self.tmp / "claude" / "flowkit" / "stopped" / f"{self.SID}.json"
+        stopped.parent.mkdir(parents=True, exist_ok=True)
+        stopped.write_text(json.dumps({"session": self.SID, "since": 1, "at": 1, "words": "I wait."}))
         self.assertEqual(self.handoff("needs-pass").stdout, "need s4: told that it is ticked\n")
+        self.assertEqual(self.keys_typed(), ['Done by me: "Tap Allow" — two litres'], "the line of that Done, their answer in it")
+        self.assertRegex(self.story.read_text().splitlines()[-1], r'^> told s4 · \d{4}-\d\d-\d\d \d\d:\d\d · Done by me: "Tap Allow" — two litres$')
+        self.assertEqual((self.needs.exists(), stopped.exists()), (False, False), "told: it goes on, and has not sat at its prompt since")
+        # ticked by another road: nobody knows who
+        self.waiting_session()
+        self.no_ticks(**{self.NEED_KEY: True})
+        stopped.write_text(json.dumps({"session": self.SID, "since": 1, "at": 1, "words": "I wait."}))
+        self.handoff("needs-pass")
         self.assertEqual(self.keys_typed(), ['flowkit: your to-do "Tap Allow" is ticked on the board (who ticked is not kept): go on if that settles it'])
-        self.assertFalse(self.needs.exists())
+        self.assertEqual((self.needs.exists(), stopped.exists()), (False, False))
 
     def test_a_session_s_done_is_not_the_user_s(self):
         self.waiting_session()
         sessions = self.tmp / "claude" / "sessions"
         (sessions / f"{os.getpid()}.json").write_text(json.dumps({"sessionId": self.NEED_SID, "name": "st-coord", "kind": "interactive"}))
         before = self.story.read_text()
+        stopped = self.tmp / "claude" / "flowkit" / "stopped" / f"{self.SID}.json"
+        stopped.parent.mkdir(parents=True, exist_ok=True)
+        stopped.write_text(json.dumps({"session": self.SID, "since": 1, "at": 1, "words": "I wait."}))
         code, answer = self.start_done(self.NEED_KEY)
         self.assertEqual((code, answer["result"]), (0, "told"))
         self.assertEqual(self.keys_typed(), ['flowkit: session st-coord marked your to-do done: "Tap Allow"'])
+        self.assertFalse(stopped.exists(), "a line of flowkit's, which the prompt hook leaves: the Done takes the record away")
         self.assertEqual(self.story.read_text(), before, "a told line is one of the user's")
         # its own: ticked, and nothing is typed into it
         self.waiting_session()

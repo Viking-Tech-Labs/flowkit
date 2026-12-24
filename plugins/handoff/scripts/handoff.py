@@ -4653,7 +4653,8 @@ def need_lock():
 
 def need_read(sid):
     """What a session waits for, its needs file: {"story", "id", "key", "name", "session", "at", "text" (the step's one
-    line)}, and "nudged" once it was told to close; None for none, or for a file that is not one."""
+    line)}, "nudged" once it was told to close, and "say" (with "mine" for the user's own) while the line of a Done
+    waits to be typed; None for none, or for a file that is not one."""
     try:
         rec = json.loads((NEEDS / f"{sid}.json").read_text())
     except (OSError, ValueError):
@@ -4807,8 +4808,9 @@ def users_test_on(sid):
 
 def needs_pass():
     """The minute tick's look at the to-dos sessions wait for. A file whose session is gone goes. A session whose to-do was
-    ticked, dropped or left out by any road but `flowkit-start done` is told so (need_over), and its file goes once the
-    line went in. A session that is idle with its to-do open NEED_WAIT minutes after the later of the to-do's writing and
+    ticked, dropped or left out by any road but `flowkit-start done` is told so (need_over), or given the line of a Done
+    that could not be typed at once (`say`, the user's own noted as `done` notes it), and its file goes once the line
+    went in: it has not sat at its prompt since. A session that is idle with its to-do open NEED_WAIT minutes after the later of the to-do's writing and
     its last turn's end, or while the user is away, is told once to close with it, but for one with a test of theirs on
     its devices, which a close would take from them. Each is tried again every minute until the line went in."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -4822,10 +4824,17 @@ def needs_pass():
                 continue
             state = need_state(rec)
             if state != "open":
-                _, refused = send(row, need_over(rec))
+                said = rec.get("say") if state == "ticked" and isinstance(rec.get("say"), str) else None
+                note = told_note(row, said) if said and rec.get("mine") else None
+                _, refused = send(row, said or need_over(rec))
                 print(f"need {rec['name']}: {refused or f'told that it is {state}'}")
                 if not refused:
                     need_put(path.stem, None)
+                    stopped_over(path.stem)
+                    if said and rec.get("mine"):
+                        reach_note(rec["story"], "told", rec["name"], said)
+                elif not refused.startswith("no answer"):
+                    told_drop(note)
                 continue
             if rec.get("nudged") or row.get("status") != "idle":
                 continue
@@ -6935,6 +6944,7 @@ def start(argv):
         _, why = send(row, line)
         if not why:
             need_put(row["sessionId"], None)
+            stopped_over(row["sessionId"])  # a session's Done comes as a line of flowkit's, which the prompt hook leaves
             if not who:
                 reach_note(rec["story"], "told", name, line)
             return out(0, result="told", told=name, text=f"{name} was told", **marked)
@@ -6942,6 +6952,7 @@ def start(argv):
         if not unsure:
             told_drop(note)
         if unsure or why == "busy" or was or board_tick(keys, "untick")["tickError"]:
+            need_put(row["sessionId"], {**rec, "say": line, "mine": not who})  # the minute tick types this line, answer and all
             return out(0, result="ticked", text=f"the to-do was marked done, and {name} is told within a minute or as soon as it takes a "
                        f"line ({NEED_UNTOLD.get(why, why)})", **marked)
         return refuse(NEED_REFUSED, "untold", f"{name} was not told, and the to-do stays open: {NEED_UNTOLD.get(why, why)}")
