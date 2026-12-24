@@ -17,6 +17,7 @@ import ownerCases from './fixtures/owner'
 import refusedRecords from './fixtures/refused-records'
 import requestUrls from './fixtures/request-urls'
 import restartHoldFile from './fixtures/restart-hold'
+import restartReasonsFile from './fixtures/restart-reasons'
 import restoreFile from './fixtures/restore'
 import runningFile from './fixtures/running'
 import testLineCases from './fixtures/test-lines'
@@ -64,6 +65,7 @@ import {
   repliesOf,
   threadOf,
   restartHoldOf,
+  restartReasonsOf,
   freeWatchesOf,
   restoreLine,
   restoreOf,
@@ -754,6 +756,7 @@ test('the export for scripts names each card\'s sessions, the section of its new
     needsYou: [],
     handovers: [],
     restore: null,
+    restartReasons: [],
     todoCheck: null,
     todoWalk: null,
   })
@@ -997,7 +1000,7 @@ test('the export carries the open watches and the capacity of status.json, each 
   // no status.json, one of another version or of another shape: these two keys are not there, the rest is
   for (const status of [undefined, null, 'x', { ...STATUS, version: 2 }, { version: 3 }]) {
     const bare = exportOf(stories(), snap(), { status })
-    expect(Object.keys(bare).sort()).toEqual(['at', 'handovers', 'isAgentsKnown', 'isStoriesKnown', 'loose', 'needsYou', 'restore', 'stories', 'testQueues', 'todoCheck', 'todoWalk', 'version', 'workspaces'])
+    expect(Object.keys(bare).sort()).toEqual(['at', 'handovers', 'isAgentsKnown', 'isStoriesKnown', 'loose', 'needsYou', 'restartReasons', 'restore', 'stories', 'testQueues', 'todoCheck', 'todoWalk', 'version', 'workspaces'])
     expect(bare.stories).toEqual(out.stories)
   }
 })
@@ -2370,6 +2373,25 @@ test('a restart hold that gets the machine ready says how far it is, as handoff 
     saved: { at: 1786698503500, code: null, said: 'it did not end in 120 s' },
   })
   expect(read({ waits: 'x', steps: {}, cost: [], saved: 3 })).toEqual({ ...said, waits: null, steps: null, cost: null, saved: null })
+})
+
+test('why a restart is needed is what the last look in this boot found, as handoff writes it, else an empty list', () => {
+  const read = (more: object, booted?: number) => restartReasonsOf(JSON.stringify({ ...restartReasonsFile, ...more }), booted)
+  const said = [
+    { kind: 'update', why: 'macOS 27.3.1 waits in Software Update', since: 1786406886000 },
+    { kind: 'own', why: 'the network buffers are nearly full', since: 1786698900500 },
+  ]
+  expect([read({}, 1786700099999), read({}, 1786700100000), read({})]).toEqual([said, said, said])
+  expect(read({}, 1786700100001)).toEqual([]) // from before the boot
+  expect(exportOf(stories(), snap(), { restartReasons: said }).restartReasons).toEqual(said)
+  expect([restartReasonsOf(undefined, 1), restartReasonsOf('{', 1), restartReasonsOf('[]', 1)]).toEqual([[], [], []])
+  expect([read({ version: 2 }), read({ at: null }), read({ reasons: {} }), read({ reasons: [] })]).toEqual([[], [], [], []])
+  // a first offer nobody knows; a kind this board does not know goes on as it is; what has no words is no reason
+  const later = { kind: 'later', why: 'something else', since: 1786700000 }
+  expect(read({ reasons: [{ kind: 'update', why: 'macOS 28.0 waits in Software Update', since: null }, later, null, { kind: 'own', why: '' }, { why: 'x' }, { kind: 'own', since: 5 }] })).toEqual([
+    { kind: 'update', why: 'macOS 28.0 waits in Software Update', since: null },
+    { ...later, since: 1786700000000 },
+  ])
 })
 
 // running.json as handoff's tick pass writes it: s3 (c-s3, pid 703) keeps a Monitor with no end and a wakeup that is past

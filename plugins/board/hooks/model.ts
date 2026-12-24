@@ -1868,6 +1868,7 @@ export const restartHoldOf = (text: string | undefined, mtimeMs: number | undefi
 // reads them, never a transcript. Their times are epoch seconds; the board's, epoch milliseconds.
 const RUNNING_VERSION = 1
 const RESTORE_VERSION = 1
+const REASONS_VERSION = 1
 const RESTORE_HOURS = 24
 type Obj = Record<string, unknown>
 const objOf = (v: unknown): Obj => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Obj) : {})
@@ -1884,6 +1885,18 @@ const jsonOf = (text: string | undefined, version: number): Obj => {
   } catch {
     return {}
   }
+}
+
+// capacity/restart-reasons.json, which the tick's pass alone writes (handoff's capacity.py, pass_reasons): why a restart of the
+// machine is needed, `since` in epoch milliseconds, null where nobody knows. None of a file from before the last boot (`booted`).
+export type RestartReason = { kind: string; why: string; since: number | null }
+export const restartReasonsOf = (text: string | undefined, booted: number | undefined): RestartReason[] => {
+  const file = jsonOf(text, REASONS_VERSION)
+  const at = msOfSec(file.at)
+  if (at === null || (booted !== undefined && at < booted) || !Array.isArray(file.reasons)) return []
+  return file.reasons
+    .map(objOf)
+    .flatMap(r => (typeof r.kind === 'string' && typeof r.why === 'string' && r.why !== '' ? [{ kind: r.kind, why: r.why, since: msOfSec(r.since) }] : []))
 }
 
 // How many watches (Monitors, crons, wakeups) alone keep busy a session in a terminal whose turn is
@@ -2057,8 +2070,8 @@ export const watchesLabel = (n: number): string => `free, ${n} ${n === 1 ? 'watc
 // status.json as it was parsed, whatever it holds, requests.json likewise, the pending records of the answer channel, the
 // parked panes, the ticks of a ticks file that could be read, with their times, drops and titles,
 // every test queue, <name>.tests.md, by its name, the retry record and the refusal record of each live session's
-// process by its id, the record of each live session that sits at its prompt, the restart hold, the watches of each
-// session that only keeps watches by its id (freeWatchesOf), and the restore.
+// process by its id, the record of each live session that sits at its prompt, the restart hold, why a restart is needed, the
+// watches of each session that only keeps watches by its id (freeWatchesOf), and the restore.
 export type Beside = {
   workspaces?: readonly string[]
   filed?: ReadonlyMap<string, string>
@@ -2071,6 +2084,7 @@ export type Beside = {
   // handoff's record of each session that sits at its prompt, by its id (stoppedOf)
   stopped?: ReadonlyMap<string, unknown>
   restartHold?: RestartHold | null
+  restartReasons?: readonly RestartReason[]
   free?: ReadonlyMap<string, number>
   restore?: Restore | null
   asked?: readonly unknown[]
@@ -2683,6 +2697,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
           },
         }),
     restore: beside.restore ?? null,
+    restartReasons: beside.restartReasons ?? [],
     todoCheck:
       beside.checks === undefined
         ? null
