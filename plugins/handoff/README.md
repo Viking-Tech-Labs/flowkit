@@ -2302,7 +2302,7 @@ restart-hold on` makes every launch wait for the restart. While `~/.claude/capac
 too, with why `restart hold`; the drain starts none, and `start` says it waits for the hold. So
 "after" ends once the slices running now have closed, and their successors wait in the queue, a
 file that outlives the reboot. The hold's own file does not: once the machine has booted again it
-counts no more and the first tick removes it (logged `restart-hold` void). New in 0.41.0: with a
+counts no more, and a tick removes it as soon as the boot's first pass has read it (logged `restart-hold` void). New in 0.41.0: with a
 `restore_cmd`, the hold after a restart ("After a restart") takes over at once, so the launches
 queued for the restart wait on until the sessions from before it are back, 15 minutes at most;
 without one, or with none of them missing, the queue drains as before.

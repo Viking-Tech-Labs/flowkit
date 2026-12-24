@@ -170,8 +170,8 @@ in `notes` and has `from: "restore"`; other reasons have no `from`.
 `~/.claude/capacity/restart-hold` (under `$CLAUDE_CONFIG_DIR` when that is set), JSON with `at`
 (epoch seconds) and `by`. While it is younger than the last boot, the gate queues every launch,
 a chain's next slice and a watch's launch too, with why `restart hold`; the drain starts none and
-`flowkit-capacity start` exits 11. Once the machine has booted again it counts no more, and the
-first tick removes it; new in `handoff` 0.41.0, with a `restore_cmd` the hold after a restart
+`flowkit-capacity start` exits 11. Once the machine has booted again it counts no more, and a
+tick removes it as soon as the boot's first pass has read it; new in `handoff` 0.41.0, with a `restore_cmd` the hold after a restart
 ([below](#after-a-restart-restore)) holds the queue from then on, under its own rule. Read the file to
 know that a restart is planned; write it only through the command. New in `handoff` 0.41.0: every
 `off` also writes `~/.claude/capacity/restart-hold-off`, `{"at": <epoch seconds>, "by": "<who>",
