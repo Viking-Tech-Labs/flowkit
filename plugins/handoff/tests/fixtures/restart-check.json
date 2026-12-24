@@ -4,6 +4,103 @@
   "verdict": "after",
   "until": 1796702700.0,
   "hold": null,
+  "cost": {
+    "level": "work",
+    "text": "real work is lost: \"Run the E2E suite\", 40 minutes in, would have to start over (demo-s2), and 2 more; 2 sessions are cut off and carry on by themselves (demo-coord, demo-s2); 1 loses its open question (asker); 4 need you after it (bg-1, idle-1, loose-1, side-1); 2 commands under 10 minutes old start over",
+    "cut": [
+      {
+        "name": "asker",
+        "sessionId": "aaaaaaaa-2222-2222-2222-222222222222",
+        "kind": "one-off",
+        "what": "question"
+      },
+      {
+        "name": "demo-coord",
+        "sessionId": "cccccccc-2222-2222-2222-222222222222",
+        "kind": "coordinator",
+        "what": "turn"
+      },
+      {
+        "name": "demo-s2",
+        "sessionId": "dddddddd-2222-2222-2222-222222222222",
+        "kind": "slice",
+        "what": "turn"
+      }
+    ],
+    "lost": [
+      {
+        "name": "demo-s2",
+        "sessionId": "dddddddd-2222-2222-2222-222222222222",
+        "kind": "slice",
+        "what": "command",
+        "title": "Run the E2E suite",
+        "since": 1796697600.0,
+        "why": "\"Run the E2E suite\", 40 minutes in, would have to start over"
+      },
+      {
+        "name": "demo-coord",
+        "sessionId": "cccccccc-2222-2222-2222-222222222222",
+        "kind": "coordinator",
+        "what": "agent",
+        "title": "Review the diff",
+        "since": 1796699280.0,
+        "why": "the agent \"Review the diff\", 12 minutes in, would have to start over"
+      },
+      {
+        "name": "demo-s3",
+        "sessionId": "00000000-2222-2222-2222-222222222222",
+        "kind": "one-off",
+        "what": "command",
+        "title": "Build it all",
+        "since": 1796699700.0,
+        "why": "\"Build it all\", 5 minutes in, would have to start over"
+      },
+      {
+        "name": "late-s1",
+        "sessionId": null,
+        "kind": "launch",
+        "what": "launch",
+        "title": "the launch",
+        "since": 1796699880.0,
+        "why": "the launch, which is in no queue, would have to be started again"
+      },
+      {
+        "name": "demo-s2",
+        "sessionId": "dddddddd-2222-2222-2222-222222222222",
+        "kind": "slice",
+        "what": "command",
+        "title": "npm run types",
+        "since": 1796699990.0,
+        "why": "\"npm run types\", under a minute in, would have to start over"
+      }
+    ],
+    "byHand": [
+      {
+        "name": "bg-1",
+        "sessionId": "99999999-2222-2222-2222-222222222222",
+        "kind": "one-off",
+        "why": "it runs in the background"
+      },
+      {
+        "name": "idle-1",
+        "sessionId": "77777777-2222-2222-2222-222222222222",
+        "kind": "one-off",
+        "why": "its login expired at 01:57"
+      },
+      {
+        "name": "loose-1",
+        "sessionId": "88888888-2222-2222-2222-222222222222",
+        "kind": "one-off",
+        "why": "it runs in no tmux pane"
+      },
+      {
+        "name": "side-1",
+        "sessionId": "eeeeeeee-2222-2222-2222-222222222222",
+        "kind": "one-off",
+        "why": "its login expired at 01:57"
+      }
+    ]
+  },
   "sessions": [
     {
       "name": "asker",
@@ -40,6 +137,11 @@
         {
           "kind": "note",
           "why": "demo-coord is cut off mid-turn; the restore tells it to carry on",
+          "until": null
+        },
+        {
+          "kind": "note",
+          "why": "demo-coord: the agent \"Review the diff\", 12 minutes in, would have to start over",
           "until": null
         }
       ]
@@ -93,12 +195,22 @@
         },
         {
           "kind": "note",
-          "why": "demo-s2: 1 background command stop; the restore tells it to re-arm them",
+          "why": "simulator (held by demo-s2) stops: what runs on it does not come back",
           "until": null
         },
         {
           "kind": "note",
-          "why": "simulator (held by demo-s2) stops: what runs on it does not come back",
+          "why": "demo-s2: \"Start Metro\", 48 minutes old, stops (it uses next to no CPU: a wait, a server, or work done elsewhere)",
+          "until": null
+        },
+        {
+          "kind": "note",
+          "why": "demo-s2: \"Run the E2E suite\", 40 minutes in, would have to start over",
+          "until": null
+        },
+        {
+          "kind": "note",
+          "why": "demo-s2: \"npm run types\", under a minute in, would have to start over",
           "until": null
         }
       ]
@@ -165,6 +277,12 @@
   ],
   "notes": [
     {
+      "kind": "note",
+      "why": "real work is lost: \"Run the E2E suite\", 40 minutes in, would have to start over (demo-s2), and 2 more; 2 sessions are cut off and carry on by themselves (demo-coord, demo-s2); 1 loses its open question (asker); 4 need you after it (bg-1, idle-1, loose-1, side-1); 2 commands under 10 minutes old start over",
+      "until": null,
+      "from": "cost"
+    },
+    {
       "kind": "step",
       "why": "release your test hold (backend): flowkit-capacity release --for me",
       "until": null
@@ -179,6 +297,22 @@
       "why": "tmux's save is not checked: capacity.conf names no restore_check",
       "until": null,
       "from": "restore"
+    },
+    {
+      "kind": "note",
+      "why": "demo-s3: \"Build it all\", 5 minutes in, would have to start over",
+      "until": null
+    },
+    {
+      "kind": "note",
+      "why": "the login of 2 sessions expired at 01:57: type /login in one of them (idle-1) before the restart",
+      "until": null,
+      "from": "login"
+    },
+    {
+      "kind": "note",
+      "why": "files under /private/tmp go with a restart, every session's scratchpad among them",
+      "until": null
     }
   ]
 }

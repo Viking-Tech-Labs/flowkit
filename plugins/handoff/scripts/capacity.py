@@ -42,6 +42,13 @@ ALREADY = 19  # the gate's exit code for a launch that waits in the queue alread
 RESTART_AFTER = 20  # restart-check's exit code when something should end, or be done, before a restart (safe now is 0)
 RESTART_UNKNOWN = 21  # restart-check's exit code when `claude agents` did not answer
 RESTART_VERSION = 1  # restart-check --json's schema
+LOST_AFTER = 10 * 60  # seconds a command, an agent or a workflow has run from which on its end is real work lost (restart-check's cost)
+FORKS_BACK = 3600  # seconds before a shell's start that a subagent's call for it is looked for: a permission prompt may have waited
+NAMED = 5  # the most sessions the cost's sentence names of one kind
+LOGIN_SOON = 12 * 3600  # seconds before a login ends from which on restart-check says so
+LOGIN_KEEP = 10 * 60  # seconds an answer about a login is kept
+LOGIN_AGAIN = 60  # seconds one is that says it is out or soon out, or says nothing: a /login shows a minute later
+LOGIN_WAIT = 5  # seconds `claude auth status` has to answer
 NEXT_SLICE = "a slice's close starts the next one: hold launches first (flowkit-capacity restart-hold on)"
 WORK = {"monitor": ("Monitor", "Monitors"), "bash": ("background command", "background commands"),
         "agent": ("background agent", "background agents"), "workflow": ("workflow", "workflows"), "cron": ("cron", "crons"),
@@ -78,6 +85,9 @@ BOOT_HOLD = 15 * 60  # seconds after a boot's first pass that launches wait at m
 RESTORE_ENV = ("HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TMUX_TMPDIR", "SSH_AUTH_SOCK", "TZ", "CLAUDE_CONFIG_DIR", "LANG")
 PLUGIN_BIN = re.compile(r"/plugins/cache/.*/bin/*$")  # a plugin's own bin folder on a session's PATH (backend.cleaned's)
 SHELL_CHILD = re.compile(r"/shell-snapshots/snapshot-")  # a shell Claude Code runs a Bash command or a Monitor in
+TASK_OUTPUT = re.compile(r"/tasks/([^/]+)\.output\b")  # where a Bash command's shell writes, by its task id; a Monitor's writes to a pipe
+UNPLAIN = re.compile(r"\\[0-7]{3}|\\M[-^].|[^A-Za-z0-9]")  # what a command's text and ps's line for its shell differ in: quotes,
+# spaces, and the bytes ps writes as `\012` or `\M-b`
 ITEM = re.compile(r"^(?P<name>[^=\s]+)=(?P<tree>.+?)(?::(?P<slices>\d+)(?::(?P<needs>[A-Za-z0-9._+,-]*)"
                   r"(?::(?P<kind>[A-Za-z0-9][A-Za-z0-9._-]*))?)?)?$")
 TO_TEST = re.compile(r"\bto test\b", re.I)  # how a test-queue state said it waited on the user up to 0.34.0 (the report's old log)
@@ -3048,8 +3058,10 @@ def restart_check(rows, me, t=None):
     one-off for its turn (now + 10 min), and, without the restart hold, asks for the hold, since its
     close starts the next slice; with the hold its own end is all it waits for. A busy session whose
     last turn ended and that has background work open waits for nothing: the work is its note.
+    What a restart costs now, whatever the verdict, is `cost` (restart_cost()), and its sentence a
+    note from: "cost"; there the asking session's commands and agents count too, its turn does not.
     Returns {version, at, verdict (safe, after, or unknown when `claude agents` did not answer),
-    until (after's latest wait), hold, sessions, notes}."""
+    until (after's latest wait), hold, cost, sessions, notes}."""
     t = now() if t is None else t
     cfg = load_config()
     hold = restart_hold()
@@ -3058,18 +3070,20 @@ def restart_check(rows, me, t=None):
     log_events = events()
     med, began = medians(log_events), {s["name"]: s["t"] for s in starts(log_events)}
     tx = transcript_reader()
-    found, holders_of, notes = [], {}, []
+    found, holders_of, notes, live, launches = [], {}, [], [], []
+    queue = entries() + [e for e in entries(True) if not pid_alive(e["flight"].get("pid"))]
+    flying = {str(e["flight"].get("pid")) for e in entries(True)}
 
     def ends(start, tree):
         span = med.get(main_checkout(tree), cfg["slice_minutes"] * 60) if tree else cfg["slice_minutes"] * 60
         return start + span if start + span > t else t + OVERDUE
 
-    def add(row, kind, why, until=None):
-        (row["reasons"] if row is not None else notes).append({"kind": kind, "why": why, "until": until})
+    def add(row, kind, why, until=None, **more):
+        (row["reasons"] if row is not None else notes).append({"kind": kind, "why": why, "until": until, **more})
 
     for r in rows or []:
         sid = r.get("sessionId")
-        if not r.get("pid") or sid == me.get("sessionId"):
+        if not r.get("pid"):
             continue
         name = r.get("name") or sid[:8]
         kind = role_of(name, members, coords)
@@ -3078,9 +3092,15 @@ def restart_check(rows, me, t=None):
         lines = tx.since(path, started) if path else []
         work = tx.open_work(tx.background(lines), t)
         info = session_file(r["pid"])
+        turn = r.get("status") == "busy" and not (work and tx.reply(lines))
+        live.append({"name": name, "sessionId": sid, "kind": kind, "pid": r["pid"], "status": r.get("status"),
+                     "what": "turn" if turn else "question" if r.get("status") == "waiting" else None, "path": path, "work": work,
+                     "calls": tx.calls(lines), "background": r.get("kind") == "background", "nowhere": bool(info) and not info.get("tmux")})
+        if sid == me.get("sessionId"):
+            continue
         row = holders_of[sid] = {"name": name, "sessionId": sid, "pane": info.get("tmux") or None, "kind": kind, "reasons": []}
         found.append(row)
-        if r.get("status") == "busy" and not (work and tx.reply(lines)):
+        if turn:
             if kind == "slice":
                 end = ends(began.get(name) or started or t, toplevel(r["cwd"]) if r.get("cwd") else "")
                 add(row, "wait", f"{name} closes about {clock(end)}", end)
@@ -3092,8 +3112,8 @@ def restart_check(rows, me, t=None):
                 add(row, "note", f"{name} is cut off mid-turn; the restore tells it to carry on")
         elif r.get("status") == "waiting":
             add(row, "note", f"{name} waits on you: its open prompt is lost; answer it first if it matters")
-        if work:
-            add(row, "note", f"{name}: {work_words(work)} stop; the restore tells it to re-arm them")
+        if any(w[0] in WATCHES for w in work):
+            add(row, "note", f"{name}: {work_words([w for w in work if w[0] in WATCHES])} stop; the restore tells it to re-arm them")
         if kind == "reporter":
             continue
         if r.get("kind") == "background":
@@ -3101,13 +3121,16 @@ def restart_check(rows, me, t=None):
                              f"cd {shlex.quote(r.get('cwd') or '.')} && claude --bg --resume {sid}")
         elif info and not info.get("tmux"):
             add(row, "note", f"{name} is in no tmux pane: not in the tmux restore")
-    alive = [m for m in markers() if m["alive"]]
+    alive, spawns = [m for m in markers() if m["alive"]], spawning()
     for m in alive:
         name = m.get("name") or f"flowkit-spawn pid {m['pid']}"
         try:
-            end = ends(m["path"].stat().st_mtime, m.get("tree") or "")
+            began_at = m["path"].stat().st_mtime
+            end = ends(began_at, m.get("tree") or "")
         except OSError:
-            end = t + OVERDUE
+            began_at, end = None, t + OVERDUE
+        if m["pid"] not in flying and "--from-queue" not in spawns.get(int(m["pid"]), []):
+            launches.append((name, began_at))
         row = holders_of[f"{LAUNCH}{m['pid']}"] = {"name": name, "sessionId": None, "pane": None, "kind": "launch",
                                                     "reasons": []}
         found.append(row)
@@ -3115,10 +3138,13 @@ def restart_check(rows, me, t=None):
         if m.get("story") and not hold:
             add(row, "step", NEXT_SLICE)
     marked = {m["pid"] for m in alive}
-    for pid, words in spawning().items():
+    table = processes()
+    for pid, words in spawns.items():
         if str(pid) in marked or "--dry-run" in words:
             continue
         name = words[words.index("--name") + 1] if "--name" in words[:-1] else f"flowkit-spawn pid {pid}"
+        if str(pid) not in flying and "--from-queue" not in words:
+            launches.append((name, t - table[pid][1] if pid in (table or {}) else None))
         row = {"name": name, "sessionId": None, "pane": None, "kind": "launch", "reasons": []}
         found.append(row)
         add(row, "wait", f"{name}'s launch, about {clock(t + OVERDUE)}: "
@@ -3135,7 +3161,6 @@ def restart_check(rows, me, t=None):
         if lease["session"] not in (ME, me.get("sessionId")):
             add(holders_of.get(lease["session"]), "note",
                 f"{n} (held by {lease.get('name') or lease['session']}) stops: what runs on it does not come back")
-    queue = entries() + [e for e in entries(True) if not pid_alive(e["flight"].get("pid"))]
     open_watches = watches()
     if queue or open_watches:
         said = [f"{len(open_watches)} {'watch' if len(open_watches) == 1 else 'watches'} open" if open_watches else "",
@@ -3143,11 +3168,347 @@ def restart_check(rows, me, t=None):
         add(None, "note", f"{', '.join(filter(None, said))}: they go on after login once the tick runs and, with "
                           f"driver=tmux, a tmux server is up")
     notes += restore_reasons(cfg.get("restore_check"), t)
+    asked = "claude agents" if rows is None else "ps" if table is None else ""  # what did not answer
+    cost, said = restart_cost(live, launches, leased, table or {}, bool(cfg.get("restore_cmd")), me.get("sessionId"), asked, t)
+    for sid, why, more in said:
+        add(holders_of.get(sid), "note", why, **more)
+    if live and sys.platform == "darwin":
+        add(None, "note", "files under /private/tmp go with a restart, every session's scratchpad among them")
+    notes.insert(0, {"kind": "note", "why": cost["text"], "until": None, "from": "cost"})
     due = [x for row in found for x in row["reasons"] if x["kind"] != "note"] + [x for x in notes if x["kind"] != "note"]
     verdict = "unknown" if rows is None else "after" if due else "safe"
     return {"version": RESTART_VERSION, "at": t, "verdict": verdict,
             "until": max([x["until"] for x in due if x["until"]] or [t]) if verdict == "after" else None,
-            "hold": hold, "sessions": sorted(found, key=lambda row: row["name"]), "notes": notes}
+            "hold": hold, "cost": cost, "sessions": sorted(found, key=lambda row: row["name"]), "notes": notes}
+
+
+def restart_cost(live, launches, held, table, restores, asker, unknown, t):
+    """What a restart now would cost, read from what restart_check() found: `live`, the sessions with
+    their open work and calls; `launches`, the flowkit-spawns in no queue ((name, since)); `held`, the
+    leases that count; `table`, processes(); whether a restore_cmd brings sessions back (`restores`);
+    `asker`, the session asking, whose own turn is not counted; and what did not answer (`unknown`).
+    Returns (cost, notes): cost is {level, text, cut, lost, byHand}. `cut`: the sessions in the middle
+    of a turn or at an open question that come back by themselves. `lost`: what would have to start
+    over, the longest first: a command that works (commands()), an agent, a workflow, a launch, what
+    is staged for the user's test. `byHand`: the sessions, idle ones too, that need the user after it;
+    a reporter for its login alone, since its story's next launch starts one. `level`: `work` with
+    something lost that has run LOST_AFTER, a launch or staged devices; else `cut` with anything in
+    the lists, else `none`; `unknown` when something did not answer. notes are (session id or None, why,
+    more) for each lost thing, each command that only waits or serves, and each login (logins())."""
+    lost, notes = [], []
+
+    def lose(s, what, title, since):
+        lost.append({**{k: s[k] for k in ("name", "sessionId", "kind")}, "what": what, "title": title, "since": since})
+
+    for s, title, since, works in commands(live, table, t):
+        if works:
+            lose(s, "command", title, since)
+        else:
+            notes.append((s["sessionId"], f"{s['name']}: {quoted(title)}, {lasted(t - since)} old, stops (it uses next to no CPU: "
+                                          f"a wait, a server, or work done elsewhere)", {}))
+    for s in live:
+        tasks, running = s["calls"]
+        for what, task, since, _ in s["work"]:
+            if what in ("agent", "workflow"):
+                lose(s, what, one_line(tasks.get(task, {}).get("title")) or f"{'an' if what == 'agent' else 'a'} {what}", since or t)
+        for call in running if s["what"] == "turn" else ():
+            if call["tool"] in ("Agent", "Task"):
+                lose(s, "agent", one_line(call["title"]) or "an agent", call["at"] or t)
+    for name, since in launches:
+        lose({"name": name, "sessionId": None, "kind": "launch"}, "launch", "the launch", since)
+    staged_by = {}
+    for n, lease in sorted(held.items()):
+        if lease["session"] != ME and with_user(lease, t):
+            staged_by.setdefault(lease["session"], []).append((n, lease))
+    for sid, own in staged_by.items():
+        lease, tests = own[0][1], on_devices(own[0][1])
+        name = lease.get("name") or sid
+        s = next((s for s in live if s["sessionId"] == sid), {"name": name, "sessionId": sid, "kind": role_of(name, stories()[0], coordinators())})
+        lose(s, "staged", first_of(tests) if tests else ", ".join(n for n, _ in own), lease.get("readyAt") or lease.get("taken"))
+    lost.sort(key=lambda x: x["since"] or t)
+    for x in lost:
+        x["why"] = lost_words(x, t)
+        if x["what"] != "launch":  # its own wait says so
+            notes.append((x["sessionId"], f"{x['name']}: {x['why']}", {}))
+    out, said = logins(live, t)
+    cut, by_hand = [], []
+    for s in sorted(live, key=lambda s: s["name"]):
+        where = "it runs in the background" if s["background"] else "it runs in no tmux pane" if s["nowhere"] else \
+            "" if restores else "capacity.conf names no restore_cmd"
+        why = "; ".join(filter(None, ["" if s["kind"] == "reporter" else where, out.get(s["sessionId"])]))
+        who = {k: s[k] for k in ("name", "sessionId", "kind")}
+        if why:
+            by_hand.append({**who, "why": why})
+        elif s["what"] and s["sessionId"] != asker and not where:
+            cut.append({**who, "what": s["what"]})
+    heavy = [x for x in lost if x["what"] in ("launch", "staged") or t - x["since"] >= LOST_AFTER]
+    level = "unknown" if unknown else "work" if heavy else "cut" if cut or lost or by_hand else "none"
+    text = f"not known ({unknown} did not answer)" if unknown else cost_text(heavy, cut, lost, by_hand, t)
+    return {"level": level, "text": text, "cut": cut, "lost": lost, "byHand": by_hand}, notes + said
+
+
+def lost_words(x, t):
+    """What becomes of an entry of the cost's `lost`, without its session's name."""
+    if x["what"] == "launch":
+        return "the launch, which is in no queue, would have to be started again"
+    if x["what"] == "staged":
+        return f"what is staged for your test ({x['title']}) would have to be set up again"
+    title = quoted(x["title"])
+    named = f"the {x['what']} " if x["what"] != "command" and title != x["title"] else ""
+    return f"{named}{title}, {lasted(t - x['since'])} in, would have to start over"
+
+
+def cost_text(heavy, cut, lost, by_hand, t):
+    """The cost in one sentence, restart-check's first line after `Restart: `: what has run long enough
+    to be real work (`heavy`, of `lost`) with the longest named, then who is cut off, who loses a
+    question, who needs the user, and what else starts over; `nothing is lost` with none of them."""
+    parts, counted = [], []
+
+    def sessions(group):
+        """`3 sessions`; the noun once in the sentence."""
+        counted.append(group)
+        return f"{len(group)}" + ("" if len(counted) > 1 else " session" if len(group) == 1 else " sessions")
+
+    def named(group):
+        names = [s["name"] for s in group]
+        return f"({', '.join(names[:NAMED])}{f' and {len(names) - NAMED} more' if len(names) > NAMED else ''})"
+
+    if heavy:
+        parts.append(f"real work is lost: {heavy[0]['why']} ({heavy[0]['name']})" + (f", and {len(heavy) - 1} more" if heavy[1:] else ""))
+    turns, asks = ([s for s in cut if s["what"] == what] for what in ("turn", "question"))
+    if turns:
+        parts.append(f"{sessions(turns)} {'are cut off and carry on by themselves' if turns[1:] else 'is cut off and carries on by itself'} {named(turns)}")
+    if asks:
+        parts.append(f"{sessions(asks)} {'lose their open questions' if asks[1:] else 'loses its open question'} {named(asks)}")
+    if by_hand:
+        parts.append(f"{sessions(by_hand)} {'need' if by_hand[1:] else 'needs'} you after it {named(by_hand)}")
+    young = [x["what"] for x in lost if all(x is not h for h in heavy)]
+    if young:
+        kinds = [f"{young.count(what)} {what}{'s' if young.count(what) > 1 else ''}" for what in ("command", "agent", "workflow") if what in young]
+        parts.append(f"{' and '.join([', '.join(kinds[:-1]), kinds[-1]] if kinds[1:] else kinds)} under {LOST_AFTER // 60} minutes old "
+                     f"start{'' if young[1:] else 's'} over")
+    return "; ".join(parts) or "nothing is lost"
+
+
+def quoted(title):
+    """A title in quotes, but for the words that stand where there is none (`a command`, `an agent`)."""
+    return title if title in ("a command", "an agent", "a workflow") else f'"{title}"'
+
+
+def lasted(seconds):
+    """How long something has run: `under a minute`, `40 minutes`, from two hours on `11 hours`."""
+    minutes = int(seconds // 60)
+    if minutes >= 120:
+        return f"{minutes // 60} hours"
+    return "under a minute" if minutes < 1 else f"{minutes} minute{'' if minutes == 1 else 's'}"
+
+
+def commands(live, table, t):
+    """The shell commands of the live sessions and their subagents, in the foreground or not, from
+    `table` (processes()): [(the session's entry of `live`, its title, when it started, whether it works)].
+    A shell Claude Code started (SHELL_CHILD) is a child of the session's process. Not a Monitor's, whose
+    stdout is a pipe (outputs()): the restore has it armed again; nor the one this process runs in. A
+    command works when its process tree, the children that ended too, used a CPU second for each
+    minute of its age, its first minute a whole one: a test run or a build does, a wait or a dev server
+    does not. Its title is the call's description, else its command's first characters: the call
+    whose task id its stdout names, else the one with no result yet whose text the shell runs."""
+    children, above, pid = {}, set(), os.getpid()
+    for each, (parent, *_) in table.items():
+        children.setdefault(parent, []).append(each)
+    while pid in table and pid not in above:
+        above.add(pid)
+        pid = table[pid][0]
+    found = [(s, pid) for s in live for pid in children.get(s["pid"], []) if SHELL_CHILD.search(table[pid][3]) and pid not in above]
+    where, forks, out = outputs([pid for _, pid in found]), {}, []
+
+    def tree(pid):
+        return [pid] + [p for child in children.get(pid, []) if child != pid for p in tree(child)]
+
+    for s, pid in found:
+        if where is not None and pid not in where:
+            continue  # it ended meanwhile
+        task = TASK_OUTPUT.search(where[pid]) if where is not None else None
+        if where is not None and not task:
+            continue
+        _, age, _, line = table[pid]
+        call = call_of(s["calls"], task and task.group(1), line)
+        if call is None and s["path"]:
+            if s["sessionId"] not in forks:
+                forks[s["sessionId"]] = fork_calls(s["path"], t - max(table[p][1] for x, p in found if x is s) - FORKS_BACK)
+            call = call_of(forks[s["sessionId"]], task and task.group(1), line)
+        title = one_line(call["title"]) or one_line(call["command"], 60) if call else ""
+        out.append((s, title or "a command", t - age, sum(table[p][2] + ended_cpu(p) for p in tree(pid)) >= max(age, 60) / 60))
+    return out
+
+
+def call_of(calls, task, line):
+    """Of transcripts.py's calls(), the one a shell runs: its task's, else the one still running whose text is
+    in the shell's own command line, the longest such; None for none."""
+    tasks, running = calls
+    if task in tasks:
+        return tasks[task]
+    text, fits = UNPLAIN.sub("", line), []
+    for call in running:
+        own = UNPLAIN.sub("", call["command"])
+        if call["tool"] == "Bash" and own and own in text:
+            fits.append((len(own), call))
+    return max(fits, key=lambda fit: fit[0])[1] if fits else None
+
+
+def fork_calls(path, start):
+    """calls() of the subagents of the session whose transcript is `path`, of what they wrote since `start`."""
+    tx, tasks, running = transcript_reader(), {}, []
+    for file in (path.with_suffix("") / "subagents").rglob("*.jsonl"):
+        with contextlib.suppress(OSError):
+            if file.stat().st_mtime >= start:
+                own = tx.calls(tx.since(file, start))
+                tasks.update(own[0])
+                running += own[1]
+    return tasks, running
+
+
+def outputs(pids):
+    """{pid: what its stdout is}, a file's path or a pipe's name, for those of `pids` that still run: from lsof
+    on macOS, /proc elsewhere. None when lsof does not answer. FLOWKIT_CAPACITY_STDOUT names a file
+    (`pid path` lines) that stands in for both in tests."""
+    if os.environ.get("FLOWKIT_CAPACITY_STDOUT"):
+        lines = Path(os.environ["FLOWKIT_CAPACITY_STDOUT"]).read_text().splitlines()
+        return {int(pid): path for pid, path in (line.split(None, 1) for line in lines)}
+    out = {}
+    if sys.platform != "darwin":
+        for pid in pids:
+            with contextlib.suppress(OSError):
+                out[pid] = os.readlink(f"/proc/{pid}/fd/1")
+    elif pids:
+        try:
+            text = subprocess.run(["lsof", "-a", "-p", ",".join(map(str, pids)), "-d", "1", "-Fn"], stdin=subprocess.DEVNULL,
+                                  capture_output=True, text=True, errors="replace", timeout=5).stdout
+        except (OSError, subprocess.SubprocessError):
+            return None
+        pid = None
+        for line in text.splitlines():
+            if line[:1] == "p":
+                pid = int(line[1:])
+            elif line[:1] == "n":
+                out[pid] = line[1:]
+    return out
+
+
+def ended_cpu(pid):
+    """The CPU seconds the ended children of a running process used, which ps does not count: a suite that
+    runs a process per module shows next to none of its own. From the kernel: proc_pid_rusage on macOS,
+    /proc/<pid>/stat elsewhere; 0 when it does not say, and for the made-up processes of a test."""
+    if os.environ.get("FLOWKIT_CAPACITY_SHELLS"):
+        return 0.0
+    try:
+        if sys.platform != "darwin":
+            fields = Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()  # from the third on: cutime, cstime
+            return (int(fields[13]) + int(fields[14])) / os.sysconf("SC_CLK_TCK")
+        import ctypes
+        ask, unit = usage_call()
+        info = (ctypes.c_uint64 * 18)()  # rusage_info_v1: a uuid of two, then 16 counters, the children's time the 11th and 12th
+        return 0.0 if ask(pid, 1, info) else (info[12] + info[13]) * unit
+    except (ImportError, OSError, AttributeError, ValueError, IndexError):
+        return 0.0
+
+
+@functools.lru_cache(None)
+def usage_call():
+    """macOS's proc_pid_rusage, and the seconds in one of the units its times are in."""
+    import ctypes
+    lib, base = ctypes.CDLL(None), (ctypes.c_uint32 * 2)()
+    lib.proc_pid_rusage.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
+    lib.mach_timebase_info(base)
+    return lib.proc_pid_rusage, base[0] / base[1] / 1e9
+
+
+def logins(live, t):
+    """What the logins of the live sessions mean for a restart now: ({session id: why it needs the user
+    after it}, for each whose login is out, and the notes). A session's login is the CLAUDE_CONFIG_DIR
+    its start kept in flowkit/sessions.json (backend.register()'s `config`); of a session with none there
+    (started before 0.56.0, or outside tmux) nothing is claimed. One note for each login that is out or
+    ends within LOGIN_SOON, since one /login serves every session on it."""
+    try:
+        entries = json.loads((claude_dir() / "flowkit" / "sessions.json").read_text())["sessions"]
+    except (OSError, ValueError, KeyError, TypeError):
+        entries = None
+    on, out, notes = {}, {}, []
+    for s in live:
+        entry = entries.get(s["sessionId"]) if isinstance(entries, dict) else None
+        if isinstance(entry, dict) and isinstance(entry.get("config", 0), (str, type(None))):
+            on.setdefault(entry["config"], []).append(s)
+    for config, (gone, ends) in login_answers(list(on), t).items():
+        if not gone and (ends is None or ends - t > LOGIN_SOON):
+            continue
+        state = "is out" if ends is None or gone and ends > t else f"{'expired' if gone else 'expires'} at {when(ends)}"
+        if gone:
+            out.update({s["sessionId"]: f"its login {state}" for s in on[config]})
+        first = min(on[config], key=lambda s: (s["background"] or s["nowhere"], s["status"] != "idle", s["name"]))["name"]
+        whose, where = (f"{len(on[config])} sessions", f"one of them ({first})") if on[config][1:] else (first, "it")
+        notes.append((None, f"the login of {whose} {state}: type /login in {where} before the restart", {"from": "login"}))
+    return out, notes
+
+
+def login_answers(configs, t):
+    """{CLAUDE_CONFIG_DIR as spelled, None for unset: (whether that login is out, when it ends or None)}, from
+    `claude auth status --json` asked for each side by side, LOGIN_WAIT seconds at most; one that gives no
+    answer is left out. Out is a login that has ended, or `loggedIn` false where its account file names an
+    account: it is false too for a session on an API key that this process does not have. Of an
+    answer `loggedIn` and `loginExpiresAt` alone are read and kept, in capacity/login-check.json, for
+    LOGIN_KEEP; one that says out, soon out or nothing for LOGIN_AGAIN."""
+    def ends(a):
+        with contextlib.suppress(ValueError):
+            return datetime.fromisoformat(str(a["loginExpiresAt"]).replace("Z", "+00:00")).timestamp()
+
+    def fresh(a):
+        good = a["loggedIn"] is True and (ends(a) is None or ends(a) - t > LOGIN_SOON)
+        return 0 <= t - a["at"] < (LOGIN_KEEP if good else LOGIN_AGAIN)
+
+    path = state_dir() / "login-check.json"
+    try:
+        answers = {a["config"]: a for a in json.loads(path.read_text())["answers"] if fresh(a)}
+    except (OSError, ValueError, KeyError, TypeError):
+        answers = {}
+    asked, deadline = {}, time.monotonic() + LOGIN_WAIT
+    for config in configs:
+        if config not in answers:
+            env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
+            with contextlib.suppress(OSError):
+                asked[config] = subprocess.Popen(["claude", "auth", "status", "--json"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                                 stderr=subprocess.DEVNULL, text=True, start_new_session=True, cwd=str(Path.home()),
+                                                 env=env if config is None else {**env, "CLAUDE_CONFIG_DIR": config})
+    for config, proc in asked.items():
+        said = {}
+        try:
+            said = json.loads(proc.communicate(timeout=max(deadline - time.monotonic(), 0.1))[0])
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(OSError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            with contextlib.suppress(subprocess.TimeoutExpired, OSError, ValueError):
+                proc.communicate(timeout=1)
+        except ValueError:
+            pass
+        said = said if isinstance(said, dict) else {}
+        answers[config] = {"config": config, "at": t, "loggedIn": said.get("loggedIn"), "loginExpiresAt": said.get("loginExpiresAt")}
+    if asked:
+        with contextlib.suppress(OSError):
+            write_json(path, {"answers": list(answers.values())})
+    found = {}
+    for config in configs:
+        a = answers.get(config) or {"loggedIn": None}
+        if isinstance(a["loggedIn"], bool):
+            over = ends(a) is not None and ends(a) <= t
+            found[config] = over or a["loggedIn"] is False and has_account(config), ends(a)
+    return found
+
+
+def has_account(config):
+    """Whether the account file of a login names an account: .claude.json in its CLAUDE_CONFIG_DIR, in the
+    home folder for None (handoff.py's account_file())."""
+    try:
+        return bool(json.loads((Path(config or Path.home()) / ".claude.json").read_text()).get("oauthAccount"))
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def restore_reasons(command, t):
@@ -3202,23 +3563,16 @@ def restore_reasons(command, t):
 
 
 def restart_lines(data):
-    """restart-check's text: the verdict line, its waits without their own times and the latest
-    time once at its end, then each wait (the soonest first), step and note, once each."""
-    reasons = [x for row in data["sessions"] for x in row["reasons"]] + data["notes"]
+    """restart-check's text: the cost's sentence, then each wait (the soonest first), step and note,
+    once each."""
+    reasons = [x for row in data["sessions"] for x in row["reasons"]] + [x for x in data["notes"] if x.get("from") != "cost"]
     order = sorted((x for x in reasons if x["kind"] == "wait"), key=lambda x: x["until"] or 0)
     order += [x for x in reasons if x["kind"] == "step"] + [x for x in reasons if x["kind"] == "note"]
     said = []
     for x in order:
         if (x["kind"], x["why"]) not in said:
             said.append((x["kind"], x["why"]))
-    if data["verdict"] == "unknown":
-        head = "Restart: unknown (claude agents did not answer)"
-    elif data["verdict"] == "safe":
-        head = "Restart: safe now"
-    else:
-        waits = (re.sub(r",? about \d\d:\d\d", "", why) if kind == "wait" else why for kind, why in said if kind != "note")
-        head = f"Restart: after {'; '.join(waits)}, about {clock(data['until'])}"
-    return [head, *(f"{kind} · {why}" for kind, why in said)]
+    return [f"Restart: {data['cost']['text']}", *(f"{kind} · {why}" for kind, why in said)]
 
 
 def running_path():
@@ -3261,25 +3615,47 @@ def transcript_path(sid):
     return Path(max(found)[1]) if found else None
 
 
-def shells():
-    """{a process's pid: how many shells it runs now}: Claude Code runs a Bash command and a Monitor's
-    script as a shell that sources its snapshot (SHELL_CHILD), a child of the session's process,
-    whether the session or one of its subagents started it. None when ps does not answer.
-    FLOWKIT_CAPACITY_SHELLS names a file whose text (`pid ppid command` lines) stands in for ps's
-    in tests."""
+def processes():
+    """{pid: (its parent, seconds since its start, CPU seconds it used, its command line)} for every
+    process now; None when ps does not answer. FLOWKIT_CAPACITY_SHELLS names a file whose text (`pid
+    ppid etime time command` lines) stands in for ps's in tests."""
     try:
         if os.environ.get("FLOWKIT_CAPACITY_SHELLS"):
             text = Path(os.environ["FLOWKIT_CAPACITY_SHELLS"]).read_text()
-        else:
-            text = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True, errors="replace",
-                                  timeout=10).stdout
+        else:  # `ww` and no terminal on stdin: a line is never cut to a window's width
+            text = subprocess.run(["ps", "-axwwo", "pid=,ppid=,etime=,time=,command="], stdin=subprocess.DEVNULL,
+                                  capture_output=True, text=True, errors="replace", timeout=10).stdout
     except (OSError, subprocess.SubprocessError):
         return None
     out = {}
     for line in text.splitlines():
-        parts = line.split(None, 2)
-        if len(parts) == 3 and parts[1].isdigit() and SHELL_CHILD.search(parts[2]):
-            out[int(parts[1])] = out.get(int(parts[1]), 0) + 1
+        parts = line.split(None, 4)
+        with contextlib.suppress(ValueError):
+            if len(parts) == 5:
+                out[int(parts[0])] = (int(parts[1]), ps_seconds(parts[2]), ps_seconds(parts[3]), parts[4])
+    return out
+
+
+def ps_seconds(text):
+    """A time as ps prints it, `[[dd-]hh:]mm:ss`, or `mmm:ss.cc` (macOS's CPU time, a comma in some languages), in seconds."""
+    days, _, rest = text.rpartition("-")
+    total = 0.0
+    for part in rest.split(":"):
+        total = total * 60 + float(part.replace(",", "."))
+    return int(days or 0) * DAY + total
+
+
+def shells():
+    """{a process's pid: how many shells it runs now}: Claude Code runs a Bash command and a Monitor's
+    script as a shell that sources its snapshot (SHELL_CHILD), a child of the session's process,
+    whether the session or one of its subagents started it. None when ps does not answer (processes())."""
+    table = processes()
+    if table is None:
+        return None
+    out = {}
+    for parent, _, _, command in table.values():
+        if SHELL_CHILD.search(command):
+            out[parent] = out.get(parent, 0) + 1
     return out
 
 
