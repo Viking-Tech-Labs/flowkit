@@ -131,8 +131,8 @@ SETTING = re.compile(r"^([a-z_]+)\s*=\s*(\S+)$")
 CHECK = re.compile(r"^check\s*=\s*(.+)$")  # a repo's own answer for the watches on its MRs (watch.py)
 FORGE_CLI = re.compile(r"^(glab|gh)\s*=\s*(.+)$")  # the CLI the watch poller asks a forge through about a request no watch looks at
 FORGE_HOSTS = re.compile(r"^forge_hosts\s*=\s*(.+)$")  # the hosts it asks so beside gitlab.com and github.com (watch.py, forge_tools)
-RESTORE = re.compile(r"^\s*(restore_check|restore_cmd)\s*=\s*(\S.*?)\s*$")  # the user's commands for tmux's save (restart-check's)
-# and for the sessions a restart stopped (`restore`'s), each read raw: its `#` stays
+RESTORE = re.compile(r"^\s*(restore_check|restore_cmd|save_cmd)\s*=\s*(\S.*?)\s*$")  # the user's commands for tmux's save (restart-check's),
+# for the sessions a restart stopped (`restore`'s) and to save tmux now (save_tmux()), each read raw: its `#` stays
 ESCAPES = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[ -/]*[0-~])")  # a terminal's sequences:
 # CSI (a colour, a cursor move), OSC to BEL or ST (a title, a link) and the other ESC ones (a charset)
 AUDIT = re.compile(r"^audit\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*=\s*(.+)$")  # a resource's commands, for the audit hook
@@ -3905,8 +3905,9 @@ def restore_env():
     return env
 
 
-def run_restore(command):
-    """restore_cmd through the shell from the home folder, with no terminal and restore_env():
+def run_restore(command, own=None):
+    """restore_cmd through the shell from the home folder, with no terminal and restore_env() (and
+    save_cmd the same way, named by `own` in OWN_MARK):
     {code, why, lines, said}. Its output goes to files and its process is waited for, not its output: a
     process it leaves behind (a tmux server) holds nothing of ours open. After RESTORE_RUN seconds
     its process group goes and code is None; a tmux server it started has a group of its own and
@@ -3915,7 +3916,8 @@ def run_restore(command):
     ran = {"code": None, "why": "", "lines": [], "said": None}
     with tempfile.TemporaryFile("w+", errors="replace") as out, tempfile.TemporaryFile("w+", errors="replace") as err:
         try:
-            proc = subprocess.Popen(command, shell=True, start_new_session=True, cwd=str(Path.home()), env=restore_env(),
+            proc = subprocess.Popen(command, shell=True, start_new_session=True, cwd=str(Path.home()),
+                                    env={**restore_env(), **({OWN_MARK: own} if own else {})},
                                     stdin=subprocess.DEVNULL, stdout=out, stderr=err)
             try:
                 ran["code"] = proc.wait(timeout=RESTORE_RUN)
@@ -3933,6 +3935,32 @@ def run_restore(command):
         ran["why"] = " ".join((ran["why"] or (errors.strip().splitlines() or [""])[-1]).split())[:RESTORE_WIDTH]
         ran["said"] = last_line(errors) or last_line(output) if ran["code"] != 0 else last_line(output) or last_line(errors)
     return ran
+
+
+def save_tmux(command, rows):
+    """Saves tmux for a restart hold with a limit by capacity.conf's save_cmd (`command`), run as restore_cmd is
+    (run_restore()): its exit 0 is a save, NOTHING_RESTORED that there is nothing to save here and nothing was
+    touched, anything else no save. Never while a restore runs (restore.lock, held meanwhile, so that none
+    starts either) or launches wait for the sessions from before the boot (boot_hold()): it would write over
+    the save that has them. The kept answer of restore_check is from before it and goes. Returns ({at, code,
+    said}, None), `at` when it was over and `said` its last line, or why there is no save; or (None, why it cannot be now)."""
+    if not command:
+        return {"at": now(), "code": None, "said": "capacity.conf names no save_cmd"}, None
+    after = boot_hold(rows, now())
+    if after:
+        return None, f"the sessions from before the last restart are not back yet ({', '.join(after['names'])})"
+    started = time.monotonic()
+    with open(state_dir() / "restore.lock", "w") as held:
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return None, "a restore is at work"
+        ran = run_restore(command, "save_cmd")
+    (state_dir() / "restore-check.json").unlink(missing_ok=True)
+    code, t = ran["code"], now()
+    said = ran["said"] if code in (0, NOTHING_RESTORED) else ran["why"] if code is None else ran["said"] or f"exit {code}"
+    log("restart-hold", t, state="save", code=code, took=round(time.monotonic() - started, 1))
+    return {"at": t, "code": code, "said": said}, None
 
 
 def last_line(text):

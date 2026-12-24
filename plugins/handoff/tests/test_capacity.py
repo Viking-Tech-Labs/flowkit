@@ -5335,6 +5335,59 @@ class Capacity(unittest.TestCase):
                              "without a restore_cmd the hold ends at the boot, as before")
             spawned.assert_called_once()
 
+    # getting ready for a restart: the restart hold with a limit (restart-hold on --minutes)
+
+    def at(self, t):
+        """The clock of all that runs from here on, in this process and in those it starts."""
+        os.environ["FLOWKIT_CAPACITY_NOW"] = str(t)
+
+    def test_save_cmd_saves_tmux_and_each_end_of_it_is_told(self):
+        self.restart_env()
+        self.at(T + 5)
+        state, left = self.claude / "capacity", self.tmp / "left.pid"
+        state.mkdir()
+        kept = state / "restore-check.json"
+        self.conf.write_text("  save_cmd =  echo saved   # tonight's  \n[/w]\nsave_cmd = false\n")
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            self.assertEqual(capacity.load_config()["save_cmd"], "echo saved   # tonight's", "taken whole")
+        self.assertIn("capacity.conf:3: save_cmd belongs above the first [<repo path>] section", err.getvalue())
+        for command, code, said in (
+                ("echo one; echo 3 panes saved", 0, "3 panes saved"), ("true", 0, None),
+                ("echo no tmux server runs >&2; exit 75", 75, "no tmux server runs"),
+                ("echo wrote it; echo 2 panes of 9 >&2; exit 1", 1, "2 panes of 9"), ("exit 3", 3, "exit 3"),
+                ("/x/no-such-save 2>/dev/null", 127, "exit 127")):
+            kept.write_text("{}")
+            self.assertEqual(capacity.save_tmux(command, []), ({"at": T + 5, "code": code, "said": said}, None), command)
+            self.assertFalse(kept.exists(), "what restore_check said is from before the save")
+        with mock.patch.object(capacity, "RESTORE_RUN", 0.5):
+            self.assertEqual(capacity.save_tmux(f"sleep 30 & echo $! > {left}; wait", []),
+                             ({"at": T + 5, "code": None, "said": "it did not end in 0.5 s"}, None))
+        deadline = time.time() + 5
+        while time.time() < deadline and capacity.pid_alive(int(left.read_text())):
+            time.sleep(0.05)
+        self.assertFalse(capacity.pid_alive(int(left.read_text())), "its whole process group went")
+        kept.write_text("{}")
+        self.assertEqual(capacity.save_tmux(None, []), ({"at": T + 5, "code": None, "said": "capacity.conf names no save_cmd"}, None))
+        self.assertTrue(kept.exists(), "nothing was saved")
+        self.assertEqual([(e["state"], e["code"]) for e in self.log_events()],
+                         [("save", code) for code in (0, 0, 75, 1, 3, 127, None)])
+
+    def test_save_cmd_runs_as_restore_cmd_does_with_a_locale_and_its_own_mark(self):
+        self.restart_env()
+        (self.claude / "capacity").mkdir()
+        seen = self.tmp / "seen"
+        with mock.patch.dict(os.environ, {"CLAUDECODE": "1", "TMUX": "/tmp/tmux-1/default,1,0"}), \
+                mock.patch.object(capacity, "region_locale", return_value="en_BG.UTF-8"), \
+                mock.patch.object(capacity.sys, "platform", "darwin"):
+            for name in ("LANG", "LC_ALL", "LC_CTYPE"):
+                os.environ.pop(name, None)
+            code = capacity.save_tmux(f"pwd > {seen}; env >> {seen}", [])[0]["code"]
+        where, *env = seen.read_text().splitlines()
+        self.assertEqual((code, where), (0, str(Path.home())))
+        self.assertIn("LANG=en_BG.UTF-8", env, "without a locale tmux-resurrect writes an empty save and exits 0")
+        self.assertIn("FLOWKIT_OWN_COMMAND=save_cmd", env)
+        self.assertFalse([line for line in env if line.startswith(("CLAUDECODE=", "TMUX="))], "nothing of the session that asked")
+
 
 if __name__ == "__main__":
     unittest.main()
