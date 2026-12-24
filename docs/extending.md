@@ -1122,8 +1122,8 @@ line>"`, with ` — <answer>` after it where `--answer` gave one.
   copy mode, or it runs where no line can be typed): the tick is taken back and the answer is exit 20,
   `"refused": "untold"`, with `text` saying which.
 - Its terminal gave no answer, or it works in the background, where a line would stop it: the tick stays,
-  `"result": "ticked"`, exit 0, `told` null, and the minute tick tells it. The two never both tell a
-  session.
+  `"result": "ticked"`, exit 0, `told` null, and the minute tick types the same line, your answer in it.
+  The two never both tell a session.
 - Called from inside a session it is not your press: the line reads `flowkit: session <name> marked your
   to-do done: "…"`. The waiting session's own call ticks the step and types nothing (`ticked`).
 - `--answer` where no running session waits for the step is exit 16, `gone`, and ticks nothing: the answer
@@ -1804,7 +1804,8 @@ until a release's notes say they stay, and while they do `version` does not coun
 - `stoppedAt` and `lastWords` on every session in `stories[].sessions` (new in board 0.30.0, not yet
   stable), with `handoff` 0.55.0: a task's session that sits at its prompt with nobody told of it. Since
   when, epoch milliseconds (the end of its first turn after the last line you or another session sent it: a
-  turn that a notice or a line of flowkit's started does not move it), and the start of its last reply, at
+  turn that a notice or a line of flowkit's started does not move it, but for the line that tells it of a
+  Done, a tick or a drop of the to-do it waits for), and the start of its last reply, at
   most 600 characters, cut with `…`, line breaks kept, `null` where it has said nothing. Both are `null`
   while the session works or asks, once it has closed since its launch, while it has a `limit` or a
   `refused` or a step's `neededBy` names it, for the story's reporter, and for a session whose hooks are

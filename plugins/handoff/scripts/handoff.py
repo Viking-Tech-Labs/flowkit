@@ -4652,9 +4652,10 @@ def need_lock():
 
 
 def need_read(sid):
-    """What a session waits for, its needs file: {"story", "id", "key", "name", "session", "at", "text" (the step's one
-    line)}, "pid" (its process, by which the minute's look knows it gone), "nudged" once it was told to close, and "say" (with "mine" for the user's own) while the line of a Done
-    waits to be typed; None for none, or for a file that is not one."""
+    """What a session waits for, its needs file: {"story", "id", "key", "name", "session", "pid" (its process, by which
+    the minute's look knows it gone), "at", "text" (the step's one line)}, "nudged" once it was told to close, and "say"
+    (with "mine" for the user's own) while the line of a Done waits to be typed; None for none, or for a file that is
+    not one."""
     try:
         rec = json.loads((NEEDS / f"{sid}.json").read_text())
     except (OSError, ValueError):
@@ -5888,7 +5889,7 @@ done        a to-do marked done, and the session it holds started, or the runnin
             call ticks the step and types nothing (`ticked`). One that asks something, or holds a
             half-typed line, takes none: the step is open again (exit 20, `untold`). Where its
             terminal gave no answer, or it works in the background, the step stays ticked and the
-            minute tick tells it (`ticked`). Nothing is started, so no gate applies. An answer with
+            minute tick types that line (`ticked`). Nothing is started, so no gate applies. An answer with
             no running session to take it is refused (`gone`) and ticks nothing.
             Else the step ends in `Starts: <name>`: the session is started as next starts it, and once that
             went or was queued every key given is ticked (`flowkit-board tick`); a start that is
