@@ -3,7 +3,8 @@
 // and checks its version and shape against a real pass; test_backend.py reads it with backend.watches().
 // coord-1 runs again in this boot, busy with only a Monitor; before the boot a-s1 ran in a tmux pane and is
 // missing, b-s1 was tried by the last restore (restore.ts), and d-s1's close is recorded. The boot's first pass
-// turned the file (`before.turned`) a minute after the boot, and gave each its role: three slices and coord-1.
+// turned the file (`before.turned`) a minute after the boot, and gave each its role: three slices and coord-1. Nobody
+// had got ready for that restart (`before.prepared`).
 export default {
   "version": 1,
   "at": 1786700000.0,
@@ -45,6 +46,7 @@ export default {
   "before": {
     "at": 1786698900.0,
     "turned": 1786699060.0,
+    "prepared": false,
     "sessions": [
       {
         "id": "00000000-0000-4000-8000-000000000001",

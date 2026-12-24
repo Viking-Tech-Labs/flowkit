@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 import os
+import pwd
 import shutil
 import signal
 import subprocess
@@ -4132,14 +4133,16 @@ class Capacity(unittest.TestCase):
     # restart-check and the restart hold
 
     def restart_env(self):
-        """restart-check's stand-ins: the boot a day before T, its id and empty process lists, so
-        that no test reads this machine's."""
-        ps, self.shells_file, self.stdout_file = (self.tmp / name for name in ("ps.txt", "shells.txt", "stdout.txt"))
-        for file in (ps, self.shells_file, self.stdout_file):
+        """restart-check's stand-ins: the boot a day before T, its id, the system's build, and empty process
+        lists and record of logins, so that no test reads this machine's."""
+        ps, self.shells_file, self.stdout_file, self.last_file = (
+            self.tmp / name for name in ("ps.txt", "shells.txt", "stdout.txt", "last.txt"))
+        for file in (ps, self.shells_file, self.stdout_file, self.last_file):
             file.write_text("")
         patch = mock.patch.dict(os.environ, {"FLOWKIT_CAPACITY_BOOT": str(T - 86400), "FLOWKIT_CAPACITY_BOOT_ID": "boot-1",
                                              "FLOWKIT_CAPACITY_PS": str(ps), "FLOWKIT_CAPACITY_SHELLS": str(self.shells_file),
-                                             "FLOWKIT_CAPACITY_STDOUT": str(self.stdout_file)})
+                                             "FLOWKIT_CAPACITY_STDOUT": str(self.stdout_file), "FLOWKIT_CAPACITY_OS": "26B131",
+                                             "FLOWKIT_CAPACITY_LAST": str(self.last_file)})
         patch.start()
         self.addCleanup(patch.stop)
         return ps
@@ -4778,6 +4781,107 @@ class Capacity(unittest.TestCase):
         """The machine as it is after its nth boot, at `at`: the boot's id and time."""
         return mock.patch.dict(os.environ, {"FLOWKIT_CAPACITY_BOOT_ID": f"boot-{n}", "FLOWKIT_CAPACITY_BOOT": str(at)})
 
+    def last(self, *rows):
+        """The record of logins as macOS's `last -y` prints it, the newest first: each (who, when it began, its end as
+        printed, "" for a login that runs), or (None, the time of a boot)."""
+        day = lambda t: time.strftime("%a %b %e %Y %H:%M", time.localtime(t))
+        self.last_file.write_text("".join(
+            f"{'reboot time':<42} {day(row[1])} \n" if row[0] is None else
+            f"{row[0]:<10} {'console':<8} {'':<22} {day(row[1])} " + (f"- {row[2]} (4+20:18)\n" if row[2] else "  still logged in\n")
+            for row in rows) + "\nwtmp begins Sun Dec  6 16:49 \n")
+
+    ME = pwd.getpwuid(os.getuid()).pw_name
+
+    def test_a_boot_was_prepared_when_a_hold_with_a_limit_stood_at_the_last_pass_and_the_login_ended_in_order(self):
+        rows = self.sessions_world()
+        self.at(T)
+        capacity.hold_restart(rows, True, {}, minutes=20)
+        capacity.pass_running(rows, T + 15)
+        path = self.claude / "capacity" / "restart-hold"
+        hold, boot = self.hold(), T + 640  # 40 seconds into its minute, as the login after it is 50 into the same one
+        now_, before, ended = (self.ME, T + 650, ""), (self.ME, T - 80000, "21:35"), "a time as its end"
+
+        def turn(*logins, hold=hold, **boots):
+            path.unlink(missing_ok=True)
+            if hold:
+                capacity.write_json(path, hold)
+            if logins:
+                self.last(*logins)
+            capacity.write_json(capacity.running_path(), last)
+            with self.booting(2, boot), mock.patch.dict(os.environ, boots):
+                read = capacity.running_read([], T + 700)["before"]["prepared"]
+                data = capacity.pass_running([], T + 700)
+                self.assertEqual(read, data["before"]["prepared"], "whoever turns it")
+                self.assertEqual(capacity.pass_running([], T + 715)["before"]["prepared"], read, "and it stays so in this boot")
+            return read
+
+        last = capacity.read_running()
+        self.assertIs(turn(now_, (None, boot), before), True, ended)
+        self.assertIs(turn((self.ME, T + 760, ""), (None, boot), before), True, "a login minutes after the boot")
+        self.assertIs(turn(now_, (None, boot), (self.ME, T - 80000, "shutdown")), True, "a shutdown from a shell, with no logout")
+        self.assertIs(turn(now_, (None, boot), (self.ME, T - 80000, "crash")), False)
+        self.assertIs(turn(now_, (None, boot), (self.ME, T - 80000, "")), False, "no end is told: the record misses the boot")
+        self.assertIs(turn(now_, (None, boot), before, (self.ME, T - 90000, "crash")), True, "the newest before the boot")
+        self.assertIs(turn(now_, (None, boot), (self.ME, T - 80000, "crash"), (self.ME, T - 90000, "09:12")), False, "that one alone")
+        self.assertIs(turn(now_, (None, boot), ("somebody", T - 70000, "crash"), before), True, "the user's own")
+        self.assertIs(turn(now_, (None, boot), ("somebody", T - 70000, "21:35"), (self.ME, T - 80000, "crash")), False)
+        # an update starts the record anew: another build says so in its place
+        self.assertIs(turn(now_, (None, boot)), False, "no login before the boot is on record")
+        self.assertIs(turn(now_, (None, boot), FLOWKIT_CAPACITY_OS="26C91"), True, "the system was updated")
+        with mock.patch.object(capacity, "system_build", return_value=None):
+            self.assertIs(turn(now_, (None, boot)), False, "a build that cannot be read is no other build")
+        self.assertIs(turn(now_, (None, boot), hold={**hold, "os": None}, FLOWKIT_CAPACITY_OS="26C91"), False)
+        # an answer that cannot be read
+        for text in ("", "last: illegal option -- y\n", f"{self.ME}  console  yesterday\n",
+                     f"{self.ME}   console            Wod Dez  9 2026 01:17 - 21:35 (4+20:18)\n"):
+            self.last_file.write_text(text)
+            self.assertIs(turn(), False, text)
+        self.assertIs(turn(FLOWKIT_CAPACITY_LAST=str(self.tmp / "none")), False)
+        with mock.patch.object(capacity, "booted", return_value=None):
+            self.assertIs(turn(now_, (None, boot), before), False, "the boot's time unknown")
+        with mock.patch.dict(os.environ, {"FLOWKIT_CAPACITY_LAST": ""}), mock.patch.object(
+                capacity.subprocess, "run", return_value=mock.Mock(stdout=self.last_file.read_text())) as asked:
+            self.assertTrue(capacity.login_ended(boot))
+        self.assertEqual((asked.call_args[0][0], asked.call_args[1]["env"]["LC_ALL"]), (["last", "-y"], "C"))
+        # and a hold that did not get ready for this restart: none, a plain one, another boot's, one that was over
+        order = (now_, (None, boot), before)
+        for other in (None, {"at": T, "by": "you"}, {**hold, "bootId": "boot-0"}, {**hold, "bootId": None}, {**hold, "until": T + 15},
+                      {**hold, "until": None}, {**hold, "limit": None}, {k: v for k, v in hold.items() if k != "until"}):
+            self.assertIs(turn(*order, hold=other), False, other)
+        self.assertIs(turn(*order, hold={**hold, "until": T + 16}), True, "over before the boot, but not at the last pass")
+
+    def test_the_drain_leaves_a_hold_from_before_the_boot_to_the_pass_that_reads_it(self):
+        rows = self.sessions_world()
+        self.at(T)
+        capacity.hold_restart(rows, True, {}, minutes=20)
+        capacity.pass_running(rows, T + 15)
+        self.last((self.ME, T + 760, ""), (None, T + 600), (self.ME, T - 80000, "21:35"))
+        path = self.claude / "capacity" / "restart-hold"
+        with self.booting(2, T + 600):
+            capacity.void_hold(T + 700)
+            self.assertTrue(path.exists(), "the first tick's drain came before its pass")
+            self.assertIsNone(capacity.restart_hold(T + 700), "it holds nothing meanwhile")
+            self.assertIs(capacity.pass_running([], T + 701)["before"]["prepared"], True)
+            capacity.void_hold(T + 715)
+            self.assertFalse(path.exists(), "read: it goes")
+        self.assertEqual([(e["state"], e["t"]) for e in self.log_events() if e["event"] == "restart-hold"], [("on", T), ("void", T + 715)])
+        with self.booting(3, T + 900):  # the machine went down while they came back
+            self.assertIs(capacity.pass_running([], T + 1000)["before"]["prepared"], False, "one preparation, one restart")
+        capacity.hold_restart(rows, True, {}, minutes=20)
+        with self.booting(4, T + 2000), mock.patch.object(capacity, "read_running", return_value={}):
+            capacity.void_hold(T + 2100)
+            self.assertFalse(path.exists(), "with no running.json there is nothing to wait for")
+
+    def test_a_boot_nobody_logged_in_at_uses_up_no_preparation(self):
+        rows = self.sessions_world()
+        self.at(T)
+        capacity.hold_restart(rows, True, {}, minutes=20)
+        capacity.pass_running(rows, T + 15)  # boot-2, an update's own, ran no tick
+        self.last((self.ME, T + 1300, ""), (None, T + 1200), (None, T + 600), (self.ME, T - 80000, "21:35"))
+        with self.booting(3, T + 1200):
+            capacity.void_hold(T + 1310)
+            self.assertIs(capacity.pass_running([], T + 1311)["before"]["prepared"], True)
+
     def test_a_new_boot_turns_who_ran_into_before_and_the_pass_keeps_who_came_back(self):
         rows = self.sessions_world()
         live = lambda *names: [r for r in rows if r["name"] in names]
@@ -5327,9 +5431,12 @@ class Capacity(unittest.TestCase):
         stamp.touch()
         os.utime(stamp, (T + 690, T + 690))
         capacity.void_hold(T + 700)
-        self.assertFalse((self.claude / "capacity" / "restart-hold").exists(), "its file goes at the first tick, as before")
+        self.assertTrue((self.claude / "capacity" / "restart-hold").exists(), "the pass reads it first")
         with mock.patch.object(capacity, "spawn", side_effect=lambda e: self.sleeper()) as spawned:
             self.assertEqual(capacity.drain(rows, t=T + 700), [], "slice-1 and work-1 are missing: the launch waits on")
+            self.assertIs(capacity.pass_running(rows, T + 701)["before"]["prepared"], False, "a hold with no limit prepares nothing")
+            capacity.void_hold(T + 702)
+            self.assertFalse((self.claude / "capacity" / "restart-hold").exists(), "its file goes at the tick after")
             self.assertTrue(capacity.status_lines(capacity.status(rows, T + 700), rows)[1].startswith("restart hold · after the restart"))
             self.conf.write_text("")
             self.assertEqual([e["name"] for e in capacity.drain(rows, t=T + 710)], ["side-s1"],
@@ -5467,8 +5574,9 @@ class Capacity(unittest.TestCase):
         self.assertIn(f"every launch waits in the queue until the restart, until {clock(T + 4800)} at most; flowkit-capacity restart-hold off "
                       "lifts it", "".join(x["why"] for x in capacity.restart_check(rows, {}, t=T + 60)["notes"]))
         with mock.patch.dict(os.environ, {"FLOWKIT_CAPACITY_OS": ""}):
-            for out, build in (("26B131\n", "26B131"), ("", os.uname().release)):
-                with mock.patch.object(capacity.subprocess, "run", return_value=mock.Mock(stdout=out)):
+            for out, platform, build in (("26B131\n", "darwin", "26B131"), ("", "linux", os.uname().release), ("", "darwin", None)):
+                with mock.patch.object(capacity.subprocess, "run", return_value=mock.Mock(stdout=out)), \
+                        mock.patch.object(capacity.sys, "platform", platform):
                     self.assertEqual(capacity.system_build(), build)
 
     def test_past_its_until_a_hold_holds_nothing_whoever_looks_and_the_drain_removes_it(self):
