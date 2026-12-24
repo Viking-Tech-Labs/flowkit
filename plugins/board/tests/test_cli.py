@@ -219,8 +219,8 @@ def module(name):
 
 
 def moved(value, by):
-    """`value`, a restart hold, running.json or restore.json as its file or the export has it, with every time in it
-    moved by `by`."""
+    """`value`, a restart hold, running.json, restore.json or restart-reasons.json as its file or the export has it, with
+    every time in it moved by `by`."""
     if isinstance(value, list):
         return [moved(v, by) for v in value]
     times = ("at", "limit", "until", "readyAt", "since", "boot", "turned", "seen", "started", "ended")
@@ -386,21 +386,23 @@ class BoardCommand(unittest.TestCase):
                  "words": "The three signs are drawn.\n\nWhich one goes on the door?"}))
         self.save(SAVED)
         (self.tmp / ".claude.json").write_text(json.dumps({"oauthAccount": {"accountUuid": "acct-1", "emailAddress": "me@example.com"}}))
-        # sessions came back by themselves after the last restart, the next one is prepared: both go by the clock, so
-        # their times are moved to it, and the export's back
+        # sessions came back by themselves after the last restart, the next one is needed and prepared: all of it goes by the
+        # clock, so its times are moved to it, and the export's back
         late = int(time.time()) - AT // 1000
         self.env["FLOWKIT_CAPACITY_BOOT"] = str(AT // 1000 - 86400 + late)
         restore, running = module("restore.ts"), module("running.ts")
         ran = [s["id"] for s in restore["sessions"]]  # they were all that ran before the boot
         running["before"]["sessions"] = [s for s in running["before"]["sessions"] if s["id"] in ran]
-        for name, file in (("restart-hold", module("restart-hold.ts")), ("running.json", running), ("restore.json", restore)):
+        for name, file in (("restart-hold", module("restart-hold.ts")), ("running.json", running), ("restore.json", restore),
+                           ("restart-reasons.json", module("restart-reasons.ts"))):
             (self.claude / "capacity" / name).write_text(json.dumps(moved(file, late)))
         out = self.snapshot("--agents", "-", agents=WORLD_AGENTS)
         self.assertEqual(json.loads((self.claude / "flowkit" / "board-ticks.json").read_text()), TICKS, "the export writes nothing")
         self.assertLess(abs(out["at"] / 1000 - time.time()), 60)
         out["at"] = AT
         out["handovers"][0]["at"], out["handovers"][1]["at"] = AT - 3600000, AT - 3540000
-        out["capacity"]["restartHold"], out["restore"] = (moved(x, -late * 1000) for x in (out["capacity"]["restartHold"], out["restore"]))
+        out["capacity"]["restartHold"], out["restore"], out["restartReasons"] = (
+            moved(x, -late * 1000) for x in (out["capacity"]["restartHold"], out["restore"], out["restartReasons"]))
         if os.environ.get("FLOWKIT_RENEW_FIXTURES"):
             GOLDEN.write_text(json.dumps(out, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         self.assertEqual(out, json.loads(GOLDEN.read_text(encoding="utf-8")))
@@ -746,6 +748,21 @@ class BoardCommand(unittest.TestCase):
         self.assertEqual(held(1786690000)["cost"], ready["cost"])
         hold.write_text(json.dumps({**ready, "until": time.time() - 1}))
         self.assertIsNone(held(1786690000), "one that got this machine ready ends by itself")
+
+    def test_the_reasons_for_a_restart_are_those_of_the_last_look_in_this_boot(self):
+        file = self.claude / "capacity" / "restart-reasons.json"
+
+        def reasons(boot):
+            self.env["FLOWKIT_CAPACITY_BOOT"] = str(boot)
+            return self.snapshot("--agents", "-", agents=[])["restartReasons"]
+
+        self.assertEqual(reasons(1786690000), [], "no file, no status.json: a list all the same")
+        file.parent.mkdir(parents=True)
+        file.write_text(json.dumps(module("restart-reasons.ts")))
+        self.assertEqual(reasons(1786690000), [
+            {"kind": "update", "why": "macOS 27.3.1 waits in Software Update", "since": 1786406886000},
+            {"kind": "own", "why": "the network buffers are nearly full", "since": 1786698900500}])
+        self.assertEqual(reasons(1786700200), [], "of another boot")
 
     def test_running_json_and_restore_json_give_the_free_sessions_and_the_restore(self):
         (self.claude / "stories").mkdir(parents=True)

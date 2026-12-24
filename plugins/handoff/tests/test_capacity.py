@@ -25,6 +25,7 @@ FIXTURE = PLUGIN.parent / "board" / "tests" / "fixtures" / "capacity-status.ts" 
 RUNNING_FIXTURE = FIXTURE.with_name("running.ts")  # running.json, which the board and backend.watches() read
 RESTORE_FIXTURE = FIXTURE.with_name("restore.ts")  # restore.json, which the board reads
 HOLD_FIXTURE = FIXTURE.with_name("restart-hold.ts")  # restart-hold, which the board reads
+REASONS_FIXTURE = FIXTURE.with_name("restart-reasons.ts")  # restart-reasons.json, which the board reads
 spec = importlib.util.spec_from_file_location("capacity", CAPACITY)
 capacity = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(capacity)
@@ -4586,6 +4587,18 @@ class Capacity(unittest.TestCase):
         self.assertEqual(self.reasons()["reasons"], [
             {"kind": "update", "why": "macOS 27.3.1 waits in Software Update", "since": 1797894486.0},
             {"kind": "own", "why": "memory ran out", "since": T}])
+
+    def test_the_boards_restart_reasons_fixture_is_what_the_pass_writes(self):
+        self.restart_env()
+        self.at(T)
+        self.conf.write_text("reason_cmd = echo the network buffers are nearly full\n")
+        self.updates(("27.3.1", "a"), first={"a": datetime(2026, 12, 21, 23, 8, 6)})
+        with mock.patch.object(capacity.sys, "platform", "darwin"):
+            capacity.pass_reasons()
+        real, board = self.reasons(), fixture(REASONS_FIXTURE)
+        self.assertEqual(shape(board), shape(real))  # change the fixture with the file, and the board with it
+        told = lambda x: (x["version"], [(r["kind"], r["why"]) for r in x["reasons"]])
+        self.assertEqual(told(board), told(real))
 
     def test_reason_cmd_runs_once_at_a_time_and_under_no_lock(self):
         self.restart_env()

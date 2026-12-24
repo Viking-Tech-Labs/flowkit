@@ -46,6 +46,7 @@ import {
   questionNote,
   repliesOf,
   restartHoldOf,
+  restartReasonsOf,
   restoreOf,
   rolesOf,
   threadOf,
@@ -339,6 +340,8 @@ const beside = {
     booted,
     now,
   ),
+  // why a restart is needed, by the last look of handoff's tick pass in this boot
+  restartReasons: restartReasonsOf(text(`${root}/capacity/restart-reasons.json`), booted),
   free,
   restore,
   asked,

@@ -1602,6 +1602,18 @@
     },
     "hold": null
   },
+  "restartReasons": [
+    {
+      "kind": "update",
+      "why": "macOS 27.3.1 waits in Software Update",
+      "since": 1786406886000
+    },
+    {
+      "kind": "own",
+      "why": "the network buffers are nearly full",
+      "since": 1786698900500
+    }
+  ],
   "todoCheck": null,
   "todoWalk": null
 }
