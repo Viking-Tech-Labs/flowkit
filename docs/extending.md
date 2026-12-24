@@ -435,7 +435,7 @@ line typed while a turn runs is queued (`⎿ Queued`) and taken at the next tool
 turn; an Escape with a line queued ends the turn and sends the line at once as the next prompt.
 New in handoff 0.47.0: the away line `flowkit-away nudge` types and the last call `away` types
 are noted in told.jsonl the same way; they carry no `From session` words, so a hook tells them by
-their note alone.
+their note alone. So is, new in 0.55.0, the `Done by me:` line your `flowkit-start done` types.
 
 `hand` is what an app's Hand over calls. The text is typed as `type --how free` types it, with the
 hand-over's id at its end (`[hand-over <id>]`, eight hexadecimal digits) so that the session can name
@@ -912,7 +912,7 @@ flowkit-start session <workspace> --kind <kind> (--story <slug> | --single) [<pr
 flowkit-start waiting
 flowkit-start found
 flowkit-start next <name> [--confirm <model>/<effort>] [--dry-run]
-flowkit-start done <step key>... [--confirm <model>/<effort>] [--dry-run]
+flowkit-start done <step>... [--answer <one line>] [--confirm <model>/<effort>] [--dry-run]
 flowkit-start tmux <workspace> [--dry-run]
 flowkit-start new <name> --folder <path> [--folder <path>…] [--target <server>/<session>]
                   [--story <slug>…] (--take <session> | [<prompt file>] [--confirm <model>/<effort>])
@@ -929,8 +929,8 @@ from, go to standard error. It looks for `claude` and `tmux` in `~/.local/bin`,
 `/opt/homebrew/bin` and `/usr/local/bin` after the caller's own `PATH`: a program the system
 starts has none of them, and with no `PATH` at all the system's own folders come first, never
 the folder it is called from. An option's value is never a word that starts with `-`: `--confirm
---dry-run` is a wrong call (exit 2), not a start. `--about` is the one whose value is free text, a
-`-` at its start too.
+--dry-run` is a wrong call (exit 2), not a start. `--about` and `--answer` are the ones whose value is
+free text, a `-` at its start too.
 
 **`workspaces`** prints the list, `default` first and then as `workspaces.conf` has them, read
 only. `target` is `null` for a workspace that names none, and `driver` is the launch driver of
@@ -1084,12 +1084,13 @@ is started with no workspace asked for: nothing named one, and the story is not 
 by this start. New in 0.49.0: the session's system prompt says when its brief was saved and how long
 ago, and to check the brief's facts against the tree first.
 
-**`done`** (new in 0.49.0, and not yet stable) marks a to-do done and starts the session it holds: the
-press behind an app's "Done, Start". `<step key>` is the `key` of a FOR ME step that ends in `Starts:
-<session>` ([the story file's lines](#the-story-files-lines)), as the board's export and `waiting`'s
-`step` give it, and the keys of its copies may follow. The start is `next`'s, with its gates, its
-answer, its exit codes and the queue; once the session started, or its launch was queued, every key
-given is ticked through `flowkit-board tick`.
+**`done`** (new in 0.49.0, and not yet stable) marks a to-do done and starts the session it holds, or
+(new in 0.55.0) tells the running session that waits for it: the press behind an app's "Done, Start" and
+"Done, Tell". `<step>` is the `key` of a FOR ME step as the board's export and `waiting`'s `step` give it,
+or its `id` (`steps[].id`; new in 0.55.0), and the keys of its copies may follow. For a step that ends in
+`Starts: <session>` ([the story file's lines](#the-story-files-lines)) the start is `next`'s, with its
+gates, its answer, its exit codes and the queue; once the session started, or its launch was queued,
+every key given is ticked through `flowkit-board tick`.
 
 - A start that is refused ticks nothing: the answer is the refusal `next` gives, and the to-do stays
   open.
@@ -1110,8 +1111,27 @@ given is ticked through `flowkit-board tick`.
   needs your yes, is asked for there), and how old its brief is. A queued launch keeps that text until
   it starts.
 
-`flowkit-board tick` on such a step, and `discard`, start nothing; from inside a session that tick is
-refused while the session waits (board 0.24.0). The answer has three more keys:
+New in 0.55.0, and not yet stable: where a running session waits for the step (`handoff.py need`, the
+`handoff` README's "A to-do mid-run"; the export's `neededBy` says which), nothing is started and no gate
+applies. The step is ticked, then one line is typed into that session: `Done by me: "<the step's one
+line>"`, with ` — <answer>` after it where `--answer` gave one.
+
+- The session took the line: `"result": "told"`, exit 0, `told` its name. The story's file gets the
+  `> told` line `flowkit-session tell` writes, and told.jsonl its note.
+- It certainly took none (it asks something, a line half typed stands in its box, its pane is in tmux's
+  copy mode, or it runs where no line can be typed): the tick is taken back and the answer is exit 20,
+  `"refused": "untold"`, with `text` saying which.
+- Its terminal gave no answer, or it works in the background, where a line would stop it: the tick stays,
+  `"result": "ticked"`, exit 0, `told` null, and the minute tick tells it. The two never both tell a
+  session.
+- Called from inside a session it is not your press: the line reads `flowkit: session <name> marked your
+  to-do done: "…"`. The waiting session's own call ticks the step and types nothing (`ticked`).
+- `--answer` where no running session waits for the step is exit 16, `gone`, and ticks nothing: the answer
+  would reach nobody. An empty one, or one of several lines, is a wrong call.
+
+`flowkit-board tick` on a step that holds a start, and `discard`, start nothing; from inside a session that
+tick is refused while the session waits (board 0.24.0). The answer has four more keys (`told` is new in
+0.55.0):
 
 ```json
 {"result": "started", "exit": 0, "refused": null, "text": null, "kind": "implementation", "model": "sonnet",
@@ -1120,7 +1140,7 @@ refused while the session waits (board 0.24.0). The answer has three more keys:
  "session": {"name": "billing-s2", "id": "0a1b2c3d-0000-4000-8000-00000000000d", "backend": "tmux",
              "place": "%15", "rc": "https://claude.ai/code/session_01AbCdEf", "listed": true, "parked": null},
  "reporter": null, "queue": null, "plan": null,
- "step": "billing|billing-s1|approve the plan.", "ticked": true, "tickError": null}
+ "step": "billing|billing-s1|approve the plan.", "ticked": true, "tickError": null, "told": null}
 ```
 
 **`tmux`** starts the tmux server of the workspace's `target = <server>/<session>` when none
@@ -1377,6 +1397,7 @@ refusal a start would get, or `up` as the start itself would.
 | `new` | in the answer of `new` alone: `file` (the list's path), `created` (the file was made), `written`, `lines` (what is or would be appended), `target` (`null`: none written), `folders`, `shared` (those of its folders another workspace's overlap), `stories` (those filed, or to be); `null` where the call or one of its values is refused (`usage`, `exists`, `folder`, `story`) |
 | `discard` | in the answer of `discard` alone: `names` (the starts ended, or to be), `file` (their story's file, `null` without one), `lines` (what is or would be appended), `entries` (the entry files that go), `written`; `null` where the call is refused (`usage`, `story`, `running`, `gone`), and there with `failed`, saying what was written |
 | `step`, `ticked`, `tickError` | in the answer of `done` alone: the key given that holds the session (`null` before one is found), whether this call ticked the keys (`true` or `false`, never `null`: `false` for a refusal and a dry run), and why `flowkit-board` did not (`null` unless it failed) |
+| `told` | in the answer of `done` alone (new in 0.55.0): the name of the running session that was told, `null` where none was |
 
 ```json
 {"result": "started", "exit": 0, "refused": null, "text": null, "kind": "coord", "model": "opus",
@@ -1387,12 +1408,12 @@ refusal a start would get, or `up` as the start itself would.
  "reporter": null, "queue": null, "plan": null}
 ```
 
-**Exit codes and the words of `refused`.** The codes are `flowkit-spawn`'s, with six of its own
-(12 to 14 and 16 to 18):
+**Exit codes and the words of `refused`.** The codes are `flowkit-spawn`'s, with seven of its own
+(12 to 14, 16 to 18 and 20):
 
 | Exit | `refused` | Means |
 |---|---|---|
-| 0 | | started, a dry run answered, a list printed, a tmux server that runs already (`up`), a session taken (`taken`), a start discarded (`discarded`), a to-do ticked whose session ran or was queued already (`ticked`), or a walkthrough's line written (`noted`) |
+| 0 | | started, a dry run answered, a list printed, a tmux server that runs already (`up`), a session taken (`taken`), a start discarded (`discarded`), a to-do ticked whose session ran or was queued already or hears of it from the minute tick (`ticked`), the running session that waits for a to-do told (`told`), or a walkthrough's line written (`noted`) |
 | 1 | `server`, `restore`, `lock`, `unstarted`, `failed` | not started and not queued: a coordinator or a one-off whose tmux server does not run (`server`) or may still be restoring its sessions (`restore`), one that stood behind another launch for a minute, a typed line that never ran, anything else. For `tmux`: `tmux_cmd` failed, took too long or left no server (`failed`), or another call is starting it (`lock`) |
 | 2 | `usage`, `workspace`, `folder`, `conf`, `exists`, `story` | called wrongly; a workspace that is not listed; no folder (the workspace lists none and `--repo` gave none, or it is no folder); a value of `handoff.conf` that cannot be used, or for `tmux` no `tmux_cmd` line; for `new` a name that is listed already; for `new`, `discard` and `done` a story with no file |
 | 3 | `outside`, `nowhere` | no place to launch in: the tmux driver, run outside tmux, for a workspace with no `target`; a target with nothing to launch in |
@@ -1412,6 +1433,7 @@ refusal a start would get, or `up` as the start itself would.
 | 17 | `inside` | `tmux`: not from inside a Claude Code session |
 | 18 | `session` | `new --take`: no running session answers to the word, or more than one does |
 | 19 | `queued` | the launch waits in the capacity queue already (an entry with its story and name, or its prompt file), so no second one is made; `text` is `already queued as id=<n> (#<position>, ~HH:MM): flowkit-capacity start <n> launches it now`, and for a launch given `--priority` (new in `handoff` 0.34.0) `; flowkit-capacity priority <n> on\|off sets its group` after it. New, and not yet stable |
+| 20 | `untold` | `done`: the running session that waits for the to-do takes no line now, and the to-do stays open. New in 0.55.0, and not yet stable |
 
 A reader should take a word it does not know as a refusal with its `text`, and a key it does not
 know as nothing: later versions may add both.
@@ -1430,8 +1452,9 @@ flowkit's own tests hold the command to: `workspaces.json`; `coord-started.json`
 `refused-coordinator.json`, `refused-workspace.json`, `refused-outside.json`,
 `refused-server.json` and `refused-held.json`; `waiting.json` (the list), `next-started.json`,
 `next-dry-run.json`, `next-queued.json` and `refused-gone.json`; `done-started.json`,
-`done-dry-run.json`, `done-ticked.json` (its session ran already), `refused-done-dirty.json` (`next`'s own
-refusal, nothing ticked) and `refused-done-gone.json`; `tmux-started.json`,
+`done-dry-run.json`, `done-ticked.json` (its session ran already), `done-told.json` (a running session that
+waited for it), `refused-done-dirty.json` (`next`'s own refusal, nothing ticked), `refused-done-gone.json`
+and `refused-done-untold.json`; `tmux-started.json`,
 `tmux-dry-run.json`, `tmux-up.json` and `refused-tmux-conf.json`; `new-started.json`,
 `new-dry-run.json` (a folder another workspace holds, a story to file), `new-taken.json`,
 `new-refused-server.json` (the tmux driver, its default target, no server: nothing written),
