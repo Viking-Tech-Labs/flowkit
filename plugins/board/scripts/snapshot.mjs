@@ -63,7 +63,8 @@ const USAGE = `flowkit-board snapshot [--agents -]
 flowkit-board digest [<key>... | -] | check [<key>... | -] | check --auto
 flowkit-board ask <key> [--question <text>] [--before <file>]
 flowkit-board thread <story> [--json] [--brief | --close <ref>]
-flowkit-board tick <key>... | untick <key>... | carry | apply -
+flowkit-board tick <key>... | untick <key>... | carry | apply [--dry-run] -
+flowkit-board after <step id> [<what>]...
 flowkit-board version [--json]
 
 snapshot prints one JSON object: the stories of ~/.claude/stories as the board's cards, and the
@@ -77,7 +78,7 @@ ask hands one step, with its story's file from the section that listed it and th
 session, prints its answer and keeps both in the task's thread; --before names a file of what was asked and
 answered before.
 tick and untick set and take off the tick of a FOR ME step, named by its \`key\` in the snapshot;
-apply makes the changes you keep of a check's, read as a JSON list from stdin.`
+apply makes the changes you keep of a check's, read as a JSON list from stdin; after sets what a step waits for.`
 
 const TESTS = '.tests.md'
 // The check's session has this long: it answers a line per step (FLOWKIT_SESSION_MS, a test's).

@@ -29,7 +29,7 @@
   2026-12-02 09:30 reply:
     On staging since 16:50 yesterday.
 2026-12-01 14:05 launched returns-s2 · by returns-s1
-2026-12-01 14:10 dropped #ad11f0ad4b: Say whether a late return is refused. · by returns-s2 · The number of days settles it: the page offers no return after the last day.
+2026-12-01 14:10 dropped #ad11f0ad4b: Say whether a late return is refused. · by returns-s2 · The number of days settles it: the page offers no return after the last day. · in its place #1e54b97835: Settle how many days a return stays open.
 2026-12-01 14:22 told returns-s2: The label says "Send back", not "Return".
 2026-12-01 14:24 you asked sonnet about #04200e8b0a (c3c3c3c3):
     What is this step about, and what should I do about it?

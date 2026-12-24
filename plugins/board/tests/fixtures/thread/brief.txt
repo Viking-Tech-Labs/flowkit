@@ -7,6 +7,7 @@ Open to-dos: 3
   key: returns|Final report|send dana the draft of the page (message to dana)
 - #f487e6d647 Try a return on your phone (optional) (Final report, 2026-12-01 17:00)
   key: returns|Final report|try a return on your phone (optional)
+  waits for: #04200e8b0a Send Dana the draft of the page (message to Dana)
 
 Last close: 2026-12-01 17:00 final report [fda414cfe4]: The chain reached its end: !12 merged, the page is on staging.
 

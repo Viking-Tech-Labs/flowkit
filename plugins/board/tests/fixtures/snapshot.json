@@ -134,13 +134,19 @@
           "checked": null,
           "starts": null,
           "neededBy": null,
+          "after": [],
+          "placed": null,
+          "before": [],
+          "unlocks": null,
+          "replaces": [],
           "ticked": true,
           "tickedAt": null,
           "dropped": false,
           "drop": null,
           "title": null,
           "titledAt": null,
-          "sentAt": null
+          "sentAt": null,
+          "order": null
         }
       ],
       "links": [],
@@ -207,13 +213,19 @@
             "savedAt": 1786183200000
           },
           "neededBy": null,
+          "after": [],
+          "placed": null,
+          "before": [],
+          "unlocks": null,
+          "replaces": [],
           "ticked": false,
           "tickedAt": null,
           "dropped": false,
           "drop": null,
           "title": null,
           "titledAt": null,
-          "sentAt": null
+          "sentAt": null,
+          "order": 1
         }
       ],
       "links": [],
@@ -386,13 +398,19 @@
           "checked": null,
           "starts": null,
           "neededBy": null,
+          "after": [],
+          "placed": null,
+          "before": [],
+          "unlocks": null,
+          "replaces": [],
           "ticked": false,
           "tickedAt": null,
           "dropped": false,
           "drop": null,
           "title": "Merge !12 when green",
           "titledAt": 1786699600000,
-          "sentAt": null
+          "sentAt": null,
+          "order": 1
         },
         {
           "key": "demo|demo-s1|say which of the two names stays.",
@@ -415,17 +433,24 @@
           "checked": null,
           "starts": null,
           "neededBy": null,
+          "after": [],
+          "placed": null,
+          "before": [],
+          "unlocks": null,
+          "replaces": [],
           "ticked": true,
           "tickedAt": 1786699500000,
           "dropped": true,
           "drop": {
             "at": 1786699500000,
             "by": null,
-            "why": null
+            "why": null,
+            "with": null
           },
           "title": null,
           "titledAt": null,
-          "sentAt": null
+          "sentAt": null,
+          "order": null
         }
       ],
       "links": [
@@ -771,13 +796,19 @@
           "checked": null,
           "starts": null,
           "neededBy": null,
+          "after": [],
+          "placed": null,
+          "before": [],
+          "unlocks": null,
+          "replaces": [],
           "ticked": true,
           "tickedAt": null,
           "dropped": false,
           "drop": null,
           "title": null,
           "titledAt": null,
-          "sentAt": null
+          "sentAt": null,
+          "order": null
         }
       ],
       "links": [],
@@ -830,13 +861,19 @@
           "checked": null,
           "starts": null,
           "neededBy": null,
+          "after": [],
+          "placed": null,
+          "before": [],
+          "unlocks": null,
+          "replaces": [],
           "ticked": false,
           "tickedAt": null,
           "dropped": false,
           "drop": null,
           "title": null,
           "titledAt": null,
-          "sentAt": null
+          "sentAt": null,
+          "order": 1
         },
         {
           "key": "reworked|Final report|tell the team.",
@@ -859,13 +896,19 @@
           "checked": null,
           "starts": null,
           "neededBy": null,
+          "after": [],
+          "placed": null,
+          "before": [],
+          "unlocks": null,
+          "replaces": [],
           "ticked": false,
           "tickedAt": null,
           "dropped": false,
           "drop": null,
           "title": null,
           "titledAt": null,
-          "sentAt": null
+          "sentAt": null,
+          "order": 2
         }
       ],
       "links": [],

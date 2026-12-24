@@ -1,6 +1,6 @@
 // The ticks as a reader shows them, of the text of flowkit/board-ticks.json and the stories read: what is ticked, when, and
 // which of those ticks are drops, by whom and why, or sends. Nothing is written. `ticks` is undefined for a file this version does not read.
-import { carryOf, dropNotesOf, dropsOf, isCarryDue, reportTicksOf, sentOf, tickTimesOf, ticksOf, untickedOf } from '../hooks/model.ts'
+import { carryOf, dropNotesOf, dropsOf, isCarryDue, placedOf, reportTicksOf, sentOf, stillSet, tickTimesOf, ticksOf, untickedOf } from '../hooks/model.ts'
 
 export const tickedOf = (stories, text) => {
   const marks = ticksOf(text)
@@ -21,5 +21,7 @@ export const tickedOf = (stories, text) => {
     drops: { ...own(dropsOf(text)), ...reported?.drops },
     dropNotes: { ...own(notes), ...Object.fromEntries(copied) },
     sent: { ...own(sentOf(text)), ...reported?.sent },
+    // what `flowkit-board after` set for a to-do, until its tick
+    placed: stillSet(placedOf(text), p => p.at, tickTimesOf(text)),
   }
 }

@@ -1,8 +1,8 @@
-// flowkit-board tick, untick, carry and apply: the one writer of flowkit/board-ticks.json, the FOR ME
+// flowkit-board tick, untick, carry, apply and after: the one writer of flowkit/board-ticks.json, the FOR ME
 // ticks (README "The ticks' file"). A call takes the lock, reads the file, changes it, writes it whole
-// and prints it as it is after. Beside the ticks it keeps when each was set, what the carry ticked, and
-// the drops, titles, parts and sends apply makes (README "The To Do Check"), and appends the check's
-// `> about` line of a task to its story's file.
+// and prints it as it is after. Beside the ticks it keeps when each was set, what the carry ticked, the
+// drops, titles, parts and sends apply makes (README "The To Do Check"), what `after` set for a to-do and
+// which steps the user put back, and appends the check's `> about` line of a task to its story's file.
 import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 
@@ -12,30 +12,40 @@ import {
   aboutNote,
   aboutOf,
   carryOf,
-  chainOf,
   checkedPartsOf,
   dropsOf,
+  headOf,
+  idOf,
+  idOfKey,
   isCarryDue,
   isKey,
   isStoryFile,
-  originOf,
   parseStory,
+  placeOf,
+  placedOf,
+  putBackOf,
   reportTicksOf,
+  requestsOf,
   sectionOf,
   sentOf,
   startAt,
+  startOf,
   stepPartsOf,
   stepsOf,
+  stillSet,
   tickTimesOf,
   ticksOf,
   titlesOf,
   unaboutNote,
   untickedOf,
+  waitsIn,
+  watchesOf,
 } from '../hooks/model.ts'
-import { callerIn, coordinatorsIn, hasWord } from './caller.mjs'
+import { callerIn, coordinatorsIn, hasWord, isOwn, ownChain } from './caller.mjs'
+import { tickedOf } from './ticked.mjs'
 import { liveNames, waitingIn } from './waiting.mjs'
 
-const USAGE = `flowkit-board tick <key>... | untick <key>... | carry | apply -
+const USAGE = `flowkit-board tick <key>... | untick <key>... | carry | apply [--dry-run] - | after <step id> [<what>]...
 
 Sets, or takes off, the tick of each FOR ME step named: a step's \`key\` in \`flowkit-board
 snapshot\`. With \`-\` as the only key they are read from stdin, as a JSON list. A tick keeps the
@@ -49,21 +59,27 @@ shows on a story that showed no open step before it, and keeps those keys in \`c
 runs it; a file a tick creates is born carried.
 apply: the changes read from stdin as a JSON list, each {"key": "<key>", "do": "tick" | "drop" |
 "title" | "untick" | "untitle" | "parts" | "unparts" | "sent" | "keep"}, a title's with "title": "<one line>",
-parts' with "happened", "why" and "todo" (a line each), a drop's with "why": "<one line>" and "by": "<who>", and
-any with "at": <the step's at as the check saw it>; or {"do": "about", "story": "<slug>", "text": "<one line>"}, which appends
+parts' with "happened", "why" and "todo" (a line each), a drop's with "why": "<one line>", "by": "<who>" and
+"with": "<the id of the step that takes its place>", and any with "at": <the step's at as the check saw it>; or {"do": "about", "story": "<slug>", "text": "<one line>"}, which appends
 \`> about to-do-check · <time> · <text>\` to a story file whose task has no goal (with "replace": true
 whatever goal it has), and {"do": "unabout", "story": "<slug>"}, which takes its goal off. A tick, a
-drop or a sent that \`tick\` would refuse is refused alone, its why "starts". From inside a Claude Code
-session a drop needs its "why", is that session's, and takes off its own chain's steps alone (its why
-"chain"), another's only within five minutes of a line of the user's to it or with "handover": "<the id of
-one of theirs to it>". Prints
-{"results": [{"key", "do", "result", "why"}], "file": ...}, an about's result with "story" for "key".`
+drop or a sent that \`tick\` would refuse is refused alone, its why "starts"; a drop whose "with" step holds the
+same start passes. From inside a Claude Code session a drop needs its "why", is that session's, and takes off its
+own chain's steps alone (its why "chain"), and none that the user put back or kept ("kept"): either only within
+five minutes of a line of the user's to it or with "handover": "<the id of one of theirs to it>". Prints
+{"results": [{"key", "do", "result", "why"}], "file": ...}, an about's result with "story" for "key"; with
+--dry-run the same, and nothing is written ("starts": the session the "with" step will hold, for one not written yet).
+after: sets what an open step waits for, in place of its \`After:\` lines: each <what> a step by its id (\`#<id>\`,
+\`<story>#<id>\`, or the id alone, since a shell takes a bare # for a comment), a request (\`!12\`, its URL), else
+words, which nothing ends; with none it waits for nothing. Prints {"id", "story", "key", "text", "what": [...]}. From
+inside a session words are for a step of its own chain, or on the user's word, as a drop is.`
 
 // What apply can be asked to do; those in TO_STEP to a step the story files list now.
 const CHANGES = new Set(['tick', 'drop', 'title', 'untick', 'untitle', 'parts', 'unparts', 'sent', 'keep'])
 const TO_STEP = new Set(['tick', 'drop', 'title', 'parts', 'sent', 'keep'])
 const PARTS = ['happened', 'why', 'todo']
 const HANDOVER = /^[0-9a-f]{8}$/
+const STEP_ID = /^[0-9a-f]{10}$/
 const isLineOrNone = v => v === undefined || v === null || typeof v === 'string'
 // The story an `about` names: its file's name without .md, as isStoryFile takes one.
 const STORY = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
@@ -74,9 +90,12 @@ const STORY = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
 const STALE_MS = 10_000
 const WAIT_MS = 5000
 
-const [verb, ...named] = process.argv.slice(2)
-let keys = named
-if (named.length === 1 && named[0] === '-') {
+const [verb, ...given] = process.argv.slice(2)
+const isDry = verb === 'apply' && given[0] === '--dry-run'
+const named = isDry ? given.slice(1) : given
+const isAfter = verb === 'after' && STEP_ID.test(named[0] ?? '') && named.every(w => aboutLine(w) !== '')
+let keys = isAfter ? [] : named
+if (!isAfter && named.length === 1 && named[0] === '-') {
   try {
     keys = JSON.parse(readFileSync(0, 'utf8'))
   } catch {
@@ -96,10 +115,14 @@ const isChange = c =>
       CHANGES.has(c.do) &&
       (c.do !== 'title' || typeof c.title === 'string') &&
       (c.do !== 'parts' || PARTS.every(p => isLineOrNone(c[p]))) &&
-      (c.do !== 'drop' || (isLineOrNone(c.why) && isLineOrNone(c.by) && (c.handover == null || (typeof c.handover === 'string' && HANDOVER.test(c.handover))))) &&
+      (c.do !== 'drop' ||
+        (isLineOrNone(c.why) &&
+          isLineOrNone(c.by) &&
+          isLineOrNone(c.starts) &&
+          [[c.handover, HANDOVER], [c.with, STEP_ID]].every(([v, shape]) => v == null || (typeof v === 'string' && shape.test(v))))) &&
       (c.at === undefined || Number.isFinite(c.at)))
 const changes = isApply ? keys : []
-if (isApply ? !Array.isArray(changes) || changes.length === 0 || !changes.every(isChange) : !isCarry && ((verb !== 'tick' && verb !== 'untick') || !Array.isArray(keys) || keys.length === 0 || !keys.every(isKey))) {
+if (isApply ? !Array.isArray(changes) || changes.length === 0 || !changes.every(isChange) : !isCarry && !isAfter && ((verb !== 'tick' && verb !== 'untick') || !Array.isArray(keys) || keys.length === 0 || !keys.every(isKey))) {
   console.error(USAGE)
   process.exit(2)
 }
@@ -130,7 +153,7 @@ try {
 } catch {
   // the file cannot be read: the write below says so
 }
-const isNeeded = isDue || changes.some(c => TO_STEP.has(c.do))
+const isNeeded = isDue || isAfter || changes.some(c => TO_STEP.has(c.do))
 if (isNeeded || !isCarry) {
   try {
     stories = readdirSync(`${root}/stories`)
@@ -144,7 +167,7 @@ if (isNeeded || !isCarry) {
       })
   } catch (e) {
     if (e?.code !== 'ENOENT' && isNeeded) {
-      console.error(`flowkit-board: ${root}/stories cannot be read: nothing is ${isApply ? 'applied' : 'carried'}`)
+      console.error(`flowkit-board: ${root}/stories cannot be read: nothing is ${isApply ? 'applied' : isAfter ? 'set' : 'carried'}`)
       process.exit(1)
     }
     stories = e?.code === 'ENOENT' ? [] : undefined
@@ -168,16 +191,21 @@ const holds = key => {
   const name = story === undefined ? null : startAt(story, key)
   return name !== null && !live.has(name) && waiting.some(w => w.name === name && w.story === story.name) ? name : null
 }
-// The session that drops a step here (undefined for the user's own call, which is refused none), and whether it may: a
-// step that its own chain first wrote or lists now, else one the user's word is with. A coordinator is of no chain.
-const dropper = process.env.CLAUDECODE && changes.some(c => c.do === 'drop') ? (callerIn(root) ?? { id: null, name: null }) : undefined
-const apart = dropper === undefined ? undefined : coordinatorsIn(root)
-const mayDrop = (c, ticks) => {
+// The step that takes a dropped one's place (its change's `with`) holds the same start: the session loses nothing. A dry run is
+// told so of a step not written yet (`starts`).
+const holdsToo = (c, isTicked) => {
   const story = stories.find(s => s.name === c.key.split('|')[0])
-  const step = stepsOf(story).find(s => s.key === c.key)
-  const chain = dropper.name === null || apart.ids.has(dropper.id) ? new Set() : chainOf(story, dropper.name, apart.names)
-  return chain.has(step.from) || chain.has(originOf(story, step, ticks).name) || (dropper.id !== null && hasWord(root, dropper.id, c.handover))
+  const step = c.with == null || story === undefined ? undefined : stepsOf(story).find(s => idOf(story.name, s.text) === c.with)
+  return step === undefined ? isDry && c.with != null && c.starts === holds(c.key) : !isTicked(step.key) && startOf(story, step) === holds(c.key)
 }
+// The session that drops a step or sets what one waits for (undefined for the user's own call, which is refused none), whether
+// the step is its own chain's, and whether the user's word is with it.
+const dropper = process.env.CLAUDECODE && (isAfter || changes.some(c => c.do === 'drop')) ? (callerIn(root) ?? { id: null, name: null }) : undefined
+const apart = dropper === undefined ? undefined : coordinatorsIn(root)
+const isTheirs = (story, step, ticks) => isOwn(ownChain(story, dropper, apart), story, step, ticks)
+const isWord = handover => dropper.id !== null && hasWord(root, dropper.id, handover)
+// An untick the user made: not a session's, nor handoff's own, which opens again what it had ticked for a Done that came to nothing.
+const isUsers = !process.env.CLAUDECODE && process.env.FLOWKIT_BOARD_BY !== 'flowkit'
 // A part, or a drop's reason, as the file keeps it: one line of at most 200 characters, cut with `…`; null for none.
 const partOf = value => (typeof value === 'string' ? aboutLine(value) : '') || null
 // A title is one line with no control character in it, shorter than its step's text.
@@ -199,7 +227,7 @@ const about = c => {
     return e?.code === 'ENOENT' ? done('gone') : done('refused', 'story')
   }
   const goal = aboutOf(body)
-  const append = line => appendFileSync(path, `${body === '' || body.endsWith('\n') ? '' : '\n'}${line}\n`)
+  const append = line => isDry || appendFileSync(path, `${body === '' || body.endsWith('\n') ? '' : '\n'}${line}\n`)
   if (c.do === 'unabout') {
     if (goal === undefined) return done('already')
     append(unaboutNote(Date.now()))
@@ -212,7 +240,33 @@ const about = c => {
   return done('applied')
 }
 
+// after's step and what it waits for, as the ticks' file keeps it, against the ticks as they are shown; or an error that says why not.
+const setting = text => {
+  const shown = tickedOf(stories, text)
+  const [id, ...whats] = named
+  const [story, step] = stories.flatMap(s => stepsOf(s).filter(x => shown.ticks[x.key] !== true && idOf(s.name, x.text) === id).map(x => [s, x]))[0] ?? []
+  if (step === undefined) throw new Error(`no open step has the id ${id}: nothing is set`)
+  let watches = []
+  try {
+    watches = watchesOf(JSON.parse(readFileSync(`${root}/capacity/status.json`, 'utf8')))
+  } catch {
+    // no list of the open watches: a request is named by its task's links
+  }
+  const requests = requestsOf(stories, watches, new Map(), Date.now())
+  const placed = placeOf(stories, story, step, whats, requests)
+  if (typeof placed === 'string') throw new Error(`${placed}. Nothing is set`)
+  const entry = { story: story.name, what: placed.what, at: Date.now(), by: dropper === undefined ? null : (dropper.name ?? 'a session') }
+  if (waitsIn(stories, { ...shown, placed: new Map([...shown.placed, [id, entry]]) }, requests).isRound(story, step)) {
+    throw new Error(`#${id} would wait for itself: what it is to wait for waits for it. Nothing is set`)
+  }
+  if (placed.hasWords && dropper !== undefined && !isTheirs(story, step, shown.ticks) && !isWord()) {
+    throw new Error(`#${id} is another chain's step, and words never end: a session sets them there on the user's word alone. Name a step by its id or a request. Nothing is set`)
+  }
+  return { id, entry, said: { id, story: story.name, key: step.key, text: headOf(step.text), what: placed.what } }
+}
+
 const locked = work => {
+  if (isDry) return work()
   mkdirSync(dir, { recursive: true })
   const until = Date.now() + WAIT_MS
   let held
@@ -243,6 +297,8 @@ try {
     const text = read()
     const ticks = ticksOf(text)
     if (ticks === undefined) throw new Error(`${file} is no ticks file of version ${TICKS_VERSION}: it is left as it is`)
+    const set = isAfter ? setting(text) : undefined
+    const putBack = stillSet(putBackOf(text), ms => ms, tickTimesOf(text))
     // The carry, on a file still to be carried under the lock too (else another carry came first).
     const carried = isCarry && stories !== undefined && isCarryDue(text) ? carryOf(stories, ticks) : undefined
     const next = { ...ticks }
@@ -283,9 +339,12 @@ try {
       if (c.do === 'title' && !isTitle(c.title, step.text)) return done('refused', 'title')
       if (c.do === 'parts' && step.isLabelled) return done('refused', 'labelled')
       if (c.do === 'parts' && PARTS.every(p => partOf(c[p]) === null)) return done('refused', 'parts')
-      if (['tick', 'drop', 'sent'].includes(c.do) && !isTicked(c.key) && holds(c.key) !== null) return done('refused', 'starts')
+      if (['tick', 'drop', 'sent'].includes(c.do) && !isTicked(c.key) && holds(c.key) !== null && !(c.do === 'drop' && holdsToo(c, isTicked))) return done('refused', 'starts')
       if (c.do === 'drop' && dropper !== undefined && !isTicked(c.key)) {
-        if (!mayDrop(c, ticks)) return done('refused', 'chain')
+        const story = stories.find(s => s.name === c.key.split('|')[0])
+        const isTheUsers = isWord(c.handover)
+        if (!isTheUsers && !isTheirs(story, stepsOf(story).find(s => s.key === c.key), ticks)) return done('refused', 'chain')
+        if (!isTheUsers && putBack.has(idOfKey(c.key))) return done('refused', 'kept')
         if (partOf(c.why) === null) return done('refused', 'why')
       }
       if (c.do === 'tick' || c.do === 'drop') {
@@ -293,7 +352,7 @@ try {
         if (stale.has(c.key)) renewed.add(c.key)
         next[c.key] = true
         const by = dropper === undefined ? partOf(c.by) : (dropper.name ?? 'a session')
-        if (c.do === 'drop') dropped.set(c.key, { by, why: partOf(c.why), ...(c.handover == null ? {} : { handover: c.handover }) })
+        if (c.do === 'drop') dropped.set(c.key, { by, why: partOf(c.why), ...(c.handover == null ? {} : { handover: c.handover }), ...(c.with == null ? {} : { with: c.with }) })
       } else if (c.do === 'untick') {
         if (next[c.key] !== true && (reported?.ticks[c.key] !== true || unticked.has(c.key))) return done('already')
         delete next[c.key]
@@ -348,7 +407,7 @@ try {
     // Who dropped it and why, where either was said, with the time of its drop: it goes when the drop does.
     const dropNotes = {}
     for (const [key, note] of Object.entries(before.dropNotes ?? {})) if (drops[key] !== undefined && note?.at === drops[key] && !dropped.has(key)) dropNotes[key] = note
-    for (const [key, note] of dropped) if (note.by !== null || note.why !== null) dropNotes[key] = { at: at[key], ...note }
+    for (const [key, note] of dropped) if (note.by !== null || note.why !== null || note.with !== undefined) dropNotes[key] = { at: at[key], ...note }
     const hasDropNotes = Object.hasOwn(before, 'dropNotes') || Object.keys(dropNotes).length > 0
     const hasTitles = isApply && (Object.hasOwn(before, 'titles') || Object.keys(titles).length > 0)
     const hasParts = isApply && (Object.hasOwn(before, 'parts') || Object.keys(parts).length > 0)
@@ -362,12 +421,22 @@ try {
     const wasTicked = key => ticks[key] === true || reported?.ticks[key] === true
     for (const key of verb === 'untick' ? keys : [...unticked, ...keeping]) if (verb !== 'untick' || wasTicked(key)) untickedAt[key] = now
     const hasUnticked = Object.hasOwn(before, 'unticked') || Object.keys(untickedAt).length > 0
+    // The steps the user put back or kept, and what `after` set, by the step's id: each goes for its to-do. One whose to-do was ticked
+    // since is over, and goes at the next write, but where that write takes the tick off again (a press by mistake).
+    const stood = Object.fromEntries(Object.entries(tickTimesOf(text)).filter(([key]) => next[key] === true && !unticked.has(key)))
+    const backs = stillSet(putBackOf(text), ms => ms, stood)
+    if (isUsers) for (const key of Object.keys(untickedAt)) if (untickedAt[key] === now && next[key] !== true) backs.set(idOfKey(key), now)
+    const placed = stillSet(placedOf(text), p => p.at, stood)
+    if (set !== undefined) placed.set(set.id, set.entry)
+    const hasBacks = Object.hasOwn(before, 'putBack') || backs.size > 0
+    const hasPlaced = Object.hasOwn(before, 'after') || placed.size > 0
     const isChanged =
       Object.keys(next).length !== Object.keys(ticks).length ||
       (isTimed && JSON.stringify(at) !== JSON.stringify(before.at)) ||
       (hasDrops && JSON.stringify(drops) !== JSON.stringify(before.drops)) ||
       (hasDropNotes && JSON.stringify(dropNotes) !== JSON.stringify(before.dropNotes)) ||
       (hasSent && JSON.stringify(sent) !== JSON.stringify(before.sent)) ||
+      set !== undefined ||
       (verb === 'untick' && keys.some(key => ticks[key] !== true && reported?.ticks[key] === true)) ||
       results.some(r => r.result === 'applied' && r.do !== 'about' && r.do !== 'unabout')
     // What a later release keeps beside the ticks stays. A carry keeps the keys it ticked; a file
@@ -385,14 +454,16 @@ try {
       ...(hasParts ? { parts } : {}),
       ...(hasSent ? { sent } : {}),
       ...(hasUnticked ? { unticked: untickedAt } : {}),
+      ...(hasPlaced ? { after: Object.fromEntries(placed) } : {}),
+      ...(hasBacks ? { putBack: Object.fromEntries(backs) } : {}),
       ...mark,
     })
-    if (isChanged || carried !== undefined) {
+    if (!isDry && (isChanged || carried !== undefined)) {
       const fresh = `${file}.${process.pid}.tmp`
       writeFileSync(fresh, `${out}\n`)
       renameSync(fresh, file)
     }
-    return isApply ? JSON.stringify({ results, file: JSON.parse(out) }) : out
+    return isApply ? JSON.stringify({ results, file: JSON.parse(out) }) : set !== undefined ? JSON.stringify(set.said) : out
   })
   console.log(after)
 } catch (e) {

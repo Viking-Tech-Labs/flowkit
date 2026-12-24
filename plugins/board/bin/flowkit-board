@@ -3,7 +3,8 @@
 # flowkit-board digest | check [<key>... | -]: the open FOR ME steps numbered, and one session's answer.
 # flowkit-board check --auto: the To Do Check by itself; flowkit-board ask <key>: one session's answer about one step.
 # flowkit-board thread <story> [--json] [--brief | --close <ref>]: one task's events and the questions asked about it.
-# flowkit-board tick <key>... | untick <key>... | carry | apply -: the FOR ME ticks, in their file.
+# flowkit-board tick <key>... | untick <key>... | carry | apply [--dry-run] -: the FOR ME ticks, in their file.
+# flowkit-board after <step id> [<what>]...: what an open step waits for, in the same file.
 # flowkit-board version [--json]: the plugin's version, and the runtime found for the rest.
 # The board's model is TypeScript, so all but `version` need bun, or a Node that runs it as it is
 # (22.18 or newer).
@@ -33,7 +34,7 @@ if [ "$1" = version ] && { [ $# -eq 1 ] || { [ $# -eq 2 ] && [ "$2" = --json ]; 
   exit 0
 fi
 case "$1" in
-  tick | untick | carry | apply) script=ticks.mjs ;;
+  tick | untick | carry | apply | after) script=ticks.mjs ;;
   thread) script=thread.mjs ;;
   *) script=snapshot.mjs ;;
 esac

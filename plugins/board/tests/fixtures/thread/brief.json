@@ -1,7 +1,7 @@
 {
   "version": 1,
   "story": "returns",
-  "token": "56c8114806632d59",
+  "token": "0a23e908c2a6b693",
   "about": "Customers return an order from their account page.",
   "steps": [
     {
@@ -9,21 +9,45 @@
       "key": "returns|returns-fix|sign in to the carrier's test account",
       "text": "Sign in to the carrier's test account",
       "from": "returns-fix",
-      "at": 1796206800000
+      "at": 1796206800000,
+      "own": false,
+      "later": [],
+      "after": []
     },
     {
       "id": "04200e8b0a",
       "key": "returns|Final report|send dana the draft of the page (message to dana)",
       "text": "Send Dana the draft of the page (message to Dana)",
       "from": "Final report",
-      "at": 1796144400000
+      "at": 1796144400000,
+      "own": false,
+      "later": [],
+      "after": []
     },
     {
       "id": "f487e6d647",
       "key": "returns|Final report|try a return on your phone (optional)",
       "text": "Try a return on your phone (optional)",
       "from": "Final report",
-      "at": 1796144400000
+      "at": 1796144400000,
+      "own": false,
+      "later": [
+        "waits",
+        "optional"
+      ],
+      "after": [
+        {
+          "words": "Send Dana the draft of the page (message to Dana)",
+          "open": true,
+          "step": {
+            "story": "returns",
+            "id": "04200e8b0a",
+            "key": "returns|Final report|send dana the draft of the page (message to dana)",
+            "text": "Send Dana the draft of the page (message to Dana)"
+          },
+          "request": null
+        }
+      ]
     }
   ],
   "close": {

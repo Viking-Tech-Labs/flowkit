@@ -3,7 +3,7 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync, readdirSync } from 'node:fs'
 
-import { rolesOf } from '../hooks/model.ts'
+import { chainOf, originOf, rolesOf } from '../hooks/model.ts'
 
 // How long a line of the user's to a session counts as their word: handoff's handoff.py (PRESENT).
 const PRESENT_MS = 5 * 60_000
@@ -43,6 +43,16 @@ export const coordinatorsIn = root => {
   }
   return { ids, names }
 }
+
+// The names of a session's own chain in a story: of what the `Next:` lines join to its name, and to each name its sections and its
+// to-dos there have by its id (one renamed since). None for a coordinator (`apart`, coordinatorsIn's), and outside a session.
+export const ownChain = (story, who, apart) => {
+  if (who === undefined || apart.ids.has(who.id)) return new Set()
+  const filed = who.id === null ? [] : [...story.sections.filter(s => !s.isFinal && s.session === who.id), ...(story.needs ?? []).filter(w => w.session === who.id)]
+  return new Set([who.name, ...filed.map(s => s.name)].filter(n => n !== null).flatMap(n => [...chainOf(story, n, apart.names)]))
+}
+// Whether a step is of that chain: one of its names lists it now, or first wrote it.
+export const isOwn = (chain, story, step, ticks) => chain.size > 0 && (chain.has(step.from) || chain.has(originOf(story, step, ticks).name))
 
 // Whether the user wrote to the session, or answered its question, in the last five minutes (`own` in handoff's mark of
 // it: no line another session had typed there; a session started before handoff 0.55.0 has no `own` and is read by
