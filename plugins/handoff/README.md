@@ -1397,6 +1397,56 @@ Unattended (`overnight`, the away flag set, or a headless run without the questi
 never asks: it takes the recommended option at every fork, marks it "(auto)" and lists it under
 `Decided alone: …` in its DONE.
 
+## A to-do mid-run
+
+New in 0.55.0, and not yet stable. A session that needs your hands in the middle of its work (a tap
+on a phone, a console, a key only you hold) does not have to close, and must not leave the step in
+its reply alone, where nothing rings. It writes the step as a to-do and waits for it:
+
+```
+handoff.py need <story> <<'STEP'
+Tap Allow on the phone
+What happened: the build is installed and asks for the camera.
+Why you: the phone is in your hand, not in mine.
+What to do: unlock the phone and tap Allow.
+What to expect: ten seconds; the run goes on by itself.
+STEP
+```
+
+The step is a FOR ME step as a close writes one: its one line, then the four labelled lines. `need`
+appends one line to the story's file, `> need <session> · <time> · <session id> · <the step>`, under
+no heading (a `## <session> · <time>` section is that session's close: its slot, its devices and a
+start it holds would go), and keeps what the session waits for in
+`~/.claude/flowkit/needs/<session id>.json`. It prints `need: <step id>` and `key: <its key>`. The
+board lists it as a step under the session's name, with the key a close of that session gives the
+same words, and its export says who waits (`steps[].neededBy`, the board README).
+
+It rings: the reminder (`remind=on`) says it at once, as it says what Claude Code's own pushes
+cannot see, and where `handoff.conf` names no listener for the answers (`ask_listener`, no app that
+rings for it) `need` sends one macOS notification on the spot.
+
+Refused, with nothing written, exit 1 and one line that says why:
+
+- as `handoff.py record` refuses a step: a part missing (all four, `What to do:` among them), no
+  line before the labels, words that point at an earlier message or at "the session", a step that
+  tells you to tell a session something, a line that starts a session, a call taken alone
+  ("(auto)"), a message to a person with no saved text;
+- `Starts:` in it: a to-do of `need` starts nothing, its own session goes on;
+- outside a session, for a session whose name is not one word, and for a story with no file;
+- while a step of the same words is open in the story, whoever wrote it, and while this session
+  waits for another to-do: one at a time;
+- while you are away and typed nothing to the session in the last five minutes, as a question is
+  denied then: the words say to close with the step under FOR ME, ended in `Starts: <next session>`.
+
+The step stays a to-do like any other: no close removes it, and a close of the same session may list
+the same words again, now ended in `Starts:` (the same step, the same key; one that is ticked is not
+listed again). What ends is the wait: at the step's tick, at that session's close, or when the
+session is gone. The session holds its slot and its devices meanwhile as any idle session does, so
+the wait has an end: 20 minutes after the later of the to-do's writing and the session's last turn
+end, and at once when you go away, the tick types one line into the session, once it is idle,
+telling it to close with the step under FOR ME, ended in `Starts: <next session>`; your Done then
+starts that session. The line opens with `flowkit: `, so it never counts as your word.
+
 ## Where a chain ends
 
 New in 0.7.3. A chain of spawned sessions used to stop short of what you meant by done: every brief
