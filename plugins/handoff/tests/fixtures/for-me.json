@@ -727,5 +727,73 @@
     "reportTicks": [
       "st|Final report|tap allow"
     ]
+  },
+  {
+    "case": "what a step says of others (`ties`), behind What to expect:: the steps it takes the place of and what it waits for, a line for each, in any order, and what follows; no part holds them, and the key and the id are the same step's without them",
+    "story": "## s1 · 2026-12-07 10:00\nNext: none\nFOR ME\n1. Send Sam the new plan.\n   What happened: x.\n   Why you: y.\n   What to do: z.\n   What to expect: ten minutes.\n   Replaces: Send Sam the plan\n   Replaces: #4b64acecd9\n   After: Approve the plan.\n   After: !12\n   After: the next release, whenever that is\n   Unlocks: Sam can start on the screens.\n   Starts: st-s2\n2. Run it.\n   What happened: x.\n   Why you: y.\n   What to do: z.\n   What to expect: ten minutes.\n   Unlocks: the rest.\n   After: demo#567ec689e4\n3. Read it.\n   What happened: x.\n   Why you: y.\n   What to do: z.\n   What to expect: ten minutes.\n",
+    "steps": [
+      {
+        "key": "st|s1|send sam the new plan.",
+        "text": "Send Sam the new plan. What happened: x. Why you: y. What to do: z. What to expect: ten minutes. Replaces: Send Sam the plan Replaces: #4b64acecd9 After: Approve the plan. After: !12 After: the next release, whenever that is Unlocks: Sam can start on the screens. Starts: st-s2"
+      },
+      {
+        "key": "st|s1|run it.",
+        "text": "Run it. What happened: x. Why you: y. What to do: z. What to expect: ten minutes. Unlocks: the rest. After: demo#567ec689e4"
+      },
+      {
+        "key": "st|s1|read it.",
+        "text": "Read it. What happened: x. Why you: y. What to do: z. What to expect: ten minutes."
+      }
+    ],
+    "ids": ["463592098f", "f77972cb2d", "c39f4123ee"],
+    "ties": [
+      {"replaces": ["Send Sam the plan", "#4b64acecd9"], "after": ["Approve the plan.", "!12", "the next release, whenever that is"], "unlocks": "Sam can start on the screens."},
+      {"replaces": [], "after": ["demo#567ec689e4"], "unlocks": "the rest."},
+      {"replaces": [], "after": [], "unlocks": null}
+    ]
+  },
+  {
+    "case": "none anywhere else: in a step's one line, in another part, in a step with no What to expect: or with it not last, with nothing after it, in lower case; a Final report's copy keeps its own",
+    "story": "## s1 · 2026-12-07 10:00\nNext: none\nFOR ME\n1. After: the release, merge !12.\n   What happened: x.\n   Why you: y.\n   What to do: z.\n   What to expect: ten minutes.\n2. Tag it.\n   What happened: x. After: y.\n   Why you: y.\n   What to do: z.\n   What to expect: a minute, after: the build.\n   After:\n3. Say it. Unlocks: all of it.\n4. Do it.\n   What to expect: a minute. After: that.\n   What to do: z.\n\n## Final report · 2026-12-07 12:00\nFOR ME\n1. Send Sam the new plan.\n   What happened: x.\n   Why you: y.\n   What to do: z.\n   What to expect: ten minutes.\n   Replaces: Send Sam the plan\n   After: Approve the plan\n",
+    "steps": [
+      {
+        "key": "st|Final report|send sam the new plan.",
+        "text": "Send Sam the new plan. What happened: x. Why you: y. What to do: z. What to expect: ten minutes. Replaces: Send Sam the plan After: Approve the plan"
+      }
+    ],
+    "ids": ["463592098f"],
+    "ties": [
+      {"replaces": ["Send Sam the plan"], "after": ["Approve the plan"], "unlocks": null}
+    ]
+  },
+  {
+    "case": "record refuses what a step says of others above its What to expect:, where no reader takes it",
+    "story": "## s1 · 2026-12-07 10:00\nNext: none\nFOR ME\n1. Send Sam the plan.\n   What happened: x.\n   Why you: y.\n   What to do: z.\n   After: !12\n   What to expect: ten minutes.\n",
+    "steps": [
+      {
+        "key": "st|s1|send sam the plan.",
+        "text": "Send Sam the plan. What happened: x. Why you: y. What to do: z. After: !12 What to expect: ten minutes."
+      }
+    ],
+    "ids": ["05d7540cda"],
+    "ties": [
+      {"replaces": [], "after": [], "unlocks": null}
+    ],
+    "record": "FOR ME step 1 of s1, 'Send Sam the plan. What happened: x. Why you: y. What to do: z. After: !12 What ', has `After:` where no reader takes it"
+  },
+  {
+    "case": "record refuses a second Unlocks:",
+    "story": "## s1 · 2026-12-07 10:00\nNext: none\nFOR ME\n1. Send Sam the plan.\n   What happened: x.\n   Why you: y.\n   What to do: z.\n   What to expect: ten minutes.\n   Unlocks: one thing.\n   Unlocks: another.\n",
+    "steps": [
+      {
+        "key": "st|s1|send sam the plan.",
+        "text": "Send Sam the plan. What happened: x. Why you: y. What to do: z. What to expect: ten minutes. Unlocks: one thing. Unlocks: another."
+      }
+    ],
+    "ids": ["05d7540cda"],
+    "ties": [
+      {"replaces": [], "after": [], "unlocks": "one thing."}
+    ],
+    "record": "FOR ME step 1 of s1, 'Send Sam the plan. What happened: x. Why you: y. What to do: z. What to expect: ', has `Unlocks:` twice"
   }
 ]

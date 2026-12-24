@@ -5230,8 +5230,8 @@ def steps_unwhole(text):
     """Why a FOR ME, of a close, a Final report or a watch's section, cannot be read whole, or None: a step that lacks
     one of its four labels (STEP_LABELS), has no line of its own before them, or has What to expect: anywhere but last,
     where a board of 0.15.0 or older would read it into its head; and one with `Starts:` anywhere but as its last words,
-    one session's name (STEP_STARTS). A step copied from the section that wrote it keeps its line and its parts; one of
-    the reporter's own is written in the same four parts."""
+    one session's name (STEP_STARTS), or a tie (step_ties) above What to expect:. A step copied from the section that wrote
+    it keeps its line and its parts; one of the reporter's own is written in the same four parts."""
     close = story_read(text.encode("utf-8", errors="replace"))
     for section in close["sections"] if close else []:
         for n, said in enumerate(section["forMe"], 1):
@@ -5252,6 +5252,13 @@ def steps_unwhole(text):
                         "session's start ends in one line more, under What to expect: and indented as it is: `Starts: "
                         "<session>`, one session's name with nothing after it. Two sessions are two to-dos, each with its own; "
                         "a sentence that only says Starts: is worded another way")
+            tie = STEP_TIE.search(said, 0, list(STEP_LABEL.finditer(said))[-1].start())
+            if tie or [m.group(1) for m in STEP_TIE.finditer(said)].count("Unlocks") > 1:
+                return (f"FOR ME step {n} of {'the Final report' if section['final'] else section['name']}, {said[:80]!r}, has "
+                        + (f"`{tie.group(1)}:` where no reader takes it" if tie else "`Unlocks:` twice, and one sentence is read")
+                        + ". What a step says of others stands under its What to expect:, each on a line of its own indented as it "
+                        "is, and above `Starts:`: `Replaces: <step>` and `After: <what>`, a line for each, and one `Unlocks: "
+                        "<sentence>`")
     return None
 
 
@@ -6357,6 +6364,24 @@ STEP_LABEL = re.compile(rf"(?:^|{JS_S})(What happened|Why you|What to do|What to
 # name and nothing after it, so that prose makes none. STEP_STARTS_WORD is the label wherever it stands.
 STEP_STARTS = re.compile(rf"(?:^|{JS_S})Starts:{JS_S}+([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?)\Z")
 STEP_STARTS_WORD = re.compile(rf"(?:^|{JS_S})Starts:")
+
+
+# What a step says of others, each on a line of its own between What to expect: and `Starts:` (step_ties), the board's TIE.
+STEP_TIE = re.compile(rf"(?:^|{JS_S})(Replaces|After|Unlocks):(?={JS_S}|\Z)")
+
+
+def step_ties(text):
+    """What a step says of others, the board's tiesOf: {"replaces" ([the steps it takes the place of]), "after" ([what it
+    waits for]), "unlocks" (what follows once it is done, None for none)}, as written, read behind its last What to
+    expect: alone, so that no head, key or id moves and no other part's prose makes one."""
+    said = STEP_STARTS.sub("", text)
+    labels = list(STEP_LABEL.finditer(said))
+    tail = said[labels[-1].end():] if labels and labels[-1].group(1) == STEP_LABELS[-1] else ""
+    found, ties = list(STEP_TIE.finditer(tail)), {"Replaces": [], "After": [], "Unlocks": []}
+    for k, m in enumerate(found):
+        words = js_trim(tail[m.end():found[k + 1].start() if k + 1 < len(found) else len(tail)])
+        ties[m.group(1)] += [words] if words else []
+    return {"replaces": ties["Replaces"], "after": ties["After"], "unlocks": next(iter(ties["Unlocks"]), None)}
 
 
 def step_head(text):
