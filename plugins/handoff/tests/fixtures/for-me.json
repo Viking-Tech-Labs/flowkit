@@ -768,18 +768,33 @@
   },
   {
     "case": "record refuses what a step says of others above its What to expect:, where no reader takes it",
-    "story": "## s1 · 2026-12-07 10:00\nNext: none\nFOR ME\n1. Send Sam the plan.\n   What happened: x.\n   Why you: y.\n   What to do: z.\n   After: !12\n   What to expect: ten minutes.\n",
+    "story": "## s1 · 2026-12-07 10:00\nNext: none\nFOR ME\n1. Send Sam the plan.\n   What happened: x.\n   Why you: y.\n   After: !12\n   What to do: z.\n   What to expect: ten minutes.\n",
     "steps": [
       {
         "key": "st|s1|send sam the plan.",
-        "text": "Send Sam the plan. What happened: x. Why you: y. What to do: z. After: !12 What to expect: ten minutes."
+        "text": "Send Sam the plan. What happened: x. Why you: y. After: !12 What to do: z. What to expect: ten minutes."
       }
     ],
     "ids": ["05d7540cda"],
     "ties": [
       {"replaces": [], "after": [], "unlocks": null}
     ],
-    "record": "FOR ME step 1 of s1, 'Send Sam the plan. What happened: x. Why you: y. What to do: z. After: !12 What ', has `After:` where no reader takes it"
+    "record": "FOR ME has `After:` above the step's What to expect:, where no reader takes it: 'After: !12'."
+  },
+  {
+    "case": "record refuses a sentence under What to expect: that a reader takes for what the step says of others",
+    "story": "## s1 · 2026-12-07 10:00\nNext: none\nFOR ME\n1. Send Sam the plan.\n   What happened: x.\n   Why you: y.\n   What to do: z.\n   What to expect: before: the list is empty. After: it shows three rows.\n",
+    "steps": [
+      {
+        "key": "st|s1|send sam the plan.",
+        "text": "Send Sam the plan. What happened: x. Why you: y. What to do: z. What to expect: before: the list is empty. After: it shows three rows."
+      }
+    ],
+    "ids": ["05d7540cda"],
+    "ties": [
+      {"replaces": [], "after": ["it shows three rows."], "unlocks": null}
+    ],
+    "record": "FOR ME has `After:` in the middle of a line, where a reader takes it for what the step says of others: "
   },
   {
     "case": "record refuses a second Unlocks:",
@@ -794,6 +809,41 @@
     "ties": [
       {"replaces": [], "after": [], "unlocks": "one thing."}
     ],
-    "record": "FOR ME step 1 of s1, 'Send Sam the plan. What happened: x. Why you: y. What to do: z. What to expect: ', has `Unlocks:` twice"
+    "record": "FOR ME has `Unlocks:` a second time in one step"
+  },
+  {
+    "case": "record takes them each on a line of its own, `After:` in another part's sentence too",
+    "story": "## s1 · 2026-12-07 10:00\nNext: none\nFOR ME\n1. Send Sam the plan.\n   What happened: x. After: that, y.\n   Why you: y.\n   What to do: z.\n   What to expect: ten minutes.\n   After: !12\n   Unlocks: one thing.\n2. Tag it.\n   What happened: x.\n   Why you: y.\n   What to do: z.\n   What to expect: ten minutes.\n   Unlocks: another.\n",
+    "steps": [
+      {
+        "key": "st|s1|send sam the plan.",
+        "text": "Send Sam the plan. What happened: x. After: that, y. Why you: y. What to do: z. What to expect: ten minutes. After: !12 Unlocks: one thing."
+      },
+      {
+        "key": "st|s1|tag it.",
+        "text": "Tag it. What happened: x. Why you: y. What to do: z. What to expect: ten minutes. Unlocks: another."
+      }
+    ],
+    "ids": ["05d7540cda", "4523d3c82a"],
+    "ties": [
+      {"replaces": [], "after": ["!12"], "unlocks": "one thing."},
+      {"replaces": [], "after": [], "unlocks": "another."}
+    ],
+    "record": null
+  },
+  {
+    "case": "a Final report copies a step as it is",
+    "story": "## Final report · 2026-12-07 10:00\nNext: none\nFOR ME\n1. Send Sam the plan.\n   What happened: x.\n   Why you: y.\n   After: !12\n   What to do: z.\n   What to expect: ten minutes.\n",
+    "steps": [
+      {
+        "key": "st|Final report|send sam the plan.",
+        "text": "Send Sam the plan. What happened: x. Why you: y. After: !12 What to do: z. What to expect: ten minutes."
+      }
+    ],
+    "ids": ["05d7540cda"],
+    "ties": [
+      {"replaces": [], "after": [], "unlocks": null}
+    ],
+    "record": null
   }
 ]

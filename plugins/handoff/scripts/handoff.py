@@ -4612,7 +4612,7 @@ def record(story):
     if section.group(1) not in FINAL_NAMES and section.group(1).startswith("Final report"):
         fail("nothing recorded: a Final report is headed `## Final report · YYYY-MM-DD HH:MM`, which may end in "
              f"` (asked early)`, and with no other words, not {text.splitlines()[0]!r}")
-    unreached = texts_unreached(slug, text) or alone_in_for_me(text) or for_me_again(slug, path, text) or steps_unwhole(text) \
+    unreached = texts_unreached(slug, text) or alone_in_for_me(text) or for_me_again(slug, path, text) or steps_unwhole(text) or ties_unread(text) \
         or relay_in_for_me(text) or message_unsaved(slug, text) or launch_in_for_me(text) or starts_unheld(slug, text)
     if unreached:
         fail(f"nothing recorded: {unreached}")
@@ -5230,8 +5230,8 @@ def steps_unwhole(text):
     """Why a FOR ME, of a close, a Final report or a watch's section, cannot be read whole, or None: a step that lacks
     one of its four labels (STEP_LABELS), has no line of its own before them, or has What to expect: anywhere but last,
     where a board of 0.15.0 or older would read it into its head; and one with `Starts:` anywhere but as its last words,
-    one session's name (STEP_STARTS), or a tie (step_ties) above What to expect:. A step copied from the section that wrote
-    it keeps its line and its parts; one of the reporter's own is written in the same four parts."""
+    one session's name (STEP_STARTS). A step copied from the section that wrote it keeps its line and its parts; one of
+    the reporter's own is written in the same four parts."""
     close = story_read(text.encode("utf-8", errors="replace"))
     for section in close["sections"] if close else []:
         for n, said in enumerate(section["forMe"], 1):
@@ -5252,13 +5252,37 @@ def steps_unwhole(text):
                         "session's start ends in one line more, under What to expect: and indented as it is: `Starts: "
                         "<session>`, one session's name with nothing after it. Two sessions are two to-dos, each with its own; "
                         "a sentence that only says Starts: is worded another way")
-            tie = STEP_TIE.search(said, 0, list(STEP_LABEL.finditer(said))[-1].start())
-            if tie or [m.group(1) for m in STEP_TIE.finditer(said)].count("Unlocks") > 1:
-                return (f"FOR ME step {n} of {'the Final report' if section['final'] else section['name']}, {said[:80]!r}, has "
-                        + (f"`{tie.group(1)}:` where no reader takes it" if tie else "`Unlocks:` twice, and one sentence is read")
-                        + ". What a step says of others stands under its What to expect:, each on a line of its own indented as it "
-                        "is, and above `Starts:`: `Replaces: <step>` and `After: <what>`, a line for each, and one `Unlocks: "
-                        "<sentence>`")
+    return None
+
+
+def ties_unread(text):
+    """Why a close's FOR ME says something of other steps (step_ties) where no reader takes it, or holds words that one
+    takes for it, or None. Read by its lines, which a step's text has lost: each tie begins a line of its own under the
+    step's What to expect:, stands in the middle of no line there, and one Unlocks: is read. A Final report copies its steps
+    as they are."""
+    close = story_read(text.encode("utf-8", errors="replace"))
+    if not close or any(section["final"] for section in close["sections"]):
+        return None
+    block = under = told = False
+    for line in text.split("\n"):
+        heading = STORY_FOR_ME.match(line)
+        if heading or STORY_BLOCK_END.match(line):
+            block, line = bool(heading), heading and heading.group(1) or ""
+        if heading or STORY_ITEM.match(line):
+            under = told = False
+        for m in STEP_TIE.finditer(line) if block else ():
+            above, tie = [label.group(1) for label in STEP_LABEL.finditer(line, 0, m.start())], m.group(1)
+            begins, here = not js_trim(line[:m.start()]), above[-1] == STEP_LABELS[-1] if above else under
+            if begins != here or here and tie == "Unlocks" and told:
+                return (f"FOR ME has `{tie}:` " + ("in the middle of a line, where a reader takes it for what the step says of others"
+                                                   if here and not begins else "a second time in one step, and one sentence is read"
+                                                   if here else "above the step's What to expect:, where no reader takes it")
+                        + f": {js_trim(line)[:80]!r}. What a step says of others stands under its What to expect:, each on a line of its "
+                        "own indented as it is, above `Starts:`: `Replaces: <step>` and `After: <what>`, a line for each, and one "
+                        "`Unlocks: <sentence>`; a sentence that only holds the word is worded another way")
+            told = told or tie == "Unlocks" and here
+        labels = STEP_LABEL.findall(line)
+        under = labels[-1] == STEP_LABELS[-1] if labels else under
     return None
 
 
