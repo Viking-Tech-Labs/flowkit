@@ -1856,7 +1856,7 @@ until a release's notes say they stay, and while they do `version` does not coun
   "by": "<who>"}`, read from `capacity/restart-hold` itself (not from `status.json`) and `null` once the
   machine has booted since it was set, as `flowkit-capacity restart-hold` and the gate read it ([Before
   a restart](#before-a-restart-restart-check-and-the-restart-hold)); `null` without one. New in board
-  0.30.0: `bootId`, `os`, `limit`, `until`, `readyAt`, `why`, `waits`, `steps`, `cost` and `saved`, what
+  0.31.0: `bootId`, `os`, `limit`, `until`, `readyAt`, `why`, `waits`, `steps`, `cost` and `saved`, what
   the file of one that gets the machine ready says ([Getting ready](#getting-ready-restart-hold-on---minutes)),
   every time in milliseconds, each null for a plain one; and `null` past its `until`.
 - `limit` on every session, in `stories[].sessions` and in `loose` (new in board 0.10.0, not yet
