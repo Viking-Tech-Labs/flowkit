@@ -4804,6 +4804,17 @@ class Capacity(unittest.TestCase):
                          "a skill that runs in the session has its result at once; a forked one is an agent with none yet")
         self.assertEqual((cost["level"], [(s["name"], s["what"]) for s in cost["cut"]]), ("work", [("a", "turn"), ("b", "question"), ("c", "turn")]))
 
+    def test_a_turn_that_is_over_while_a_subagent_s_command_runs_on_is_no_turn_to_wait_for(self):
+        rows = self.cost_world("a", "b", status="busy")
+        self.record(51000, sid("0"), "shell", (T - 600) * 1000)  # Claude Code's own record: the turn ended, a shell runs on
+        self.runs(60001, 51000, 300, 100, "make", "x1")
+        data, waits = capacity.restart_look(rows, {}, T)
+        self.assertEqual(([s["name"] for s in data["cost"]["cut"]], [(w["name"], w["what"]) for w in waits]), (["b"], [("b", "turn"), ("a", "command")]),
+                         "the command is what a restart hold waits for, and for an hour at most")
+        self.assertIn("a finishes its turn", " ".join(x["why"] for row in data["sessions"] for x in row["reasons"]), "the verdict's rule is as it was")
+        self.record(51000, sid("9"), "shell", (T - 600) * 1000)
+        self.assertEqual([s["name"] for s in capacity.restart_look(rows, {}, T)[0]["cost"]["cut"]], ["a", "b"], "another session's record says nothing")
+
     def test_restart_check_tells_work_from_what_waits_or_serves(self):
         rows = self.cost_world("a", "b", transcripts={
             "a": [tool_use(T - 3000, "Bash", "t1", command="npm start", description="Start the server"), tool_result(T - 3000, "t1", backgroundTaskId="b1"),
