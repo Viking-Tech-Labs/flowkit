@@ -5087,9 +5087,9 @@ class Capacity(unittest.TestCase):
         self.assertEqual((done["state"], done["result"], done["started"], done["ended"]), ("done", "partly", T + 700, T + 730))
         self.assertEqual(done["sessions"], [
             {"id": sid("5"), "name": "slice-1", "cwd": "/w/app", "pane": "main:@1.%2", "restorable": True, "tried": False,
-             "role": "one-off", "story": None, "as": None, "status": "busy"},
+             "role": "one-off", "story": None, "as": None, "status": "busy", "login": None},
             {"id": sid("6"), "name": "work-1", "cwd": "/w/app", "pane": "main:@1.%3", "restorable": True, "tried": True,
-             "role": "one-off", "story": None, "as": None, "status": None}])
+             "role": "one-off", "story": None, "as": None, "status": None, "login": None}])
         self.assertEqual(done["ran"], {"code": 0, "why": "one pane was gone", "lines": ["restored 1 window"], "said": "restored 1 window"})
         board = fixture(RESTORE_FIXTURE)
         self.assertEqual(board["version"], capacity.RESTORE_VERSION)
@@ -5435,6 +5435,100 @@ class Capacity(unittest.TestCase):
         with mock.patch.object(capacity, "restore", side_effect=OSError), mock.patch.object(capacity, "write_json", side_effect=OSError("disk full")):
             capacity.restore_path().unlink()
             capacity.restore_prepared(capacity.read_running(), rows)  # nowhere to write it: the pass goes on all the same
+
+    def out_world(self):
+        """boot-2 once a restore brought coord-1, slice-1 (as another session) and deep-1 back: the first two on a login
+        that is out, deep-1 on one that holds, idle-1 on one nobody keeps, and work-1, on the login that is out, not
+        back; the rows of `claude agents`."""
+        self.prepared_world()
+        rows = [r if r["name"] != "slice-1" else {**r, "sessionId": sid("e")} for r in self.world if r["name"] not in ("work-1", "bg-1")]
+        self.configs({"c": "/Users/me/.claude", "5": None, "e": "/Users/me/.claude", "6": "/Users/me/.claude", "d": None})
+        self.login(".claude", ends=T + 60)
+        self.login("unset", ends=T + 90 * 86400)
+        self.agents(rows)
+        gone = capacity.missing(capacity.pass_running([], T + 700), [], T + 700)
+        with self.short(quiet=0.2, most=5, look=0.05):
+            run = capacity.restore_run("true", gone, {"version": 1, "bootId": "boot-2", "state": "running", "by": "press", "pid": 1, "started": T + 700,
+                                                      "ended": None, "why": None})
+        capacity.write_json(capacity.restore_path(), run)
+        return rows
+
+    def told(self):
+        """The `login` of each session of restore.json."""
+        return {s["name"]: s["login"] for s in capacity.read_restore()["sessions"]}
+
+    def asked(self):
+        """How often `claude auth status` was asked, by login."""
+        path = self.tmp / "asked"
+        said = path.read_text().split() if path.exists() else []
+        return {name: said.count(name) for name in set(said)}
+
+    def test_restore_says_of_each_session_that_is_back_whether_its_login_is_out(self):
+        self.out_world()
+        self.assertEqual(self.told(), {"coord-1": "out", "slice-1": "out", "work-1": None, "deep-1": "ok", "idle-1": None},
+                         "by the login of the session it runs as; null for one not back and where nothing is kept")
+        self.assertEqual(self.asked(), {".claude": 1, "unset": 1}, "one question a login")
+        lines = capacity.restore_lines(capacity.read_restore())
+        self.assertEqual(lines[:4], ["Restore: 4 of 5 came back", f"came back: coord-1, slice-1 (as {sid('e')[:8]}), deep-1, idle-1",
+                                     f"on a login that is out, type /login there: coord-1, slice-1 (as {sid('e')[:8]})", "did not come back: work-1"])
+
+    def test_a_login_that_is_out_is_asked_again_once_a_minute_until_it_is_ok(self):
+        rows = self.out_world()
+        written = capacity.restore_path().stat().st_ino
+        for t, times in ((715, 1), (755, 1), (760, 2), (775, 2), (820, 3)):
+            self.at(T + t)
+            capacity.look_logins(rows)
+            self.assertEqual((self.asked()[".claude"], self.told()["coord-1"]), (times, "out"), t)
+        self.assertEqual(capacity.restore_path().stat().st_ino, written, "nothing changed: nothing is written")
+        self.login(".claude", ends=T + 90 * 86400)  # /login in coord-1
+        self.at(T + 880)
+        self.assertEqual(self.cli("running").returncode, 0)
+        self.assertEqual(self.told(), {"coord-1": "ok", "slice-1": "ok", "work-1": None, "deep-1": "ok", "idle-1": None}, "one /login serves both")
+        asked = self.asked()
+        self.at(T + 9000)
+        capacity.look_logins(rows)
+        self.assertEqual((self.asked(), asked["unset"]), (asked, 1), "nobody is out: nothing is asked any more, nor one that was ok")
+
+    def test_the_look_at_a_login_that_is_out_keeps_to_this_boot_to_who_is_listed_and_to_the_file_as_it_read_it(self):
+        rows = self.out_world()
+        path, kept = capacity.restore_path(), capacity.read_restore()
+        self.login(".claude", ends=T + 90 * 86400)
+        self.at(T + 900)
+
+        def look(rows=rows, run=kept):
+            capacity.write_json(path, run)
+            capacity.look_logins(rows)
+            return self.told()
+        with self.booting(3, T + 800):
+            self.assertEqual(look()["coord-1"], "out", "a run of another boot is history")
+        self.assertEqual(look(run={**kept, "state": "running"})["coord-1"], "out", "a run at work writes its own")
+        self.assertEqual(look()["coord-1"], "ok")
+        self.assertEqual(look(rows=None)["coord-1"], "ok", "claude agents silent: asked all the same")
+        with mock.patch.object(capacity, "login_answers", return_value={}):
+            self.assertEqual(look(), {s["name"]: s["login"] for s in kept["sessions"]}, "no answer is no `ok`")
+        self.login(".claude", ends=T + 60)
+        (capacity.state_dir() / "login-check.json").unlink()
+        left = look(rows=[r for r in rows if r["name"] != "coord-1"])
+        self.assertEqual((left["coord-1"], left["slice-1"]), (None, "out"), "nobody can type /login in a session that is gone")
+        cleared = [{**r, "sessionId": sid("a")} if r["name"] == "coord-1" else r for r in rows]
+        self.configs({"a": None, "e": "/Users/me/.claude"})
+        self.assertEqual([look(rows=cleared)[name] for name in ("coord-1", "slice-1")], ["ok", "out"], "a /clear: the one in its place is asked for")
+        self.configs({"c": "/Users/me/.claude", "e": "/Users/me/.claude"})
+        self.login(".claude", ends=T + 90 * 86400)
+        (capacity.state_dir() / "login-check.json").unlink()
+        with open(capacity.state_dir() / "restore.lock", "w") as held:
+            capacity.fcntl.flock(held, capacity.fcntl.LOCK_EX)
+            self.assertEqual(look()["coord-1"], "out", "a run is at work: its own file comes")
+        answers, new = capacity.login_answers, {**kept, "started": T + 899, "pid": 2}
+
+        def meanwhile(*args):
+            with open(capacity.state_dir() / "restore.lock", "w") as held:
+                capacity.fcntl.flock(held, capacity.fcntl.LOCK_EX | capacity.fcntl.LOCK_NB)  # free while the login is asked: a press is not refused
+            capacity.write_json(path, new)
+            return answers(*args)
+        with mock.patch.object(capacity, "login_answers", side_effect=meanwhile):
+            look()
+        self.assertEqual(capacity.read_restore(), new, "another run ended meanwhile: its file stays")
 
     def test_the_restart_hold_queues_a_continuation_and_a_watchs_launch_and_launches_nothing(self):
         self.restart_env()

@@ -1,7 +1,7 @@
 // capacity/restore.json as handoff's capacity.py writes it (restore, its worker's restore_run): a run of
-// this boot done `partly`, b-s1 tried and not back, coord-1 back. The board reads it (restoreOf) beside
-// running.ts, and handoff's test_capacity.py parses what follows `export default` as JSON and checks its
-// version and shape against a real run.
+// this boot that nobody pressed, done `partly`, b-s1 tried and not back, coord-1 back on a login that is out.
+// The board reads it (restoreOf) beside running.ts, and handoff's test_capacity.py parses what follows
+// `export default` as JSON and checks its version and shape against a real run.
 export default {
   "version": 1,
   "result": "partly",
@@ -23,7 +23,8 @@ export default {
       "role": "slice",
       "story": "b",
       "as": null,
-      "status": null
+      "status": null,
+      "login": null
     },
     {
       "id": "00000000-0000-4000-8000-000000000003",
@@ -35,7 +36,8 @@ export default {
       "role": "coordinator",
       "story": null,
       "as": null,
-      "status": "busy"
+      "status": "busy",
+      "login": "out"
     }
   ],
   "ran": {

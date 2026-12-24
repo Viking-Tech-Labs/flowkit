@@ -3505,21 +3505,34 @@ def usage_call():
     return lib.proc_pid_rusage, base[0] / base[1] / 1e9
 
 
-def logins(live, t):
-    """What the logins of the live sessions mean for a restart now: ({session id: why it needs the user
-    after it}, for each whose login is out, and the notes). A session's login is the CLAUDE_CONFIG_DIR
-    its start kept in flowkit/sessions.json (backend.register()'s `config`); of a session with none there
-    (started before 0.56.0, or outside tmux) nothing is claimed. One note for each login that is out or
-    ends within LOGIN_SOON, since one /login serves every session on it."""
+def logins_of(sids):
+    """{session id: its login}, of the sessions given: the CLAUDE_CONFIG_DIR its start kept in flowkit/sessions.json
+    (backend.register()'s `config`), None for unset. A session with none there (started before 0.56.0, or
+    outside tmux) is left out: nothing is claimed of its login."""
     try:
         entries = json.loads((claude_dir() / "flowkit" / "sessions.json").read_text())["sessions"]
+        found = {sid: entries[sid] for sid in sids if sid in entries}
     except (OSError, ValueError, KeyError, TypeError):
-        entries = None
+        return {}
+    return {sid: e["config"] for sid, e in found.items() if isinstance(e, dict) and isinstance(e.get("config", 0), (str, type(None)))}
+
+
+def login_states(sids, t):
+    """{session id: `ok` or `out`}, of the sessions given whose login is known and answers (login_answers())."""
+    on = logins_of(sids)
+    answers = login_answers(list(dict.fromkeys(on.values())), t)
+    return {sid: "out" if answers[config][0] else "ok" for sid, config in on.items() if config in answers}
+
+
+def logins(live, t):
+    """What the logins of the live sessions (logins_of()) mean for a restart now: ({session id: why it needs the
+    user after it}, for each whose login is out, and the notes). One note for each login that is out or
+    ends within LOGIN_SOON, since one /login serves every session on it."""
     on, out, notes = {}, {}, []
+    known = logins_of([s["sessionId"] for s in live])
     for s in live:
-        entry = entries.get(s["sessionId"]) if isinstance(entries, dict) else None
-        if isinstance(entry, dict) and isinstance(entry.get("config", 0), (str, type(None))):
-            on.setdefault(entry["config"], []).append(s)
+        if s["sessionId"] in known:
+            on.setdefault(known[s["sessionId"]], []).append(s)
     for config, (gone, ends) in login_answers(list(on), t).items():
         if not gone and (ends is None or ends - t > LOGIN_SOON):
             continue
@@ -4209,15 +4222,16 @@ def last_line(text):
     return None
 
 
-def restore_view(s, row=None):
+def restore_view(s, row=None, states=None):
     """A session as `restore` tells of it: id, name (else its folder, else its id's first 8), cwd,
     pane, restorable, tried, role and story (as its turn gave them; None in a turn of 0.37.0), and
-    once back (`row`, the live one) `as`, the id it runs as when that is another, and `status`, its
-    row's (busy, idle, waiting); null while it is not."""
+    once back (`row`, the live one) `as`, the id it runs as when that is another, `status`, its
+    row's (busy, idle, waiting), and `login`, `ok` or `out` where `states` (login_states()) has it; null while it is not."""
     return {"id": s["id"], "name": s.get("name") or os.path.basename((s.get("cwd") or "").rstrip("/")) or s["id"][:8],
             "cwd": s.get("cwd") or "", "pane": s.get("pane"), "restorable": bool(s.get("restorable")),
             "tried": bool(s.get("tried")), "role": s.get("role"), "story": s.get("story"),
-            "as": row["sessionId"] if row and row["sessionId"] != s["id"] else None, "status": row.get("status") if row else None}
+            "as": row["sessionId"] if row and row["sessionId"] != s["id"] else None, "status": row.get("status") if row else None,
+            "login": (states or {}).get(row["sessionId"]) if row else None}
 
 
 NO_RUN = {"version": RESTORE_VERSION, "result": "refused", "why": None, "by": None, "state": None, "pid": None, "bootId": None,
@@ -4343,15 +4357,40 @@ def restore_run(command, gone, run):
             break
         time.sleep(RESTORE_LOOK)
     result = "done" if want <= back.keys() else "declined" if declined else "partly" if rows is not None else "unknown"
+    states = login_states([r["sessionId"] for r in back.values()], now())
     sessions = [restore_view({**s, "tried": s["id"] in want - back.keys() and (result == "partly" or s["tried"])},
-                             back.get(s["id"])) for s in gone]
+                             back.get(s["id"]), states) for s in gone]
     log("restore", now(), result=result, code=ran["code"], back=len(want & back.keys()), missing=len(want - back.keys()), by=run.get("by"))
     return {**run, "state": "done", "ended": now(), "result": result, "sessions": sessions, "ran": ran}
 
 
+def look_logins(rows):
+    """The tick's pass over the sessions the last restore of this boot brought back on a login that was `out`: asks
+    each such login again, once a minute (login_answers() keeps the answer so long), and writes into restore.json
+    once it is `ok`. A session no longer listed in `rows` loses its `out`: nobody can type /login in it. The
+    question takes seconds, so restore.lock is held for the write alone, and a file that changed meanwhile stays."""
+    run = read_restore()
+    out = [{**s, "id": s.get("as") or s["id"]} for s in run.get("sessions") or [] if isinstance(s, dict) and s.get("login") == "out"]
+    if not out or run.get("state") != "done" or run.get("bootId") != boot_id():
+        return
+    live = {s["id"]: s["id"] for s in out} if rows is None else {
+        k: r["sessionId"] for k, r in returned(out, [r for r in rows if in_terminal(r)]).items()}
+    states = login_states(list(live.values()), now())
+    told = {s["id"]: states.get(live[s["id"]], "out") if s["id"] in live else None for s in out}
+    if set(told.values()) == {"out"}:
+        return
+    with open(state_dir() / "restore.lock", "w") as held:
+        with contextlib.suppress(OSError):
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if read_restore() == run:
+                write_json(restore_path(), {**run, "sessions": [
+                    {**s, "login": told[s.get("as") or s["id"]]} if s.get("login") == "out" else s for s in run["sessions"]]})
+
+
 def restore_lines(data):
     """`restore`'s text: a first line that says how it went (after a declined run, the command's last
-    line), then who came back, who did not, who ran in no tmux pane, and what the command said."""
+    line), then who came back, who of them needs a /login, who did not, who ran in no tmux pane, and what
+    the command said."""
     result, why, sessions = data["result"], data.get("why"), data["sessions"]
     want = [s for s in sessions if s["restorable"]]
     if result == "refused":
@@ -4372,7 +4411,9 @@ def restore_lines(data):
     names = lambda group: ", ".join(s["name"] + (f" (as {s['as'][:8]})" if s["as"] else "") for s in group)
     waits = {"partly": "did not come back", "unknown": "not seen back", "started": "waits for", "declined": "not restored",
              "refused": "waits for" if why == "running" else "not running"}.get(result, "")
-    for words, group in (("came back", [s for s in sessions if s["status"]]), (waits, [s for s in want if not s["status"]]),
+    for words, group in (("came back", [s for s in sessions if s["status"]]),
+                         ("on a login that is out, type /login there", [s for s in sessions if s.get("login") == "out"]),
+                         (waits, [s for s in want if not s["status"]]),
                          ("in no tmux pane", [s for s in sessions if not s["restorable"] and not s["status"]])):
         if group:
             lines.append(f"{words}: {names(group)}")
@@ -5547,6 +5588,7 @@ def main(argv=None):
     if args.cmd == "running":
         restore_prepared(pass_running(rows, now()), rows)
         pass_hold(rows)
+        look_logins(rows)
         return 0
     if args.cmd == "restore":
         code, data = restore(rows, args.detach)
