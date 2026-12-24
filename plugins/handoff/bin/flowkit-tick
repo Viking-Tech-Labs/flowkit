@@ -10,8 +10,9 @@
                             - keeps what the sessions in a terminal do (`capacity.py running`):
                               which of those `claude agents` calls busy only keep a watch,
                               and, after a restart, which of those that ran did not come back;
-                              it moves a restart hold with --minutes on, too, and starts
-                              the restore by itself after a restart it got ready for;
+                              it moves a restart hold with --minutes on, too, starts
+                              the restore by itself after a restart it got ready for, and
+                              looks every ten minutes why a restart is needed;
                             - starts again the watch poller that went (`watch.py run`), and
                               one for a pass over the requests no watch looks at every
                               ten minutes;
