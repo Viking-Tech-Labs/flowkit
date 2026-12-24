@@ -7148,6 +7148,24 @@ esac
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertFalse(self.needs.exists(), "its close ends the wait; the step stays, under the same key")
 
+    def test_an_untick_of_flowkit_s_own_is_no_put_back_of_the_user_s(self):
+        """A Done that came to nothing opens its to-do again (board_tick, `untick`): the board keeps a session from dropping what
+        the user put back, and this is not that."""
+        self.need_setup()
+        self.assertEqual(self.handoff("need", "st", stdin=self.NEED_STEP).returncode, 0)
+        ticks, key = self.tmp / "claude" / "flowkit" / "board-ticks.json", "st|st-s1|tap allow on the phone"
+        run = lambda verb: subprocess.run(["python3", "-c", f"import sys; sys.path.insert(0, {str(HANDOFF.parent)!r}); import handoff; "
+                                           f"print(handoff.board_tick([{key!r}], {verb!r})['tickError'])"], capture_output=True, text=True, env=self.env).stdout
+        said = run("tick")
+        if "needs bun" in said:
+            self.skipTest(said)
+        self.assertEqual((said, run("untick")), ("None\n",) * 2)
+        self.assertNotIn("putBack", json.loads(ticks.read_text()))
+        board = PLUGIN.parent / "board" / "bin" / "flowkit-board"
+        for verb in ("tick", "untick"):
+            self.assertEqual(subprocess.run([str(board), verb, key], capture_output=True, env=self.env).returncode, 0)
+        self.assertEqual(len(json.loads(ticks.read_text())["putBack"]), 1, "the user's own is")
+
     def test_needs_pass_tells_an_idle_session_to_close_once_its_to_do_waited(self):
         self.retry_setup(autoretry="off", away=False)
         stories = self.tmp / "claude" / "stories"

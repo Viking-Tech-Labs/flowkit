@@ -2176,7 +2176,7 @@ def forge_named():
     (`<slug>.md`, a slug with no dot) as the board shows them, read by handoff.py's port of its
     reader, less those the board counts ticked (none where it would read no ticks): the ticks' file's,
     and a final report's step as its report_ticks reads it; a name without its URL resolved as the
-    board resolves it (forge_urls)."""
+    board resolves it (forge_urls); and those that `flowkit-board after` set such a step to wait for."""
     hand = cap.handoff()
     marks = hand.board_tick_marks()
     folder = cap.claude_dir() / "stories"
@@ -2184,7 +2184,7 @@ def forge_named():
         names = sorted(os.listdir(folder))
     except OSError:
         return []
-    found, named = {}, None
+    found, named, waits = {}, None, hand.board_waits()
     for name in names:
         if not name.endswith(".md") or "." in name[:-3]:
             continue
@@ -2200,6 +2200,8 @@ def forge_named():
                 if links is None:  # a story's links and the watches' names read once, and only for an open step
                     links, named = forge_links(name[:-3]), forge_watched() if named is None else named
                 found.update(dict.fromkeys(forge_urls(step["text"], links, named)))
+                for what in waits.get(hand.step_id(name[:-3], step["text"]), ()) if waits else ():
+                    found.update(dict.fromkeys(filter(None, [forge_canonical(what)])))
     return list(found)
 
 

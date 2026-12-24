@@ -6995,12 +6995,13 @@ def done_step(keys):
 def board_tick(keys, verb="tick"):
     """The keys ticked on the board (`untick`: unticked), through its own command as todo_check reaches it: {"ticked", "tickError" (why
     not)}. With no CLAUDECODE: the board refuses a session's own tick of a step whose session waits, and here that start
-    is settled, also where flowkit-spawn alone found the session running or queued and its entry is still there."""
+    is settled, also where flowkit-spawn alone found the session running or queued and its entry is still there. Told that
+    flowkit calls, the board takes no untick here for a Put Back of the user's."""
     try:
         done = subprocess.run([sys.executable, str(Path(__file__).resolve().parent.parent / "shims" / "flowkit-board"), verb, *keys],
                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
                               errors="replace", timeout=BOARD_TICK,
-                              env={key: value for key, value in os.environ.items() if key != "CLAUDECODE"})
+                              env={**{key: value for key, value in os.environ.items() if key != "CLAUDECODE"}, "FLOWKIT_BOARD_BY": "flowkit"})
         why = None if done.returncode == 0 else (done.stderr.strip().splitlines() or [f"flowkit-board ended with exit {done.returncode}"])[-1]
     except subprocess.TimeoutExpired:
         why = f"flowkit-board gave no answer in {BOARD_TICK} seconds"
