@@ -45,7 +45,7 @@ WAITING = ["name", "story", "workspace", "repo", "prompt", "kind", "model", "eff
 TMUX = ["server", "session", "runs", "since", "settled", "sessions", "there", "command"]  # the `tmux` of `flowkit-start tmux`
 NEW = ["file", "created", "written", "lines", "target", "folders", "shared", "stories"]  # the `new` of `flowkit-start new`
 DISCARD = ["names", "file", "lines", "entries", "written"]  # the `discard` of `flowkit-start discard`
-DONE = ["step", "ticked", "tickError"]  # what `flowkit-start done` adds to the answer
+DONE = ["step", "ticked", "tickError", "told"]  # what `flowkit-start done` adds to the answer
 PARTS = ("\n   What happened: the slice is saved.\n   Why you: only you can say it.\n   What to do: say it.\n   What to expect: a "
          "minute.")
 HANDOFF = PLUGIN / "scripts" / "handoff.py"
@@ -1125,6 +1125,14 @@ class Done(Left):
                          (0, "ticked", True, SID, [self.KEY], []), err)
         self.assertEqual(answer["text"], "st-s2 runs already: the to-do alone was marked done")
         self.golden("done-ticked.json", answer)
+
+    def test_a_step_s_id_names_it_as_its_key_does(self):
+        self.close("st-s1", "st-s2")
+        out = self.run_it(BOARD, "snapshot")[1]
+        (step,) = json.loads(out)["stories"][0]["steps"]
+        self.assertEqual(step["key"], self.KEY)
+        code, answer, err = self.start("done", step["id"])
+        self.assertEqual((code, answer["result"], answer["name"], answer["step"], self.ticks()), (0, "started", "st-s2", self.KEY, [self.KEY]), err)
 
     def rig(self, *header):
         """st-s2 saved behind its to-do, a rig for the test `Login form` of the queue `st`, on the one phone."""

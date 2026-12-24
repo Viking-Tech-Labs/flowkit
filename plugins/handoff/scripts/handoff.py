@@ -1116,7 +1116,7 @@ def context_hook():
     sid = str(data.get("session_id") or "")
     if data.get("agent_id") or not SAFE.match(sid):
         return
-    prompt = data.get("hook_event_name") == "UserPromptSubmit"
+    prompt, waits = data.get("hook_event_name") == "UserPromptSubmit", None
     if data.get("hook_event_name") == "PostToolBatch":
         with contextlib.suppress(Exception):  # what follows comes whatever the refusal records do
             refused_batch(sid, data.get("tool_calls"), str(data.get("prompt_id") or ""))
@@ -1132,6 +1132,8 @@ def context_hook():
             idle_release()
             with contextlib.suppress(Exception):
                 refused_clear(sid)
+            with contextlib.suppress(Exception):
+                waits = need_line(sid)
         seen["prompted"] = True
     news = away_news(seen)
     if closing(data):
@@ -1153,10 +1155,10 @@ def context_hook():
                     "a paste-ready `/compact Keep: …` line under FOR ME.")
     if seen != told:
         mark_write(sid, seen)
-    if news or line:
+    if news or waits or line:
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": "UserPromptSubmit" if prompt else "PostToolBatch",
-            "additionalContext": "\n".join(x for x in (news, line) if x)}}))
+            "additionalContext": "\n".join(x for x in (news, waits, line) if x)}}))
 
 
 def usage(*args):
@@ -4505,6 +4507,11 @@ def record(story):
 
 NEEDS = CLAUDE / "flowkit" / "needs"  # <session id>.json: the one to-do a running session waits for (`handoff.py need`)
 NEED_WAIT = 20  # minutes a session waits for the user's Done before it is told to close with its to-do: under capacity.py's IDLE
+NEED_UNTOLD = {  # why a session that waits took no line (send), in a person's words
+    "dialog": "it asks something now", "waiting": "it asks something now", "draft": "a line half typed stands in its prompt box",
+    "copy mode": "its pane is in tmux's copy mode", "no prompt box": "it shows no prompt box",
+    "unreachable": "it runs where flowkit can type no line"}
+STEP_ID = re.compile(r"[0-9a-f]{10}\Z")  # a step's id (step_id) where a step's key may stand too
 NEED_AWAY = ("the user is away and has typed nothing to this session in the last {present} minutes, so nobody is there to mark a "
              "to-do done: close instead (/handoff:close) with the step under FOR ME, ended in `Starts: <next session>`, so that "
              "their Done starts that session")
@@ -4542,14 +4549,58 @@ def need_put(sid, rec):
     os.replace(part, path)
 
 
-def need_state(rec):
-    """What became of the to-do a needs file names: `open`; `ticked` (on the board, a drop too); `gone` where its story
-    lists no step of its id any more (a Final report left it out, the file is gone)."""
+def need_step(rec):
+    """The to-do a needs file names as its story lists it now: (its key, whether it is ticked, a drop too); (None, False)
+    where the story lists no step of its id any more (a Final report left it out, the file is gone)."""
     story = story_at(rec["story"])
-    step = next((step for step in story_steps(rec["story"], story) if step_id(rec["story"], step["text"]) == rec["id"]), None)
-    if step is None:
-        return "gone"
-    return "ticked" if step["key"] in ticked_steps(rec["story"], story, board_tick_marks()) else "open"
+    key = next((step["key"] for step in story_steps(rec["story"], story) if step_id(rec["story"], step["text"]) == rec["id"]), None)
+    return key, key is not None and key in ticked_steps(rec["story"], story, board_tick_marks())
+
+
+def need_state(rec):
+    """What became of the to-do a needs file names: `open`, `ticked` or `gone` (need_step)."""
+    key, ticked = need_step(rec)
+    return "gone" if key is None else "ticked" if ticked else "open"
+
+
+def need_held(ids):
+    """The live session that waits for a step of one of these ids: (its row, its needs file's record); None for none."""
+    rows = {row["sessionId"]: row for row in sessions()}
+    for path in sorted(NEEDS.glob("*.json")):
+        rec = need_read(path.stem)
+        if rec and rec["id"] in ids and path.stem in rows:
+            return rows[path.stem], rec
+    return None
+
+
+def need_over(rec):
+    """The line a session is told whose to-do was ticked, dropped or left out by a road that told it nothing."""
+    key, ticked = need_step(rec)
+    said = f'flowkit: your to-do "{rec["text"]}" '
+    if not ticked:
+        return f"{said}is no longer listed in {rec['story']}: it was not marked done; go on without it, or close (/handoff:close)"
+    try:
+        kept = json.loads(BOARD_TICKS.read_text())
+        at, drops, notes = (kept.get(field) if isinstance(kept.get(field), dict) else {} for field in ("at", "drops", "dropNotes"))
+    except (OSError, ValueError, AttributeError):
+        at = drops = notes = {}
+    # a Final report's copy counts as the step it copies is ticked, under that step's own key (report_ticks)
+    drop = next((k for k in (key, rec["key"]) if k in drops and drops[k] == at.get(k)), None)
+    if drop is None:
+        return f"{said}is ticked on the board (who ticked is not kept): go on if that settles it"
+    note = notes.get(drop) if isinstance(notes.get(drop), dict) else {}
+    return (f"{said}was withdrawn by {note.get('by') or 'the user'}" + (f": {note['why']}" if note.get("why") else "")
+            + "; it was not marked done: go on without it, or close (/handoff:close)")
+
+
+def need_line(sid):
+    """What a session is told with a prompt of the user's while the to-do it waits for is open: nothing takes it off by
+    itself, since what they wrote may be about something else. None for no such to-do."""
+    rec = need_read(sid)
+    if not rec or need_state(rec) != "open":
+        return None
+    return (f'This session waits for a to-do of the user\'s, still open on their list: "{rec["text"]}" (key {rec["key"]}). Where what '
+            f"they wrote settles it, mark it done with `flowkit-start done {rec['id']}`; nothing else takes it off.")
 
 
 def needs_open():
@@ -4604,7 +4655,7 @@ def need(story):
         held = need_read(sid)
         if held and need_state(held) == "open":
             fail(f"nothing written: this session waits for a to-do already, {held['text']!r} in {held['story']}: one at a "
-                 "time. Tick it where it is done (`flowkit-board tick <key>`), or close with both under FOR ME")
+                 f"time. Mark it done where it is (`flowkit-start done {held['id']}`), or close with both under FOR ME")
         data = path.read_bytes()
         with path.open("a", encoding="utf-8") as f:
             f.write(("\n" if data and not data.endswith(b"\n") else "") + line + "\n")
@@ -4622,9 +4673,11 @@ def need(story):
 
 
 def needs_pass():
-    """The minute tick's look at the to-dos sessions wait for. A file whose session is gone goes. A session that is idle
-    with its to-do open NEED_WAIT minutes after the later of the to-do's writing and its last turn's end, or while the
-    user is away, is told once to close with it: tried again each minute until the line went in."""
+    """The minute tick's look at the to-dos sessions wait for. A file whose session is gone goes. A session whose to-do was
+    ticked, dropped or left out by any road but `flowkit-start done` is told so (need_over), and its file goes once the
+    line went in. A session that is idle with its to-do open NEED_WAIT minutes after the later of the to-do's writing and
+    its last turn's end, or while the user is away, is told once to close with it. Each is tried again every minute until
+    the line went in."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import capacity
     rows, away, now = {row["sessionId"]: row for row in sessions()}, away_since(), time.time()
@@ -4634,7 +4687,14 @@ def needs_pass():
             if rec is None or row is None:
                 path.unlink(missing_ok=True)
                 continue
-            if rec.get("nudged") or row.get("status") != "idle" or need_state(rec) != "open":
+            state = need_state(rec)
+            if state != "open":
+                _, refused = send(row, need_over(rec))
+                print(f"need {rec['name']}: {refused or f'told that it is {state}'}")
+                if not refused:
+                    need_put(path.stem, None)
+                continue
+            if rec.get("nudged") or row.get("status") != "idle":
                 continue
             if not away and now - max(rec["at"], capacity.last_touch(row) or 0) < NEED_WAIT * 60:
                 continue
@@ -5529,7 +5589,7 @@ START = """flowkit-start: a session started by a program of yours, with no termi
   flowkit-start waiting
   flowkit-start found
   flowkit-start next <name> [--confirm <model>/<effort>] [--dry-run]
-  flowkit-start done <step key>... [--confirm <model>/<effort>] [--dry-run]
+  flowkit-start done <step>... [--answer <one line>] [--confirm <model>/<effort>] [--dry-run]
   flowkit-start tmux <workspace> [--dry-run]
   flowkit-start new <name> --folder <path> [--folder <path>…] [--target <server>/<session>]
                     [--story <slug>…] (--take <session> | [<prompt file>] [--confirm <model>/<effort>])
@@ -5574,9 +5634,19 @@ next        one of them, started: the story's session <name>, with its saved pro
             the ladder asked again). Once it is started or queued it waits no more, as after a
             close of its own or another close of the session that left it; its story's final
             report ends nothing. Its system prompt says how old its brief is.
-done        a to-do marked done, and the session it holds started: <step key> is the key of a FOR ME
-            step (`key` in `flowkit-board snapshot`, `step` in waiting) that ends in `Starts: <name>`;
-            with it any keys of its copies. The session is started as next starts it, and once that
+done        a to-do marked done, and the session it holds started, or the running session that waits
+            for it told: <step> is a FOR ME step's key (`key` in `flowkit-board snapshot`, `step` in
+            waiting) or its id (`id` there); with it any keys of its copies.
+            Where a running session waits for it (`handoff.py need`) the step is ticked, then
+            `Done by me: "<its one line>"` is typed into that session, with ` — <answer>` after it
+            where --answer gave one (result `told`, `told` its name, exit 0). Called from inside a
+            session the line is flowkit's and names that session, not you; the waiting session's own
+            call ticks the step and types nothing (`ticked`). One that asks something, or holds a
+            half-typed line, takes none: the step is open again (exit 20, `untold`). Where its
+            terminal gave no answer, or it works in the background, the step stays ticked and the
+            minute tick tells it (`ticked`). Nothing is started, so no gate applies. An answer with
+            no running session to take it is refused (`gone`) and ticks nothing.
+            Else the step ends in `Starts: <name>`: the session is started as next starts it, and once that
             went or was queued every key given is ticked (`flowkit-board tick`); a start that is
             refused ticks nothing. A session that runs or waits in the launch queue already is not
             started again: the keys are ticked alone (result `ticked`, exit 0). A start that went with
@@ -5659,13 +5729,15 @@ nothing to say); what flowkit-spawn prints goes to stderr with the lines about t
 
   result    started, queued, refused or dry-run; from tmux also up (a server runs: nothing done),
             from new --take also taken, from discard also discarded, from done also ticked (the
-            session ran or was queued already), from todo-walk --at and --end also noted
+            session ran or was queued already, or hears of it from the minute tick) and told (the
+            running session that waits for it was), from todo-walk --at and --end also noted
   exit      the exit code
   refused   why not, one word: usage, workspace (not listed), folder, away, rung, conf, effort,
             gone (next, discard: no session of that name waits; done: the to-do holds none that
             does; todo-walk: not the walkthrough started last), inside, exists (new: the name is
             listed), story (new, discard, done: no such story), session (new --take: no running
-            session answers), and flowkit-spawn's: driver, outside, nowhere, running, coordinator, busy, dirty,
+            session answers), untold (done: the running session that waits for the to-do takes no
+            line now), and flowkit-spawn's: driver, outside, nowhere, running, coordinator, busy, dirty,
             untrusted, start, exited, lock, unstarted, server, restore, held, queued, failed,
             interrupted
   text      the sentence that goes with a refusal or a queued launch, for a person
@@ -5695,12 +5767,13 @@ nothing to say); what flowkit-spawn prints goes to stderr with the lines about t
             in the answer of done alone: the key given that holds the session (null before one is
             found), whether this call ticked the keys (false for a refusal and a dry run), and why
             flowkit-board did not
+  told      in the answer of done alone: the name of the running session that was told, null else
 
-Exit codes are flowkit-spawn's, and six of its own (12, 13, 14, 16, 17 and 18):
+Exit codes are flowkit-spawn's, and seven of its own (12, 13, 14, 16, 17, 18 and 20):
 
   0   started, a dry run answered, a list printed, (tmux) a server that runs already, (new)
       a session taken, (discard) a start discarded, or (done) a to-do ticked whose session ran
-      or was queued already
+      or was queued already, or one the running session that waits for it was told of
   1   not started, and not queued
   2   called wrongly, a workspace that is not listed (new: one that is), no folder, a value of
       handoff.conf that cannot be used (tmux: no tmux_cmd= line), or (new, discard, done) no such
@@ -5722,13 +5795,16 @@ Exit codes are flowkit-spawn's, and six of its own (12, 13, 14, 16, 17 and 18):
   18  new --take: no running session answers to the word, or more than one does
   19  flowkit-spawn's: the launch waits in the queue already (refused `queued`); `text` names its
       id and the `flowkit-capacity start <id>` that launches it now
+  20  (done) the running session that waits for the to-do takes no line now: the step stays open
 """
 START_KEYS = ("result", "exit", "refused", "text", "kind", "model", "effort", "rung", "confirm", "name", "story", "workspace",
               "role", "repo", "driver", "session", "reporter", "queue", "plan")  # the answer's keys, in the order printed
 TMUX_KEYS = (*START_KEYS, "tmux")  # the keys of `flowkit-start tmux`'s answer: the same, and the server's state
 NEW_KEYS = (*START_KEYS, "new")  # the keys of `flowkit-start new`'s answer: the same, and what is written
 DISCARD_KEYS = (*START_KEYS, "discard")  # the keys of `flowkit-start discard`'s answer: the same, and what is ended
-DONE_KEYS = (*START_KEYS, "step", "ticked", "tickError")  # the keys of `flowkit-start done`'s answer: the same, and the to-do's tick
+# the keys of `flowkit-start done`'s answer: the same, the to-do's tick, and the running session that was told
+DONE_KEYS = (*START_KEYS, "step", "ticked", "tickError", "told")
+NEED_REFUSED = 20  # `done`'s exit code where the running session that waits for the to-do certainly took no line
 BOARD_TICK = 30  # seconds `flowkit-board tick` has
 PLAIN = ("low", "medium", "high", "xhigh")  # the efforts a program starts without the person's own yes
 TMUX_ASK = 120  # seconds tmux_cmd has
@@ -6380,6 +6456,25 @@ def queued_launch(name):
     return False
 
 
+def done_keys(words):
+    """What `flowkit-start done` was given, keys and ids of steps, as keys: an id's is that of the step that has it now, the
+    stories looked through from the one changed last; an id none lists stays as it is, for done_step to refuse."""
+    def changed(path):
+        try:
+            return path.stat().st_mtime
+        except OSError:
+            return 0
+
+    left, keys = {word for word in words if STEP_ID.match(word)}, {}
+    for path in sorted(STORIES.glob("*.md"), key=changed, reverse=True) if left else ():
+        if "." not in path.stem:
+            keys.update((step_id(path.stem, step["text"]), step["key"]) for step in story_steps(path.stem, story_at(path.stem)))
+            left -= keys.keys()
+        if not left:
+            break
+    return list(dict.fromkeys(keys.get(word, word) for word in words))
+
+
 def done_step(keys):
     """What `flowkit-start done <key>…` marks done: (the key given that holds a session's start, that session, the
     step's one line), or (exit code, refusal word, sentence). A key is looked for in every section of its story, the
@@ -6387,6 +6482,8 @@ def done_step(keys):
     held = {}
     for key in keys:
         slug = key.partition("|")[0]
+        if STEP_ID.match(key):
+            return 16, "gone", f"no story lists a to-do of the id {key} any more"
         if key.count("|") < 2:
             return 2, "usage", f"not a step's key, `<story>|<section>|<its words>` as `flowkit-board snapshot` gives it: {key!r}"
         story = story_at(slug)
@@ -6531,15 +6628,15 @@ def start(argv):
              **({"--repo": 1} if verb in ("coord", "session") else {}),
              **({"--kind": 1, "--story": 1, "--single": 0, "--name": 1, "--about": 1} if verb == "session" else {}),
              **({"--folder": 1, "--target": 1, "--take": 1, "--story": 1} if verb == "new" else {}),
-             **({"--story": 1, "--why": 1} if verb == "discard" else {})}
+             **({"--story": 1, "--why": 1} if verb == "discard" else {}), **({"--answer": 1} if verb == "done" else {})}
     many = ("--folder", "--story") if verb == "new" else ()  # given once for each value
     opts, words, wrong = {}, [], verb not in ("coord", "session", "next", "done", "tmux", "new", "discard")
     if verb == "done":
         known.update(ticked=False)
     while args:
         word = args.pop(0)
-        # a flag is no option's value; --about's is free text, a `-` at its start too
-        if word in takes and (not takes[word] or args and (word == "--about" or not args[0].startswith("-"))):
+        # a flag is no option's value; --about's and --answer's are free text, a `-` at its start too
+        if word in takes and (not takes[word] or args and (word in ("--about", "--answer") or not args[0].startswith("-"))):
             value = args.pop(0) if takes[word] else True
             opts[word] = [*opts.get(word, []), value] if word in many else value
         elif word.startswith("-"):
@@ -6555,10 +6652,11 @@ def start(argv):
             or (verb == "discard" and not words and "--story" not in opts) \
             or (verb == "new" and ("--folder" not in opts or take and (len(words) > 1 or "--confirm" in opts))) \
             or any(not opts[key] for key in ("--repo", "--name", "--story", "--confirm", "--target", "--take", "--why", "--about")
-                   if key in opts):
+                   if key in opts) \
+            or not opts.get("--answer", "x").strip() or re.search(r"[\x00-\x1f\x7f\x85\u2028\u2029]", opts.get("--answer", "")):
         return refuse(2, "usage", "called wrongly: flowkit-start workspaces | waiting | found | coord <workspace> [<prompt file>] | session "
                       "<workspace> --kind <kind> (--story <slug> | --single) [--name <name>] [--about <line>] [<prompt file>] | next "
-                      "<name> | done <step key>… | tmux "
+                      "<name> | done <step>… [--answer <one line>] | tmux "
                       "<workspace> | new <name> --folder <path>… [--target <server>/<session>] [--story <slug>…] (--take <session> "
                       "| [<prompt file>]) | discard (<name> [--story <slug>] | --story <slug>) [--why <text>] | todo-walk [<workspace>] "
                       "[--order <task>,…] | todo-walk --name <name> (--at <task> | --end), with [--repo "
@@ -6583,10 +6681,62 @@ def start(argv):
         return out(0, result="dry-run" if dry else "ticked", text=f"{name} {how} already: the to-do alone "
                    f"{'would be' if dry else 'was'} marked done", **marked)
 
+    def need_marked(row, rec):
+        """`done` on the to-do a running session waits for (`handoff.py need`), called under need_lock, so that the minute
+        tick never tells the same session too: the step is ticked, then the session told, and the step is open again where it
+        certainly took no line. Nothing is started, so no gate applies. A session's call is not the user's press, and the line
+        says so; the waiting session's own call ticks and tells nobody."""
+        name, (key, was) = rec["name"], need_step(rec)
+        keys = list(dict.fromkeys([key or rec["key"], *(word for word in words if not STEP_ID.match(word))]))
+        known.update(step=keys[0], name=name, story=rec["story"], workspace=backend.workspace(rec["story"], "", "", "", listed)[0])
+        with contextlib.suppress(OSError, subprocess.SubprocessError):  # a terminal that gives no answer names no place
+            known.update(session=taken(row))
+        if dry:
+            return out(0, result="dry-run", text=f"{name} waits for this to-do: it would be marked done, and {name} told")
+        marked = board_tick(keys)
+        if marked["tickError"]:
+            return refuse(1, "failed", f"the to-do was not marked done, and {name}, which waits for it, was not told: "
+                          f"{marked['tickError']}", **marked)
+        inside = in_session()
+        by = caller() if inside else None
+        if by and by["sessionId"] == row["sessionId"]:
+            need_put(row["sessionId"], None)
+            return out(0, result="ticked", text="this session's own to-do was marked done", **marked)
+        who = f"session {by['name']}" if by and SAFE.match(by.get("name") or "") else "a session" if inside else None
+        line = (f'flowkit: {who} marked your to-do done: "{rec["text"]}"' if who else f'Done by me: "{rec["text"]}"') + \
+            (f" — {opts['--answer']}" if "--answer" in opts else "")
+        note = None if who else told_note(row, line)
+        _, why = send(row, line)
+        if not why:
+            need_put(row["sessionId"], None)
+            if not who:
+                reach_note(rec["story"], "told", name, line)
+            return out(0, result="told", told=name, text=f"{name} was told", **marked)
+        unsure = why.startswith("no answer")
+        if not unsure:
+            told_drop(note)
+        if unsure or why == "busy" or was or board_tick(keys, "untick")["tickError"]:
+            return out(0, result="ticked", text=f"the to-do was marked done, and {name} is told within a minute or as soon as it takes a "
+                       f"line ({NEED_UNTOLD.get(why, why)})", **marked)
+        return refuse(NEED_REFUSED, "untold", f"{name} was not told, and the to-do stays open: {NEED_UNTOLD.get(why, why)}")
+
     to_do = None
     if verb in ("next", "done"):
         name = words[0]
         if verb == "done":
+            ids = {word if STEP_ID.match(word) else step_id(word.split("|")[0], word.split("|", 2)[2]) for word in words
+                   if STEP_ID.match(word) or word.count("|") > 1}
+            if need_held(ids):
+                if len(ids) > 1:
+                    return refuse(2, "usage", "a running session waits for one of these to-dos: mark one to-do done at a time, with its "
+                                  "copies' keys")
+                with need_lock():
+                    waits = need_held(ids)
+                    if waits:
+                        return need_marked(*waits)
+            if "--answer" in opts:
+                return refuse(16, "gone", "no running session waits for this to-do, so nobody takes the answer: nothing was marked done")
+            words = done_keys(words)
             found = done_step(words)
             if isinstance(found[0], int):
                 return refuse(*found)

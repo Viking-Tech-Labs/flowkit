@@ -10,7 +10,7 @@
   flowkit-start waiting
   flowkit-start found
   flowkit-start next <name> [--confirm <model>/<effort>] [--dry-run]
-  flowkit-start done <step key>... [--confirm <model>/<effort>] [--dry-run]
+  flowkit-start done <step>... [--answer <one line>] [--confirm <model>/<effort>] [--dry-run]
   flowkit-start tmux <workspace> [--dry-run]
   flowkit-start new <name> --folder <path> [--folder <path>…] [--target <server>/<session>]
                     [--story <slug>…] (--take <session> | [<prompt file>] [--confirm <model>/<effort>])
@@ -19,7 +19,8 @@
 
 The workspace list with each workspace's target and folders; a workspace's coordinator; a session
 of a story or a one-off at the rung of its kind; the sessions a close left for you to start, and
-one of them started, by its name or by the to-do that holds it, marked done; the coordinators
+one of them started, by its name or by the to-do that holds it, marked done; the running session
+that waits for a to-do, told that it is done; the coordinators
 that run outside a listed workspace, with what each launched; the workspace's tmux server, by your
 own tmux_cmd= line; a workspace appended to workspaces.conf with its coordinator, started or taken;
 a start that waits, ended by hand. Each session's start goes through flowkit-spawn, in the
