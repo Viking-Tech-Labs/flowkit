@@ -2,7 +2,9 @@
 """Files behind the handoff skills: the repo's pick-up doc, the ladder file, the away flag,
 saved prompts and story files. The skills call this with plain arguments; nothing here asks.
 
-  handoff.py state <data-dir> <repo>             what a close needs to know, one line each
+  handoff.py state <data-dir> <repo>             what a close needs to know, one line each; for a session of a
+                                                 story, the last are its open to-dos: the own chain's a line each
+                                                 with their ids, the others' as a number and their sessions
   handoff.py pickup-doc <data-dir> <repo> <doc>  remember the repo's pick-up doc
   handoff.py save-prompt <name> [--report-to <session>]
                                                  stdin -> ~/.claude/spawned/<name>.md; with a session,
@@ -31,7 +33,13 @@ saved prompts and story files. The skills call this with plain arguments; nothin
                                                  a message to a person and names no saved text under What
                                                  to do. A step that a `Replaces:` or an `After:` line names goes
                                                  in as `#<id> <its one line>`, a request as its URL; one that is
-                                                 not there, or could be two, is refused
+                                                 not there, or could be two, is refused. A close's `Replaces:` and
+                                                 `Withdrawn: <step> — <why>` take that to-do off the list, `Stands:
+                                                 <step>` leaves it (both outside FOR ME); refused where the board
+                                                 would not take it off, and where the close says nothing of an open
+                                                 to-do of its own chain that a step asks for again in other words,
+                                                 or that its session waits for (`need`). Prints what became of each
+                                                 and the to-dos still open
   handoff.py need <story>                        stdin: one FOR ME step, its one line and its four parts, that
                                                  this running session waits for; appended to the story's file
                                                  as one `> need` line, no heading (a section is a close), and
