@@ -7247,6 +7247,159 @@ esac
         self.no_ticks(**{self.NEED_KEY: True})
         self.assertIsNone(said("Did it."), "ticked: it is done, and the session is told by whoever marked it")
 
+    NET_REPLY = ("The build is ready and waits for the phone.\n\n**DONE**\n- built\n\n**FOR ME**\n1. Unlock the phone, then say so "
+                 "here. It needs your hands.\n\n**OPEN**\n- nothing\n")
+
+    def net_setup(self, story=None, **session):
+        """need_setup's live session st-s1, launched into the story st and at work since then, its hooks its own."""
+        self.need_setup(**({} if story is None else {"story": story}))
+        path = self.tmp / "claude" / "sessions" / f"{os.getpid()}.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), "startedAt": 1000 * time.mktime((2026, 12, 1, 10, 0, 20, 0, 0, -1)),
+                                    **session}))
+        self.env["CLAUDE_PID"] = str(os.getpid())
+        self.stopped = self.tmp / "claude" / "flowkit" / "stopped" / f"{self.NEED_SID}.json"
+        self.mark(self.NEED_SID).unlink(missing_ok=True)
+
+    def turn_ends(self, reply=NET_REPLY, **data):
+        """The Stop hook at the end of a turn with this reply: why the turn goes on, None where it ends there."""
+        out = self.handoff("api-ok", stdin=json.dumps({
+            "session_id": self.NEED_SID, "hook_event_name": "Stop", "prompt_id": "p1", "stop_hook_active": False,
+            "last_assistant_message": reply, **data}))
+        self.assertEqual((out.returncode, out.stderr), (0, ""))
+        if not out.stdout:
+            return None
+        said = json.loads(out.stdout)
+        self.assertEqual(sorted(said), ["decision", "reason"])
+        self.assertEqual(said["decision"], "block")
+        return said["reason"]
+
+    def test_net_sends_a_turn_on_once_whose_reply_alone_holds_a_step_of_the_user_s(self):
+        self.net_setup()
+        retry = self.tmp / "claude" / "flowkit" / "retry" / f"{self.NEED_SID}.json"
+        retry.parent.mkdir(parents=True, exist_ok=True)
+        retry.write_text("{}")
+        why = self.turn_ends()
+        self.assertTrue(why.startswith('flowkit: this reply asks the user for a step under FOR ME that nothing but the reply holds: "Unlock '
+                                       'the phone, then say so here. It needs your hands". Write it as a to-do now'), why)
+        self.assertEqual((self.stopped.exists(), retry.exists()), (False, True), "the turn has not ended: nothing is noted of it")
+        # the words hold the command as it runs, by this script's own path
+        command = why[why.index("python3 "):why.index("STEP\n\n") + 5]
+        self.assertIn(f"python3 {HANDOFF} need st <<'STEP'\n", command)
+        for blank, said in (("<the step, on one line>", "Unlock the phone"), ("<what led to it, for someone who has not read this session>", "a."),
+                            ("<why it needs their hands>", "b."), ("<each thing to do, with its link, path or command>", "c."),
+                            ("<what they see then, and what you do next>", "d.")):
+            self.assertIn(blank, command)
+            command = command.replace(blank, said)
+        out = subprocess.run(["sh", "-c", command], capture_output=True, text=True, env=self.env)
+        self.assertEqual((out.returncode, out.stderr), (0, ""))
+        self.assertIsNone(self.turn_ends("Written as a to-do; I wait for your Done.", stop_hook_active=True))
+        self.assertEqual((json.loads(self.stopped.read_text())["words"], retry.exists()), ("Written as a to-do; I wait for your Done.", False))
+        self.assertIsNone(self.turn_ends(), "a to-do of its own is open: one at a time")
+        self.no_ticks(**{"st|st-s1|unlock the phone": True})
+        self.assertIsNotNone(self.turn_ends(), "that one is done, and this reply asks for something nobody is told of")
+        self.assertIsNone(self.turn_ends(stop_hook_active=True), "a turn is stopped once, whatever the session made of it")
+
+    def test_net_lets_a_turn_end_that_asks_nothing_new_or_is_none_of_its_business(self):
+        self.net_setup()
+        for what, reply in (("no block", "The build is ready."), ("in passing", "Nothing is FOR ME: the build runs."),
+                            ("nothing", "Done.\n\nFOR ME\nNothing."), ("nothing, and more", "**FOR ME**\n1. Nothing new. The step is in the close above."),
+                            ("none of", "FOR ME: None from this session; the two to-dos are in their own stories.")):
+            self.assertIsNone(self.turn_ends(reply), what)
+        self.assertIsNone(self.turn_ends(agent_id="a1"), "a subagent's")
+        self.assertFalse(self.stopped.with_name("a1.json").exists())
+        head, step = "# st\n> launched st-s1 · 2026-12-01 10:00 · by you\n", "FOR ME\n1. Unlock the phone, then say so here. It needs your hands."
+        close = "\n## {} · 2026-12-01 {}\n{}\nNext: none\n"
+        self.net_setup(head + close.format("st-s0", "09:50", step))
+        self.assertIsNone(self.turn_ends(), "the story lists that step")
+        self.no_ticks(**{"st|st-s0|unlock the phone, then say so here. it needs your hands.": True})
+        self.assertIsNone(self.turn_ends(), "done or not")
+        self.net_setup(head + close.format("st-s1", "10:20", "FOR ME\n1. Unlock the phone."))
+        self.assertIsNone(self.turn_ends(), "it has closed: its close said it in other words")
+        self.net_setup("# st\n" + close.format("st-s1", "09:00", "FOR ME\nNothing.") + head[5:])
+        self.assertIsNotNone(self.turn_ends(), "a close before its launch is an earlier session's of that name")
+        for what, session in (("a reporter", {"name": "st-report"}), ("a name of two words", {"name": "the build"}), ("no name", {"name": ""}),
+                              ("a session of no story", {"name": "notes"}), ("another process's file", {"sessionId": "0a1b2c3d"})):
+            self.net_setup("# st\n> launched st-s1 · 2026-12-01 10:00 · by you\n> launched st-report · 2026-12-01 10:00 · by you\n", **session)
+            self.assertIsNone(self.turn_ends(), what)
+        self.net_setup()
+        self.assertIsNone(self.context(10, "/handoff:close spawn", sid=self.NEED_SID, name="st-s1"))
+        self.assertIsNone(self.turn_ends(), "a close runs")
+        self.assertIsNone(self.context(10, "<task-notification>done</task-notification>", sid=self.NEED_SID, name="st-s1"))
+        self.assertIsNotNone(self.turn_ends(), "the next prompt ends that")
+        kept = self.tmp / "claude" / "flowkit" / "sessions.json"
+        kept.write_text(json.dumps({"sessions": {self.NEED_SID: {"role": "coordinator"}}, "places": {}}))
+        self.assertIsNone(self.turn_ends(), "a coordinator, whatever story names it")
+
+    def test_net_tells_a_session_to_close_while_the_user_is_away(self):
+        self.net_setup()
+        self.set_flag(time.time() - 600)
+        why = self.turn_ends(self.NET_REPLY.replace("**OPEN**", "2. Charge it.\n\n**OPEN**"))
+        self.assertIn('for 2 steps under FOR ME that nothing but the reply holds: "Unlock the phone, then say so here. It needs your hands" and 1 more.', why)
+        self.assertIn("The user is away, so nobody reads it. Close now (/handoff:close) with them under FOR ME, the step the work waits for "
+                      "ended in `Starts: <next session>`", why)
+        self.assertNotIn(" need st", why)
+        self.mark(self.NEED_SID).write_text(json.dumps({"prompted": True, "typed": time.time() - 60}))
+        self.assertIn(" need st <<'STEP'", self.turn_ends(), "typed to it a minute ago: there, as for a question")
+        self.set_flag(time.time() + 600)
+        self.mark(self.NEED_SID).unlink()
+        why = self.turn_ends(self.NET_REPLY.replace("**OPEN**", "2. Charge it.\n\n**OPEN**"))
+        self.assertIn("Write the one this session waits for as a to-do now", why, "not in effect yet")
+        self.assertIn("One to-do at a time: the next once this one is done, or close with all of them under FOR ME", why)
+
+    def test_net_reads_a_reply_as_a_close_is_read_its_headings_too(self):
+        handoff = self.need_module()
+        for reply, steps in (
+                ("## Start\nIt runs.\n\n**FOR ME**\n1. Tap Allow", ["Tap Allow"]),
+                ("### FOR ME\n1. Tap Allow\n   What to do: c.\n\n### What I did\n- built it", ["Tap Allow What to do: c."]),
+                ("## **FOR ME** (1)\n- Tap Allow", []),
+                ("**FOR ME:** Tap Allow\n**LEFT**\n- the review", ["Tap Allow"]),
+                ("## x · 2026-12-01 10:00\nFOR ME\n1. Tap Allow\nNext: none", ["Tap Allow"]),
+                ("> need a · b\nFOR ME\n1. Tap Allow\nOPEN\n- a thing", ["Tap Allow"]),
+                ("FOR ME\n1. No step left\n2. Tap Allow", ["Tap Allow"]), ("", [])):
+            self.assertEqual(handoff.reply_steps(reply), steps, reply)
+
+    def test_a_session_s_story_is_the_board_s(self):
+        """The board's tests read the same cases (tests/fixtures/owner.ts, a copy)."""
+        handoff = self.need_module()
+        for case in json.loads((PLUGIN / "tests" / "fixtures" / "owner.json").read_text(encoding="utf-8")):
+            handoff.STORIES = Path(tempfile.mkdtemp(dir=self.tmp))
+            for slug, text in case["stories"].items():
+                (handoff.STORIES / f"{slug}.md").write_text(text, encoding="utf-8")
+            (handoff.STORIES / "shop.reply.md").write_text(f"> launched {case['name']} · 2026-12-31 10:00 · by you\n", encoding="utf-8")
+            self.assertEqual(handoff.story_holding(case["name"])[0], case["story"], case["case"])
+
+    def test_a_stopped_session_s_last_words_stand_until_somebody_sends_it_a_line(self):
+        self.net_setup()
+        kept = lambda: json.loads(self.stopped.read_text()) if self.stopped.exists() else None
+        said = lambda text, **data: self.context(10, text, sid=self.NEED_SID, name="st-s1", **data)
+        said("The brief.")
+        before = time.time()
+        self.turn_ends("The build runs.\n\nIt takes ten minutes.\n")
+        first = kept()
+        self.assertEqual((sorted(first), first["session"], first["words"]),
+                         (["at", "session", "since", "words"], self.NEED_SID, "The build runs.\n\nIt takes ten minutes."))
+        self.assertTrue(before <= first["since"] == first["at"] <= time.time())
+        self.assertEqual((self.stopped.stat().st_mode & 0o777, self.stopped.parent.stat().st_mode & 0o777), (0o600, 0o700))
+        for theirs in ("<task-notification>done</task-notification>", 'flowkit: your to-do "x" is ticked on the board', "wake: s4",
+                       "away since 2026-12-16 00:34: I am off."):
+            said(theirs)
+            self.turn_ends("x" * 700 if theirs.startswith("<") else "")
+            self.assertEqual((kept()["since"], kept()["words"]), (first["since"], "x" * 599 + "…"), "since then, with the newest words it said")
+            self.assertGreater(kept()["at"], first["at"])
+        for theirs in ("What is left?", "From session b, not the user. Go on.", "<cross-session-message from=\"b\">Go on.</cross-session-message>",
+                       'Done by me: "Tap Allow"', "/handoff:close"):
+            said(theirs)
+            self.assertIsNone(kept(), theirs)
+            self.turn_ends("On it.")
+            self.assertGreater(kept()["since"], first["since"], theirs)
+        self.handoff("context", stdin=json.dumps({"session_id": self.NEED_SID, "hook_event_name": "PostToolUse", "tool_name": "AskUserQuestion"}))
+        self.assertIsNone(kept(), "an answered question is a line too")
+        self.turn_ends("On it.")
+        os.utime(self.stopped, (time.time() - 31 * 86400,) * 2)
+        self.handoff("refresh", str(PLUGIN))
+        self.assertIsNone(kept(), "gone with the session's other marks")
+
+
 
 if __name__ == "__main__":
     unittest.main()

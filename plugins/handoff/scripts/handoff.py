@@ -115,7 +115,11 @@ saved prompts and story files. The skills call this with plain arguments; nothin
                                                  hook, api-ok); it decides nothing
   handoff.py api-error | api-ok                  StopFailure and Stop hooks: the retry record and line, and
                                                  the waiter (retry-wait <session id>): after a usage limit
-                                                 unless limitresume=off, after an API error with autoretry=on
+                                                 unless limitresume=off, after an API error with autoretry=on;
+                                                 api-ok also sends a turn on once that asks the user for a
+                                                 step in its reply alone (net), and keeps since when the
+                                                 session sits at its prompt, with its last words, under
+                                                 flowkit/stopped/
   handoff.py session locate|read|type|key|pick|last|tag|claim|release …
                                                  bin/flowkit-session: where a session runs, what it shows, a
                                                  line typed or keys pressed in it, the terminal turned to it,
@@ -240,6 +244,8 @@ REFUSED = CLAUDE / "flowkit" / "refused"  # <session id>.json while a session wa
 REFUSED_CHARS = 8000  # characters of a refused command its record keeps; a longer one is cut there, and says so
 UNRUN = ("Permission for this action was denied by the Claude Code auto mode classifier.",
          "auto mode classifier gave no verdict")  # what the result of a call holds that auto mode did not let run
+STOPPED = CLAUDE / "flowkit" / "stopped"  # <session id>.json: since when a session sits at its prompt, and what it said last
+STOPPED_CHARS = 600  # characters of those words
 ALLOW_ONCE = "Yes, run this exact command once, as one whole string:"  # Allow Once's line; the command follows, in quotes
 RELAYED = CLAUDE / "flowkit" / "relays"  # <session id>.<random>.json: a line another session types into that one; .keys: its keys
 RELAY_LIFE = 600  # seconds such a note counts
@@ -263,8 +269,8 @@ REMOTE_WAIT = 20  # seconds a typed /remote-control has to bring the session's l
 ACCOUNTS = {}  # account file → (what stat said, who it named then): parsed again only once it was rewritten
 TAIL = 2 * 1024 * 1024  # bytes of a transcript's end read for its last limit line and what follows it
 LOCAL = ("<command-", "<local-command-", "<bash-")  # how the lines of a /command or a ! shell line start: no turn
-WRAPPERS = ("<task-notification", "Another Claude session sent a message", "<cross-session-message",
-            "[Cross-session") + LOCAL  # prompts nobody typed: a task's notice, another session's message
+PEER_LINES = ("Another Claude session sent a message", "<cross-session-message", "[Cross-session")  # another session's message
+WRAPPERS = ("<task-notification", *PEER_LINES, *LOCAL)  # prompts nobody typed: a task's notice, another session's message
 FLOWKIT_LINE = re.compile(r"Your last turn (?:stopped on the usage limit|ended on an API error|hit the output token limit)"
                           r"|away(?: since .+?)?: I am off\.|report now$|closed [\w.!#@+-]+$|last call: |reminder: |/remote-control$"
                           r"|wake: |flowkit: ")  # lines flowkit types, coordinate's wake of a stopped worker among them
@@ -748,6 +754,11 @@ def typed_by_user(prompt, first):
     return not first and not prompt.startswith(WRAPPERS) and not FROM_SESSION.match(prompt) and not FLOWKIT_LINE.match(prompt)
 
 
+def sent_line(prompt):
+    """A prompt that the user or another session sent, whatever road it came by: no notice of a task and no line of flowkit's."""
+    return typed_by_user(prompt, False) or bool(FROM_SESSION.match(prompt.lstrip())) or prompt.lstrip().startswith(PEER_LINES)
+
+
 def relay_end(text, chars=RELAY_CHARS):
     """The end of a line that is compared with a prompt: each run of white space one space, the two tags Claude Code puts
     around a long paste aside, at most `chars` characters."""
@@ -1184,11 +1195,14 @@ def context_hook():
     told = dict(seen)
     if data.get("hook_event_name") == "PostToolUse":  # an answered question: the user is there, unless a session's keys answered
         now = time.time()
+        stopped_over(sid)
         mark_write(sid, {**seen, "typed": now, "own": seen.get("own", 0) if relay_keyed(sid) else now})
         return
     seen.setdefault("own", 0)
     if prompt:
         seen.pop("quiet", None)
+        if sent_line(str(data.get("prompt") or "")):
+            stopped_over(sid)
         if typed_by_user(str(data.get("prompt") or ""), not seen.get("prompted")):
             seen["typed"] = time.time()
             idle_release()
@@ -4063,12 +4077,41 @@ def refused_clear(sid):
                 path.unlink(missing_ok=True)
 
 
+def stopped_turn(sid, reply):
+    """Stop: the session sits at its prompt from now on (STOPPED), for the board's quiet row: {"session", "since" (the end
+    of its first turn since the user or a session last sent it a line: context_hook takes the file away at one, so a turn
+    that a notice or a line of flowkit's started leaves it), "at" (this turn's end), "words" (the start of this turn's
+    reply, of the last one that said something)}, both times in epoch seconds. Readable by its owner alone, as a refused
+    command is: a reply can carry anything."""
+    path, now, said = STOPPED / f"{sid}.json", time.time(), reply.strip()
+    was = refused_read(path) or {}
+    STOPPED.mkdir(mode=0o700, parents=True, exist_ok=True)
+    refused_put(path, {"session": sid, "since": was["since"] if type(was.get("since")) in (int, float) else now, "at": now,
+                       "words": (said if len(said) <= STOPPED_CHARS else said[:STOPPED_CHARS - 1].rstrip() + "…") or was.get("words") or ""})
+
+
+def stopped_over(sid):
+    """The user or a session sent this one a line, or answered its question: it has not stopped since."""
+    with contextlib.suppress(OSError):
+        (STOPPED / f"{sid}.json").unlink(missing_ok=True)
+
+
 def api_ok_hook():
-    """Stop: the turn ended cleanly, so the session's retry record goes, and a refusal it ended on
-    waits on the user; a session owed its Remote Control since an account change gets it now, from
-    a process of its own."""
+    """Stop: a turn whose reply alone holds a step for the user goes on (net), before anything is
+    noted: it has not ended. Else the turn ended cleanly: when, and its last words, are kept
+    (stopped_turn), the session's retry record goes, and a refusal it ended on waits on the user; a
+    session owed its Remote Control since an account change gets it now, from a process of its own."""
     data = json.load(sys.stdin)
     sid = str(data.get("session_id") or "")
+    if SAFE.match(sid) and not data.get("agent_id"):
+        reply = str(data.get("last_assistant_message") or "")
+        with contextlib.suppress(Exception):
+            held = net(sid, reply) if "FOR ME" in reply and not data.get("stop_hook_active") else None
+            if held:
+                print(json.dumps({"decision": "block", "reason": held}))
+                return
+        with contextlib.suppress(Exception):
+            stopped_turn(sid, reply)
     if SAFE.match(sid):
         with contextlib.suppress(Exception):  # the retry record goes whatever the refusal records do
             refused_turn(sid, str(data.get("prompt_id") or ""), data.get("transcript_path"))
@@ -4787,6 +4830,98 @@ def needs_pass():
             print(f"need {rec['name']}: {refused or 'told to close'}")
             if not refused:
                 need_put(path.stem, {**rec, "nudged": now})
+
+
+NET_STEP = 160  # characters of a step's one line in the words that stop a turn
+NET_NONE = re.compile(r"(?:nothing|none|n/a|no steps?)\b", re.I)  # a FOR ME line of a reply that asks nothing, whatever follows
+NET_NEED = """{left} Write {it} as a to-do now: the user is rung, and their Done comes here as a prompt.
+
+python3 {script} need {story} <<'STEP'
+<the step, on one line>
+What happened: <what led to it, for someone who has not read this session>
+Why you: <why it needs their hands>
+What to do: <each thing to do, with its link, path or command>
+What to expect: <what they see then, and what you do next>
+STEP
+
+{else_} Then end the turn. {spare}"""
+NET_AWAY = ("{left} The user is away, so nobody reads it. Close now (/handoff:close) with {it} under FOR ME, the step the work waits "
+            "for ended in `Starts: <next session>`, so that their Done starts that session. {spare}")
+NET_SPARE = ("Where that is no step for the user, or their list holds it in other words, end the turn as it is: a turn is stopped "
+             "once.")
+
+
+def reply_steps(reply):
+    """The FOR ME steps a turn's reply lists, read as a close's are (story_read): a Markdown heading `## FOR ME` starts the
+    block too, any other heading ends it, and a line that says Nothing is none, whatever follows the word."""
+    text = re.sub(r"^#{1,6}[ \t]+(?=(?:\*\*)?FOR ME\b)", "", reply, flags=re.M)
+    text = re.sub(r"^#{1,6}[ \t].*$", "LEFT", text, flags=re.M)
+    read = story_read(f"## reply · 2000-01-01 00:00\n{text}\nNext: none".encode("utf-8", errors="replace"))
+    return [step for step in read["sections"][0]["forMe"] if not NET_NONE.match(step)]
+
+
+def story_holding(name):
+    """The story a session of that name works for, the board's ownerOf: (its slug, its file as story_read gives it), (None,
+    None) for none. The newest close of its name or `> launched` line says which; where that is a close, a newer `Next:` line
+    that promises the session takes it to its own story. Only the files that hold the name are read as stories."""
+    word, seen = name.encode(), {}
+    for path in sorted(STORIES.glob("*.md")):
+        try:
+            data = path.read_bytes() if "." not in path.stem else b""
+            changed = time.strftime("%Y-%m-%d %H:%M", time.localtime(path.stat().st_mtime))  # of a launch line with no time
+        except OSError:
+            continue
+        story = story_read(data) if word in data else None
+        for kind, at in () if story is None else [
+                *(("close", s["at"]) for s in story["sections"] if s["name"] == name and not s["final"]),
+                *(("launch", at or changed) for who, at in story["launched"] if who == name),
+                *(("next", s["at"]) for s in story["sections"] for _, names in s["nexts"] if name in names)]:
+            if at > seen.get(kind, ("",))[0]:
+                seen[kind] = (at, path.stem, story)
+    close, launch, promised = (seen.get(kind) for kind in ("close", "launch", "next"))
+    own = launch if close is None or launch and launch[0] >= close[0] else close
+    found = promised if own is None or promised and own is close and promised[0] > own[0] else own
+    return found[1:] if found else (None, None)
+
+
+def steps_left(slug, story, name, started, steps):
+    """Those of a reply's steps that the story of its session, `name`, does not list, by their ids. None of them once that
+    session has closed there since its launch (its newest `> launched` line, or the minute it started, `started` in epoch
+    ms, where that is earlier): its close has said them, and what it says after it says them again in other words."""
+    launched = [at for who, at in story["launched"] if who == name and at]
+    since = min([time.strftime("%Y-%m-%d %H:%M", time.localtime((started or 0) / 1000)), *launched[-1:]])
+    if any(s["name"] == name and not s["final"] and s["at"] >= since for s in story["sections"]):
+        return []
+    listed = {step_id(slug, step["text"]) for step in story_steps(slug, story)}
+    return [step for step in steps if step_id(slug, step) not in listed]
+
+
+def net(sid, reply):
+    """Why a turn that ends with this reply goes on, once, or None: its FOR ME lists a step that stands nowhere else
+    (steps_left), so nobody is told of it, and the session writes it as a to-do (`need`), or closes with it while the user is
+    away. Only in a session of a story that has no role, is no reporter, waits for no to-do already and runs no close."""
+    info = session_file(os.environ.get("CLAUDE_PID", ""), sid)
+    name, steps = str(info.get("name") or ""), reply_steps(reply)
+    if not steps or not SAFE.match(name) or name.endswith("-report") or mark_read(sid).get("quiet") \
+            or (backend.kept()["sessions"].get(sid) or {}).get("role"):
+        return None
+    waits = need_read(sid)
+    slug, story = (None, None) if waits and need_state(waits) == "open" else story_holding(name)
+    left = steps_left(slug, story, name, info.get("startedAt"), steps) if slug else []
+    if not left:
+        return None
+    many, first = len(left) > 1, step_head(left[0]).rstrip(".")
+    words = {"left": f"flowkit: this reply asks the user for {f'{len(left)} steps' if many else 'a step'} under FOR ME that "
+                     f"nothing but the reply holds: \"{first if len(first) <= NET_STEP else first[:NET_STEP - 1].rstrip() + '…'}\""
+                     + (f" and {len(left) - 1} more." if many else "."),
+             "it": "them" if many else "it", "spare": NET_SPARE}
+    if away_since() and not present(sid):
+        return NET_AWAY.format(**words)
+    return NET_NEED.format(**{**words, "it": "the one this session waits for" if many else "it"}, story=slug,
+                           script=shlex.quote(str(Path(__file__).resolve())),
+                           else_="One to-do at a time: the next once this one is done, or close with all of them under FOR ME "
+                                 "(/handoff:close)." if many else "Where your work is over, close with it under FOR ME instead "
+                                                                  "(/handoff:close).")
 
 
 CLOSE_BLOCK = re.compile(r"^[\s#*_`]*(DONE|FOR ME|OPEN|LEFT)\b[*_`]*:?\s*(.*)$")  # a block's heading, its first words after
@@ -7613,14 +7748,16 @@ def setup_remove(dry):
 
 
 def prune_marks():
-    """A session's hook state (`mark_file`) goes PRUNE_DAYS after its last prompt."""
+    """A session's hook state (`mark_file`) goes PRUNE_DAYS after its last prompt, what it said last
+    (STOPPED) as long after its last turn."""
     cutoff = time.time() - PRUNE_DAYS * 86400
-    try:
-        for f in (CLAUDE / "flowkit" / "context").iterdir():
-            if f.suffix == ".json" and f.stat().st_mtime < cutoff:
-                f.unlink()
-    except OSError:
-        pass
+    for folder in (CLAUDE / "flowkit" / "context", STOPPED):
+        try:
+            for f in folder.iterdir():
+                if f.suffix == ".json" and f.stat().st_mtime < cutoff:
+                    f.unlink()
+        except OSError:
+            pass
 
 
 def prune_refused():
