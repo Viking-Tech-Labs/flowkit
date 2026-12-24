@@ -1925,6 +1925,8 @@ class ToDoCheck(unittest.TestCase):
                           ("Pick the label.", {"id": ids["Pick the new label"], "text": "Pick the new label."})])
         self.assertEqual(self.board("untick", label).returncode, 0)
         self.assertEqual(step("shop|shop-s2|pick the new label.")["replaces"], [], "put back: nothing took its place")
+        del self.env["CLAUDECODE"]
+        self.assertEqual((drop(label, **{"with": took}), step(label)["drop"]["with"]), (("applied", None), {"id": took, "text": None}), "the user's own, with nothing said; no list has that step")
         for wrong in ({"with": 7}, {"with": "#0123456789"}, {"with": "012345678g"}, {"starts": 7}):
             self.assertEqual(self.board("apply", "-", stdin=json.dumps([{"key": label, "do": "drop", **wrong}])).returncode, 2, wrong)
 
@@ -2026,7 +2028,7 @@ class ToDoCheck(unittest.TestCase):
         (self.claude / "flowkit" / "requests.json").write_text(json.dumps({"version": 1, "requests": {
             "https://gitlab.com/g/p/-/merge_requests/12": {"state": "merged", "answered": time.time(), "asked": time.time(), "error": None}}}))
         self.assertEqual(brief()["Push main."], (True, ["waits"], [("Check the page.", True), ("https://gitlab.com/g/p/-/merge_requests/12", False)]))
-        self.assertIn(f"\n  waits for: #{ids['Check the page']} Check the page.\n", self.board("thread", "shop", "--brief").stdout)
+        self.assertIn(f"\n  waits for: docs#{ids['Check the page']} Check the page.\n", self.board("thread", "shop", "--brief").stdout)
         self.board("tick", "docs|docs-s1|check the page.")
         self.assertEqual(brief()["Push main."][1], [])
         del self.env["CLAUDECODE"]
