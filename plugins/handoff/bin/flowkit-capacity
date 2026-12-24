@@ -21,6 +21,8 @@
 #   flowkit-capacity priority --story <slug> on|off     mark a task, whether it runs or waits, and its waiting launches
 #   flowkit-capacity restart-check [--json]             what a restart costs now, and what to wait for (exit 0 nothing, 20 something, 21 unknown)
 #   flowkit-capacity restart-hold on|off                queue every launch until the next restart, or launch again
+#   flowkit-capacity restart-hold on --minutes 20       get ready for it: save tmux (save_cmd), wait that long at most for what runs, and
+#     [--keep 60] [--json]                              hold launches that much longer; the hold then ends by itself
 #   flowkit-capacity idle                               the minute pass: the clock of what is staged for the user's test, and
 #                                                       the stop of a resource with a `stop` line left free for its minutes
 #   flowkit-capacity running                            the tick's pass: capacity/running.json, who only keeps a watch, who ran before the boot
