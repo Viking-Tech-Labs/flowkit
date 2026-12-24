@@ -1,7 +1,7 @@
 {
   "version": 1,
   "story": "returns",
-  "token": "56c8114806632d59",
+  "token": "0a23e908c2a6b693",
   "events": [
     {
       "kind": "asked",
@@ -202,7 +202,11 @@
       "text": "Say whether a late return is refused.",
       "ref": null,
       "by": "returns-s2",
-      "why": "The number of days settles it: the page offers no return after the last day."
+      "why": "The number of days settles it: the page offers no return after the last day.",
+      "with": {
+        "id": "1e54b97835",
+        "text": "Settle how many days a return stays open."
+      }
     },
     {
       "kind": "told",
@@ -294,7 +298,8 @@
       "text": "Merge shop!12.",
       "ref": null,
       "by": null,
-      "why": null
+      "why": null,
+      "with": null
     },
     {
       "kind": "close",

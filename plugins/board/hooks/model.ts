@@ -38,6 +38,8 @@ export type Section = {
   forMe: string[]
   links: string[]
   watch?: { what: string; url: string | null }
+  // the id its `Session:` line gives: a session renamed since is known by it
+  session?: string
 }
 // Who launched a story's first session: a session (its name null where it is not one word), you
 // (from outside any session), or a watch (its arm's name).
@@ -89,6 +91,7 @@ const ITEM = /^(?: {0,3}\d+[.)]|[-*])\s+(.*)$/
 const NOTHING = /^(?:nothing|none|n\/a|no steps)\b[^.;:]*[.;:]?\s*$/i
 const NEXT = /^Next:\s*(.*)$/
 const LINK = /https?:\/\/[^\s)>\]]+\/(?:merge_requests|pull)\/\d+/g
+const SESSION_LINE = /^Session: ([0-9a-f-]{36})\b/
 // "> launched <name> · <YYYY-MM-DD HH:MM>", as flowkit-spawn writes it when it starts a session.
 export const LAUNCHED = /^> launched (\S+)(?: · (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}))?/
 // The whole line, with who launched as its last field, as flowkit-spawn's creator() writes it: `by
@@ -356,6 +359,8 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
     }
     if (cur === undefined || steps === undefined) continue
     if (isUnderHead && line.startsWith('Watch: ')) cur.watch = watchOf(line)
+    const ran = SESSION_LINE.exec(line)?.[1]
+    if (ran !== undefined) cur.session ??= ran
     for (const url of line.match(LINK) ?? []) {
       const link = url.replace(/[.,;:]+$/, '')
       if (!cur.links.includes(link)) cur.links.push(link)
@@ -381,7 +386,7 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
     }
   }
   if (sections.length === 0 && needs.length === 0 && !(isUnclosedRead && launched.length > 0)) return undefined
-  const closedIds = [...text.matchAll(/^Session: ([0-9a-f-]{36})\b/gm)].map(m => m[1] ?? '')
+  const closedIds = [...text.matchAll(new RegExp(SESSION_LINE.source, 'gm'))].map(m => m[1] ?? '')
   for (const s of sections) s.forMe = s.forMe.filter(step => step !== '' && !NOTHING.test(step))
   const about = aboutOf(text)
   const keptAt = keptAtOf(text)
@@ -725,6 +730,15 @@ export const tiesOf = (text: string): Ties => {
   return { replaces: of('Replaces:'), after: of('After:'), unlocks: of('Unlocks:')[0] ?? null }
 }
 
+// A step's text without what it says of others: a request that such a line names is no request the step asks about.
+const untied = (text: string): string => {
+  const said = text.replace(STARTS, '')
+  const last = [...said.matchAll(new RegExp(LABEL.source, 'g'))].pop()
+  const from = last?.[1] === 'What to expect' ? (last.index ?? 0) + last[0].length : said.length
+  const ties = said.slice(from).search(TIE)
+  return ties < 0 ? text : said.slice(0, from + ties)
+}
+
 // A step in four parts, from its labels: the words after each up to the next label (null where its
 // label is missing; the first of a label repeated), but for a held start's line and the ties above it (tiesOf), and its
 // head; null for a step with no label.
@@ -800,6 +814,8 @@ export const digitsOf = (text: string): string => {
 // copy, the step it copies and the same words listed again have one. handoff's handoff.py (step_id) makes the same, held
 // to the `ids` of for-me.json.
 export const idOf = (story: string, text: string): string => digitsOf(`${story}|${bareOf(text)}`)
+// The id of the step a key names: a key ends in the step's words.
+export const idOfKey = (key: string): string => idOf(key.split('|')[0] ?? '', key.split('|').slice(2).join('|'))
 const startIn = (story: Story, from: Section, text: string): string | null => {
   const own = STARTS.exec(text)?.[1]
   if (own !== undefined || !from.isFinal) return own ?? null
@@ -1329,6 +1345,27 @@ const namedOf = (stories: readonly Story[], watches: readonly Watched[]): Map<st
   return named
 }
 
+// How the requests a story's texts name are read: the watches' names (namedOf), and a request as the export gives it, with
+// what flowkit last saw of it (seenOf).
+export const requestsOf = (stories: readonly Story[], watches: readonly Watched[], forge: ReadonlyMap<string, Forged>, now: number) => {
+  const seen = seenOf(stories, watches, forge, now)
+  const request = (ref: Ref) => {
+    const saw = ref.url === null ? undefined : seen.get(ref.url)
+    return {
+      ...ref,
+      state: saw?.state ?? ('unknown' as const),
+      seenAt: saw?.at ?? null,
+      seenBy: saw?.watch ?? null,
+      watched: saw?.watched ?? false,
+      source: saw?.source ?? null,
+      askedAt: saw?.askedAt ?? null,
+      askError: saw?.askError ?? null,
+    }
+  }
+  return { named: namedOf(stories, watches), request }
+}
+type Requests = ReturnType<typeof requestsOf>
+
 // Whether a text asks for its one request to be reviewed or merged and for nothing else. Without the
 // request's names it holds a word of that ask and else only small words; each (…) or […] aside, and
 // each sentence that only explains (Why:, Needs you:, Unblocks…, The watch…), holds besides only why
@@ -1384,6 +1421,191 @@ const laterOf = (text: string): string[] => [
   ...(OPTIONAL.test(text) ? ['optional'] : []),
   ...(NOTHING_NOW.test(text) ? ['nothing-now'] : []),
 ]
+
+// ---- what a step waits for, what waits for it, and the order to do a task's steps in ----
+
+// A step as another's `Replaces:` or `After:` line names it once handoff's `record` has written it: `#<id> <its one line>`, one
+// of another task with its story in front. A reader takes nothing else for a step: it looks for no words, which another
+// step may begin with after the next close. handoff's handoff.py (STEP_REF, REQUEST_ALONE) reads the same.
+const STEP_REF = /^([A-Za-z0-9][A-Za-z0-9_-]*)?#([0-9a-f]{10})(?![A-Za-z0-9_])\s*/
+// What stands beside a request's name in a line that is a request alone: `!12 is merged`.
+const REQUEST_ALONE = /^\s*(?:(?:merges|is merged|lands)\s*)?\.?\s*$/i
+type TieRef = { words: string; step: { story: string; id: string } | null; ref: Ref | null }
+const waitOf = (story: string, said: string, urls: readonly string[], named: ReadonlyMap<string, string>): TieRef => {
+  const m = STEP_REF.exec(said)
+  if (m !== null) return { words: said.slice(m[0].length).trim(), step: { story: m[1] ?? story, id: m[2] ?? '' }, ref: null }
+  const isRequest = [...said.matchAll(REF)].length === 1 && REQUEST_ALONE.test(said.replace(REF, ' '))
+  return { words: said, step: null, ref: isRequest ? (refsOf(said, urls, named)[0] ?? null) : null }
+}
+
+// One thing a step waits for, as the export gives it: `words` as written, without an id in front; the step it names, the one
+// that stands for it now (its key and one line null once no file lists it), or the request, else null; and whether it is
+// still to come.
+export type After = {
+  words: string
+  open: boolean
+  step: { story: string; id: string; key: string | null; text: string | null } | null
+  request: ReturnType<Requests['request']> | null
+}
+type Marks = { ticks?: Ticks; tickedAt?: TickTimes; dropNotes?: DropNotes; placed?: ReadonlyMap<string, Placed> }
+// What the steps of these stories wait for, by the ticks as a reader shows them (`marks`), a file read once and only where a step
+// of it is asked for. A step waits while one of these is open:
+// - a step, while its task lists it, it is not ticked, and no listing of its words was ticked since the line that names it was
+//   written (words asked again later are another to-do). One that was replaced (its drop's `with`) stands for the step that
+//   took its place. One that waits, in turn, for the step it is named on is over: a circle would hide them all for good;
+// - a request, until it is merged or closed: one whose state nobody knows is open;
+// - words, always.
+export const waitsIn = (stories: readonly Story[], marks: Marks, { named, request }: Requests) => {
+  type Listed = Step & { id: string }
+  type File = { story?: Story; now: Map<string, Step>; all: Map<string, Listed>; ticks: Map<string, { at: number; with: string | null }[]> }
+  const files = new Map<string, File>()
+  const fileOf = (name: string): File => {
+    const held = files.get(name)
+    if (held !== undefined) return held
+    const story = stories.find(s => s.name === name)
+    const file: File = { now: new Map(), all: new Map(), ticks: new Map(), ...(story === undefined ? {} : { story }) }
+    files.set(name, file)
+    if (story === undefined) return file
+    for (const step of stepsOf(story).reverse()) file.now.set(idOf(name, step.text), step)
+    // every listing of the file, its last one of each step
+    for (const s of listingsOf(story)) {
+      for (const text of s.forMe) {
+        const id = idOf(name, text)
+        file.all.set(id, { id, key: `${name}|${s.name}|${normal(headOf(text))}`, text, from: s.name, at: s.at })
+      }
+    }
+    for (const key of Object.keys(marks.ticks ?? {}).filter(k => k.startsWith(`${name}|`))) {
+      const tick = { at: marks.tickedAt?.[key] ?? -Infinity, with: marks.dropNotes?.[key]?.with ?? null }
+      file.ticks.set(idOfKey(key), [...(file.ticks.get(idOfKey(key)) ?? []), tick].sort((a, b) => a.at - b.at))
+    }
+    return file
+  }
+  const lineOf = (story: string, id: string): string | null => {
+    const text = fileOf(story).all.get(id)?.text
+    return text === undefined ? null : headOf(text)
+  }
+  // the step that stands for the one an id names, in a line written at `since`, and whether it is still to be done
+  const standing = (story: string, id: string, since: number, past: readonly string[] = []): NonNullable<After['step']> & { open: boolean } => {
+    const { now, all, ticks } = fileOf(story)
+    const step = now.get(id)
+    const isOpen = step !== undefined && marks.ticks?.[step.key] !== true
+    const ended = ticks.get(id) ?? []
+    const end = ended.find(t => t.at >= since) ?? (isOpen ? undefined : ended[ended.length - 1])
+    if (end != null && end.with !== null && end.with !== id && !past.includes(end.with)) return standing(story, end.with, end.at, [...past, id])
+    return { story, id, key: (step ?? all.get(id))?.key ?? null, text: lineOf(story, id), open: isOpen && end === undefined }
+  }
+  type Read = TieRef & { on: (NonNullable<After['step']> & { open: boolean }) | null; asked: After['request']; open: boolean }
+  const reads = new Map<string, Read[]>()
+  const read = (story: Story, step: Step): Read[] => {
+    const id = idOf(story.name, step.text)
+    const held = reads.get(id)
+    if (held !== undefined) return held
+    const placed = marks.placed?.get(id)
+    const lines = placed?.what ?? tiesOf(step.text).after
+    const since = placed?.at ?? (lines.length === 0 ? 0 : originOf(story, step, marks.ticks).at)
+    const urls = lines.length === 0 ? [] : urlsOf(story)
+    const found = lines.map(said => {
+      const wait = waitOf(story.name, said, urls, named)
+      const on = wait.step === null ? null : standing(wait.step.story, wait.step.id, since)
+      const asked = wait.ref === null ? null : request(wait.ref)
+      const words = wait.words || (wait.step === null ? said : (lineOf(wait.step.story, wait.step.id) ?? said))
+      return { ...wait, words, on, asked, open: on !== null ? on.open : asked === null || (asked.state !== 'merged' && asked.state !== 'closed') }
+    })
+    reads.set(id, found)
+    return found
+  }
+  // whether a step waits for the one of this id, through what each on the way waits for
+  const leadsTo = (from: { story: string; id: string }, id: string): boolean => {
+    const seen = new Set<string>()
+    const left = [from]
+    for (let at = left.pop(); at !== undefined; at = left.pop()) {
+      if (at.id === id) return true
+      if (seen.has(at.id)) continue
+      seen.add(at.id)
+      const { story, now } = fileOf(at.story)
+      const step = now.get(at.id)
+      if (story !== undefined && step !== undefined) for (const w of read(story, step)) if (w.open && w.on !== null) left.push(w.on)
+    }
+    return false
+  }
+  return {
+    lineOf,
+    // the newest listing of a step, in any section of its file
+    listed: (story: string, id: string): Listed | undefined => fileOf(story).all.get(id),
+    // whether what a step waits for waits for it
+    isRound: (story: Story, step: Step): boolean => read(story, step).some(w => w.open && w.on !== null && leadsTo(w.on, idOf(story.name, step.text))),
+    // `placed`: when and by whom `flowkit-board after` set it; `isSaid`: it was set, or the step's own lines say something
+    of: (story: Story, step: Step): { after: After[]; placed: { at: number; by: string | null } | null; isSaid: boolean } => {
+      const id = idOf(story.name, step.text)
+      const placed = marks.placed?.get(id)
+      const waits = read(story, step)
+      return {
+        after: waits.map(w => ({
+          words: w.words,
+          open: w.open && (w.on === null || !leadsTo(w.on, id)),
+          step: w.on === null ? null : { story: w.on.story, id: w.on.id, key: w.on.key, text: w.on.text },
+          request: w.asked,
+        })),
+        placed: placed === undefined ? null : { at: placed.at, by: placed.by },
+        isSaid: placed !== undefined || waits.length > 0,
+      }
+    },
+  }
+}
+
+// Why a step can wait, once it says what it waits for: `waits` while one of those is open, whatever its one line says.
+export const laterWith = (head: string, waits: { after: readonly After[]; isSaid: boolean }): string[] =>
+  waits.isSaid ? [...(waits.after.some(a => a.open) ? ['waits'] : []), ...laterOf(head).filter(w => w !== 'waits')] : laterOf(head)
+
+// The order to do a task's open steps in, 1 for the first, by their keys. First those that wait for nothing: the one a running
+// session waits for, then those that something waits for, then the rest; then those that can wait, each below the steps of
+// this task it waits for. Otherwise as listed, the newest first.
+type Ordered = { key: string; id: string; ticked?: boolean; later: readonly string[]; after: readonly After[]; before: readonly unknown[]; unlocks: string | null; starts: unknown; neededBy: unknown }
+export const orderOf = (steps: readonly Ordered[]): Map<string, number> => {
+  const open = steps.filter(s => s.ticked !== true)
+  const rank = (s: Ordered): number => (s.neededBy !== null ? 0 : s.starts !== null || s.before.length > 0 || s.unlocks !== null ? 1 : 2)
+  const now = open.filter(s => s.later.length === 0)
+  const order = [0, 1, 2].flatMap(n => now.filter(s => rank(s) === n))
+  const wait = open.filter(s => s.later.length > 0)
+  const put = (s: Ordered, past: readonly Ordered[]): void => {
+    if (order.includes(s) || past.includes(s)) return
+    for (const a of s.after) for (const on of a.open ? wait.filter(w => w.id === a.step?.id) : []) put(on, [...past, s])
+    order.push(s)
+  }
+  for (const s of wait) put(s, [])
+  return new Map(order.map((s, n) => [s.key, n + 1]))
+}
+
+// What `flowkit-board after` is given for a step, as the ticks' file keeps it (Placed's `what`), and whether any of it is words;
+// or why nothing is set, a sentence. A step is named by its id (`#` in front of it or not, its story too), a request by its URL
+// or its number; words that are the one line of a step of its task, or begin it, would be waited for for good.
+export const placeOf = (stories: readonly Story[], story: Story, step: Step, given: readonly string[], requests: Requests): { what: string[]; hasWords: boolean } | string => {
+  const waits = waitsIn(stories, {}, requests)
+  const own = idOf(story.name, step.text)
+  const what: string[] = []
+  let hasWords = false
+  for (const said of given.map(g => aboutLine(g))) {
+    const wait = waitOf(story.name, /^[0-9a-f]{10}$/.test(said) ? `#${said}` : said, urlsOf(story), requests.named)
+    if (wait.step !== null) {
+      const { id } = wait.step
+      const at = [wait.step.story, ...(said.startsWith(`${wait.step.story}#`) ? [] : stories.map(s => s.name))].find(name => waits.listed(name, id) !== undefined)
+      if (at === undefined) return `no list has a step of the id ${id}`
+      if (id === own) return `#${id} is the step itself`
+      what.push(`${at}#${id}`)
+    } else if (wait.ref !== null) {
+      if (wait.ref.url === null) return `${story.name} names no request ${said} by its URL, or two of that number: give its URL`
+      what.push(wait.ref.url)
+    } else {
+      const words = bareOf(said).replace(/\.$/, '')
+      const begins = (line: string): boolean => line === words || (words.includes(' ') && line.startsWith(words) && !/^[\p{L}\p{N}_]/u.test(line.slice(words.length)))
+      const ids = new Map(listingsOf(story).flatMap(s => s.forMe).filter(t => begins(bareOf(t).replace(/\.$/, ''))).map(t => [idOf(story.name, t), headOf(t)]))
+      if (ids.size > 0) return `"${said}" is the one line of a step, or begins it: name it by its id, ${[...ids].map(([id, line]) => `#${id} (${line})`).join(', ')}`
+      what.push(said)
+      hasWords = true
+    }
+  }
+  return { what, hasWords }
+}
 
 // The workspace everyone has, listed or not, and where a name that is listed no more leaves one.
 export const DEFAULT_WORKSPACE = 'default'
@@ -1803,6 +2025,8 @@ export type Beside = {
   tickedAt?: TickTimes
   drops?: Ticks
   dropNotes?: DropNotes
+  // what `flowkit-board after` set, by the step's id (placedOf), but what no longer counts (stillSet)
+  placed?: ReadonlyMap<string, Placed>
   titles?: Titles
   parts?: CheckedParts
   sent?: TickTimes
@@ -2104,30 +2328,20 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
   ]
   // What a step says beside its text: the requests it names with what the watches saw of each, the
   // one it asks for alone, the watch whose line it is, and why it can wait.
-  const seen = seenOf(stories ?? [], gate.watches ?? [], forgeOf(beside.forge), snap.at)
-  const watchNames = namedOf(stories ?? [], gate.watches ?? [])
-  const request = (ref: Ref) => {
-    const saw = ref.url === null ? undefined : seen.get(ref.url)
-    return {
-      ...ref,
-      state: saw?.state ?? ('unknown' as const),
-      seenAt: saw?.at ?? null,
-      seenBy: saw?.watch ?? null,
-      watched: saw?.watched ?? false,
-      source: saw?.source ?? null,
-      askedAt: saw?.askedAt ?? null,
-      askError: saw?.askError ?? null,
-    }
-  }
+  const requests = requestsOf(stories ?? [], gate.watches ?? [], forgeOf(beside.forge), snap.at)
+  const { named: watchNames, request } = requests
+  const waits = waitsIn(stories ?? [], beside, requests)
   const marksOf = (story: Story | undefined) => {
     const urls = urlsOf(story)
-    return (step: Step) => {
-      const refs = refsOf(step.text, urls, watchNames)
+    return (step: Step, said: ReturnType<typeof waits.of>) => {
+      const refs = refsOf(untied(step.text), urls, watchNames)
+      // those it waits for stand in its `after`
+      const waited = new Set(said.after.map(a => (a.request === null ? null : (a.request.url ?? a.request.ref))))
       const head = headOf(step.text)
       const from = story === undefined ? undefined : sectionOf(story, step)
       const about = from?.watch?.url ?? null
       return {
-        requests: refs.map(request),
+        requests: refs.filter(r => !waited.has(r.url ?? r.ref)).map(request),
         // of a step with parts, what its head says: its key's words
         asksOnly: asksOnlyOf(head, head === step.text ? refs : refsOf(head, urls, watchNames)),
         watch:
@@ -2139,9 +2353,36 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
                 // a watch of a branch or a command has no request whose newer line or merge makes its line old
                 alarm: about === null || isAlarm(step.text),
               },
-        later: laterOf(head),
+        later: laterWith(head, said),
       }
     }
+  }
+  // What each step waits for, by its key; the open steps, of any task, that wait for a step, by its id; and the steps a step took
+  // the place of, by its id: those whose drop names it, so that one put back is none.
+  const NOTHING_SAID: ReturnType<typeof waits.of> = { after: [], placed: null, isSaid: false }
+  const tied = new Map(snap.cards.flatMap(c => c.steps.map(s => {
+    const story = stories?.find(x => x.name === c.story)
+    return [s.key, story === undefined ? NOTHING_SAID : waits.of(story, s)] as const
+  })))
+  const before = new Map<string, { story: string; id: string; key: string; text: string }[]>()
+  for (const c of snap.cards) {
+    for (const s of c.steps.filter(x => beside.ticks?.[x.key] !== true)) {
+      const waiting = { story: c.story, id: idOf(c.story, s.text), key: s.key, text: headOf(s.text) }
+      for (const id of new Set(tied.get(s.key)?.after.flatMap(a => (a.open && a.step !== null ? [a.step.id] : [])))) before.set(id, [...(before.get(id) ?? []), waiting])
+    }
+  }
+  const taken = new Map<string, string[]>()
+  for (const [key, { with: by }] of Object.entries(beside.dropNotes ?? {})) if (by !== null) taken.set(by, [...new Set([...(taken.get(by) ?? []), idOfKey(key)])])
+  const ordered = <T extends Ordered>(steps: readonly T[]) => {
+    const order = orderOf(steps)
+    return steps.map(s => ({ ...s, order: order.get(s.key) ?? null }))
+  }
+  // A step's parts: its labels', written by the section that lists it, else those the To Do Check gave it.
+  const partsOf = (step: Step) => {
+    const own = stepPartsOf(step.text)
+    const checked = beside.parts?.[step.key]
+    if (own !== null) return { ...own, by: step.from }
+    return checked === undefined ? null : { head: step.text, happened: checked.happened, why: checked.why, todo: checked.todo, expect: null, by: ABOUT_CHECK }
   }
   // What the user handed a session, and where it went: each target's state worked out from its window, the
   // hand-over's its least advanced target's, `sent` while it has none; for HANDOVER_DAYS from its `at`, open first.
@@ -2249,20 +2490,12 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
       return {
         ...card,
         tests: linesOf(card.tests, card.story),
-        steps: card.steps.map(s => {
+        steps: ordered(card.steps.map(s => {
           // the mark of a chain one of whose sections listed it, the same words before its first label, while it is open
           const head = normal(headOf(s.text))
           const askedBy =
             beside.ticks?.[s.key] === true ? null : markOf(card.story, c => c.sections.some(x => !x.isFinal && x.forMe.some(t => normal(headOf(t)) === head)))
-          // its parts: its labels', written by the section that lists it, else those the To Do Check gave it
-          const own = stepPartsOf(s.text)
-          const checked = beside.parts?.[s.key]
-          const parts =
-            own !== null
-              ? { ...own, by: s.from }
-              : checked === undefined
-                ? null
-                : { head: s.text, happened: checked.happened, why: checked.why, todo: checked.todo, expect: null, by: ABOUT_CHECK }
+          const parts = partsOf(s)
           const origin = originOf(story, s, beside.ticks)
           // what the automatic run said of it, while it is open and stands as that run saw it: a done or an outdated
           // of a step unticked since reads keep, and its reading's parts go once the step has parts
@@ -2281,23 +2514,42 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
                 }
           const id = idOf(card.story, s.text)
           const neededBy = needed.get(s.key) ?? null
-          const step = { ...s, id, ...marks(s), askedBy, message: messageOf(headOf(s.text)), parts, origin, checked: said, starts: startsOf(s), neededBy }
+          const { after, placed } = tied.get(s.key) ?? NOTHING_SAID
+          const replaces = (taken.get(id) ?? []).flatMap(x => waits.listed(card.story, x) ?? []).map(x => ({ id: x.id, text: x.text, at: x.at, parts: partsOf(x) }))
+          const step = {
+            ...s,
+            id,
+            ...marks(s, tied.get(s.key) ?? NOTHING_SAID),
+            askedBy,
+            message: messageOf(headOf(s.text)),
+            parts,
+            origin,
+            checked: said,
+            starts: startsOf(s),
+            neededBy,
+            after,
+            placed,
+            before: beside.ticks?.[s.key] === true ? [] : (before.get(id) ?? []),
+            unlocks: tiesOf(s.text).unlocks,
+            replaces,
+          }
           if (beside.ticks === undefined) return step
           const ticked = beside.ticks[s.key] === true
           const title = beside.titles?.[s.key]
           const tickedAt = ticked ? (beside.tickedAt?.[s.key] ?? null) : null
           const dropped = ticked && beside.drops?.[s.key] === true
+          const { by = null, why = null, with: into = null } = beside.dropNotes?.[s.key] ?? {}
           return {
             ...step,
             ticked,
             tickedAt,
             dropped,
-            drop: dropped ? { at: tickedAt, by: null, why: null, ...beside.dropNotes?.[s.key] } : null,
+            drop: dropped ? { at: tickedAt, by, why, with: into === null ? null : { id: into, text: waits.lineOf(card.story, into) } } : null,
             title: title?.title ?? null,
             titledAt: title?.at ?? null,
             sentAt: ticked ? (beside.sent?.[s.key] ?? null) : null,
           }
-        }),
+        })),
         workspace,
         sessions: chips.map(c => ({
           ...c,
@@ -2472,17 +2724,42 @@ export const checkedPartsOf = (text: string | undefined): CheckedParts => {
   return kept
 }
 // Who dropped a step and why, beside the drops (board 0.29.0, `apply`'s `drop`): `by` the session, null for the user,
-// `why` its one line, null where none was said. A note counts as its drop does, while it has the time of the tick it marks.
-export type DropNotes = Readonly<Record<string, { by: string | null; why: string | null }>>
+// `why` its one line, null where none was said, `with` the id of the step that took its place, null for none. A note counts as
+// its drop does, while it has the time of the tick it marks.
+export type DropNotes = Readonly<Record<string, { by: string | null; why: string | null; with: string | null }>>
 export const dropNotesOf = (text: string | undefined): DropNotes => {
   const drops = dropsOf(text)
   const at = tickTimesOf(text)
   return Object.fromEntries(
     Object.entries(mapOf(text, 'dropNotes')).flatMap(([key, value]) => {
       const note = objOf(value)
-      return drops[key] === true && note.at === at[key] ? [[key, { by: lineOr(note.by), why: lineOr(note.why) }] as const] : []
+      const by = typeof note.with === 'string' && /^[0-9a-f]{10}$/.test(note.with) ? note.with : null
+      return drops[key] === true && note.at === at[key] ? [[key, { by: lineOr(note.by), why: lineOr(note.why), with: by }] as const] : []
     }),
   )
+}
+// What `flowkit-board after` set for a to-do, by its step's id: what it waits for in place of its `After:` lines and of its one
+// line's words, each `<story>#<step id>`, a request's URL or words, none for nothing; when, and the session that did, null for
+// the user. It goes for the to-do it was set for (stillSet).
+export type Placed = { story: string; what: string[]; at: number; by: string | null }
+export const placedOf = (text: string | undefined): Map<string, Placed> =>
+  new Map(
+    Object.entries(mapOf(text, 'after')).flatMap(([id, value]) => {
+      const { story, what, at, by } = objOf(value)
+      const isOne = typeof story === 'string' && Array.isArray(what) && isMs(at)
+      return isOne ? [[id, { story, what: what.filter((w): w is string => typeof w === 'string'), at, by: lineOr(by) }] as const] : []
+    }),
+  )
+// When the user put a step back or chose Keep, by its id, so that a final report's copy has it too.
+export const putBackOf = (text: string | undefined): Map<string, number> =>
+  new Map(Object.entries(mapOf(text, 'putBack')).filter((e): e is [string, number] => isMs(e[1])))
+// Of what was set for to-dos, by their ids, what still counts: a to-do ends with its tick, under whatever key, and the same words
+// asked again later are another one. `at`: the file's ticks with their times.
+export const stillSet = <T>(set: ReadonlyMap<string, T>, timeOf: (e: T) => number, at: TickTimes): Map<string, T> => {
+  const first = Math.min(...[...set.values()].map(timeOf))
+  const ticked = new Map<string, number>()
+  for (const [key, ms] of Object.entries(at)) if (ms > first) ticked.set(idOfKey(key), Math.max(ms, ticked.get(idOfKey(key)) ?? ms))
+  return new Map([...set].filter(([id, e]) => (ticked.get(id) ?? -Infinity) <= timeOf(e)))
 }
 export const sentOf = (text: string | undefined): TickTimes =>
   Object.fromEntries(Object.entries(mapOf(text, 'sent')).filter((e): e is [string, number] => typeof e[1] === 'number' && Number.isFinite(e[1])))

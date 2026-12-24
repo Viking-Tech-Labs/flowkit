@@ -88,6 +88,8 @@ import {
   watchesOf,
   windowsOf,
   workspacesOf,
+  orderOf,
+  stillSet,
 } from '../hooks/model'
 import type { Agent, Checks, Digest, DigestStep, Look, Story, Waiting } from '../hooks/model'
 import type { CapacityStatus, Restore, RestoreRun } from '../types'
@@ -1159,6 +1161,76 @@ test('the FOR ME steps of a story and their keys are what handoff reads in it', 
       expect([what, Object.keys(carried.ticks).sort(), [...carried.stale].sort()]).toEqual([what, more.reportTicks, stale])
     }
   }
+})
+
+test('a step waits while what its After: names is to come: a step until its tick, one that was replaced as the one in its place, a request until its merge', () => {
+  const PARTS = ' What happened: a. Why you: b. What to do: c. What to expect: d.'
+  const at = (hour: number): number => new Date(2026, 9, 16, hour).getTime()
+  const say = (name: string, hour: number, ...steps: string[]): string =>
+    `## ${name} · 2026-10-16 ${String(hour).padStart(2, '0')}:00\nNext: none\nLinks: https://gitlab.com/g/p/-/merge_requests/12\nFOR ME\n${steps.map(s => `- ${s}\n`).join('')}\n`
+  const id = (line: string, story = 'a'): string => idOf(story, line)
+  const waits = (...what: string[]): string => `Go live.${PARTS}${what.map(w => ` After: ${w}`).join('')}`
+  // what `Go live.` waits for in a task of these sections, the ticks given as key: hour, a drop's `with` beside it
+  const go = (texts: Record<string, string>, ticked: Record<string, number | [number, string]> = {}, more: object = {}) => {
+    const all = Object.entries(texts).map(([name, text]) => parseStory(name, text, NOW) as Story)
+    const keys = Object.entries(ticked).map(([key, t]) => [key, typeof t === 'number' ? { at: at(t), with: null } : { at: at(t[0]), with: t[1] }] as const)
+    const ticks = Object.fromEntries(keys.map(([key]) => [key, true as const]))
+    const out = exportOf(all, buildSnapshot(all, [], new Map(), NOW), {
+      ticks,
+      tickedAt: Object.fromEntries(keys.map(([key, t]) => [key, t.at])),
+      drops: Object.fromEntries(keys.filter(([, t]) => t.with !== null).map(([key]) => [key, true as const])),
+      dropNotes: Object.fromEntries(keys.filter(([, t]) => t.with !== null).map(([key, t]) => [key, { by: 's', why: 'w', with: t.with }])),
+      ...more,
+    })
+    const step = out.stories.flatMap(s => s.steps).find(s => headOf(s.text) === 'Go live.')
+    return [step?.later, step?.after.map(a => [a.words, a.open, a.step === null ? (a.request?.state ?? null) : `${a.step.story} ${a.step.text}`])]
+  }
+  const PLAN = id('Approve the plan.')
+  const old = say('s1', 9, `Approve the plan.${PARTS}`, `Send it.${PARTS}`)
+  const plan = `#${PLAN} Approve the plan.`
+  expect(go({ a: old + say('s2', 10, waits(plan)) })).toEqual([['waits'], [['Approve the plan.', true, 'a Approve the plan.']]])
+  expect(go({ a: old + say('s2', 10, waits(plan)) }, { 'a|s1|approve the plan.': 11 })).toEqual([[], [['Approve the plan.', false, 'a Approve the plan.']]])
+  // the same words asked again after the tick are another to-do; so is a step no list has, and one a final report left out
+  const again = say('s3', 12, `Approve the plan.${PARTS}`)
+  expect(go({ a: old + say('s2', 10, waits(plan)) + again }, { 'a|s1|approve the plan.': 11 })[0]).toEqual([])
+  expect(go({ a: old + say('s2', 10, waits('#0123456789')) })).toEqual([[], [['#0123456789', false, 'a null']]])
+  expect(go({ a: old + say('Final report', 11, waits(plan)) })).toEqual([[], [['Approve the plan.', false, 'a Approve the plan.']]])
+  // replaced, before the line was written or since: the step that took its place, and the one in that one's
+  const next = say('s3', 12, `Approve the new plan.${PARTS}`, `Approve the last plan.${PARTS}`)
+  const [NEW, LAST] = [id('Approve the new plan.'), id('Approve the last plan.')]
+  const taken = { 'a|s1|approve the plan.': [9, NEW] as [number, string], 'a|s3|approve the new plan.': [13, LAST] as [number, string] }
+  expect(go({ a: old + say('s2', 10, waits(plan)) + next }, taken)).toEqual([['waits'], [['Approve the plan.', true, 'a Approve the last plan.']]])
+  expect(go({ a: old + say('s2', 10, waits(plan)) + next }, { ...taken, 'a|s3|approve the last plan.': 14 })[0]).toEqual([])
+  expect(go({ a: old + say('s2', 10, waits(plan)) + next }, { ...taken, 'a|s3|approve the new plan.': [13, PLAN] })[0]).toEqual([])
+  expect(go({ a: old + say('s2', 10, waits(plan)) }, { 'a|s1|approve the plan.': [11, id('Go live.')] })[0]).toEqual([])
+  // a circle holds none of them back, through another task too; one beside it does
+  const circle = `Approve the plan.${PARTS} After: b#${id('Look.', 'b')} Look.`
+  const back = say('b1', 9, `Look.${PARTS} After: a#${id('Go live.')} Go live.`)
+  expect(go({ a: say('s1', 9, circle) + say('s2', 10, waits(plan)), b: back })).toEqual([[], [['Approve the plan.', false, 'a Approve the plan.']]])
+  expect(go({ a: say('s1', 9, circle) + say('s2', 10, waits(plan)), b: say('b1', 9, `Look.${PARTS} After: a#${PLAN} x`) })[0]).toEqual(['waits'])
+  // a request alone, whose state nobody knows; words, for good; the one line's own words count no more
+  const forge = (state: string) => ({ forge: { version: 1, requests: { 'https://gitlab.com/g/p/-/merge_requests/12': { state, answered: NOW / 1000, asked: NOW / 1000 } } } })
+  for (const [state, later] of [['open', ['waits']], ['merged', []], ['closed', []]] as const) expect(go({ a: say('s2', 10, waits('!12 is merged')) }, {}, forge(state))).toEqual([later, [['!12 is merged', later.length > 0, state]]])
+  expect(go({ a: say('s2', 10, waits('!12')) })).toEqual([['waits'], [['!12', true, 'unknown']]])
+  expect(go({ a: say('s2', 10, waits('!12 and the review')) }, {}, forge('merged'))).toEqual([['waits'], [['!12 and the review', true, null]]])
+  const once = say('s2', 10, `Tag it once !12 is merged (optional).${PARTS} After: !12`)
+  const tag = (more: object) => exportOf([parseStory('a', once, NOW) as Story], buildSnapshot([parseStory('a', once, NOW) as Story], [], new Map(), NOW), more).stories[0]?.steps[0]
+  expect([tag(forge('merged'))?.later, tag({})?.later, tag(forge('merged'))?.requests]).toEqual([['optional'], ['waits', 'optional'], []])
+  // what `flowkit-board after` set comes first, until the to-do's tick
+  const placed = (...what: string[]) => ({ placed: new Map([[id('Go live.'), { story: 'a', what, at: at(11), by: null }]]) })
+  expect(go({ a: old + say('s2', 10, waits('words')) }, {}, placed())).toEqual([[], []])
+  expect(go({ a: old + say('s2', 10, waits()) }, {}, placed(`a#${id('Send it.')}`))).toEqual([['waits'], [['Send it.', true, 'a Send it.']]])
+  const set = new Map([[PLAN, 5], [LAST, 5]])
+  expect([...stillSet(set, ms => ms, { 'a|Final report|approve the plan.': 6, 'a|s3|approve the last plan.': 5 }).keys()]).toEqual([LAST])
+})
+
+test('the order of a task\'s steps: what a session waits for, what something waits for, the rest, then each that waits below what it waits for', () => {
+  const step = (id: string, more: object = {}) => ({ key: `k${id}`, id, later: [] as string[], after: [], before: [], unlocks: null, starts: null, neededBy: null, ...more })
+  const on = (...ids: string[]) => ({ later: ['waits'], after: ids.map(id => ({ words: id, open: true, step: { story: 'a', id, key: null, text: null }, request: null })) })
+  const order = (...steps: ReturnType<typeof step>[]): string => [...orderOf(steps)].sort((a, b) => a[1] - b[1]).map(([key]) => key.slice(1)).join(' ')
+  expect(order(step('a'), step('b', { unlocks: 'x' }), step('c', { neededBy: { session: 's', name: 'n' } }), step('d', { starts: {} }), step('e', { before: [{}] }), step('f'))).toBe('c b d e a f')
+  expect(order(step('a', on('b')), step('b', on('c')), step('c', on('z')), step('d', { later: ['optional'] }), step('e'))).toBe('e c b a d')
+  expect(order(step('a', on('b')), step('b', on('a')), step('c', { ticked: true }))).toBe('b a')
 })
 
 test('a task\'s session that sits at its prompt with nobody told says since when, and what it said last', () => {
@@ -2668,7 +2740,7 @@ test('the ticks file is read by its version, and a step of the export says wheth
   const steps = (ticks?: Record<string, true>, tickedAt?: Record<string, number>) =>
     exportOf(stories(), snap(), { ticks, tickedAt }).stories.find(s => s.story === 'chain')?.steps ?? []
   const [first, second] = steps()
-  expect(Object.keys(first ?? {})).toEqual(['key', 'text', 'from', 'at', 'id', 'requests', 'asksOnly', 'watch', 'later', 'askedBy', 'message', 'parts', 'origin', 'checked', 'starts', 'neededBy'])
+  expect(Object.keys(first ?? {})).toEqual(['key', 'text', 'from', 'at', 'id', 'requests', 'asksOnly', 'watch', 'later', 'askedBy', 'message', 'parts', 'origin', 'checked', 'starts', 'neededBy', 'after', 'placed', 'before', 'unlocks', 'replaces', 'order'])
   expect(steps({ [second?.key ?? '']: true, 'gone|s|x': true }).map(s => [s.key === second?.key, 'ticked' in s && s.ticked])).toEqual([
     [false, false],
     [true, true],

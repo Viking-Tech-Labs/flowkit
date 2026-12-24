@@ -1,6 +1,7 @@
 // flowkit-board thread: one task's events in order, from its story file, its thread file, the ticks and the cards its
 // sessions asked the user (README "`flowkit-board thread`"). Those files are read and nothing is written or started: no
-// session is asked for, no other story is read, so that a page can ask as often as it likes.
+// session is asked for, no other story is read, so that a page can ask as often as it likes; but for --brief where an open
+// step waits for something, which may be another task's.
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -15,16 +16,24 @@ import {
   aboutLine,
   creatorOf,
   digitsOf,
+  forgeOf,
+  gateOf,
   headOf,
   headingOf,
   idOf,
+  isStoryFile,
+  laterWith,
   parseStory,
+  requestsOf,
   stampOf,
   stepsOf,
   strip,
   threadOf,
+  tiesOf,
+  waitsIn,
   whoOf,
 } from '../hooks/model.ts'
+import { callerIn, coordinatorsIn, isOwn, ownChain } from './caller.mjs'
 import { cardsIn } from './cards.mjs'
 import { tickedOf } from './ticked.mjs'
 
@@ -201,7 +210,9 @@ for (const { event, lines } of closes.values()) {
 // own lines keep the file's order, which is the true one: a heading's minute is typed by its session, and some are hours off.
 const ticks = Object.entries(ticked.ticks === undefined ? {} : ticked.tickedAt).flatMap(([key, at]) => {
   const id = key.startsWith(`${name}|`) ? idOf(name, key.split('|').slice(2).join('|')) : undefined
-  const drop = ticked.drops[key] === true ? { by: null, why: null, ...ticked.dropNotes[key] } : undefined
+  const { by = null, why = null, with: into = null } = ticked.dropNotes[key] ?? {}
+  // one that another step took the place of (`with`) is dropped too: an app that knows no other word shows it ended
+  const drop = ticked.drops[key] === true ? { by, why, with: into === null ? null : { id: into, text: steps.get(into) ?? null } } : undefined
   return steps.has(id) ? [{ kind: 'step', at, what: drop === undefined ? 'ticked' : 'dropped', id, text: steps.get(id), ref: null, ...drop }] : []
 })
 const once = [...new Map(ticks.map(t => [`${t.id} ${t.at}`, t])).values()]
@@ -247,7 +258,7 @@ const lineOf = e => {
     const said = e.questions.flatMap(q => [under(q.question ?? ''), under(q.answer ?? 'no answer', '      '), ...(q.notes === null ? [] : [under(`(${q.notes})`, '      ')])])
     return [`${e.name ?? 'a session'} asked, you answered in the ${e.via}:`, ...said].join('\n')
   }
-  if (e.kind === 'step') return `${e.what === 'written' ? 'to do' : e.what} #${e.id}: ${e.text}${e.by ? ` · by ${e.by}` : ''}${e.why ? ` · ${e.why}` : ''}`
+  if (e.kind === 'step') return `${e.what === 'written' ? 'to do' : e.what} #${e.id}: ${e.text}${e.by ? ` · by ${e.by}` : ''}${e.why ? ` · ${e.why}` : ''}${e.with ? ` · in its place #${e.with.id}: ${e.with.text ?? '(no longer listed)'}` : ''}`
   if (e.kind === 'watch') return `watch ${e.name}: ${e.what} [${e.ref}]`
   if (e.kind === 'need') return `${e.name} waits for you, to do #${e.id}: ${e.text}`
   if (e.kind === 'close') return `${e.final ? 'final report' : `closed ${e.name}`} [${e.ref}]${e.did === null ? '' : `: ${e.did}`}${e.next.map(n => ` · Next: ${n.text}`).join('')}`
@@ -280,10 +291,36 @@ if (flags.close !== undefined) {
   )
 } else if (flags.brief) {
   const open = (story === undefined ? [] : stepsOf(story)).filter(s => ticked.ticks?.[s.key] !== true)
+  // What a step waits for, read as the export reads it: against every story, the forge's answers and the open watches.
+  let waits
+  if (open.some(s => tiesOf(s.text).after.length > 0 || ticked.placed.has(idOf(name, s.text)))) {
+    const read = path => JSON.parse(text(path) ?? 'null') ?? undefined
+    const stories = readdirSync(`${root}/stories`).filter(isStoryFile).flatMap(n => parseStory(n.slice(0, -3), text(`${root}/stories/${n}`) ?? '', 0) ?? [])
+    let [status, forge] = []
+    try {
+      ;[status, forge] = [read(`${root}/capacity/status.json`), read(`${root}/flowkit/requests.json`)]
+    } catch {
+      // a file caught half-written: what it says is not known, and a request then reads as open
+    }
+    const shown = tickedOf(stories, text(`${root}/flowkit/board-ticks.json`))
+    waits = waitsIn(stories, shown, requestsOf(stories, gateOf(status).watches ?? [], forgeOf(forge), Date.now()))
+  }
+  // the calling session's own chain, whose to-dos it settles; none where no session calls
+  const chain = process.env.CLAUDECODE && open.length > 0 ? ownChain(story, callerIn(root), coordinatorsIn(root)) : new Set()
+  const waitsOf = s => waits?.of(story, s) ?? { after: [], isSaid: false }
   const brief = {
     ...top,
     about: story?.about?.text ?? null,
-    steps: open.map(s => ({ id: idOf(name, s.text), key: s.key, text: headOf(s.text), from: s.from, at: s.at })),
+    steps: open.map(s => ({
+      id: idOf(name, s.text),
+      key: s.key,
+      text: headOf(s.text),
+      from: s.from,
+      at: s.at,
+      own: isOwn(chain, story, s, ticked.ticks),
+      later: laterWith(headOf(s.text), waitsOf(s)),
+      after: waitsOf(s).after,
+    })),
     close: shown.findLast(e => e.kind === 'close') ?? null,
     questions: shown.filter(e => e.kind === 'question').slice(-BRIEF_QUESTIONS),
   }
@@ -293,7 +330,10 @@ if (flags.close !== undefined) {
       `${name}${brief.about === null ? '' : `: ${brief.about}`}`,
       '',
       `Open to-dos: ${brief.steps.length === 0 ? 'none' : brief.steps.length}`,
-      ...brief.steps.map(s => `- #${s.id} ${s.text} (${s.from}, ${minute(s.at)})\n  key: ${s.key}`),
+      ...brief.steps.map(s => {
+        const on = s.after.filter(a => a.open).map(a => (a.step === null ? a.words : `#${a.step.id} ${a.step.text ?? a.words}`))
+        return `- #${s.id} ${s.text} (${s.from}, ${minute(s.at)})\n  key: ${s.key}${on.length === 0 ? '' : `\n  waits for: ${on.join('; ')}`}`
+      }),
       '',
       `Last close: ${brief.close === null ? 'none' : `${minute(brief.close.at)} ${lineOf(brief.close)}`}`,
       '',

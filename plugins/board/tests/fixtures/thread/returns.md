@@ -100,6 +100,8 @@ FOR ME
    Why you: it needs a phone.
    What to do: open the account page and return one line.
    What to expect: five minutes; the order says "Return started".
+   After: #04200e8b0a Send Dana the draft of the page (message to Dana)
+   Unlocks: the page can go live.
 
 OPEN
 - nothing

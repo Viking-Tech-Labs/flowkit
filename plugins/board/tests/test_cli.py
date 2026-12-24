@@ -23,7 +23,8 @@ KEY = "a|a-s1|push main."  # that step's key
 STEP_AT = 1792144800000  # and its close's time, read in UTC
 MARKS = {"id": "dfebea8765", "requests": [], "asksOnly": None, "watch": None, "later": [], "askedBy": None, "message": None,
          "parts": None, "origin": {"name": "a-s1", "at": STEP_AT, "kind": "session"},
-         "checked": None, "starts": None, "neededBy": None}  # what the board reads in it: nothing, but the close it came from
+         "checked": None, "starts": None, "neededBy": None, "after": [], "placed": None, "before": [], "unlocks": None,
+         "replaces": [], "order": 1}  # what the board reads in it: nothing, but the close it came from
 AGENTS = [{"kind": "interactive", "status": "busy", "name": "a-s2", "sessionId": "x1", "cwd": "/w/app"}]
 
 # One whole export, every key of it: what the command prints for the small world below, with `at`
@@ -193,6 +194,8 @@ WRITTEN = (*HOURS, "unheard", "held", "held_until", "pressed", "place", "startsA
 # What a To Do page reads of a task and of the To Do Check by itself: the same, built by this board alone.
 CHECKED = FIXTURES / "checked.json"
 STEPS = FIXTURES / "steps.json"
+# Steps that say what they replace, what they wait for and what follows, and what `flowkit-board after` set: the same.
+WAITS = FIXTURES / "waits.json"
 # A made-up task and what `flowkit-board thread` says of it, in JSON and in words; its times are in UTC.
 THREAD = FIXTURES / "thread"
 CAPACITY = Path(__file__).resolve().parents[2] / "handoff" / "scripts" / "capacity.py"
@@ -617,6 +620,11 @@ class BoardCommand(unittest.TestCase):
         """tests/fixtures/steps.json's world (four parts, a final report asked early that copies steps whole, a step
         ticked under the key of the close that wrote it, a walkthrough) gives the export the fixture shows."""
         self.assert_world(STEPS)
+
+    def test_the_waits_fixture_is_what_an_export_of_its_lines_gives(self):
+        """tests/fixtures/waits.json's world: a step replaced, steps that wait for a step, another task's, a request and words,
+        and two that `flowkit-board after` set; what an app draws a task's order from."""
+        self.assert_world(WAITS)
 
     @unittest.skipUnless(HANDOFF_PY.is_file(), "the handoff plugin is not beside this one")
     def test_the_steps_fixture_s_final_report_passes_handoff_s_record_and_reads_the_same(self):
@@ -1848,7 +1856,7 @@ class ToDoCheck(unittest.TestCase):
         self.assertEqual(drop(label, why=" \n "), ("refused", "why"))
         self.assertEqual(drop(label, why="The letter\nsays it.", by="shop-s9"), ("applied", None))
         self.assertEqual((step(label)["dropped"], step(label)["drop"]),
-                         (True, {"at": step(label)["tickedAt"], "by": "shop-s2", "why": "The letter says it."}), "by is flowkit's own, not the change's")
+                         (True, {"at": step(label)["tickedAt"], "by": "shop-s2", "why": "The letter says it.", "with": None}), "by is flowkit's own, not the change's")
         self.assertEqual(drop(label), ("already", None))
         self.assertEqual(drop(push, why="shop!12 merged with it."), ("applied", None), "through the watch and its fix slice")
         self.assertEqual(drop(send, why="Sam knows."), ("refused", "chain"))
@@ -1882,13 +1890,147 @@ class ToDoCheck(unittest.TestCase):
         # the user's own is refused for none of it
         del self.env["CLAUDECODE"]
         self.assertEqual([drop(page), drop(plan)], [("applied", None)] * 2)
-        self.assertEqual([step(key)["drop"] for key in (page, plan)], [{"at": step(key)["tickedAt"], "by": None, "why": None} for key in (page, plan)])
+        self.assertEqual([step(key)["drop"] for key in (page, plan)], [{"at": step(key)["tickedAt"], "by": None, "why": None, "with": None} for key in (page, plan)])
         file = json.loads((self.claude / "flowkit" / "board-ticks.json").read_text())
         self.assertEqual({key: (note["by"], note.get("handover")) for key, note in file["dropNotes"].items()},
                          {label: ("shop-s2", None), push: ("shop-s2", None), send: ("shop-s2", None), phone: ("shop-s2", "a1a1a1a1"),
                           notes: ("a session", "a1a1a1a1")}, "one of the user's own with nothing said has no note")
         for wrong in ({"why": 7}, {"by": ["x"]}, {"handover": "a1"}, {"handover": 7}):
             self.assertEqual(self.board("apply", "-", stdin=json.dumps([{"key": label, "do": "drop", **wrong}])).returncode, 2, wrong)
+
+    def test_a_step_that_takes_a_dropped_one_s_place_is_kept_with_the_drop_and_may_hold_its_start(self):
+        """`with`: the id of the step in the dropped one's place, in the ticks' file, the export and the thread; a step that holds a
+        saved session passes where the one in its place, open, holds the same one."""
+        story, _, _, drop, step = self.dropping()
+        BoardCommand.save(self, {"name": "shop-s3", "story": "shop", "at": 1796119200})
+        label, plan, ticks = "shop|shop-s1|pick the label.", "shop|shop-fix-12|approve the plan.", self.claude / "flowkit" / "board-ticks.json"
+        parts = "\n   What happened: a.\n   Why you: b.\n   What to do: c.\n   What to expect: d."
+        new = f"\n## shop-s2 · 2026-12-01 14:00\nNext: none\n\nFOR ME\n1. Pick the new label.{parts}\n2. Approve the new plan.{parts}\n   Starts: shop-s3\n"
+        dry = lambda **more: json.loads(self.board("apply", "--dry-run", "-", stdin=json.dumps([{"key": plan, "do": "drop", "why": "It changed.", **more}])).stdout)
+        took = "0123456789"
+        self.assertEqual([dry(**{"with": took, **more})["results"][0]["why"] for more in ({}, {"starts": "shop-s4"}, {"starts": "shop-s3"})], ["starts", "starts", None],
+                         "a dry run is told what the step will hold: it is not written yet")
+        self.assertEqual(drop(plan, why="It changed.", **{"with": took, "starts": "shop-s3"}), ("refused", "starts"), "a drop that counts reads the file")
+        self.assertFalse(ticks.exists() or (self.claude / "flowkit" / "board-ticks.json.lock").exists(), "a dry run writes nothing")
+        story.write_text(story.read_text() + new)
+        ids = {s["text"].split(".")[0]: s["id"] for st in self.snapshot("--agents", "-", agents=[])["stories"] for s in st["steps"]}
+        self.assertEqual(drop(plan, why="It changed.", **{"with": ids["Pick the new label"]}), ("refused", "starts"), "that one holds no start")
+        self.assertEqual((drop(plan, why="It changed.", **{"with": ids["Approve the new plan"]}), drop(label, why="So did this.", **{"with": ids["Pick the new label"]})),
+                         (("applied", None), ("applied", None)))
+        self.assertEqual(step(label)["drop"]["with"], {"id": ids["Pick the new label"], "text": "Pick the new label."})
+        self.assertEqual([(r["id"], r["text"], r["parts"]) for r in step("shop|shop-s2|pick the new label.")["replaces"]], [(ids["Pick the label"], "Pick the label.", None)])
+        events = json.loads(self.board("thread", "shop", "--json").stdout)["events"]
+        self.assertEqual([(e["text"], e["with"]) for e in events if e.get("what") == "dropped"],
+                         [("Approve the plan.", {"id": ids["Approve the new plan"], "text": "Approve the new plan."}),
+                          ("Pick the label.", {"id": ids["Pick the new label"], "text": "Pick the new label."})])
+        self.assertEqual(self.board("untick", label).returncode, 0)
+        self.assertEqual(step("shop|shop-s2|pick the new label.")["replaces"], [], "put back: nothing took its place")
+        for wrong in ({"with": 7}, {"with": "#0123456789"}, {"with": "012345678g"}, {"starts": 7}):
+            self.assertEqual(self.board("apply", "-", stdin=json.dumps([{"key": label, "do": "drop", **wrong}])).returncode, 2, wrong)
+
+    def test_a_step_the_user_put_back_or_kept_is_no_session_s_to_drop_but_on_their_word(self):
+        """`kept`: the user's own Put Back, or Keep, until the to-do's tick, by the step's id, so that a final report's copy has it
+        too; an untick by a session, or by flowkit itself after a Done that came to nothing, is none."""
+        story, live, me, drop, _ = self.dropping()
+        label, notes, page = "shop|shop-s1|pick the label.", "shop|shop-s1|read the notes.", "shop|shop-s1|say which page is first."
+        kept = lambda: json.loads((self.claude / "flowkit" / "board-ticks.json").read_text()).get("putBack")
+
+        def as_user(*args, by=None, stdin=None):
+            env = {k: v for k, v in self.env.items() if k != "CLAUDECODE"} | ({"FLOWKIT_BOARD_BY": by} if by else {})
+            out = subprocess.run([str(BOARD), *args], input=stdin, capture_output=True, text=True, env=env)
+            self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(drop(label, why="a"), ("applied", None))
+        self.board("untick", label)
+        self.assertIsNone(kept(), "a session's own untick")
+        self.assertEqual(drop(label, why="a"), ("applied", None))
+        as_user("untick", label, by="flowkit")
+        self.assertIsNone(kept(), "flowkit's own")
+        self.assertEqual(drop(label, why="a"), ("applied", None))
+        as_user("untick", label)
+        self.assertEqual(len(kept()), 1)
+        self.assertEqual((drop(label, why="a"), drop(notes, why="Read.")), (("refused", "kept"), ("applied", None)))
+        as_user("apply", "-", stdin=json.dumps([{"key": page, "do": "keep"}, {"key": notes, "do": "untick"}]))
+        self.assertEqual((drop(page, why="a"), drop(notes, why="a"), len(kept())), (("refused", "kept"), ("refused", "kept"), 3))
+        story.write_text(story.read_text() + "\n## Final report · 2026-12-01 13:00\nDONE\n- it\n\nFOR ME\n1. Pick the label.\n")
+        copy = "shop|Final report|pick the label."
+        self.assertEqual(drop(copy, why="a"), ("refused", "kept"), "the report's copy is the same to-do")
+        marks = self.claude / "flowkit" / "context" / f"{me}.json"
+        marks.parent.mkdir()
+        marks.write_text(json.dumps({"prompted": True, "typed": time.time() - 1, "own": time.time() - 1}))
+        self.assertEqual(drop(copy, why="You said so."), ("applied", None), "on the user's word")
+        marks.unlink()
+        # its tick ends it, and the next write takes it out; the same words asked again are another to-do
+        as_user("tick", "shop|shop-s1|say which page is first.")
+        self.assertEqual(len(kept()), 2, "the two ticked since are out")
+        story.write_text(story.read_text() + "\n## shop-s2 · 2026-12-01 14:00\nNext: none\n\nFOR ME\n1. Pick the label.\n")
+        self.assertEqual(drop("shop|shop-s2|pick the label.", why="a"), ("applied", None))
+        self.assertEqual(len(kept()), 1)
+        # what a session closed under another name is its own chain's too, by the section's `Session:` line; a coordinator's is not
+        story.write_text(story.read_text() + f"\n## shop-older · 2026-12-01 15:00\nSession: {me} · Repo: /w\nNext: started shop-later\n\nFOR ME\n1. Sweep.\n"
+                         "\n## shop-later · 2026-12-01 16:00\nNext: none\n\nFOR ME\n1. Mop.\n2. Dust.\n")
+        self.assertEqual((drop("shop|shop-older|sweep.", why="a"), drop("shop|shop-later|mop.", why="a")), (("applied", None),) * 2)
+        (self.claude / "flowkit" / "sessions.json").write_text(json.dumps({"sessions": {me: {"role": "coordinator", "story": "", "pid": 1}}, "places": {}}))
+        self.assertEqual(drop("shop|shop-later|dust.", why="a"), ("refused", "chain"))
+
+    def test_after_sets_what_an_open_step_waits_for_and_says_why_not(self):
+        story, live, me, _, step = self.dropping()
+        (story.parent / "docs.md").write_text("## docs-s1 · 2026-12-01 09:00\nNext: none\nFOR ME\n1. Check the page.\n")
+        ids = {s["text"].split(".")[0].split(" What ")[0]: s["id"] for st in self.snapshot("--agents", "-", agents=[])["stories"] for s in st["steps"]}
+        ticks, label, notes, push, send, docs = (self.claude / "flowkit" / "board-ticks.json", *(ids[n] for n in (
+            "Pick the label", "Read the notes", "Push main", "Send Sam the text", "Check the page")))
+        mr = "https://gitlab.com/g/p/-/merge_requests/12"
+
+        def after(*args, code=0):
+            out = self.board("after", *args)
+            self.assertEqual(out.returncode, code, out.stderr)
+            return json.loads(out.stdout) if code == 0 else out.stderr.removeprefix("flowkit-board: ").strip()
+        said = after(label, f"#{notes}", f"docs#{docs}", docs, "shop!12 merges", "the  new\nyear")
+        self.assertEqual(said, {"id": label, "story": "shop", "key": "shop|shop-s1|pick the label.", "text": "Pick the label.",
+                                "what": [f"shop#{notes}", f"docs#{docs}", f"docs#{docs}", mr, "the new year"]})
+        kept = json.loads(ticks.read_text())["after"][label]
+        self.assertEqual((kept["story"], kept["what"], kept["by"]), ("shop", said["what"], "shop-s2"), "its own chain's: words too")
+        self.assertEqual((step(said["key"])["placed"], step(said["key"])["later"]), ({"at": kept["at"], "by": "shop-s2"}, ["waits"]))
+        self.assertEqual([b["id"] for b in step("docs|docs-s1|check the page.")["before"]], [label])
+        before = ticks.read_text()
+        for args, why in (((send, "the new year"), f"#{send} is another chain's step, and words never end"),
+                          (("0123456789",), "no open step has the id 0123456789"), ((label, "#0123456789"), "no list has a step of the id 0123456789"),
+                          ((label, f"docs#{notes}"), f"no list has a step of the id {notes}"), ((label, "!99"), "shop names no request !99 by its URL"),
+                          ((label, label), f"#{label} is the step itself"), ((notes, f"#{label}"), f"#{notes} would wait for itself"),
+                          ((label, "Push main"), f'"Push main" is the one line of a step, or begins it: name it by its id, #{push} (Push main.)'),
+                          ((label, "send sam"), f"name it by its id, #{send}")):
+            self.assertIn(why, after(*args, code=1))
+        for args in ((), ("x",), (label, " "), (f"#{label}",), ("shop|shop-s1|pick the label.",)):
+            self.assertEqual(self.board("after", *args).returncode, 2, args)
+        self.assertEqual(ticks.read_text(), before, "nothing refused is written")
+        self.assertEqual(after(send, f"#{push}")["what"], [f"shop#{push}"], "a step or a request ends by itself: on any chain's")
+        self.assertEqual((after(send)["what"], step("shop|other-s1|send sam the text.")["later"]), ([], []))
+        # it goes with the to-do's tick, at the next write; an untick that is that write (a press by mistake) keeps it
+        del self.env["CLAUDECODE"]
+        self.assertEqual(after(send, "the new year")["what"], ["the new year"])
+        self.assertIsNone(json.loads(ticks.read_text())["after"][send]["by"])
+        for keys, left in ((("tick", "shop|shop-s1|pick the label."), {label, send}), (("untick", "shop|shop-s1|pick the label."), {label, send}),
+                           (("tick", "shop|shop-s1|pick the label."), {label, send}), (("tick", "shop|other-s1|send sam the text."), {send})):
+            self.assertEqual(self.board(*keys).returncode, 0)
+            self.assertEqual(set(json.loads(ticks.read_text())["after"]), left, keys)
+        self.assertIn("no open step has the id", after(label, code=1), "a ticked one waits for nothing")
+
+    def test_the_brief_says_which_steps_are_the_calling_session_s_chain_s_and_what_each_waits_for(self):
+        story, _, _, _, _ = self.dropping()
+        brief = lambda: {s["text"]: (s["own"], s["later"], [(a["words"], a["open"]) for a in s["after"]]) for s in json.loads(self.board("thread", "shop", "--brief", "--json").stdout)["steps"]}
+        self.assertEqual({text: own for text, (own, _, _) in brief().items()}, {
+            "Pick the label.": True, "Read the notes.": True, "Say which page is first.": True, "Push main.": True, "Approve the plan.": True,
+            "Send Sam the text.": False, "Try the page on a phone.": False})
+        (story.parent / "docs.md").write_text("## docs-s1 · 2026-12-01 09:00\nNext: none\nFOR ME\n1. Check the page.\n")
+        ids = {s["text"].split(".")[0]: s["id"] for st in self.snapshot("--agents", "-", agents=[])["stories"] for s in st["steps"]}
+        self.assertEqual(self.board("after", ids["Push main"], f"docs#{ids['Check the page']}", "!12").returncode, 0)
+        (self.claude / "flowkit" / "requests.json").write_text(json.dumps({"version": 1, "requests": {
+            "https://gitlab.com/g/p/-/merge_requests/12": {"state": "merged", "answered": time.time(), "asked": time.time(), "error": None}}}))
+        self.assertEqual(brief()["Push main."], (True, ["waits"], [("Check the page.", True), ("https://gitlab.com/g/p/-/merge_requests/12", False)]))
+        self.assertIn(f"\n  waits for: #{ids['Check the page']} Check the page.\n", self.board("thread", "shop", "--brief").stdout)
+        self.board("tick", "docs|docs-s1|check the page.")
+        self.assertEqual(brief()["Push main."][1], [])
+        del self.env["CLAUDECODE"]
+        self.assertEqual({own for own, _, _ in brief().values()}, {False}, "no session calls")
 
     def test_a_coordinator_is_of_no_chain_and_what_it_notes_under_its_own_name_joins_none(self):
         """A session that flowkit's sessions file gives a role notes in a task's file what it started and what it watches:
@@ -1917,7 +2059,7 @@ class ToDoCheck(unittest.TestCase):
         copy = "shop|Final report|pick the label."
         self.assertEqual((step(copy)["dropped"], step(copy)["drop"]), (True, said))
         events = json.loads(self.board("thread", "shop", "--json").stdout)["events"]
-        self.assertEqual([{k: e[k] for k in ("at", "text", "by", "why")} for e in events if e.get("what") == "dropped"], [{**said, "text": "Pick the label."}])
+        self.assertEqual([{k: e[k] for k in ("at", "text", "by", "why", "with")} for e in events if e.get("what") == "dropped"], [{**said, "text": "Pick the label."}])
         self.assertIn(" dropped #" + step(copy)["id"] + ": Pick the label. · by shop-s2 · The letter says it.\n", self.board("thread", "shop").stdout)
         self.assertEqual((drop("shop|Final report|read the notes.", why="Read."), drop("shop|Final report|send sam the text.", why="Sent.")),
                          (("applied", None), ("refused", "chain")), "a copy is of the chain that wrote its words")
@@ -1935,7 +2077,7 @@ class ToDoCheck(unittest.TestCase):
         file = json.loads(ticks.read_text())
         later = file["at"][copy] + 1
         ticks.write_text(json.dumps({**file, "at": {**file["at"], copy: later}, "drops": {**file["drops"], copy: later}}))
-        self.assertEqual((step(copy)["dropped"], step(copy)["drop"]), (True, {"at": later, "by": None, "why": None}))
+        self.assertEqual((step(copy)["dropped"], step(copy)["drop"]), (True, {"at": later, "by": None, "why": None, "with": None}))
 
     def test_apply_gives_an_older_step_its_parts_and_notes_a_send_which_the_export_gives(self):
         """A step whose text has no labels gets the To Do Check's three parts (`parts`, `unparts`), one with labels keeps
@@ -2057,6 +2199,7 @@ class ToDoCheck(unittest.TestCase):
         self.board("untick", LOOK)
         file = json.loads(ticks.read_text())
         self.assertLess(abs(file.pop("unticked")[LOOK] / 1000 - time.time()), 60, "and notes when it was taken off")
+        self.assertEqual(len(file.pop("putBack")), 1, "and that the user did")
         self.assertEqual(file, {"version": 1, "ticks": {}, "at": {}, "drops": {}})
 
 
