@@ -1389,8 +1389,8 @@ FOR ME
   that only holds `After:` is worded another way); a line that names nothing (`After: nothing`); an id no list has; `Replaces:` words
   that no step begins with; words that begin two steps; another task's step under `Replaces:`; a request it cannot place (give its
   URL); the step itself; and a circle. A Final report copies the lines with the step and `record` changes none: its `Replaces:` takes
-  nothing off, though a step that waited for the old one follows it. What a reader makes of the lines is in the board README, "What
-  a step says of others".
+  nothing off, and a step that waited for a to-do the report leaves out waits for it no more. What a reader makes of the lines is in
+  the board README, "What a step says of others".
 
 - **What a close says of older to-dos** (new in 0.56.0, and not yet stable): a to-do that your work made untrue should not stand. A
   close takes it off with `Replaces:` on the step that takes its place, or with a line outside FOR ME, under DONE behind its items or

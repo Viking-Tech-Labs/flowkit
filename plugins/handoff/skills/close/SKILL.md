@@ -51,7 +51,8 @@ other session still uses them, and ends with what is ready for the user to try i
    `git -C <path> status --porcelain`, the branch, commits not on its upstream
    (`git -C <path> log @{u}.. --oneline`, or "no upstream"), and whether the repo's validation
    (its test, lint or validate command) last ran green. Note other sessions in play on the same
-   story.
+   story. The last lines of `state` are the story's open to-dos, your chain's with their ids: read
+   them, step 7 settles them.
 2. **Land what is landable.** Validation green and uncommitted changes: run validation once more
    if nothing proves it green since the last edit, then commit in the repo's style, one commit
    per logical change. Never push. Validation red: do not commit; say why under OPEN. Do not
@@ -171,7 +172,18 @@ other session still uses them, and ends with what is ready for the user to try i
      it, else of any section, and not ticked on the board) is not written again, in the same
      words or in others (the same request asked again): name it
      under OPEN instead, as "<the ask> waits for you: <that close>'s FOR ME", so the reply still
-     says it. A step that changed is written new.
+     says it. A step that changed is written new, with `Replaces: <the old one>` under its What to
+     expect:.
+     **The open to-dos of your chain** (step 1's list): each that your work made untrue is replaced,
+     or withdrawn with its reason; the rest stands, without a word. `Withdrawn: <step> — <why>` (over
+     without being done) and `Stands: <step>` (the user's still) are lines of their own under DONE,
+     behind its items, or under OPEN, never in FOR ME; `<step>` is its `#<id>` or its words. A to-do
+     whose whole action you did is ticked, as above, not withdrawn. `record` refuses a close whose
+     new step asks in other words for an open to-do of your chain, or that says nothing of the one
+     this session waits for (`need`): name that one by `#<id>` in `Replaces:`, `After:`,
+     `Withdrawn:` or `Stands:` (the waited-for one may be listed again instead), then record again.
+     A step that waits for another step or a request says so in an `After: <what>` line under What
+     to expect:, and one that unblocks something in `Unlocks: <one sentence>`, above `Starts:`.
      `handoff.py record` (step 10) refuses a FOR ME line that repeats such a step word for word,
      and one that asks again, under the name of the close that listed it, a step the board shows
      ticked (it would stay hidden: reword it), one that holds "(auto)", a step without its four
