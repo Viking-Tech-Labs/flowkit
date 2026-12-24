@@ -2008,7 +2008,7 @@ test('a task\'s goal is its first launch\'s `> about` line, replaced by the line
 
 test("the check's answer gives a step with no parts its three, each made one line, after its answer's proposal", () => {
   const step = (n: number, parts: DigestStep['parts'] = null): DigestStep =>
-    ({ n, key: `a|a-s1|step ${n}.`, story: 'a', text: `Step ${n}.`, from: 'a-s1', at: n, requests: [], watch: null, later: [], parts, title: null, sessions: [] }) as DigestStep
+    ({ n, key: `a|a-s1|step ${n}.`, story: 'a', text: `Step ${n}.`, from: 'a-s1', at: n, said: [], requests: [], after: [], watch: null, later: [], parts, title: null, sessions: [] }) as DigestStep
   const given = { head: 'Step 3.', happened: 'x', why: null, todo: null, by: 'to-do-check' } as DigestStep['parts']
   const read = answersOf(
     [
@@ -2030,7 +2030,7 @@ test("the check's answer gives a step with no parts its three, each made one lin
 
 test("the check's answer names who waits on a step, and gives no parts to a line of a watch or a step answered done or outdated", () => {
   const step = (n: number, more: Partial<DigestStep> = {}): DigestStep =>
-    ({ n, key: `a|a-s1|step ${n}.`, story: 'a', text: `Step ${n}.`, from: 'a-s1', at: n, requests: [], watch: null, later: [], parts: null, title: null, sessions: [], ...more }) as DigestStep
+    ({ n, key: `a|a-s1|step ${n}.`, story: 'a', text: `Step ${n}.`, from: 'a-s1', at: n, said: [], requests: [], after: [], watch: null, later: [], parts: null, title: null, sessions: [], ...more }) as DigestStep
   const watch = { name: 'app!12', alarm: false, request: null } as unknown as DigestStep['watch']
   const steps = [step(1), step(2, { watch }), step(3), step(4), step(5)]
   const read = answersOf(
@@ -2086,6 +2086,7 @@ test("a look's facts are each step, the requests it names with a state, the sess
       { ref: 'PR 7', url: null, state: 'open' },
       { ref: '!13', url: null, state: 'unknown' },
     ],
+    said: [{ at: 7, text: 'I merged it.' }],
     sessions: [
       { name: 'a-s2', state: 'working' },
       { name: 'a-s3', state: 'needs-you' },
@@ -2094,7 +2095,7 @@ test("a look's facts are each step, the requests it names with a state, the sess
   }
   const digest = { at: 100, isAgentsKnown: true, steps: [step], stories: [{ story: 'a', about: null }] } as unknown as Digest
   const stories = [{ name: 'a', sections: [{ name: 'a-s1', at: 1 }, { name: 'a!12', at: 9 }] }] as unknown as Story[]
-  const own = [`step|${key}|5`, `req|${key}|https://gitlab.com/g/p/-/merge_requests/12|merged`, `req|${key}|PR 7|open`]
+  const own = [`step|${key}|5`, `req|${key}|https://gitlab.com/g/p/-/merge_requests/12|merged`, `req|${key}|PR 7|open`, `said|${key}|7`]
   const facts = factsOf(digest, stories)
   expect([[...facts.steps], facts.stories]).toEqual([[[key, [...own, `ses|${key}|a-s2|live`, `ses|${key}|a-s3|live`, `ses|${key}|a-s4|closed`]]], ['sec|a|a!12|9']])
   // with no list of the sessions, their states are no fact: a flaky list starts no run
@@ -2102,7 +2103,7 @@ test("a look's facts are each step, the requests it names with a state, the sess
 
   // a run that answered keeps each answer by key; a step it left unanswered, its entry before while its `at` stands,
   // of its facts those the run before had, and its mark; a goal it proposed
-  const at = (n: number, t: number) => ({ ...step, n, key: `a|a-s1|step ${n}.`, story: 'a', text: `Step ${n}.`, at: t, requests: [], sessions: [], watch: null, parts: null })
+  const at = (n: number, t: number) => ({ ...step, n, key: `a|a-s1|step ${n}.`, story: 'a', text: `Step ${n}.`, at: t, said: [], requests: [], sessions: [], watch: null, parts: null })
   const three = { ...digest, steps: [at(1, 10), at(2, 20), at(3, 30)] } as unknown as Digest
   const read = answersOf('1 done: merged\n1 person: Sam\nabout a: Ship it', three.steps, three.stories)
   const entry = (t: number, answer: string) => ({ answer, why: null, at: t, parts: null, person: null, checkedAt: 50 })
@@ -2167,6 +2168,9 @@ test("the check is told of each file a step's What to do names: there, changed s
   expect(filesOf(many, () => null).map(f => f.path)).toEqual(['/a/1.md', '/a/2.md', '/a/3.md', '/a/4.md'])
   for (const prompt of [CHECK_PROMPT, CHECK_AUTO_PROMPT]) {
     expect(prompt.includes("A file that changed since the step and holds the line the step asks to put in it is ground for done.")).toBe(true)
+    // what a step waits for is no part of what it asks, and the user's own word about it is ground
+    expect(prompt.includes('means that the step can be done now, never that it is done.')).toBe(true)
+    expect(prompt.includes("- A step's The user wrote is the user's own word about it, and ground: where it says that the thing was done, answer done;")).toBe(true)
   }
 })
 

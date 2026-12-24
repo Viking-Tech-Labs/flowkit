@@ -445,7 +445,7 @@ const check = async () => {
       : stories === undefined
         ? ['stories', `${root}/stories cannot be read`]
         : undefined
-  const digest = unknown === undefined ? digestOf(exported, stories, keys, look) : undefined
+  const digest = unknown === undefined ? digestOf(exported, stories, keys, look, threads) : undefined
   if (verb === 'digest') return digest === undefined ? { code: 1, said: unknown[1] } : { out: digest, code: 0 }
   // Every key of the check's answer is there whatever happened.
   const answer = {
