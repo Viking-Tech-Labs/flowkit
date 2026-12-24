@@ -301,10 +301,10 @@ of the four:
 
 | Field | Holds |
 |---|---|
-| `requests` | the merge and pull requests its text names, each once, in the order it names them; `[]` for none. Each is `ref`, how the text names it (a URL, `!12`, `app!12`, `MR !12`, `PR 24`, `pull request #24`; a bare `#24` is never read), `number`, `url`, `state`, `seenAt`, `seenBy` and `watched`, below |
+| `requests` | the merge and pull requests its text names, each once, in the order it names them; `[]` for none (new in 0.31.0: the words of its `Replaces:`, `After:` and `Unlocks:` lines are not read, and a request it waits for is in `after`, not here: "What a step says of others" below). Each is `ref`, how the text names it (a URL, `!12`, `app!12`, `MR !12`, `PR 24`, `pull request #24`; a bare `#24` is never read), `number`, `url`, `state`, `seenAt`, `seenBy` and `watched`, below |
 | `asksOnly` | the `url` of the one request the step asks you to review, approve or merge, when it asks nothing else; else `null`. Two steps of one story with the same `asksOnly` ask the same thing, as two closes put it |
 | `watch` | `null`, or, for a line of a watch's section (the `handoff` README's "Watches"): `name`, the watch's; `request`, the request its section is about, as an entry of `requests` whose `ref` is its URL, or `null` for a watch of a branch or a command; and `alarm`, below |
-| `later` | why the step can wait, `[]` when nothing says so: `waits` (it waits on something it names: it begins `After`, `Once`, `As soon as`, `Only if`, `Only once` or `Only after`, or says `once <something>`, `as soon as <something>` or `, after <something>`, but for something of yours, `once you …`, for `once` as "one time", `once and …`, `once in …`, `once (…)`, `at once`, and for `as soon as possible`), `optional` (it begins `Optional` or `Optionally`, or says `(optional)`, `if you want`, `when you like`, `nothing waits` and the like), `nothing-now` (it begins `Nothing now`, `Nothing yet`, `None for now` and the like, with more after: a line with nothing after is no step). Read a word you do not know as a step that can wait |
+| `later` | why the step can wait, `[]` when nothing says so: `waits` (it waits on something it names: it begins `After`, `Once`, `As soon as`, `Only if`, `Only once` or `Only after`, or says `once <something>`, `as soon as <something>` or `, after <something>`, but for something of yours, `once you …`, for `once` as "one time", `once and …`, `once in …`, `once (…)`, `at once`, and for `as soon as possible`), `optional` (it begins `Optional` or `Optionally`, or says `(optional)`, `if you want`, `when you like`, `nothing waits` and the like), `nothing-now` (it begins `Nothing now`, `Nothing yet`, `None for now` and the like, with more after: a line with nothing after is no step). Read a word you do not know as a step that can wait. New in 0.31.0, and not yet stable: a step with an `After:` line, or one that `flowkit-board after` set, says `waits` while something it waits for is open, and its own words' `waits` no longer counts ("What a step says of others" below) |
 
 A request's `url` is the one written, or, for a name without one, the request that name gives: a
 watch of that name or its next arm (`app!12`, `app!12#2`) where a story's section or an open watch
@@ -321,7 +321,7 @@ merged`), `closed` (`MR closed`, `PR closed`) or else `open`, a dropped watch's,
 (`watch broken: …`) and one whose last answer was an error (`… (last answer: error: …)`) saying
 nothing; and, new in 0.10.0, of `flowkit/requests.json`, what GitLab or GitHub answered `handoff`'s
 watch poller (0.31.0) about a request an open step names and no open watch looks at (by its URL;
-from `handoff` 0.38.0 by a name too, `PR 28` or `app!31`, which it resolves as `url` above is), which
+from `handoff` 0.38.0 by a name too, `PR 28` or `app!31`, which it resolves as `url` above is; from 0.56.0 about one that `flowkit-board after` set a step to wait for too), which
 it asks about every ten minutes: `merged` and `closed` for good, an `open` for 30 minutes
 after it was heard. The newest of them counts, but a failed ask newer than an `open` (an open
 watch whose last ask failed, or the poller's own ask) makes it `unknown`: a failed ask never reads as
@@ -365,7 +365,9 @@ than done (it is `ticked` too, so a reader that knows only `ticked` hides it as 
 short line kept over its text, else `null`: the text stays as it is, for a reader to show a click
 away; and `titledAt`, when that title was set, else `null`. New in 0.29.0, and not yet stable: `drop`, who dropped
 it and why, `{"at", "by", "why"}`, `null` for a step that is not dropped: `at` is its `tickedAt`, `by` the session that
-dropped it, `null` for you, and `why` the line given with it, `null` for none. `dropped` stays as it was.
+dropped it, `null` for you, and `why` the line given with it, `null` for none. `dropped` stays as it was. New in 0.31.0, and not yet
+stable: `drop.with`, `{"id", "text"}` of the step that took this one's place, `text` its one line (`null` once no file has it),
+else `null`.
 
 A session: `id`, `name`, `state` (`working`, `needs-you`, `idle` or `ended`), `isReporter`, and,
 left out when not known, `detail` (what it waits for, or how it ended), `ctx` (context used,
@@ -766,6 +768,35 @@ lines that make them and the export they give, as `checked.json` does, and the `
   whole, `origin` names the section that wrote it by these words, so a report no longer names a
   session in an aside; a report written before keeps the aside rule above.
 
+**What a step says of others** (new in 0.31.0, with `handoff` 0.56.0, and not yet stable): which to-do takes whose place, what a step
+waits for, what it unblocks, and the order to do a task's steps in. A close or a final report writes it as lines under the step, behind
+the words of its last `What to expect:` (`handoff`'s README, "A step in four parts"), each on a line of its own: `Replaces: <step>` (a
+line for each one), `After: <what>` (a line for each) and `Unlocks: <one sentence>`. `parts.expect` is given without them, `text`
+keeps them, and no step's `key` or `id` changes for them. `flowkit-board after` sets what a step waits for instead. A step named in one
+of these lines is written `#<id>`, or `<story>#<id>` for another task's, and a request as its URL: `handoff`'s `record` puts them
+there, so a reader never looks for words. A step waits while one of the things it waits for is open:
+
+- a step, while its task lists it, it is not ticked, and no listing of its words was ticked since the line that names it was written (the
+  same words asked again later are another to-do). One that was replaced (`drop.with`) stands for the step that took its place. An id no
+  list has is over, and so is one that leads back to the step itself;
+- a request, until it is merged or closed; one whose state nobody knows is open;
+- words, always: nothing ends them but `flowkit-board after`.
+
+Every step has these, on top of those above:
+
+| Field | Holds |
+|---|---|
+| `after` | what it waits for, `[]` for none, each `{words, open, step, request}`: `words` as written, without an id in front (an id alone reads as that step's one line); `open` whether it is still to come; `step` `{story, id, key, text}` of the step that stands for it now (`text` its one line; `key` and `text` `null` once no file has it), else `null`; `request` as an entry of `requests`, else `null`. Words have `step` and `request` `null` |
+| `placed` | `{at, by}` where `flowkit-board after` set `after` (`by` the session, `null` for you), else `null`: the step's own lines speak |
+| `before` | `[{story, id, key, text}]`: the open steps, of any task, that wait for this one; `[]` for none, and on a ticked step |
+| `unlocks` | the writer's sentence for what this step unblocks, else `null` |
+| `replaces` | `[{id, text, at, parts}]`: the steps whose drop names this one (`drop.with`), so one you put back is not among them: `id` and `text` (whole) of the replaced step, `at` when a section last listed it, `parts` as this export gives them. `[]` for none |
+| `order` | `1` for the step to do first, then up, among the task's open steps; `null` on a ticked one. First those that wait for nothing: of them the one a running session waits for (`neededBy`), then those that something waits for (`starts`, `before` or `unlocks`), then the rest; then those that can wait (`later`), each below the steps of this task it waits for. Within each, as the list has them, the newest first. The list `steps` keeps its own order |
+
+For "what comes next" under a step, take the first of these that says something: `starts` (the session it starts), `before` (the steps
+that wait for it), `unlocks`. Never `parts.expect`. `tests/fixtures/waits.json` is an excerpt of one export with every field above
+filled, the lines that make it and, in `about`, what it shows; `tests/test_cli.py` builds that world and holds the export to it.
+
 One whole export, with every key above, is `tests/fixtures/snapshot.json`: the plugin's tests
 build a small world and assert that the command prints that file, so a reader's own tests can be
 built from it.
@@ -837,6 +868,20 @@ New in 0.29.0, and not yet stable: `dropNotes` holds who dropped a step and why,
 drop named one. A note counts while its drop does and has its time, as `at` holds it; it goes with the drop. A final
 report's copy of a dropped step has the note of the step it copies.
 
+New in 0.31.0, and not yet stable: two more maps, both keyed by a step's `id` (not its `key`, so that a final report's copy has them
+too):
+
+```json
+{"after": {"a8bdaad9ab": {"story": "shop", "what": ["shop#09a17dec91", "https://gitlab.com/g/shop/-/merge_requests/12", "the landlord's yes"], "at": 1796551200000, "by": "shop-coordinator"}},
+ "putBack": {"8220b3ac9e": 1796551500000}}
+```
+
+`after` holds what `flowkit-board after` set a step to wait for (`what`: `<story>#<id>` for a step, a URL, else words; `[]` for
+nothing; `by` the session, `null` for you). It goes for the to-do it was set for: it is void once a listing of that id is ticked after
+`at`, and the next write takes it out. `putBack` holds when you, not a session, put a step back or chose Keep (`untick` or `apply`'s
+`keep`); an untick by a session, or by flowkit itself where a Done came to nothing, is none. It ends the same way, with the to-do's
+tick.
+
 **The carry** (new in 0.6.0, and not yet stable). The cut ("What a card says") shows the list
 of a story's newest final report where the board showed every close's steps before, when a section
 came after that report: items nobody could tick before. Once per file, `flowkit-board carry` ticks
@@ -859,6 +904,26 @@ brought together, by what the copy gained and lost since the last time, so a tic
 made on either side holds on both. The release after reads the file alone. Where the command cannot run (neither `bun` nor a fitting Node
 on the session's `PATH`), a tick is kept in the store and reaches the file at the first refresh
 that can run it. The ticks of a story whose file is gone are dropped at a refresh.
+
+### `flowkit-board after`: what a step waits for
+
+New in 0.31.0, and not yet stable. Sets what an open step waits for, in place of its own `After:` lines and the waiting words of its
+one line:
+
+```sh
+flowkit-board after <step id> '#<other step id>' 'https://gitlab.com/g/shop/-/merge_requests/12'
+flowkit-board after <step id> "the landlord's yes"
+flowkit-board after <step id>                                   # it waits for nothing
+```
+
+Each `<what>` is a step by its id (`#<id>`, `<story>#<id>`, or the id alone, since a shell reads a bare `#…` as a comment), a request
+(`!12` or its URL), else words. It prints `{"id", "story", "key", "text", "what": [...]}` and writes the entry under `after` in the
+ticks' file; the export gives it in `after` and `placed`. It exits 1, with a line on stderr and nothing written, for: no open step of
+that id; an id no list has; a request the task cannot place (no request, or two, of that number: give its URL); words that are a step's
+one line, or the beginning of it (the line names that step's id); the step itself; a circle; and, from inside a Claude Code session,
+words for a step of another chain ("A session's drop" below says which steps are its own) without your word, since words never end and
+would bury the step. Exit 2 is a wrong call, which is also how an older board answers it: a step that has `after` in the export is how
+a program knows the board has the verb.
 
 ### `flowkit-board digest`, `check` and `apply`: the To Do Check
 
@@ -893,10 +958,16 @@ be read; `digest` then prints nothing on stdout and a line on stderr.
 | `version` | `1`; raised when a field here is renamed or dropped |
 | `at` | when it was taken, epoch milliseconds |
 | `isAgentsKnown` | as the snapshot's: `false` when `claude agents` gave no list. A story's `state` and `why` and a session's `state` are then read from the story files and the watches alone, so a session at work reads `closed` or `named`; `text` says so, and the session is told to rest no `done` or `outdated` on them |
-| `steps` | the open steps, numbered from 1 in the snapshot's order (story by story, newest first within one): `n`, `key`, `story`, `text`, `from`, `at`, `title` (the one `apply` kept, else `null`), `requests`, `watch` and `later` as in the snapshot, `parts` as in the snapshot (new in 0.13.0, not yet stable: `null` for a step whose text has no labels and that the check gave none), `sessions`, below, and (new in 0.21.0, not yet stable) `files`: each file its What to do (its whole text where it has no parts) names by path, below |
+| `steps` | the open steps, numbered from 1 in the snapshot's order (story by story, newest first within one): `n`, `key`, `story`, `text`, `from`, `at`, `title` (the one `apply` kept, else `null`), `requests`, `watch` and `later` as in the snapshot, `parts` as in the snapshot (new in 0.13.0, not yet stable: `null` for a step whose text has no labels and that the check gave none), (new in 0.31.0, not yet stable) `after` as in the snapshot and `said`, below, `sessions`, below, and (new in 0.21.0, not yet stable) `files`: each file its What to do (its whole text where it has no parts) names by path, below |
 | `stories` | one per story that has a step there: `story`, `workspace`, `state`, `why`, `closes` and (new in 0.10.0) `about` as in the snapshot, `since`: the sections of its file after the oldest of its steps' sections, oldest first, the newest eight of them, each `name`, `at`, `final` (a final report), `next` (its `Next:` text, at most 80 characters, else `null`) and `watch` (the words of a watch's `Watch:` line, else `null`), and `earlier`: how many older ones `since` leaves out |
 | `skipped` | the keys asked for that are no open step now, and the open steps past the 150, each `key` and `why` |
 | `text` | what the check's session reads: the same, in words, with the time it was taken |
+
+A step's `said` (new in 0.31.0, and not yet stable) is what you wrote about it since it was written, the last three, oldest first,
+`[{at, text}]`: what you handed a session with that step ("`flowkit-board thread`" below, a question), each made one line. A reply and
+Ask's own question are none, nor is a question a session asked. `text` gives each as `The user wrote <time>: "…"`, and what a step
+waits for as one `Waits for: …` line that ends `: it can be done now` or `: it still waits`, apart from `Requests:`, so that a merge
+that makes a step ready never reads as done; `ask` (below) is told that line too.
 
 A step's `sessions` are the sessions its text names: a name a story file, `claude agents` or an
 open watch knows (a section's, a `Next:` line's, a `> discarded` line's, a story's reporter's, a
@@ -989,7 +1060,7 @@ the same order: `key`, `do`, `result` and `why`:
 | `applied` | made |
 | `already` | nothing to make: ticked already (a drop is a tick), not ticked, the same title, no title |
 | `gone` | the step as the check saw it is not there now, so nothing is made: no step has that key (a close after the check listed it again under its own name, or reworded it, a final report cut the list, its story's file is gone), or, `why` `again`, a newer section lists it under the same name, its `at` not the one given |
-| `refused` | not made; `why` says why: `watch`, a drop of a watch's line (tick it); `title`, a title that is empty, more than one line, holds a control character, or is no shorter than the step's text; new in 0.24.0, `starts`, a `tick`, a `drop` or a `sent` from inside a Claude Code session of a step that is not ticked and holds a session that waits, as `tick` refuses it (above): `flowkit-start done <key>` starts the session and ticks the step, and a start not wanted is ended first, `flowkit-start discard <session> --why <text>`; new in 0.29.0, `chain` and `why`, a session's `drop` ("A session's drop", below). The list's other changes are made |
+| `refused` | not made; `why` says why: `watch`, a drop of a watch's line (tick it); `title`, a title that is empty, more than one line, holds a control character, or is no shorter than the step's text; new in 0.24.0, `starts`, a `tick`, a `drop` or a `sent` from inside a Claude Code session of a step that is not ticked and holds a session that waits, as `tick` refuses it (above): `flowkit-start done <key>` starts the session and ticks the step, and a start not wanted is ended first, `flowkit-start discard <session> --why <text>`; new in 0.29.0, `chain` and `why`, a session's `drop` ("A session's drop", below), and new in 0.31.0, `kept` (there too). The list's other changes are made |
 
 New in 0.10.0, and not yet stable: `{"do": "about", "story": "<slug>", "text": "<one line>"}`, the
 check's `abouts` as they are. Under the same lock it appends `> about to-do-check · <YYYY-MM-DD
@@ -1010,7 +1081,9 @@ the last line `apply` wrote decides.
 
 **A session's drop** (new in 0.29.0, and not yet stable). A `drop` may carry `"why": "<one line>"` and `"by": "<name>"`
 (each made one line of at most 200 characters), which the snapshot gives in `drop` and the thread with the drop, and
-`untick` puts the step back. From inside a Claude Code session (`CLAUDECODE` is set):
+`untick` puts the step back. New in 0.31.0, and not yet stable: a drop may carry `"with": "<step id>"`, the step that takes this one's
+place, which the export gives as `drop.with` and in the replacing step's `replaces`. From inside a Claude Code session (`CLAUDECODE`
+is set):
 
 - `why` is required: without one the drop is `refused`, `why` `why`;
 - `by` is that session, found among the processes above the command, whatever the change says;
@@ -1025,10 +1098,16 @@ the last line `apply` wrote decides.
   another session types into it with `flowkit-session hand` or `type`, and a question another session's `key` or
   `pick` answered, are not yours (`own` in `handoff`'s mark of the session). `handoff`'s question gate still counts
   them, and so does this rule for a session that started before that release;
-- a step that holds a session that waits is refused before all this (`starts`).
+- new in 0.31.0, it takes off no step that you put back or chose Keep on since it was written (`kept`), unless your word is with it;
+- a step that holds a session that waits is refused before all this (`starts`), but one whose `with` step holds that same session's
+  start passes: the session loses nothing.
 
 Your own drop, from the app or a shell of yours, is refused for none of it. Like the rule for a tick it keeps a
 session from a slip, no more: a call without that variable is taken for yours.
+
+`flowkit-board apply --dry-run -` (new in 0.31.0) answers the same list with the same `results` and writes nothing, so that a program
+can ask first. A drop whose `with` step is not written yet may say `"starts": "<session>"`, the session that step will hold; a drop
+that counts reads the file and takes no such word.
 
 New in 0.15.0, and not yet stable: `{"key": "<key>", "do": "keep", "at": <its at>}`, a To Do page's "not
 done" on a step the automatic run calls `done` or `outdated`: nothing is ticked, and the step is
@@ -1198,7 +1277,7 @@ that you do not know: later releases add some.
 | `told` | a `> told` line: `name`, `text` |
 | `need` | a `> need` line, the to-do a running session waits for: `id`, `text` (its one line), `name` and `session` (who waits), `ref` null. A close that lists the same words later does not have the id in `wrote`. New in 0.30.0, and not yet stable |
 | `card` | new in 0.29.0: what a session asked you on one card, once you answered: `id` (its call, the `id` of that step in `flowkit-session turns`), `name` and `session` (who asked), `via` (`app` or `terminal`) and `questions`, `[{header, question, answer, notes}]`: `answer` what you picked, several joined by `, `, or typed in its place, `null` for one you left; `notes` what you wrote beside a pick, else `null` |
-| `step` | a FOR ME step: `what` (`written`, `ticked` or `dropped`), `id`, `text` (its one line) and `ref` (the section that wrote it; `null` for a tick). A `dropped` one also has `by` and `why`, as the snapshot's `drop` (new in 0.29.0). A tick whose time is not known is not there |
+| `step` | a FOR ME step: `what` (`written`, `ticked` or `dropped`), `id`, `text` (its one line) and `ref` (the section that wrote it; `null` for a tick). A `dropped` one also has `by` and `why`, as the snapshot's `drop` (new in 0.29.0), and, new in 0.31.0, `with`, `{id, text}` of the step that took its place (`text` `null` once no file has it), else `null`: a replaced step is `dropped` too, so a reader that does not know `with` still shows it ended. A tick whose time is not known is not there |
 
 `did` is what a close did in one line of at most 300 characters: its `Did:` line, else the first item
 of its DONE that is neither the state line a close opens with (`code left … · safe to close this
@@ -1220,7 +1299,9 @@ after it was asked stands above what happened in that hour.
 `--close` prints `close` in place of `events`: the event with `repo`, `done`, `forMe`, `open` and `left` (each
 block's Markdown as written, `null` without it), `rest` (what the section says outside them) and
 `hasTranscript`, whether its session has a transcript on this computer. `--brief` prints `about` (the
-task's goal, or `null`), `steps` (the open ones: `id`, `key`, `text`, `from`, `at`), `close` (the last
+task's goal, or `null`), `steps` (the open ones: `id`, `key`, `text`, `from`, `at`, and, new in 0.31.0 and not yet stable, `own`,
+whether the step is of the calling session's own chain, `false` where no session calls; `kept`, whether you put it back or chose Keep
+since it was written, so that nobody asks about it; and `later` and `after` as the snapshot's), `close` (the last
 close's event, or `null`) and `questions` (the last five). `tests/fixtures/thread/` has every one of these
 answers for a made-up task.
 
