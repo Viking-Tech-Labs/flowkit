@@ -1056,7 +1056,7 @@ test('the hours are overdue by the clock of who reads, and an older status.json 
   }
   expect(about({ ...row, readyAbout: hour, endsAbout: { from: at, to: at } }, undefined, { ...first, startsAbout: hour })).toEqual([shown, { from: NOW, to: NOW, overdue: false }, shown])
   expect(about({ ...row, phase: 'ready', readyAbout: hour })).toEqual([null, null, null])
-  // handoff 0.53.0 wrote it: the lease has the hour its holder said, while it is that holder's still; how long yours takes is not in it
+  // handoff 0.52.0 wrote it: the lease has the hour its holder said, while it is that holder's still; how long yours takes is not in it
   const { readyAbout, endsAbout, unheard, ...bare } = row
   const lease = (says: object) => new Map([['resources/simulator', { session: row.session, estimate: hour, ...says }]])
   expect(about(bare, lease({}))).toEqual([shown, null, null])

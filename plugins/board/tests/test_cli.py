@@ -181,7 +181,7 @@ TODO_AT = 1786713600
 HELD = FIXTURES / "held.json"
 HELD_AT = 1786717260  # its export is taken at 14:21 of its day, in UTC
 SAID = ("purpose", "serves", "phase", "readyAt", "readyUntil", "askedAt", "steps", "part")  # what a status.json says of it since handoff 0.52.0
-HOURS = ("readyAbout", "endsAbout")  # and of the hours, on a resource and on a queued launch, and of its place there, since 0.54.0
+HOURS = ("readyAbout", "endsAbout")  # and of the hours, on a resource and on a queued launch, and of its place there, since 0.53.0
 LINE = ("held", "heldUntil", "pressedAt", "place", "startsAbout")
 WRITTEN = (*HOURS, "unheard", "held", "held_until", "pressed", "place", "startsAbout")  # by their names in status.json
 # What a To Do page reads of a task and of the To Do Check by itself: the same, built by this board alone.
@@ -436,7 +436,7 @@ class BoardCommand(unittest.TestCase):
     def test_the_held_fixture_is_what_its_lines_give_whichever_flowkit_capacity_wrote_status_json(self):
         """tests/fixtures/held.json's world, built through handoff's capacity.py: the verbs answer as it says, and the export has
         its holds, its queued launches and the rig of each test; and of the holds and launches what their files have after a session that runs
-        since before 0.54.0, or before 0.52.0, has written status.json again."""
+        since before 0.53.0, or before 0.52.0, has written status.json again."""
         held = json.loads(HELD.read_text(encoding="utf-8"))
         lines, here = held["lines"], lambda text: text.replace("/Users/me/.claude", str(self.claude))
         conf = self.tmp / ".config" / "flowkit" / "capacity.conf"
