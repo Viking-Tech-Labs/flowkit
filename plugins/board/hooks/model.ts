@@ -708,9 +708,26 @@ export const headOf = (text: string): string => {
 // to the same cases (`starts` in for-me.json).
 const STARTS = /(?:^|\s)Starts:\s+([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?)$/
 
+// What a step says of others, each on a line of its own between What to expect: and `Starts:`: the steps it takes the place
+// of (`Replaces:`, a line for each), what it waits for (`After:`, a line for each) and what follows once it is done
+// (`Unlocks:`, one sentence), as written. Read behind the step's last What to expect: alone, in any order, so that no head,
+// key or id moves and no other part's prose makes one. handoff's handoff.py (step_ties) reads the same, held to the `ties`
+// of for-me.json.
+const TIE = /(?:^|\s)(?:Replaces|After|Unlocks):(?=\s|$)/
+export type Ties = { replaces: string[]; after: string[]; unlocks: string | null }
+export const tiesOf = (text: string): Ties => {
+  const said = text.replace(STARTS, '')
+  const last = [...said.matchAll(new RegExp(LABEL.source, 'g'))].pop()
+  const tail = last?.[1] === 'What to expect' ? said.slice((last.index ?? 0) + last[0].length) : ''
+  const found = [...tail.matchAll(new RegExp(TIE.source, 'g'))]
+  const of = (label: string): string[] =>
+    found.flatMap((m, k) => (m[0].trim() === label ? [tail.slice((m.index ?? 0) + m[0].length, found[k + 1]?.index ?? tail.length).trim()] : [])).filter(w => w !== '')
+  return { replaces: of('Replaces:'), after: of('After:'), unlocks: of('Unlocks:')[0] ?? null }
+}
+
 // A step in four parts, from its labels: the words after each up to the next label (null where its
-// label is missing; the first of a label repeated), but for a held start's line, and its head; null for a step with
-// no label.
+// label is missing; the first of a label repeated), but for a held start's line and the ties above it (tiesOf), and its
+// head; null for a step with no label.
 export type Parts = { head: string; happened: string | null; why: string | null; todo: string | null; expect: string | null }
 export const stepPartsOf = (text: string): Parts | null => {
   const said = text.replace(STARTS, '')
@@ -720,7 +737,9 @@ export const stepPartsOf = (text: string): Parts | null => {
     const k = found.findIndex(m => m[1] === label)
     const m = found[k]
     if (m === undefined) return null
-    return said.slice((m.index ?? 0) + m[0].length, found[k + 1]?.index ?? said.length).trim() || null
+    const words = said.slice((m.index ?? 0) + m[0].length, found[k + 1]?.index ?? said.length)
+    const ties = label === 'What to expect' && k === found.length - 1 ? words.search(TIE) : -1
+    return (ties < 0 ? words : words.slice(0, ties)).trim() || null
   }
   return { head: headOf(text), happened: part('What happened'), why: part('Why you'), todo: part('What to do'), expect: part('What to expect') }
 }

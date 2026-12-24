@@ -339,6 +339,8 @@ class Handoff(unittest.TestCase):
                 self.assertEqual((sorted(carried), sorted(stale)), (case["reportTicks"], case.get("staleTicks", [])), case["case"])
             if "starts" in case:  # the session each step holds (220), null for none
                 self.assertEqual([handoff.step_start(story, step) for step in steps], case["starts"], case["case"])
+            if "ties" in case:  # what each step says of others (233)
+                self.assertEqual([handoff.step_ties(step["text"]) for step in steps], case["ties"], case["case"])
             if "record" in case:  # what record says of the close's steps (182, 185, 220): null where it records them
                 said = handoff.steps_unwhole(case["story"]) or handoff.relay_in_for_me(case["story"]) \
                     or handoff.message_unsaved("st", case["story"]) or handoff.launch_in_for_me(case["story"])

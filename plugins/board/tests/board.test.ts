@@ -75,6 +75,7 @@ import {
   testLines,
   tickTimesOf,
   ticksOf,
+  tiesOf,
   dropsOf,
   sentOf,
   untickedOf,
@@ -1142,6 +1143,12 @@ test('the FOR ME steps of a story and their keys are what handoff reads in it', 
       const starts = more.starts as (string | null)[]
       expect([what, stepsOf(parsed).map(s => startOf(parsed, s)), stepsOf(parsed).map(s => startAt(parsed, s.key))]).toEqual([what, starts, starts])
       expect([what, stepsOf(parsed).filter((s, i) => stepPartsOf(s.text)?.expect?.endsWith(starts[i] ?? 'Starts:') === true)]).toEqual([what, []])
+    }
+    // what each step says of others, as handoff's step_ties reads it; none of it is in What to expect:
+    if ('ties' in more && parsed !== undefined) {
+      const said = stepsOf(parsed).map(s => s.text)
+      expect([what, said.map(tiesOf)]).toEqual([what, more.ties as ReturnType<typeof tiesOf>[]])
+      expect([what, said.filter(t => /\b(?:Replaces|After|Unlocks): \S/.test(stepPartsOf(t)?.expect ?? '') && !/What to expect:.*What to do:/.test(t))]).toEqual([what, []])
     }
     // a final report's step ticked under the key of the section that wrote it, or no longer as its own, as handoff's
     // report_ticks reads it
