@@ -97,7 +97,10 @@ bar runs that pass, so it stops while no tmux client is attached and never runs 
    written into it, and it ticks the config folder this session runs in. `installed with other
    values` means the file on disk carries another PATH or other folders (the diff shows which):
    installing writes this session's. `written, not loaded` means the file is right and launchd
-   does not run it: installing loads it.
+   does not run it: installing loads it. `written, an older one loaded` means launchd still runs the
+   job as it was before: installing loads it anew. A `ProcessType` line that changes to `Interactive`
+   lets what the timer starts run at an app's priority, not below it: after a restart that is tmux with
+   every session it brings back.
 3. Ask with AskUserQuestion: install (recommended), or leave it. Without the AskUserQuestion tool
    (a headless run), write nothing: print what step 1 printed and the command that would install
    it, and stop.

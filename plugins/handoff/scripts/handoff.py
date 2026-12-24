@@ -8206,10 +8206,11 @@ def timer_plist():
     those carry a version and the tick finds the plugin itself), and CLAUDE_CONFIG_DIR,
     XDG_CONFIG_HOME and LANG where the setup's shell has them: the timer ticks the config folders
     the setup ran in. A variable the shell does not set is left out, never spelled out: Claude Code
-    keeps another account file once CLAUDE_CONFIG_DIR is set. The job is `Standard`, never
-    `Background`: what the tick starts (the queue's drain, the minute pass, the watch poller) keeps
-    the job's class, and a busy computer gives a `Background` process so little that the one of
-    them holding the capacity lock kept every launch waiting."""
+    keeps another account file once CLAUDE_CONFIG_DIR is set. The job is `Interactive`, as an app is:
+    what the tick starts keeps the job's class, and after a restart that is the tmux server the
+    sessions come back in, so with `Standard` every one of them, and each build in it, would run
+    below the rest of this computer until the next restart. A `Background` one gets so little from a
+    busy computer that the one of them holding the capacity lock kept every launch waiting."""
     folders = []
     for folder in os.environ.get("PATH", "").split(os.pathsep):
         if folder and folder not in folders and Path(folder).is_dir() and CLAUDE / "plugins" not in Path(folder).parents:
@@ -8217,7 +8218,7 @@ def timer_plist():
     env = {"PATH": os.pathsep.join(folders), **{k: os.environ[k] for k in TIMER_ENV if os.environ.get(k)}}
     return plistlib.dumps({
         "Label": TIMER, "ProgramArguments": [str(SHIMS["bin/flowkit-tick"]), "--timer"], "StartInterval": TIMER_EVERY,
-        "RunAtLoad": True, "ProcessType": "Standard", "EnvironmentVariables": env,
+        "RunAtLoad": True, "ProcessType": "Interactive", "EnvironmentVariables": env,
         "StandardOutPath": "/dev/null", "StandardErrorPath": "/dev/null"})
 
 
@@ -8233,12 +8234,16 @@ def timer(action, root):
     old = TIMER_PLIST.read_bytes() if TIMER_PLIST.is_file() else b""
     domain = f"gui/{os.getuid()}"
     whole = old == new and all(dest.is_file() for dest in SHIMS.values())
-    if whole and launchctl("print", f"{domain}/{TIMER}")[0] == 0:
+    code, said = launchctl("print", f"{domain}/{TIMER}") if whole else (None, "")
+    kind = re.search(r"^\s*spawn type = (\w+)", said, re.M)
+    older = code == 0 and kind is not None and kind[1] != "interactive"  # what launchd loaded, whatever the file says now
+    if code == 0 and not older:
         print(f"timer: installed ({TIMER_PLIST} runs {home_short(SHIMS['bin/flowkit-tick'])} every {TIMER_EVERY} seconds)")
         return
     if action == "diff":
-        print(f"timer: {'written, not loaded' if whole else 'installed with other values' if old else 'not installed'}"
-              "; install copies " + ", ".join(home_short(d) for d in SHIMS.values())
+        state = "not installed" if not old else "installed with other values" if not whole else \
+            "written, an older one loaded" if older else "written, not loaded"
+        print(f"timer: {state}; install copies " + ", ".join(home_short(d) for d in SHIMS.values())
               + f" and {'changes' if old else 'writes'} {TIMER_PLIST}, which runs flowkit-tick every {TIMER_EVERY} "
               f"seconds for {CLAUDE} with the settings in {CONFIG}:")
         sys.stdout.writelines(difflib.unified_diff(

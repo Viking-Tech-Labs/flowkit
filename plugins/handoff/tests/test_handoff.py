@@ -2381,7 +2381,7 @@ class Handoff(unittest.TestCase):
 
     def sandbox_home(self):
         """A HOME and config dir of the test's own, and a `launchctl` that records its calls and
-        keeps one fact: whether the timer is loaded."""
+        keeps one fact: which timer is loaded, whose class it prints as launchd does."""
         home, conf = self.tmp / "home", self.tmp / "xdg" / "flowkit"
         conf.mkdir(parents=True)
         fake = self.tmp / "bin" / "launchctl"
@@ -2389,9 +2389,10 @@ class Handoff(unittest.TestCase):
         fake.write_text(f"""#!/bin/sh
 echo "$@" >> {self.tmp / 'launchctl.calls'}
 case "$1" in
-  bootstrap) [ ! -e {self.tmp / 'refuse'} ] || {{ echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; }}; touch {loaded};;
+  bootstrap) [ ! -e {self.tmp / 'refuse'} ] || {{ echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; }}; cp "$3" {loaded};;
   bootout) [ -e {loaded} ] || exit 3; rm {loaded};;
-  print) [ -e {loaded} ] || exit 113;;
+  print) [ -e {loaded} ] || exit 113; printf 'gui/501/flowkit.tick = {{\n\tstate = not running\n'
+    grep -q '>Interactive<' {loaded} && printf '\tspawn type = interactive (4)\n' || printf '\tspawn type = daemon (3)\n';;
 esac
 """)
         fake.chmod(0o755)
@@ -2425,7 +2426,7 @@ esac
         job = plistlib.loads(plist.read_bytes())
         self.assertEqual(job, {
             "Label": "flowkit.tick", "ProgramArguments": [str(home / ".local" / "bin" / "flowkit-tick"), "--timer"],
-            "StartInterval": 15, "RunAtLoad": True, "ProcessType": "Standard",
+            "StartInterval": 15, "RunAtLoad": True, "ProcessType": "Interactive",
             "StandardOutPath": "/dev/null", "StandardErrorPath": "/dev/null",
             "EnvironmentVariables": {
                 "PATH": kept(),  # no folder that is gone, none of the plugin cache, none twice
@@ -2441,11 +2442,18 @@ esac
         self.assertIn("timer: installed; flowkit-tick runs every 15 seconds", out.stdout)
         out = self.handoff("timer", "diff", str(PLUGIN))
         self.assertEqual(out.stdout, f"timer: installed ({plist} runs ~/.local/bin/flowkit-tick every 15 seconds)\n")
-        plist.write_bytes(plistlib.dumps({**job, "ProcessType": "Background"}))  # as 0.20.0 wrote it
+        older = plistlib.dumps({**job, "ProcessType": "Standard"})  # as 0.55.0 wrote it
+        plist.write_bytes(older)
+        (self.tmp / "loaded").write_bytes(older)
         out = self.handoff("timer", "diff", str(PLUGIN))
         self.assertTrue(out.stdout.startswith("timer: installed with other values; "), out.stdout)
-        self.assertIn("-\t<string>Background</string>\n+\t<string>Standard</string>\n", out.stdout)
-        plist.write_bytes(plistlib.dumps(job))
+        self.assertIn("-\t<string>Standard</string>\n+\t<string>Interactive</string>\n", out.stdout)
+        plist.write_bytes(plistlib.dumps(job))  # the file is right, and launchd still runs the older one
+        self.assertTrue(self.handoff("timer", "diff", str(PLUGIN)).stdout.startswith("timer: written, an older one loaded; "))
+        self.launchctl_calls()
+        self.assertEqual(self.handoff("timer", "install", str(PLUGIN)).returncode, 0)
+        self.assertEqual(self.launchctl_calls()[-2:], [f"bootout {domain}/flowkit.tick", f"bootstrap {domain} {plist}"], "loaded anew")
+        self.assertTrue(self.handoff("timer", "diff", str(PLUGIN)).stdout.startswith("timer: installed ("))
         (self.tmp / "loaded").unlink()  # booted out by hand
         self.assertTrue(self.handoff("timer", "diff", str(PLUGIN)).stdout.startswith("timer: written, not loaded; "))
         self.launchctl_calls()
