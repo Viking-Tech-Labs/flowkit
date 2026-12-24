@@ -4797,7 +4797,7 @@ def need(story):
         capacity.tell(f"{name} waits for you: {rec['text']} ({slug})")
 
 
-def test_with_user(sid):
+def users_test_on(sid):
     """Whether a test of the user's is on the devices this session holds, ready for them or under way (capacity.py's
     with_user): its line has told them, and its session stays while they test."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -4829,7 +4829,7 @@ def needs_pass():
                 continue
             if rec.get("nudged") or row.get("status") != "idle":
                 continue
-            if not away and (now - max(rec["at"], capacity.last_touch(row) or 0) < NEED_WAIT * 60 or test_with_user(path.stem)):
+            if not away and (now - max(rec["at"], capacity.last_touch(row) or 0) < NEED_WAIT * 60 or users_test_on(path.stem)):
                 continue
             why = ("the user is away, so nobody marks it done" if away else f"nobody marked it done in {NEED_WAIT} minutes")
             _, refused = send(row, f"flowkit: your to-do {rec['text']!r} waits and {why}: close now (/handoff:close) with it "
@@ -4915,7 +4915,7 @@ def net(sid, reply):
             or (backend.kept()["sessions"].get(sid) or {}).get("role"):
         return None
     waits = need_read(sid)
-    slug, story = (None, None) if waits and need_state(waits) == "open" or test_with_user(sid) else story_holding(name)
+    slug, story = (None, None) if waits and need_state(waits) == "open" or users_test_on(sid) else story_holding(name)
     left = steps_left(slug, story, name, info.get("startedAt"), steps) if slug else []
     if not left:
         return None
