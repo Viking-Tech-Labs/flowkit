@@ -6948,7 +6948,8 @@ esac
                 ("Tell the coordinator to go on" + PARTS, "session"),
                 ("Tap Allow (auto)" + PARTS, "taken alone"),
                 ("Tap Allow" + PARTS + "\n   Starts: st-s2", "starts no session"),
-                ("Tap Allow" + PARTS + "\n2. Tap Deny" + PARTS, "one to-do at a time")):
+                ("Tap Allow" + PARTS + "\n2. Tap Deny" + PARTS, "one to-do at a time"),
+                ("Tap Allow" + PARTS.replace("c.", "\n1. unlock it\n2. tap Allow"), "stdin holds 3 steps (a line that begins with a number is read as a step")):
             out = self.handoff("need", "st", stdin=step)
             self.assertEqual((out.returncode, out.stdout), (1, ""), step)
             self.assertIn("nothing written: ", out.stderr)

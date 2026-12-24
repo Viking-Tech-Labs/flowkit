@@ -4763,7 +4763,8 @@ def need(story):
     steps = (story_read(close.encode("utf-8", errors="replace")) or {"sections": [{"forMe": []}]})["sections"][0]["forMe"]
     if len(steps) != 1:
         fail("nothing written: stdin holds no step" if not steps else "nothing written: one to-do at a time, and stdin holds "
-             f"{len(steps)} steps")
+             f"{len(steps)} steps (a line that begins with a number is read as a step of its own: what a part lists goes on "
+             "that part's one line)")
     text = steps[0]
     line = f"> need {name} · {now} · {sid} · {text}"
     if STEP_STARTS_WORD.search(text):
