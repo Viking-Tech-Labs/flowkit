@@ -4793,15 +4793,16 @@ class Capacity(unittest.TestCase):
                                        "1 session is cut off and carries on by itself (a)")
 
     def test_a_forked_skill_in_the_foreground_and_an_agent_at_a_prompt_are_work_too(self):
-        rows = self.cost_world("a", "b", "c", status="busy", transcripts={
+        rows = self.cost_world("a", "b", "c", "d", status="busy", transcripts={
             "a": [tool_use(T - 1200, "Skill", "t1", skill="code-review", args="xhigh")],
             "b": [tool_use(T - 900, "Agent", "t1", description="Port the tests")],
-            "c": [tool_use(T - 30, "Skill", "t1", skill="queue"), tool_result(T - 30, "t1", success=True)]})
-        rows[1]["status"] = "waiting"  # its agent asks for a permission
+            "c": [tool_use(T - 30, "Skill", "t1", skill="queue"), tool_result(T - 30, "t1", success=True)],
+            "d": [tool_use(T - 5000, "Agent", "t1", description="Cut off long ago")]})
+        rows[1]["status"], rows[3]["status"] = "waiting", "idle"  # b's agent asks for a permission; d's never wrote its result
         cost = self.costs(rows)[0]
         self.assertEqual([(x["name"], x["what"], x["title"], T - x["since"]) for x in cost["lost"]],
                          [("a", "agent", "code-review", 1200), ("b", "agent", "Port the tests", 900)],
-                         "a skill that runs in the session has its result at once; a forked one is an agent with none yet")
+                         "a skill that runs in the session has its result at once; a forked one is an agent with none yet; an idle session runs none")
         self.assertEqual((cost["level"], [(s["name"], s["what"]) for s in cost["cut"]]), ("work", [("a", "turn"), ("b", "question"), ("c", "turn")]))
 
     def test_a_turn_that_is_over_while_a_subagent_s_command_runs_on_is_no_turn_to_wait_for(self):
