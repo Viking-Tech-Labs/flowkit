@@ -1953,6 +1953,8 @@ class ToDoCheck(unittest.TestCase):
         self.assertEqual((drop(label, why="a"), drop(notes, why="Read.")), (("refused", "kept"), ("applied", None)))
         as_user("apply", "-", stdin=json.dumps([{"key": page, "do": "keep"}, {"key": notes, "do": "untick"}]))
         self.assertEqual((drop(page, why="a"), drop(notes, why="a"), len(kept())), (("refused", "kept"), ("refused", "kept"), 3))
+        marked = {s["text"] for s in json.loads(self.board("thread", "shop", "--brief", "--json").stdout)["steps"] if s["kept"]}
+        self.assertEqual(marked, {"Pick the label.", "Read the notes.", "Say which page is first."}, "and the brief says which")
         story.write_text(story.read_text() + "\n## Final report · 2026-12-01 13:00\nDONE\n- it\n\nFOR ME\n1. Pick the label.\n")
         copy = "shop|Final report|pick the label."
         self.assertEqual(drop(copy, why="a"), ("refused", "kept"), "the report's copy is the same to-do")
