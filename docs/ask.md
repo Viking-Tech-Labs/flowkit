@@ -93,7 +93,7 @@ One line per question whose wait ended, appended when it ends, each a JSON objec
 (when it ended, seconds since 1970), `how`, and the record's `session_id`, `agent_id`,
 `tool_use_id` and `nonce`. `how` is `app` when the hook printed a listener's answer as its
 decision, else the reason from the table below. Nothing trims the file. `flowkit-board thread` finds a task's
-answered cards by it, and their words in the session's transcript (new in board 0.27.0).
+answered cards by it, and their words in the session's transcript (new in board 0.29.0).
 
 `app` says what the hook did, not what Claude Code took. Claude Code applies the first decision it
 gets, and the hook cannot see whether an answer typed in the terminal in the same instant came
