@@ -210,7 +210,7 @@ board's `capacity.restartHold` (its times in milliseconds):
 | `limit`, `until` | the command | when it stops waiting, and when it is over; neither moves after |
 | `readyAt`, `why` | the tick's pass | when it got ready, null before that: `quiet`, nothing was left to wait for, or `limit` |
 | `waits` | the tick's pass | who it waits for, and once it is ready who still worked then: `what` is `turn`, `command`, `agent`, `workflow` or `launch` (its `sessionId` null), `since` null when not known. Never a session at an open question, nor what has run for an hour |
-| `steps` | the tick's pass | what is yours to do first, a sentence each: a save that failed, then `restart-check`'s steps |
+| `steps` | the tick's pass | what is yours to do first, a sentence each: a save that failed, a timer of an older class (with a `restore_cmd`: [nothing would come back by itself](#after-a-restart-restore)), then `restart-check`'s steps |
 | `cost` | the tick's pass | `level` and `text` of `restart-check`'s `cost` |
 | `saved` | the tick's pass | the last save: when it was over, `save_cmd`'s exit code (null when it did not end in time, or there is none) and what it said |
 
@@ -248,6 +248,24 @@ restored nothing here (a tmux server runs already, say): the run is `declined`, 
 and marks nobody `tried`. It must not launch through `flowkit-spawn`: after a restart every launch
 waits for the sessions from before it, its own too.
 
+New in `handoff` 0.56.0, and not yet stable: after a restart you got ready for ([Getting
+ready](#getting-ready-restart-hold-on---minutes)) the run begins by itself, a tick or two after the
+login. The tick's pass starts it, once for one preparation, while all of this holds:
+
+- `before.prepared` in `~/.claude/capacity/running.json` is true: at the last pass before the boot such a
+  hold stood, and the login before the boot ended in order (macOS's `last` gives it an end that is no
+  `crash`) or the system has another build now, as after an update. What cannot be read is a no;
+- the boot's first pass (`before.turned`) is less than 15 minutes ago, and `claude agents` answers;
+- `restore.json` has no run of this boot, whoever began it: when the machine goes down while the sessions
+  come back, the next boot is yours;
+- `capacity.conf` names a `restore_cmd`, and the timer that launchd runs is of the class `/handoff:setup`
+  writes since 0.56.0: what an older one starts would run below the rest of the Mac.
+
+Your command has 300 seconds then, and the wait goes on until 60 seconds pass with nobody new, 300 at
+most. After an exit 75 such a run waits for the sessions too, since a restore of your terminal's own may
+have been first: `done` when all are back, else `declined`. After a crash, or a restart nobody got ready
+for, the command is yours to run.
+
 | Exit | `result` | Means |
 |---|---|---|
 | 0 | `done`, `nothing`, `started` | all back; nothing to bring back; with `--detach`, the worker has its job |
@@ -260,19 +278,25 @@ A crash exits 1 and a usage error 2, as with any command. `--json` prints one ob
 the same exit code:
 
 ```json
-{"version": 1, "result": "partly", "why": null, "state": "done", "pid": 48211, "bootId": "boot-2",
- "started": 1786699700.0, "ended": 1786699760.0,
+{"version": 1, "result": "partly", "why": null, "by": "press", "state": "done", "pid": 48211,
+ "bootId": "boot-2", "started": 1786699700.0, "ended": 1786699760.0,
  "sessions": [{"id": "00000000-0000-4000-8000-000000000002", "name": "b-s1", "cwd": "/Users/me/notes",
                "pane": "main:@1.%2", "restorable": true, "tried": true, "role": "slice", "story": "demo",
-               "as": null, "status": null}],
+               "as": null, "status": null, "login": null}],
  "ran": {"code": 0, "why": null, "lines": ["restored 1 window"], "said": "restored 1 window"}}
 ```
 
-`why` is set with `refused` alone; `state` is `running` or `done`; times are epoch seconds. A session
+`why` is set with `refused` alone; `by` (new in `handoff` 0.56.0) is who asked for the run: `press`, this
+command, or `prepared`, the tick after a restart you got ready for; null where no run is told of; `state` is
+`running` or `done`; times are epoch seconds. A session
 is `id`, `name` (else its folder, else the start of its id), `cwd`, `pane`, `restorable`, `tried`,
 new in `handoff` 0.41.0 `role` (`coordinator`, `slice`, `reporter`, `one-off`, or null when the
 release before turned the file) and `story` (a slice's story, else null), and once back `as` (the id
-it runs as, when that is another) and `status`, both null while it is not; `ran` is what the command
+it runs as, when that is another), `status` and, new in 0.56.0, `login`, all null while it is not. `login` is
+`ok`, `out` (it stands at an expired login: type `/login` in it, or in another session of that login), or null
+where flowkit does not know it, as for a session outside tmux. The tick asks a login that is `out` again
+once a minute while this boot lasts, and writes `ok` into the file once it is, or null when that session has
+gone; so `out` is as good as now, and every other field is as the run ended. `ran` is what the command
 did (`code`, `why`, `lines`, and new in 0.41.0 `said`: its last line, of its errors first when it
 exited other than 0, else of its output first, with terminal sequences and control characters taken out,
 null for none), null before it ran. Pass over a key or a word you do not know.
@@ -285,7 +309,7 @@ the tick's first pass of the boot (`running.json`'s `before.turned`), or `flowki
 restart-hold off`. Nothing writes the hold itself: work it out from those files, or read the
 board's `restore.hold` ([The board's JSON](#the-boards-json)). The run is kept in `~/.claude/capacity/restore.json` (under
 `$CLAUDE_CONFIG_DIR` when that is set), the same fields, written `running` before the worker starts
-and `done` by it: read it as you like, never write it. A reader takes `state: running` only while
+and `done` by it (a run that fails on the way too, as `unknown`): read it as you like, never write it. A reader takes `state: running` only while
 its `pid` lives and its `bootId` is this boot's: else that run ended with no result.
 `plugins/board/tests/fixtures/restore.ts` is one such file, which handoff's tests hold to the writer.
 Full text: the `handoff` README, "After a restart".
@@ -1986,6 +2010,10 @@ until a release's notes say they stay, and while they do `version` does not coun
   (it restored nothing here); and `hold`, `{"until": <ms>}` while launches wait for the sessions
   from before the restart, else `null` ([After a restart](#after-a-restart-restore)); while it
   holds, no `eta` in `capacity.queue` is earlier than its `until`.
+  New in board 0.31.0, with `handoff` 0.56.0: the run's `by` (`press`, or `prepared` for one that began by
+  itself, `null` of an older handoff) and `sessions`, each `{id, name, role, story, back, as, login}`: whom it
+  was for, whether it saw each back, and whether that one stands at a login that is `out`. `missing` is live,
+  `sessions` as the run ended but for `login`: count who is back by `missing`.
   `plugins/board/tests/fixtures/running.ts` and `restore.ts` are the two files as handoff writes
   them. The `board` README has it in full ("`flowkit-board snapshot`: the stories as JSON").
 - `dropped`, `title` and `titledAt` on a FOR ME step (new in board 0.9.0, not yet stable), beside
