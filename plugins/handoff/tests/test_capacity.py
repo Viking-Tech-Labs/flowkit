@@ -4836,6 +4836,24 @@ class Capacity(unittest.TestCase):
         with mock.patch.object(capacity, "outputs", return_value=None):
             self.assertEqual([x["title"] for x in self.costs(rows)[0]["lost"]], ["Test"], "lsof did not answer: each is told by its text")
 
+    def test_a_command_whose_shell_became_its_last_program_is_told_by_its_output_s_file(self):
+        rows = self.cost_world("a", transcripts={"a": [tool_use(T - 1200, "Bash", "t1", command="cd app; sh serve.sh", description="Serve the app"),
+                                                       tool_result(T - 1200, "t1", backgroundTaskId="b1")]})
+        self.shells_file.write_text("60001 51000 20:00 9:00.00 sh serve.sh\n60002 51000 20:00 9:00.00 node mcp-server.js\n")
+        self.stdout_file.write_text("60001 /private/tmp/claude-501/-Users-me-repo/x/tasks/b1.output\n60002 ->0x5f2c91\n")
+        self.assertEqual([x["title"] for x in self.costs(rows)[0]["lost"]], ["Serve the app"], "no snapshot in its line; a server of the session's own is none")
+        live = [{"name": "a", "sessionId": sid("0"), "pid": 51000, "path": None, "calls": ({}, [])}]
+        table = capacity.processes()
+        self.assertEqual([(title, since, name, front) for _, title, since, _, name, front in capacity.commands(live, table, T)],
+                         [("a command", T - 1200, "b1", False)], "its id is its task's")
+        front = {"tool": "Bash", "title": "Serve", "command": "sh serve.sh", "at": T - 1200}
+        live[0]["calls"] = ({}, [front])
+        self.assertEqual([x[4:] for x in capacity.commands(live, table, T)], [("b1", True)], "a call with no result yet: in the foreground")
+        table[60003] = (51000, 1200.0, 540.0, f"/bin/zsh -c source {SNAPSHOT} && eval 'make all'")
+        with mock.patch.object(capacity, "outputs", return_value=None):
+            self.assertEqual([x[4:] for x in capacity.commands(live, table, T)], [(f"60003@{round(T - 1200)}", False)],
+                             "with no stdout known, a shell Claude Code started, by its process")
+
     def test_restart_check_counts_what_the_asking_session_runs_but_not_its_turn(self):
         rows = self.cost_world("me", "b", status="busy", transcripts={"me": [
             tool_use(T - 700, "Agent", "t1", description="Look it up"), tool_result(T - 700, "t1", isAsync=True, agentId="a1"),
