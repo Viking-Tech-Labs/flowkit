@@ -2563,6 +2563,13 @@ esac
         entry = json.loads(state.read_text())["sessions"]["s-1"]
         self.assertEqual((entry["backend"], entry["place"], entry["story"], entry["adhoc"], entry["pid"]),
                          ("tmux", "%7", "my-story", False, os.getpid()))
+        self.assertEqual(entry["config"], str(self.tmp / "claude"), "the login it runs on: its CLAUDE_CONFIG_DIR, as spelled")
+        bare = {k: v for k, v in self.env.items() if k != "CLAUDE_CONFIG_DIR"}
+        for env in (bare, {**bare, "CLAUDE_CONFIG_DIR": ""}):  # the default login, whose folder is the home's
+            subprocess.run([sys.executable, str(HANDOFF), "refresh", str(PLUGIN)], input='{"session_id": "s-home"}', text=True, env=env, check=True)
+            home = self.tmp / "home" / ".claude" / "flowkit" / "sessions.json"
+            self.assertIsNone(json.loads(home.read_text())["sessions"]["s-home"]["config"], "unset, or empty: null")
+            home.unlink()
         run = subprocess.run([sys.executable, "-c", "import os, subprocess, sys\n"
                               "os.environ['CLAUDE_PID'] = str(os.getpid())\n"
                               "sys.exit(subprocess.run([sys.executable, *sys.argv[1:]], input=b'{\"session_id\": \"s-inner\"}').returncode)",

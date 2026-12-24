@@ -539,7 +539,8 @@ def kept():
     """What the file holds: {"sessions": {session id: entry}, "places": {"<backend> <place id>":
     entry}}, both empty without a file. A session's entry: `backend` and `place` (where it runs),
     `story` (the one it was started for), `adhoc` (a one-off outside any story), `pid`, `at` (its
-    last write), `workspace` and `role` where it has them, and what was noted for it. A place's
+    last write), `config` (its CLAUDE_CONFIG_DIR, register()), `workspace` and `role` where it has them,
+    and what was noted for it. A place's
     entry is what is known of a place that has no session yet: `story`, `adhoc`, `born` (when the
     launch was typed) and `workspace` (where one was named) from the launch into it, `parked`
     (when a start-up dialog was first seen there), and the launch's claim: `name` (the session it
@@ -580,7 +581,7 @@ def alive(pid):
     return True
 
 
-def register(sid, backend, place, story="", adhoc=False, pid=None, inside=(), workspace="", role="", asked=False):
+def register(sid, backend, place, story="", adhoc=False, pid=None, inside=(), workspace="", role="", asked=False, config=None):
     """A session's own entry, written at its start (a resume is one), or None: the place is the
     session's whose process is one of `inside`, the processes this one was started from (a
     `claude -p` a session runs), and it registers nothing. What was noted for the session stays.
@@ -594,7 +595,8 @@ def register(sid, backend, place, story="", adhoc=False, pid=None, inside=(), wo
     role taken away, which the entry keeps as an empty one; the same session taken up again in
     another process (a resume) keeps it too, but for a role given and a workspace `asked` for
     (flowkit-launch's own words), which count as a tag does. A session that becomes a listed
-    workspace's coordinator is its only one (sole())."""
+    workspace's coordinator is its only one (sole()). `config` is the session's CLAUDE_CONFIG_DIR as
+    it is spelled, None when it has none: which login it runs on, on a folder two logins share."""
     now = time.time()
 
     def change(doc):
@@ -614,7 +616,7 @@ def register(sid, backend, place, story="", adhoc=False, pid=None, inside=(), wo
                 del entries[other]
         before = entries.get(sid, {})
         entry = entries[sid] = {**was, **before, "backend": backend, "place": place, "story": story, "adhoc": adhoc,
-                                "pid": pid, "at": int(now)}
+                                "pid": pid, "at": int(now), "config": config}
         record = doc["places"].pop(f"{backend} {place}", None) or {}
         tags = {"workspace": workspace, "role": role}
         if "story" in record:

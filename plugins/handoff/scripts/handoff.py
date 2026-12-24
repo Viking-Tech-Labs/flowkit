@@ -8357,7 +8357,8 @@ def register(hook):
     """The session whose start this hook is registers itself in backend.py's file: the pane it
     runs in, what that pane's tab was opened for, and its workspace and role: the story's
     workspace, else the one flowkit-launch was asked for, else the one that lists the session's
-    folder, and the role flowkit-launch gave it (backend.TAGS, in the session's environment). One
+    folder, the role flowkit-launch gave it (backend.TAGS, in the session's environment) and the
+    login it runs on (its CLAUDE_CONFIG_DIR). One
     outside tmux registers nothing, and neither does one a session started from inside its own
     pane (`inside`: the processes above this one). A thread of Claude Code's Remote Control bridge
     registers under backend.REMOTE with its own id as its place and no story: that comes with its
@@ -8386,7 +8387,8 @@ def register(hook):
             folder = told.get("cwd") if isinstance(told.get("cwd"), str) else ""
             filed, named = backend.workspace("" if adhoc else story, asked, folder=folder)
             backend.register(sid, where.name, place.id, story, adhoc, int(pid) if pid.isdigit() else None, inside,
-                             workspace=filed if named else "", role=role if SAFE.match(role) else "", asked=named == "asked")
+                             workspace=filed if named else "", role=role if SAFE.match(role) else "", asked=named == "asked",
+                             config=os.environ.get("CLAUDE_CONFIG_DIR") or None)
     except (OSError, subprocess.SubprocessError, ValueError):
         pass
 
