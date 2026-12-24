@@ -3183,8 +3183,9 @@ def restart_look(rows, me, t):
         work = tx.open_work(tx.background(lines), t)
         info = session_file(r["pid"])
         turn = r.get("status") == "busy" and not (work and tx.reply(lines))
+        over = (info.get("sessionId"), info.get("status")) == (sid, "shell")  # its turn ended (turn_over()): a subagent's command runs on
         live.append({"name": name, "sessionId": sid, "kind": kind, "pid": r["pid"], "status": r.get("status"),
-                     "what": "turn" if turn else "question" if r.get("status") == "waiting" else None, "path": path, "work": work,
+                     "what": "turn" if turn and not over else "question" if r.get("status") == "waiting" else None, "path": path, "work": work,
                      "calls": tx.calls(lines), "background": r.get("kind") == "background", "nowhere": bool(info) and not info.get("tmux"),
                      "since": (info.get("statusUpdatedAt") or 0) / 1000 or None})
         if sid == me.get("sessionId"):

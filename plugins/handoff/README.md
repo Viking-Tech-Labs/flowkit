@@ -2339,7 +2339,8 @@ moves it on, one pass at a time (`restart-hold.lock`), the first as soon as it i
   sessions from before the last boot are awaited: the save has them.
 - **It waits** for every session in the middle of a turn, and for the commands that work, the agents, the
   workflows and the launches in no queue that `restart-check` calls lost, but one that has run for an hour.
-  Never for a session at an open question.
+  Never for a session at an open question, nor for one whose turn is over while a command of a subagent
+  runs on: that command is waited for if it works.
 - **It is ready** once nothing is left, or when the 20 minutes are over, whatever still works. A turn that
   begins later does not take that back: the cost, renewed until the end, says it.
 - **It ends by itself** `--keep` minutes after the limit (60), when no restart came: launches go on at that
