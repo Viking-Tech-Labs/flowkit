@@ -1229,8 +1229,11 @@ def context_hook():
         if step and not seen.get("quiet") and (prompt or step > seen.get("step", 0)) and \
                 (seen.get("warm") or warm(data.get("transcript_path"))):
             seen.update(warm=True, step=max(step, seen.get("step", 0)))
-            line = (f"Context ~{pct}%. Repo work: /handoff:close at a stopping point. A hub or coordinator: "
-                    "a paste-ready `/compact Keep: …` line under FOR ME.")
+            line = f"Context ~{pct}%. " + (
+                "A coordinator compacts itself: no close, and no `/compact` line for the user to type."
+                if coordinating(sid, str(stats.get("session_name") or "")) else
+                "Repo work: /handoff:close at a stopping point. A hub or coordinator: "
+                "a paste-ready `/compact Keep: …` line under FOR ME.")
     if seen != told:
         mark_write(sid, seen)
     if news or waits or line:

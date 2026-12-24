@@ -1229,7 +1229,9 @@ week. Two logins on one config folder get a file each.
 
 New in 0.6.0, a session hears its own context use from that file: a hook on every prompt and
 after every batch of tool calls adds one line, `Context ~45%. Repo work: /handoff:close at a
-stopping point. A hub or coordinator: a paste-ready /compact Keep: … line under FOR ME.` It comes
+stopping point. A hub or coordinator: a paste-ready /compact Keep: … line under FOR ME.` (a session
+flowkit knows as a coordinator, by its role or its name, hears instead that it compacts itself and
+hands you no such line, new in 0.56.0). It comes
 on every prompt at 40% or more, and mid-run once at each of 40, 50 and 60%; from a
 `/handoff:close` it stays quiet until your next prompt. A reading of 35% or less (after a
 `/compact`) lets the steps fire again. Subagents, reporters (`*-report`) and a session's first 30

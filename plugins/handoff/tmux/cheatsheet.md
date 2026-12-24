@@ -22,6 +22,7 @@ Sessions keep working while you are detached. Closing the terminal window is a d
 | Do | Type |
 |---|---|
 | Every Claude session, waiting ones first; type a number to jump | prefix `a` |
+| The last close of each finished session in this tab, where your own `~/.tmux.conf` binds it (the kit does not) | prefix `A` |
 | Go to tab 1 to 9 | prefix `1` … `9` |
 | Next or previous tab | prefix `n` / `p` |
 | Focus a pane | click it, or prefix and an arrow key |
