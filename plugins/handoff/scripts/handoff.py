@@ -4797,12 +4797,20 @@ def need(story):
         capacity.tell(f"{name} waits for you: {rec['text']} ({slug})")
 
 
+def test_with_user(sid):
+    """Whether a test of the user's is on the devices this session holds, ready for them or under way (capacity.py's
+    with_user): its line has told them, and its session stays while they test."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import capacity
+    return any(lease.get("session") == sid and capacity.with_user(lease, time.time()) for lease in capacity.leases().values())
+
+
 def needs_pass():
     """The minute tick's look at the to-dos sessions wait for. A file whose session is gone goes. A session whose to-do was
     ticked, dropped or left out by any road but `flowkit-start done` is told so (need_over), and its file goes once the
     line went in. A session that is idle with its to-do open NEED_WAIT minutes after the later of the to-do's writing and
-    its last turn's end, or while the user is away, is told once to close with it. Each is tried again every minute until
-    the line went in."""
+    its last turn's end, or while the user is away, is told once to close with it, but for one with a test of theirs on
+    its devices, which a close would take from them. Each is tried again every minute until the line went in."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import capacity
     rows, away, now = {row["sessionId"]: row for row in sessions()}, away_since(), time.time()
@@ -4821,7 +4829,7 @@ def needs_pass():
                 continue
             if rec.get("nudged") or row.get("status") != "idle":
                 continue
-            if not away and now - max(rec["at"], capacity.last_touch(row) or 0) < NEED_WAIT * 60:
+            if not away and (now - max(rec["at"], capacity.last_touch(row) or 0) < NEED_WAIT * 60 or test_with_user(path.stem)):
                 continue
             why = ("the user is away, so nobody marks it done" if away else f"nobody marked it done in {NEED_WAIT} minutes")
             _, refused = send(row, f"flowkit: your to-do {rec['text']!r} waits and {why}: close now (/handoff:close) with it "
@@ -4899,14 +4907,15 @@ def steps_left(slug, story, name, started, steps):
 def net(sid, reply):
     """Why a turn that ends with this reply goes on, once, or None: its FOR ME lists a step that stands nowhere else
     (steps_left), so nobody is told of it, and the session writes it as a to-do (`need`), or closes with it while the user is
-    away. Only in a session of a story that has no role, is no reporter, waits for no to-do already and runs no close."""
+    away. Only in a session of a story that has no role, is no reporter, runs no close, waits for no to-do already and has no
+    test of the user's on its devices."""
     info = session_file(os.environ.get("CLAUDE_PID", ""), sid)
     name, steps = str(info.get("name") or ""), reply_steps(reply)
     if not steps or not SAFE.match(name) or name.endswith("-report") or mark_read(sid).get("quiet") \
             or (backend.kept()["sessions"].get(sid) or {}).get("role"):
         return None
     waits = need_read(sid)
-    slug, story = (None, None) if waits and need_state(waits) == "open" else story_holding(name)
+    slug, story = (None, None) if waits and need_state(waits) == "open" or test_with_user(sid) else story_holding(name)
     left = steps_left(slug, story, name, info.get("startedAt"), steps) if slug else []
     if not left:
         return None
