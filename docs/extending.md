@@ -468,7 +468,7 @@ last text, at most 4,000 characters, and `whole`, where that is more) and in eac
 the Stop hook adds none to a hand-over its session has replied to by then.
 
 `<session>` is a session id, a name as `claude agents` lists it, or a process id (digits alone).
-New in handoff 0.52.0, and not yet stable: `last` and `turns` take the id of a session that has ended too.
+New in handoff 0.54.0, and not yet stable: `last` and `turns` take the id of a session that has ended too.
 A hook gets the first as `session_id` on its standard input and the last as `$CLAUDE_PID`.
 
 **`locate`** prints `key: value` lines, or one JSON object with `--json`:
@@ -730,7 +730,7 @@ older than T: a turn whose prompt lies further back is given from there, its `id
 `text` `null`. `turns` is `[]` for a session with no transcript. Exit 0 either way, 2 without
 `--after` in digits, 3 without a session.
 
-New in 0.52.0: the id of a session that has ended gives the same, from its transcript: `turns <id> --after 0
+New in 0.54.0: the id of a session that has ended gives the same, from its transcript: `turns <id> --after 0
 --json` is its whole history (of a transcript longer than 64 MB, the end), a turn its end cut off `stopped`. By
 its id alone, such as a close or a card in `flowkit-board thread` has it (`session`): a name finds only what
 runs, since names repeat, and exits 3, as an id with no transcript does. `last` answers for such an id too. About half
@@ -1855,7 +1855,7 @@ until a release's notes say they stay, and while they do `version` does not coun
   `ticked` and like it only when the ticks' file is one the board reads: whether its tick is a drop
   (taken off the list as outdated, not done; it is ticked too), the short title `flowkit-board apply`
   keeps over its text (the text stays as it is), else null, and when that title was set, else null.
-  New in board 0.27.0, not yet stable: `drop`, who dropped it and why, `{"at", "by", "why"}`, `null` for a step that is
+  New in board 0.29.0, not yet stable: `drop`, who dropped it and why, `{"at", "by", "why"}`, `null` for a step that is
   not dropped: `at` its `tickedAt`, `by` the session that did, `null` for you, `why` its line, `null` where nothing was
   said. `dropped` stays the boolean it is.
 
@@ -1884,7 +1884,7 @@ More verbs, new and not yet stable too (the `board` README has each in full):
   `flowkit-start done`, which starts the session and ticks the step. `apply` refuses such a `tick`, `drop`
   or `sent` alone (`why` `starts`) and makes the list's other changes. From outside a session both pass
   and start nothing.
-  New in board 0.27.0, and not yet stable: `apply`'s `drop` takes `why` and `by`, kept beside `drops` in `dropNotes`
+  New in board 0.29.0, and not yet stable: `apply`'s `drop` takes `why` and `by`, kept beside `drops` in `dropNotes`
   (`{"<key>": {"at", "by", "why"}}`, `at` the time of the drop it is of, which it counts for alone), and an `untick`
   takes them off. A drop from inside a session needs a `why` (else `refused`, `why` `why`), has that session's name
   as `by`, and takes off only the steps of its own chain, the sessions and watches the story's `Next:` lines
@@ -1923,7 +1923,7 @@ More verbs, new and not yet stable too (the `board` README has each in full):
 - `flowkit-board thread <story> [--json]` (new in board 0.26.0) prints what happened in one task, in order:
   the requests and launches, each close in one line, each watch's end, the lines told, the FOR ME
   steps as they were written, ticked and dropped, every question about it with its replies, and (`card`, new in
-  0.27.0) what its sessions asked you on a card with your answers, while handoff.conf names a listener for the
+  0.29.0) what its sessions asked you on a card with your answers, while handoff.conf names a listener for the
   answers (`docs/ask.md`). It
   reads that task's files alone, and of the sessions that asked something the transcripts, and starts nothing,
   so a page may ask often; `token` changes when one of them says something new. `--close <ref>` prints one close whole, `--brief` what a session needs before it answers

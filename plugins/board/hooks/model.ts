@@ -2339,7 +2339,7 @@ export const checkedPartsOf = (text: string | undefined): CheckedParts => {
   }
   return kept
 }
-// Who dropped a step and why, beside the drops (board 0.27.0, `apply`'s `drop`): `by` the session, null for the user,
+// Who dropped a step and why, beside the drops (board 0.29.0, `apply`'s `drop`): `by` the session, null for the user,
 // `why` its one line, null where none was said. A note counts as its drop does, while it has the time of the tick it marks.
 export type DropNotes = Readonly<Record<string, { by: string | null; why: string | null }>>
 export const dropNotesOf = (text: string | undefined): DropNotes => {
