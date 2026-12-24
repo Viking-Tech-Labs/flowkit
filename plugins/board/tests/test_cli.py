@@ -1822,8 +1822,12 @@ class ToDoCheck(unittest.TestCase):
         self.assertEqual(drop(plan, why="No plan is needed."), ("refused", "starts"))
         typed(301)
         self.assertEqual(drop(send, why="Sam knows."), ("refused", "chain"), "five minutes are over")
+        # `own` where the mark has it: a line another session typed there stamps `typed` alone
+        for own in (0, time.time() - 301):
+            marks.write_text(json.dumps({"prompted": True, "typed": time.time() - 1, "own": own}))
+            self.assertEqual(drop(send, why="Sam knows."), ("refused", "chain"), own)
         typed(290)
-        self.assertEqual(drop(send, why="You said that Sam knows."), ("applied", None))
+        self.assertEqual(drop(send, why="You said that Sam knows."), ("applied", None), "a session from before `own`")
         marks.unlink()
         handed = lambda hid, to, **more: json.dumps({"id": hid, "at": 1796120000000, "session": to, "name": None, "workspace": "default", "text": "a", **more}) + "\n"
         lines.write_text("no json\n" + handed("a1a1a1a1", me) + handed("b2b2b2b2", me, by="shop-night") + handed("c3c3c3c3", "0c0c0c0c-0000-4000-8000-000000000009"))
@@ -1861,7 +1865,7 @@ class ToDoCheck(unittest.TestCase):
         self.assertEqual(drop(send, why="Sam knows."), ("refused", "chain"), "the coordinator started both chains: they stay two")
         live.write_text(json.dumps({"sessionId": coord, "name": "shop-coord", "pid": os.getpid()}))
         self.assertEqual(drop(label, why="The letter says it."), ("refused", "chain"), "a coordinator is of no chain")
-        marks.write_text(json.dumps({"prompted": True, "typed": time.time() - 1}))
+        marks.write_text(json.dumps({"prompted": True, "typed": time.time() - 1, "own": time.time() - 1}))
         self.assertEqual(drop(label, why="You said that the letter says it."), ("applied", None))
 
     def test_who_dropped_a_step_and_why_goes_with_the_drop_and_stands_in_a_report_s_copy_and_the_thread(self):

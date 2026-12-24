@@ -7187,6 +7187,54 @@ esac
         self.assertEqual(self.keys_typed(), ['flowkit: your to-do "Tap Allow" is no longer listed in st: it was not marked done; go on '
                                              "without it, or close (/handoff:close)"])
 
+    def test_a_line_another_session_types_is_no_line_of_the_user_s_own(self):
+        self.waiting_session()
+        self.needs.unlink()
+        mark, relays = self.mark(self.SID), self.tmp / "claude" / "flowkit" / "relays"
+        notes = lambda: sorted(relays.glob("*.json")) if relays.exists() else []
+
+        def own(text, **data):
+            """Whether the session's own prompt hook takes this prompt for a line of the user's own; `typed`, the gate's, is stamped either way."""
+            mark.write_text(json.dumps({"prompted": True, "typed": 0, "own": 0}))
+            self.context(10, text, sid=self.SID, name="s4") if text else self.handoff("context", stdin=json.dumps({"session_id": self.SID, **data}))
+            seen = json.loads(mark.read_text())
+            self.assertGreater(seen["typed"], time.time() - 60, text)
+            return seen["own"] == seen["typed"]
+
+        mark.unlink(missing_ok=True)
+        self.context(10, "The brief.", sid=self.SID, name="s4")
+        self.assertEqual(json.loads(mark.read_text())["own"], 0, "a hook of this release always writes it")
+        self.assertTrue(own("go on"))
+        for verb in (("type", "s4"), ("hand", "s4"), ("type", "--place", "%7")):
+            code, _ = self.said(*verb, "go on;  and   then", CLAUDECODE="1")
+            line = self.keys_typed()[-1]
+            self.assertEqual((code, line.startswith("go on;  and   then"), len(notes())), (0, True, 1), verb)
+            self.assertNotIn("go on", notes()[0].read_text(), "never its words")
+            self.assertTrue(own("something else"), verb)
+            self.assertFalse(own(f"half a line {line}"), "its end is the session's line")
+            self.assertEqual((notes(), own(line)), ([], True), "used once")
+        self.assertEqual(self.said("type", "s4", "go on")[0], 0)
+        self.assertEqual((notes(), own("go on")), ([], True), "typed by an app or a shell of the user's")
+        # a long paste comes with two tags around it; a note older than ten minutes counts no more
+        many = "\n".join(f"line {n}" for n in range(60))
+        paste = f'\n\n<pasted_content id="d7dd">\n{many}\n</pasted_content id="d7dd">\n'
+        self.assertEqual(self.said("type", "s4", many, CLAUDECODE="1")[0], 0)
+        self.assertFalse(own(paste))
+        self.assertEqual(self.said("type", "s4", many, CLAUDECODE="1")[0], 0)
+        os.utime(notes()[0], (time.time() - 601,) * 2)
+        self.assertTrue(own(paste))
+        (self.tmp / "screen").write_text("│ > half a line\n")
+        self.assertEqual((self.said("type", "s4", "go on", CLAUDECODE="1")[0], notes()), (5, []), "refused: taken back")
+        # a question that another session's keys answered
+        answered = dict(hook_event_name="PostToolUse", tool_name="AskUserQuestion")
+        self.assertTrue(own(None, **answered))
+        self.assertEqual(self.said("key", "s4", "enter")[0], 0)
+        self.assertTrue(own(None, **answered), "the user's own keys, through an app")
+        self.assertEqual(self.said("key", "s4", "enter", CLAUDECODE="1")[0], 0)
+        self.assertFalse(own(None, **answered))
+        os.utime(relays / f"{self.SID}.keys", (time.time() - 61,) * 2)
+        self.assertTrue(own(None, **answered))
+
     def test_a_prompt_of_the_user_s_names_the_to_do_its_session_waits_for(self):
         ident = self.waiting_session()
         said = lambda prompt: self.context(10, prompt, sid=self.SID, name="s4")
