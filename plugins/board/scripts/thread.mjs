@@ -318,6 +318,7 @@ if (flags.close !== undefined) {
       from: s.from,
       at: s.at,
       own: isOwn(chain, story, s, ticked.ticks),
+      kept: ticked.putBack.has(idOf(name, s.text)),
       later: laterWith(headOf(s.text), waitsOf(s)),
       after: waitsOf(s).after,
     })),
