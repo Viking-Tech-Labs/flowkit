@@ -331,7 +331,7 @@ if (flags.close !== undefined) {
       '',
       `Open to-dos: ${brief.steps.length === 0 ? 'none' : brief.steps.length}`,
       ...brief.steps.map(s => {
-        const on = s.after.filter(a => a.open).map(a => (a.step === null ? a.words : `#${a.step.id} ${a.step.text ?? a.words}`))
+        const on = s.after.filter(a => a.open).map(a => (a.step === null ? a.words : `${a.step.story === name ? '' : a.step.story}#${a.step.id} ${a.step.text ?? a.words}`))
         return `- #${s.id} ${s.text} (${s.from}, ${minute(s.at)})\n  key: ${s.key}${on.length === 0 ? '' : `\n  waits for: ${on.join('; ')}`}`
       }),
       '',

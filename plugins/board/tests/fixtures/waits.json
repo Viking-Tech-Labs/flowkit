@@ -1,5 +1,5 @@
 {
-  "about": "What a step says of others and where that puts it (`after`, `placed`, `before`, `unlocks`, `replaces`, `drop.with`, `order`): an excerpt of one export. `lines` are the files that make it, by their place under the config folder; times are epoch milliseconds, the files' local times read in UTC. shop-s2 took the first step of shop-s1 back for its own (\"Send Sam the new plan\"), with a reason. \"Put the page live\" waits for a step of this task, for a request that nobody has seen merged and for a step of the task docs. \"Tag the release\" waited for a request that is merged now: its one line still says \"once !14 is merged\", and it is no step that can wait. `flowkit-board after` set the last two: the signs wait for words, the account for nothing, whatever its one line says. tests/test_cli.py builds this world and holds the export to this file.",
+  "about": "What a step says of others and where that puts it (`after`, `placed`, `before`, `unlocks`, `replaces`, `drop.with`, `order`): an excerpt of one export. `lines` are the files that make it, by their place under the config folder; times are epoch milliseconds, the files' local times read in UTC. shop-s2 took the first step of shop-s1 back for its own (\"Send Sam the new plan\"), with a reason. \"Put the page live\" waits for a step of this task, for a request that nobody has seen merged and for a step of the task docs. \"Tag the release\" waited for a request that is merged now and for a step that is ticked: its one line still says \"once !14 is merged\", and it is no step that can wait. `flowkit-board after` set the last two: the signs wait for words, the account for nothing, whatever its one line says. tests/test_cli.py builds this world and holds the export to this file.",
   "lines": {
     "stories/shop.md": [
       "# shop — closes",
@@ -13,15 +13,20 @@
       "   Why you: Sam is a person.",
       "   What to do: send `/Users/me/.claude/stories/shop.sam.md`.",
       "   What to expect: a yes, or two remarks.",
-      "2. Approve the price list.",
+      "2. Approve the price list of !15.",
       "   What happened: the prices are in the sheet.",
       "   Why you: the prices are yours.",
       "   What to do: read the sheet and say yes.",
       "   What to expect: five minutes.",
+      "3. Book the photographer.",
+      "   What happened: the page needs pictures.",
+      "   Why you: you know her.",
+      "   What to do: call her.",
+      "   What to expect: a date.",
       "",
       "## shop-s2 · 2026-12-06 09:00",
       "Next: none",
-      "The page is https://gitlab.com/g/shop/-/merge_requests/12, the release https://gitlab.com/g/shop/-/merge_requests/14.",
+      "The page is https://gitlab.com/g/shop/-/merge_requests/12, the release https://gitlab.com/g/shop/-/merge_requests/14, the prices https://gitlab.com/g/shop/-/merge_requests/15.",
       "",
       "FOR ME",
       "1. Put the page live.",
@@ -29,7 +34,7 @@
       "   Why you: the switch is on your account.",
       "   What to do: press Publish.",
       "   What to expect: the page shows within a minute.",
-      "   After: #e5d4efd24b Approve the price list.",
+      "   After: #828f742495 Approve the price list of !15.",
       "   After: https://gitlab.com/g/shop/-/merge_requests/12",
       "   After: docs#09a17dec91 Check the help page.",
       "   Unlocks: Sam can send the link out.",
@@ -45,6 +50,7 @@
       "   What to do: run `git tag 1.4.0`.",
       "   What to expect: the pipeline builds it.",
       "   After: https://gitlab.com/g/shop/-/merge_requests/14",
+      "   After: #6e67ef1e3b Book the photographer.",
       "4. Tell the printer how many signs (optional).",
       "   What happened: the printer asked.",
       "   Why you: you have his number.",
@@ -75,7 +81,7 @@
       "   What to expect: ten minutes."
     ],
     "flowkit/board-ticks.json": [
-      "{\"version\": 1, \"ticks\": {\"shop|shop-s1|send sam the plan (message to sam).\": true}, \"at\": {\"shop|shop-s1|send sam the plan (message to sam).\": 1796547660000}, \"drops\": {\"shop|shop-s1|send sam the plan (message to sam).\": 1796547660000}, \"dropNotes\": {\"shop|shop-s1|send sam the plan (message to sam).\": {\"at\": 1796547660000, \"by\": \"shop-s2\", \"why\": \"The prices changed.\", \"with\": \"d183444277\"}}, \"after\": {\"a8bdaad9ab\": {\"story\": \"shop\", \"what\": [\"the landlord's yes\"], \"at\": 1796551200000, \"by\": \"shop-coordinator\"}, \"8220b3ac9e\": {\"story\": \"shop\", \"what\": [], \"at\": 1796551500000, \"by\": null}}, \"carry\": {\"at\": 0, \"keys\": []}}"
+      "{\"version\": 1, \"ticks\": {\"shop|shop-s1|send sam the plan (message to sam).\": true, \"shop|shop-s1|book the photographer.\": true}, \"at\": {\"shop|shop-s1|send sam the plan (message to sam).\": 1796547660000, \"shop|shop-s1|book the photographer.\": 1796554800000}, \"drops\": {\"shop|shop-s1|send sam the plan (message to sam).\": 1796547660000}, \"dropNotes\": {\"shop|shop-s1|send sam the plan (message to sam).\": {\"at\": 1796547660000, \"by\": \"shop-s2\", \"why\": \"The prices changed.\", \"with\": \"d183444277\"}}, \"after\": {\"a8bdaad9ab\": {\"story\": \"shop\", \"what\": [\"the landlord's yes\"], \"at\": 1796551200000, \"by\": \"shop-coordinator\"}, \"8220b3ac9e\": {\"story\": \"shop\", \"what\": [], \"at\": 1796551500000, \"by\": null}}, \"carry\": {\"at\": 0, \"keys\": []}}"
     ],
     "flowkit/requests.json": [
       "{\"version\": 1, \"at\": 1796500000, \"requests\": {\"https://gitlab.com/g/shop/-/merge_requests/14\": {\"state\": \"merged\", \"answered\": 1796500000, \"asked\": 1796500000, \"error\": null}}}"
@@ -134,13 +140,13 @@
           ],
           "after": [
             {
-              "words": "Approve the price list.",
+              "words": "Approve the price list of !15.",
               "open": true,
               "step": {
                 "story": "shop",
-                "id": "e5d4efd24b",
-                "key": "shop|shop-s1|approve the price list.",
-                "text": "Approve the price list."
+                "id": "828f742495",
+                "key": "shop|shop-s1|approve the price list of !15.",
+                "text": "Approve the price list of !15."
               },
               "request": null
             },
@@ -237,6 +243,17 @@
                 "askedAt": 1796500000000,
                 "askError": null
               }
+            },
+            {
+              "words": "Book the photographer.",
+              "open": false,
+              "step": {
+                "story": "shop",
+                "id": "6e67ef1e3b",
+                "key": "shop|shop-s1|book the photographer.",
+                "text": "Book the photographer."
+              },
+              "request": null
             }
           ],
           "placed": null,
@@ -339,14 +356,27 @@
           "order": null
         },
         {
-          "id": "e5d4efd24b",
-          "key": "shop|shop-s1|approve the price list.",
+          "id": "828f742495",
+          "key": "shop|shop-s1|approve the price list of !15.",
           "from": "shop-s1",
           "at": 1796461200000,
           "ticked": false,
           "dropped": false,
           "drop": null,
-          "requests": [],
+          "requests": [
+            {
+              "ref": "!15",
+              "number": 15,
+              "url": "https://gitlab.com/g/shop/-/merge_requests/15",
+              "state": "unknown",
+              "seenAt": null,
+              "seenBy": null,
+              "watched": false,
+              "source": null,
+              "askedAt": null,
+              "askError": null
+            }
+          ],
           "later": [],
           "after": [],
           "placed": null,
@@ -361,6 +391,23 @@
           "unlocks": null,
           "replaces": [],
           "order": 1
+        },
+        {
+          "id": "6e67ef1e3b",
+          "key": "shop|shop-s1|book the photographer.",
+          "from": "shop-s1",
+          "at": 1796461200000,
+          "ticked": true,
+          "dropped": false,
+          "drop": null,
+          "requests": [],
+          "later": [],
+          "after": [],
+          "placed": null,
+          "before": [],
+          "unlocks": null,
+          "replaces": [],
+          "order": null
         }
       ]
     }

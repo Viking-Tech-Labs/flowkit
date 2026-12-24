@@ -2529,7 +2529,7 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
             neededBy,
             after,
             placed,
-            before: beside.ticks?.[s.key] === true ? [] : (before.get(id) ?? []),
+            before: before.get(id) ?? [],
             unlocks: tiesOf(s.text).unlocks,
             replaces,
           }

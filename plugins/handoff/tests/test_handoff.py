@@ -540,6 +540,10 @@ class Handoff(unittest.TestCase):
         self.assertIn(f"   After: #{ids['Send once.']} Send Sam the bill, once.\n", (self.tmp / "claude" / "stories" / "st.md").read_text())
         # a final report's steps are copies: written as they are
         self.assertEqual(record("Replaces: no such step", "After: Approve the plan", name="Final report"), ["Replaces: no such step", "After: Approve the plan"])
+        old = f"Replaces: #{plan} Start it with `claude -n st-s2`"
+        self.assertEqual(record(old, name="Final report"), [old], "the words of the step it replaced hand the user nothing to run")
+        # a request that this close alone names by its URL
+        self.assertEqual(record("After: !77", more=f"\nDONE\n- opened {mr}/77\n"), [f"After: {mr}/77"])
         self.assertNotIn(tag, (self.tmp / "claude" / "stories" / "st.md").read_text())
 
     def test_record_refuses_a_line_that_names_no_step_two_steps_or_the_step_itself(self):
