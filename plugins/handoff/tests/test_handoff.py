@@ -342,7 +342,7 @@ class Handoff(unittest.TestCase):
             if "ties" in case:  # what each step says of others (233)
                 self.assertEqual([handoff.step_ties(step["text"]) for step in steps], case["ties"], case["case"])
             if "record" in case:  # what record says of the close's steps (182, 185, 220): null where it records them
-                said = handoff.steps_unwhole(case["story"]) or handoff.relay_in_for_me(case["story"]) \
+                said = handoff.steps_unwhole(case["story"]) or handoff.ties_unread(case["story"]) or handoff.relay_in_for_me(case["story"]) \
                     or handoff.message_unsaved("st", case["story"]) or handoff.launch_in_for_me(case["story"])
                 self.assertEqual(said and said[:len(case["record"] or "")], case["record"], case["case"])
 
