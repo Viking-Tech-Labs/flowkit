@@ -58,6 +58,7 @@ def git(*args):
 
 T = 1796700000.0  # restart-check's clock in its tests (FLOWKIT_CAPACITY_NOW); the boot is a day before
 GOLDEN = PLUGIN / "tests" / "fixtures" / "restart-check.json"
+GOES = "files under /private/tmp go with a restart, every session's scratchpad among them"  # restart-check's fixed note on macOS
 SNAPSHOT = "/Users/me/.claude/shell-snapshots/snapshot-zsh-1.sh"  # how Claude Code starts a Bash command's or a Monitor's shell
 
 
@@ -70,9 +71,9 @@ def stamped(t):
     return time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(t))
 
 
-def tool_use(t, tool, tid):
+def tool_use(t, tool, tid, **given):
     return {"type": "assistant", "timestamp": stamped(t), "message": {
-        "model": "claude-opus-5-5", "stop_reason": "tool_use", "content": [{"type": "tool_use", "id": tid, "name": tool, "input": {}}]}}
+        "model": "claude-opus-5-5", "stop_reason": "tool_use", "content": [{"type": "tool_use", "id": tid, "name": tool, "input": given}]}}
 
 
 def tool_result(t, tid, **result):
@@ -117,8 +118,25 @@ class Capacity(unittest.TestCase):
         body = {"list": f"cat {self.tmp / 'agents.json'}", "fail": "echo boom >&2; exit 1",
                 "hang": "exec sleep 30", "shape": "echo '{\"sessions\": []}'"}[mode]
         stub = self.tmp / "bin" / "claude"
-        stub.write_text(f"#!/bin/sh\nif [ \"$1\" = agents ]; then {body}; fi\n")
+        stub.write_text(f"#!/bin/sh\nif [ \"$1\" = agents ]; then {body}; fi\n"
+                        "if [ \"$*\" = 'auth status --json' ]; then\n  name=unset\n"
+                        "  if [ -n \"${CLAUDE_CONFIG_DIR+set}\" ]; then name=$(basename \"$CLAUDE_CONFIG_DIR\"); fi\n"
+                        f"  echo $name >> {self.tmp / 'asked'}\n  . {self.tmp}/login-$name\nfi\n")
         stub.chmod(0o755)
+
+    def login(self, name, loggedin=True, ends=None, more=""):
+        """What `claude auth status --json` answers under a CLAUDE_CONFIG_DIR of that last name (`unset` without
+        one), as 2.1.358 does: an address and an organization beside what is read. `ends` is an epoch time,
+        `more` a line the stub runs first."""
+        answer = {"loggedIn": loggedin, "loginExpiresAt": ends and stamped(ends), "email": "me@example.com", "orgName": "Example Org"}
+        (self.tmp / f"login-{name}").write_text(f"{more}\necho '{json.dumps(answer)}'\n")
+
+    def configs(self, by_letter):
+        """flowkit/sessions.json with the sessions of those letters (sid()), each with the `config` given."""
+        path = self.claude / "flowkit" / "sessions.json"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps({"places": {}, "sessions": {sid(c): {"backend": "tmux", "place": "%1", "config": config}
+                                                               for c, config in by_letter.items()}}))
 
     def row(self, name, sid, cwd, status="busy", pid=4242):
         return {"id": sid[:8], "sessionId": sid, "name": name, "cwd": str(cwd), "kind": "interactive",
@@ -4113,15 +4131,28 @@ class Capacity(unittest.TestCase):
     # restart-check and the restart hold
 
     def restart_env(self):
-        """restart-check's stand-ins: the boot a day before T, its id and an empty process list, so
+        """restart-check's stand-ins: the boot a day before T, its id and empty process lists, so
         that no test reads this machine's."""
-        ps = self.tmp / "ps.txt"
-        ps.write_text("")
+        ps, self.shells_file, self.stdout_file = (self.tmp / name for name in ("ps.txt", "shells.txt", "stdout.txt"))
+        for file in (ps, self.shells_file, self.stdout_file):
+            file.write_text("")
         patch = mock.patch.dict(os.environ, {"FLOWKIT_CAPACITY_BOOT": str(T - 86400), "FLOWKIT_CAPACITY_BOOT_ID": "boot-1",
-                                             "FLOWKIT_CAPACITY_PS": str(ps)})
+                                             "FLOWKIT_CAPACITY_PS": str(ps), "FLOWKIT_CAPACITY_SHELLS": str(self.shells_file),
+                                             "FLOWKIT_CAPACITY_STDOUT": str(self.stdout_file)})
         patch.start()
         self.addCleanup(patch.stop)
         return ps
+
+    def runs(self, pid, session, age, cpu, command, out):
+        """A shell Claude Code started for the session of that pid `age` seconds ago, whose one child used `cpu`
+        seconds. `out` is the task id its stdout is the file of, None for a Monitor's pipe."""
+        since, spelled = f"{age // 60:02d}:{age % 60:02d}", command.replace("'", "'\"'\"'").replace("\n", "\\012")
+        with self.shells_file.open("a") as f:
+            f.write(f"{pid} {session} {since} 0:00.05 /bin/zsh -c source {SNAPSHOT} 2>/dev/null || true && "
+                    f"eval '{spelled}' < /dev/null && pwd -P >| /tmp/cwd\n"
+                    f"{pid + 100} {pid} {since} {cpu // 60}:{cpu % 60:02d}.00 node work.js\n")
+        with self.stdout_file.open("a") as f:
+            f.write(f"{pid} " + (f"/private/tmp/claude-501/-Users-me-repo/x/tasks/{out}.output\n" if out else "->0x5f2c91\n"))
 
     def gone(self):
         """The pid of a process that has ended."""
@@ -4131,13 +4162,20 @@ class Capacity(unittest.TestCase):
 
     def restart_machine(self):
         """Every row of restart-check's table once, at T: demo-s3 asks (pid 777, its sessions file
-        says so); the slice demo-s2 is busy, holds the simulator and runs a background command; side-1
-        is busy, asker waits on you, the coordinator and the reporter are busy, quiet-1 is busy with a
-        Monitor alone, bg-1 runs in the background, loose-1 in no pane, idle-1 has nothing; demo-fix-1
-        launches and late-s1's flowkit-spawn has no marker yet; your test hold on the backend, a watch
-        and two queued launches. What is over is there too and left out: a dead session, a dead
-        marker, a dead in-flight entry, an expired test hold and a lease of a dead launch."""
+        says so) and runs a build; the slice demo-s2 is busy, holds the simulator and runs a suite and a
+        dev server in the background and a type check in the foreground; side-1 is busy, asker waits on
+        you, the coordinator is busy beside an agent of its own, the reporter is busy, quiet-1 is busy
+        with a Monitor alone, which works hard, bg-1 runs in the background, loose-1 in no pane, idle-1
+        has nothing; demo-fix-1 launches from the queue and late-s1's flowkit-spawn has no marker yet;
+        your test hold on the backend, a watch and two queued launches. side-1 and idle-1 are on a login
+        that ended 83 minutes ago, demo-s3 and the coordinator on another, which holds; of the rest none
+        is kept. What is over is there too and left out: a dead session, a dead marker, a dead in-flight
+        entry, an expired test hold and a lease of a dead launch."""
         ps = self.restart_env()
+        self.conf.write_text("restore_cmd = /Users/me/bin/restore-sessions\n")
+        self.configs({"0": None, "c": None, "e": "/Users/me/.claude", "7": "/Users/me/.claude"})
+        self.login("unset", ends=T + 20 * 86400)
+        self.login(".claude", ends=T - 83 * 60)
         app = self.repo("app")
         self.story("demo", "> launched demo-s2\n> launched demo-fix-1\n")
         (self.claude / "sessions").mkdir()
@@ -4160,10 +4198,23 @@ class Capacity(unittest.TestCase):
         transcripts = self.claude / "projects" / "-repo"
         quiet = [tool_use(T - 7200, "Bash", "t0"), tool_result(T - 7200, "t0", backgroundTaskId="old0"),  # before its start
                  tool_use(T - 500, "Monitor", "t1"), tool_result(T - 500, "t1", taskId="m1"), ended_turn(T - 400)]
-        slice_ = [tool_use(T - 550, "Monitor", "t2"), tool_result(T - 550, "t2", taskId="m2"), task_done(T - 450, "m2"),
-                  tool_use(T - 300, "Bash", "t3"), tool_result(T - 300, "t3", backgroundTaskId="b3"), tool_use(T - 10, "Bash", "t4")]
-        for c, lines in (("b", quiet), ("d", slice_)):
+        slice_ = [tool_use(T - 2880, "Bash", "t5", command="npm start", description="Start Metro"),
+                  tool_result(T - 2880, "t5", backgroundTaskId="b5"),
+                  tool_use(T - 2400, "Bash", "t3", command="npm run e2e", description="Run the E2E suite"),
+                  tool_result(T - 2400, "t3", backgroundTaskId="b3"),
+                  tool_use(T - 550, "Monitor", "t2"), tool_result(T - 550, "t2", taskId="m2"), task_done(T - 450, "m2"),
+                  tool_use(T - 10, "Bash", "t4", command="npm run types")]
+        coord = [tool_use(T - 720, "Agent", "t8", description="Review the diff"), tool_result(T - 720, "t8", isAsync=True, agentId="a8")]
+        asks = [tool_use(T - 300, "Bash", "t7", command="make all", description="Build it all"), tool_result(T - 300, "t7", backgroundTaskId="b7")]
+        for c, lines in (("b", quiet), ("d", slice_), ("c", coord), ("0", asks)):
             (transcripts / f"{sid(c)}.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
+        self.runs(60003, 51002, 2400, 300, "npm run e2e", "b3")
+        self.runs(60004, 51002, 10, 12, "npm run types", "f4")  # in the foreground: its id is in no transcript yet
+        self.runs(60005, 51002, 2880, 13, "npm start", "b5")
+        self.runs(60007, 777, 300, 60, "make all", "b7")
+        self.runs(60008, 51008, 500, 900, "watch", None)
+        with self.shells_file.open("a") as f:
+            f.write("61001 1 02:00 0:00.30 Python flowkit-spawn --name late-s1\n")
         state, dead, alive = self.claude / "capacity", self.gone(), self.sleeper()
         for sub in ("resources", "launching", "queue"):
             (state / sub).mkdir(parents=True)
@@ -4193,17 +4244,22 @@ class Capacity(unittest.TestCase):
         app, rows = self.restart_machine()
         data = capacity.restart_check(rows, {"sessionId": sid("0")}, t=T)
         c, nxt, rearm, cut = capacity.clock, capacity.NEXT_SLICE, "the restore tells it to re-arm them", "the restore tells it to carry on"
+        over = "would have to start over"
         self.assertEqual({s["name"]: (s["kind"], [(x["kind"], x["why"], x["until"]) for x in s["reasons"]]) for s in data["sessions"]}, {
             "asker": ("one-off", [("note", "asker waits on you: its open prompt is lost; answer it first if it matters", None)]),
             "bg-1": ("one-off", [("note", "bg-1 runs in the background, in no pane: after the restart, cd /Users/me/repo && "
                                           f"claude --bg --resume {sid('9')}", None)]),
-            "demo-coord": ("coordinator", [("note", f"demo-coord is cut off mid-turn; {cut}", None)]),
+            "demo-coord": ("coordinator", [("note", f"demo-coord is cut off mid-turn; {cut}", None),
+                                           ("note", f'demo-coord: the agent "Review the diff", 12 minutes in, {over}', None)]),
             "demo-fix-1": ("launch", [("wait", f"demo-fix-1's launch: its slice closes about {c(T + 2700)}", T + 2700),
                                       ("step", nxt, None)]),
             "demo-report": ("reporter", [("note", f"demo-report is cut off mid-turn; {cut}", None)]),
             "demo-s2": ("slice", [("wait", f"demo-s2 closes about {c(T + 2400)}", T + 2400), ("step", nxt, None),
-                                  ("note", f"demo-s2: 1 background command stop; {rearm}", None),
-                                  ("note", "simulator (held by demo-s2) stops: what runs on it does not come back", None)]),
+                                  ("note", "simulator (held by demo-s2) stops: what runs on it does not come back", None),
+                                  ("note", 'demo-s2: "Start Metro", 48 minutes old, stops (it uses next to no CPU: a wait, a server, '
+                                           'or work done elsewhere)', None),
+                                  ("note", f'demo-s2: "Run the E2E suite", 40 minutes in, {over}', None),
+                                  ("note", f'demo-s2: "npm run types", under a minute in, {over}', None)]),
             "idle-1": ("one-off", []),
             "late-s1": ("launch", [("wait", f"late-s1's launch, about {c(T + 600)}: not started yet, and a reboot loses it",
                                     T + 600)]),
@@ -4211,23 +4267,29 @@ class Capacity(unittest.TestCase):
             "quiet-1": ("one-off", [("note", f"quiet-1: 1 Monitor stop; {rearm}", None)]),
             "side-1": ("one-off", [("wait", f"side-1 finishes its turn, about {c(T + 600)}", T + 600)])},
             "the asker demo-s3 is left out, as is all that is over")
-        self.assertEqual([(x["kind"], x["why"]) for x in data["notes"]], [
-            ("step", "release your test hold (backend): flowkit-capacity release --for me"),
+        self.assertEqual([(x["kind"], x["why"], x.get("from")) for x in data["notes"]], [
+            ("note", data["cost"]["text"], "cost"),
+            ("step", "release your test hold (backend): flowkit-capacity release --for me", None),
             ("note", "1 watch open, 2 launches queued: they go on after login once the tick runs and, with driver=tmux, "
-                     "a tmux server is up"),
-            ("note", "tmux's save is not checked: capacity.conf names no restore_check")])
+                     "a tmux server is up", None),
+            ("note", "tmux's save is not checked: capacity.conf names no restore_check", "restore"),
+            ("note", f'demo-s3: "Build it all", 5 minutes in, {over}', None),
+            ("note", f"the login of 2 sessions expired at {capacity.when(T - 83 * 60)}: type /login in one of them (idle-1) "
+                     "before the restart", "login"), *([("note", GOES, None)] if sys.platform == "darwin" else [])],
+            "what the asking session runs has no row, so it is here")
         self.assertEqual((data["verdict"], data["until"], data["hold"]), ("after", T + 2700, None), "the latest time wins")
         self.assertEqual([(s["pane"], s["sessionId"]) for s in data["sessions"] if s["name"] in ("demo-s2", "demo-fix-1")],
                          [(None, None), ("main:@1.%2", sid("d"))])
         lines = capacity.restart_lines(data)
         self.assertEqual(lines[0], (
-            f"Restart: after late-s1's launch: not started yet, and a reboot loses it; side-1 finishes its turn; demo-s2 closes; "
-            f"demo-fix-1's launch: its slice closes; {nxt}; release your test hold (backend): flowkit-capacity release --for me, "
-            f"about {c(T + 2700)}"), "each time once: the latest, at its end")
+            'Restart: real work is lost: "Run the E2E suite", 40 minutes in, would have to start over (demo-s2), and 2 more; 2 sessions '
+            "are cut off and carry on by themselves (demo-coord, demo-s2); 1 loses its open question (asker); 4 need you after it "
+            "(bg-1, idle-1, loose-1, side-1); 2 commands under 10 minutes old start over"), "the cost, whatever the verdict")
         self.assertEqual(lines[1:6], [f"wait · late-s1's launch, about {c(T + 600)}: not started yet, and a reboot loses it",
                                       f"wait · side-1 finishes its turn, about {c(T + 600)}", f"wait · demo-s2 closes about {c(T + 2400)}",
                                       f"wait · demo-fix-1's launch: its slice closes about {c(T + 2700)}", f"step · {nxt}"])
-        self.assertEqual(len(lines), 1 + 4 + 2 + 10, "each line once: the two slices' step is one")
+        self.assertEqual(len(lines), 1 + 4 + 2 + 15 + (sys.platform == "darwin"), "each line once: the two slices' step is one, "
+                         "and the cost's note is the first line")
         # a load hold puts the launch with no marker to sleep in it
         (self.claude / "load-hold").write_text("free memory 9%\n")
         late = next(s for s in capacity.restart_check(rows, {"sessionId": sid("0")}, t=T)["sessions"] if s["name"] == "late-s1")
@@ -4246,15 +4308,16 @@ class Capacity(unittest.TestCase):
         self.assertEqual([(x["kind"], x["why"]) for x in quiet["reasons"]],
                          [("note", "quiet-1: 1 Monitor stop; the restore tells it to re-arm them")], "its turn has ended: no wait")
         lines = [tool_use(T - 500, "Workflow", "t9"), tool_result(T - 500, "t9", status="async_launched", taskId="w9",
-                                                                  taskType="local_workflow"), ended_turn(T - 400)]
+                                                                  taskType="local_workflow", workflowName="review-all"), ended_turn(T - 400)]
         transcript.write_text("".join(json.dumps(line) + "\n" for line in lines))
         quiet = next(s for s in capacity.restart_check(rows, {"sessionId": sid("0")}, t=T)["sessions"] if s["name"] == "quiet-1")
         self.assertEqual([(x["kind"], x["why"]) for x in quiet["reasons"]],
-                         [("note", "quiet-1: 1 workflow stop; the restore tells it to re-arm them")])
+                         [("note", 'quiet-1: the workflow "review-all", 8 minutes in, would have to start over')])
 
     def test_restart_check_is_safe_on_an_idle_machine_leaves_its_caller_out_and_is_unknown_without_agents(self):
         self.restart_env()
-        app = self.repo("app")
+        self.conf.write_text("restore_cmd = /Users/me/bin/restore-sessions\n")
+        app, goes = self.repo("app"), [GOES] if sys.platform == "darwin" else []
         self.story("demo", "> launched demo-s1\n> launched demo-s2\n")
         (self.claude / "sessions").mkdir()
         for pid, name, c in ((777, "demo-s2", "0"), (51001, "demo-s1", "1")):
@@ -4263,26 +4326,35 @@ class Capacity(unittest.TestCase):
         self.agents([self.row("demo-s2", sid("0"), app, "busy", pid=777), self.row("demo-s1", sid("1"), app, "idle", pid=51001)])
         with mock.patch.dict(os.environ, {"CLAUDE_PID": "777"}):  # demo-s2 asks: its own busy turn is no wait
             out = self.cli("restart-check", at=T)
-            self.assertEqual((out.returncode, out.stdout), (0, "Restart: safe now\nnote · tmux's save is not checked: capacity.conf names no restore_check\n"), out.stderr)
+            self.assertEqual((out.returncode, out.stdout.splitlines()), (0, [
+                "Restart: nothing is lost", "note · tmux's save is not checked: capacity.conf names no restore_check",
+                *(f"note · {why}" for why in goes)]), out.stderr)
             data = json.loads(self.cli("restart-check", "--json", at=T).stdout)
-        self.assertEqual((data["verdict"], data["until"], data["notes"]),
-                         ("safe", None, [{"kind": "note", "why": "tmux's save is not checked: capacity.conf names no restore_check", "until": None, "from": "restore"}]))
+        self.assertEqual((data["verdict"], data["until"], data["notes"]), ("safe", None, [
+            {"kind": "note", "why": "nothing is lost", "until": None, "from": "cost"},
+            {"kind": "note", "why": "tmux's save is not checked: capacity.conf names no restore_check", "until": None, "from": "restore"},
+            *({"kind": "note", "why": why, "until": None} for why in goes)]))
+        self.assertEqual(data["cost"], {"level": "none", "text": "nothing is lost", "cut": [], "lost": [], "byHand": []})
         self.assertEqual([(s["name"], s["kind"], s["pane"], s["reasons"]) for s in data["sessions"]],
                          [("demo-s1", "slice", "main:@1.%1", [])])
         self.agents([], mode="fail")
         out = self.cli("restart-check", at=T)
-        self.assertEqual((out.returncode, out.stdout), (capacity.RESTART_UNKNOWN, "Restart: unknown (claude agents did not answer)\n"
+        self.assertEqual((out.returncode, out.stdout), (capacity.RESTART_UNKNOWN, "Restart: not known (claude agents did not answer)\n"
                                                         "note · tmux's save is not checked: capacity.conf names no restore_check\n"))
         data = json.loads(self.cli("restart-check", "--json", at=T).stdout)
-        self.assertEqual((data["verdict"], data["sessions"]), ("unknown", []))
+        self.assertEqual((data["verdict"], data["sessions"], data["cost"]["level"]), ("unknown", [], "unknown"))
 
     def test_restart_check_json_is_its_golden_file(self):
         self.restart_machine()
         with mock.patch.dict(os.environ, {"CLAUDE_PID": "777", "TZ": "UTC"}):
             out, text = self.cli("restart-check", "--json", at=T), self.cli("restart-check", at=T)
         self.assertEqual((out.returncode, text.returncode), (capacity.RESTART_AFTER, capacity.RESTART_AFTER), out.stderr)
-        self.assertEqual(json.loads(out.stdout), json.loads(GOLDEN.read_text()))
-        self.assertTrue(text.stdout.startswith("Restart: after late-s1's launch: not started yet, "), text.stdout)
+        golden = json.loads(GOLDEN.read_text())
+        self.assertEqual(golden["notes"].pop()["why"], GOES)  # macOS's alone
+        data = json.loads(out.stdout)
+        self.assertEqual([x["why"] for x in data["notes"][len(golden["notes"]):]], [GOES] if sys.platform == "darwin" else [])
+        self.assertEqual({**data, "notes": data["notes"][:len(golden["notes"])]}, golden)
+        self.assertEqual(text.stdout.splitlines()[0], f"Restart: {golden['cost']['text']}")
 
     def test_restart_check_asks_the_restore_check_of_capacity_conf(self):
         self.restart_env()
@@ -4295,7 +4367,7 @@ class Capacity(unittest.TestCase):
             with mock.patch.dict(os.environ, {"CLAUDE_PID": "777"}):
                 out = self.cli("restart-check", "--json", at=at)
             data = json.loads(out.stdout)
-            return out.returncode, data["verdict"], [(x["kind"], x["why"], x["from"]) for x in data["notes"] if x.get("from")]
+            return out.returncode, data["verdict"], [(x["kind"], x["why"], x["from"]) for x in data["notes"] if x.get("from") == "restore"]
 
         self.assertEqual(check("printf 'saved at 04:10 #3\\n\\n'"), (0, "safe", [("note", "saved at 04:10 #3", "restore")]),
                          "exit 0: the save holds, its lines are notes, a # is no comment")
@@ -4348,12 +4420,278 @@ class Capacity(unittest.TestCase):
 
         def files():
             return {str(p.relative_to(self.claude)): p.is_file() and (p.stat().st_mtime_ns, p.read_bytes())
-                    for p in self.claude.rglob("*")}
+                    for p in self.claude.rglob("*") if p.name != "login-check.json"}
         before = files()
         with mock.patch.dict(os.environ, {"CLAUDE_PID": "777"}):
             for args in (["restart-check"], ["restart-check", "--json"]):
                 self.assertEqual(self.cli(*args, at=T).returncode, capacity.RESTART_AFTER)
         self.assertEqual(files(), before, "no refresh, no status.json, no log line, no transcripts cache")
+        self.assertEqual(json.loads((self.claude / "capacity" / "login-check.json").read_text()), {"answers": [
+            {"config": None, "at": T, "loggedIn": True, "loginExpiresAt": stamped(T + 20 * 86400)},
+            {"config": "/Users/me/.claude", "at": T, "loggedIn": True, "loginExpiresAt": stamped(T - 83 * 60)}]},
+            "but what the logins answered: nothing of who is logged in")
+
+    def cost_world(self, *names, transcripts=None, status="idle", conf="restore_cmd = /Users/me/bin/restore-sessions\n"):
+        """Live sessions of those names, the first with pid 51000 and the id sid("0"), each in a tmux pane, idle
+        unless `status` says otherwise, with the transcript lines given by name; the rows of `claude agents`."""
+        self.restart_env()
+        self.conf.write_text(conf)
+        for folder in ("sessions", "projects/-repo"):
+            (self.claude / folder).mkdir(parents=True)
+        rows = []
+        for n, name in enumerate(names):
+            rows.append({"sessionId": sid(str(n)), "name": name, "cwd": "/w", "kind": "interactive", "pid": 51000 + n,
+                         "status": status, "startedAt": int((T - 7200) * 1000)})
+            (self.claude / "sessions" / f"{51000 + n}.json").write_text(json.dumps({"sessionId": sid(str(n)), "tmux": f"main:@{n}.%{n}"}))
+            (self.claude / "projects" / "-repo" / f"{sid(str(n))}.jsonl").write_text(
+                "".join(json.dumps(line) + "\n" for line in (transcripts or {}).get(name, [])))
+        return rows
+
+    def costs(self, rows, me=None):
+        """The cost restart_check gives, and the notes with it, by session and by nobody."""
+        data = capacity.restart_check(rows, {"sessionId": me}, t=T)
+        return data["cost"], [x["why"] for row in data["sessions"] for x in row["reasons"]] + [
+            x["why"] for x in data["notes"] if x.get("from") not in ("cost", "restore") and x["why"] != GOES]
+
+    def test_restart_check_names_a_login_that_is_out_before_the_restart(self):
+        rows = self.cost_world("a", "b", "c", "d", "old")
+        self.configs({"0": None, "1": "/Users/me/.claude", "2": "/Users/me/.claude", "3": "/Users/me/.claude"})  # old keeps none
+        self.agents(rows)
+        self.login("unset", ends=T + 3 * 3600)
+        self.login(".claude", ends=T - 83 * 60)
+        with mock.patch.dict(os.environ, {"CLAUDE_PID": "1"}):
+            out = self.cli("restart-check", "--json", at=T)
+        data = json.loads(out.stdout)
+        self.assertEqual((out.returncode, data["verdict"]), (0, "safe"), "a login moves neither the verdict nor the exit code")
+        soon, gone = capacity.clock(T + 3 * 3600), capacity.clock(T - 83 * 60)
+        self.assertEqual([x["why"] for x in data["notes"] if x.get("from") == "login"], [
+            f"the login of a expires at {soon}: type /login in it before the restart",
+            f"the login of 3 sessions expired at {gone}: type /login in one of them (b) before the restart"], "two logins on one folder")
+        self.assertEqual([(s["name"], s["why"]) for s in data["cost"]["byHand"]], [(n, f"its login expired at {gone}") for n in "bcd"],
+                         "out, not soon out; of the session with no `config` nothing is claimed")
+        self.assertEqual((data["cost"]["level"], data["cost"]["text"]), ("cut", "3 sessions need you after it (b, c, d)"))
+        self.assertEqual((self.tmp / "asked").read_text().split(), ["unset", ".claude"], "asked once for each login")
+        self.assertNotIn("example", out.stdout + (self.claude / "capacity" / "login-check.json").read_text().lower())
+
+    def test_an_answer_about_a_login_is_kept_ten_minutes_and_one_that_says_out_one_minute(self):
+        self.restart_env()
+        asked = lambda: len((self.tmp / "asked").read_text().split())
+        self.login("unset", ends=T + 20 * 86400)
+        for at, n in ((0, 1), (590, 1), (601, 2), (300, 3)):  # the last: a clock set back
+            self.assertEqual(capacity.login_answers([None], T + at), {None: (False, T + 20 * 86400)})
+            self.assertEqual(asked(), n, at)
+        self.login("work", ends=T - 60)
+        for at, n in ((0, 4), (50, 4), (61, 5)):
+            self.assertEqual(capacity.login_answers(["/x/work"], T + at), {"/x/work": (True, T - 60)})
+            self.assertEqual(asked(), n, at)
+        self.login("work", ends=T + 86400)  # after a /login
+        self.assertEqual(capacity.login_answers(["/x/work"], T + 122), {"/x/work": (False, T + 86400)})
+
+    def test_a_login_is_out_only_where_an_account_is_named_and_claimed_only_when_it_answers(self):
+        self.restart_env()
+        home, work = self.tmp / "home", self.tmp / "work"
+        for folder in (home, work):
+            folder.mkdir()
+        (work / ".claude.json").write_text('{"oauthAccount": {"accountUuid": "u-1"}}')
+        for name in ("unset", "work"):
+            self.login(name, loggedin=False)
+        with mock.patch.dict(os.environ, {"HOME": str(home)}):
+            self.assertEqual(capacity.login_answers([None, str(work)], T), {None: (False, None), str(work): (True, None)},
+                             "with no account it may be an API key that this process does not have")
+        (self.tmp / "login-odd").write_text("echo not json\n")
+        self.login("slow", more="sleep 30")
+        with mock.patch.object(capacity, "LOGIN_WAIT", 0.5):
+            started = time.time()
+            self.assertEqual(capacity.login_answers(["/x/odd", "/x/slow", "/x/none"], T), {})
+        self.assertLess(time.time() - started, 4, "side by side, and what it left goes with it")
+        rows = self.cost_world("a", "b")
+        self.configs({"0": str(work), "1": "/x/odd"})
+        cost, notes = self.costs(rows)
+        self.assertEqual((cost["text"], notes), ("1 session needs you after it (a)", [
+            "the login of a is out: type /login in it before the restart"]))
+
+    def test_restart_check_calls_a_command_what_its_call_said(self):
+        long = "until curl -s http://localhost:8080/health | grep -q 'it is \"up\"'; do\n  printf 'not yet…\\012'; sleep 1; done"
+        rows = self.cost_world("a", "b", transcripts={
+            "a": [tool_use(T - 1200, "Bash", "t1", command="make all", description="Build · it\nall"), tool_result(T - 1200, "t1", backgroundTaskId="b1"),
+                  tool_use(T - 900, "Bash", "t2", command=long), tool_result(T - 780, "t2", backgroundTaskId="b2"),
+                  tool_use(T - 60, "Bash", "t3", command="npm test", description="Run the tests"),
+                  tool_use(T - 60, "Bash", "t4", command="npm test -- --only=api", description="Run the API's tests")]})
+        self.runs(60001, 51000, 1200, 600, "make all", "b1")  # moved to the background or started there: by its task's id
+        self.runs(60002, 51000, 900, 600, long, "b2")
+        self.runs(60004, 51000, 59, 55, "npm test -- --only=api", "x4")  # in the foreground, side by side: by its text
+        self.runs(60003, 51000, 58, 55, "npm test", "x3")
+        self.runs(60005, 51001, 700, 600, "npm test", "x5")  # b's transcript has none: another session's call is never taken
+        cost = self.costs(rows)[0]
+        self.assertEqual([(x["name"], x["title"], T - x["since"], x["what"]) for x in cost["lost"]], [
+            ("a", "Build , it all", 1200, "command"), ("a", "until curl -s http://localhost:8080/health | grep -q 'it is…", 900, "command"),
+            ("b", "a command", 700, "command"), ("a", "Run the API's tests", 59, "command"), ("a", "Run the tests", 58, "command")])
+        self.assertEqual([x["why"] for x in cost["lost"][1:4]], [
+            "\"until curl -s http://localhost:8080/health | grep -q 'it is…\", 15 minutes in, would have to start over",
+            "a command, 11 minutes in, would have to start over", '"Run the API\'s tests", under a minute in, would have to start over'])
+
+    def test_restart_check_reads_the_commands_and_agents_of_subagents(self):
+        rows = self.cost_world("a", status="busy", transcripts={"a": [
+            tool_use(T - 1500, "Agent", "t1", description="Check the build"), tool_use(T - 1500, "Agent", "t2"), tool_result(T - 1400, "t2")]})
+        folder = self.claude / "projects" / "-repo" / sid("0") / "subagents"
+        for path, lines in ((folder / "agent-1.jsonl", [tool_use(T - 1400, "Bash", "s1", command="make", description="Build in a subagent"),
+                                                        tool_result(T - 1400, "s1", backgroundTaskId="b1")]),
+                            (folder / "workflows" / "wf_1" / "agent-2.jsonl", [tool_use(T - 800, "Bash", "s2", command="make test", description="Test in one")]),
+                            (folder / "agent-3.jsonl", [tool_use(T - 9000, "Bash", "s3", command="make test", description="Long over")])):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("".join(json.dumps({**line, "isSidechain": True}) + "\n" for line in lines))
+        os.utime(folder / "agent-3.jsonl", (T - 9000, T - 9000))
+        self.runs(60001, 51000, 1400, 600, "make", "b1")
+        self.runs(60002, 51000, 790, 600, "make test", "x2")
+        cost = self.costs(rows)[0]
+        self.assertEqual([(x["what"], x["title"], T - x["since"]) for x in cost["lost"]], [
+            ("agent", "Check the build", 1500), ("command", "Build in a subagent", 1400), ("command", "Test in one", 790)],
+            "an agent in the foreground has no result yet")
+        self.assertEqual(cost["text"], 'real work is lost: the agent "Check the build", 25 minutes in, would have to start over (a), and 2 more; '
+                                       "1 session is cut off and carries on by itself (a)")
+
+    def test_restart_check_tells_work_from_what_waits_or_serves(self):
+        rows = self.cost_world("a", "b", transcripts={
+            "a": [tool_use(T - 3000, "Bash", "t1", command="npm start", description="Start the server"), tool_result(T - 3000, "t1", backgroundTaskId="b1"),
+                  tool_use(T - 3000, "Bash", "t2", command="npm test", description="Test"), tool_result(T - 3000, "t2", backgroundTaskId="b2")]})
+        self.runs(60001, 51000, 3000, 49, "npm start", "b1")  # 50 minutes old: 50 s of CPU is work, 49 s is not
+        self.runs(60002, 51000, 3000, 50, "npm test", "b2")
+        self.runs(60003, 51000, 20, 0, "sleep 600", "x3")  # its shell alone took 0.05 s
+        self.runs(60004, 51001, 3000, 3000, "tail -f log", None)  # a Monitor's shell writes to a pipe
+        cost, notes = self.costs(rows)
+        quiet = "stops (it uses next to no CPU: a wait, a server, or work done elsewhere)"
+        self.assertEqual([x["title"] for x in cost["lost"]], ["Test"])
+        self.assertEqual(notes, [f'a: "Start the server", 50 minutes old, {quiet}', f"a: a command, under a minute old, {quiet}",
+                                 'a: "Test", 50 minutes in, would have to start over'], "never a Monitor's: the restore has it armed again")
+        self.stdout_file.write_text(self.stdout_file.read_text().replace("60002 ", "60009 "))
+        self.assertEqual(self.costs(rows)[0]["lost"], [], "a shell that ended before its stdout was asked")
+
+    def test_restart_check_counts_what_the_asking_session_runs_but_not_its_turn(self):
+        rows = self.cost_world("me", "b", status="busy", transcripts={"me": [
+            tool_use(T - 700, "Agent", "t1", description="Look it up"), tool_result(T - 700, "t1", isAsync=True, agentId="a1"),
+            tool_use(T - 650, "Bash", "t2", command="make", description="Build"), tool_result(T - 650, "t2", backgroundTaskId="b2"),
+            tool_use(T - 5, "Bash", "t3", command="flowkit-capacity restart-check", description="Ask")]})
+        self.runs(60002, 51000, 650, 600, "make", "b2")
+        self.runs(60003, 51000, 5, 3, "flowkit-capacity restart-check", "x3")
+        with self.shells_file.open("a") as f:
+            f.write(f"{os.getpid()} 60103 00:01 0:02.00 python3 capacity.py restart-check\n")  # this very process
+        cost, notes = self.costs(rows, me=sid("0"))
+        self.assertEqual([(x["name"], x["title"]) for x in cost["lost"]], [("me", "Look it up"), ("me", "Build")],
+                         "not the command it runs in")
+        self.assertEqual([s["name"] for s in cost["cut"]], ["b"])
+        self.assertIn('me: "Build", 10 minutes in, would have to start over', notes)
+        self.assertEqual([s["name"] for s in self.costs(rows)[0]["cut"]], ["b", "me"], "asked from outside, both are cut off")
+
+    def test_the_cpu_of_a_command_counts_its_children_that_ended(self):
+        burn = f"{sys.executable} -c 'import time\nwhile time.process_time() < 0.6: pass'"
+        out = self.tmp / "tasks" / "b77.output"
+        out.parent.mkdir()
+        with open(out, "w") as f:
+            shell = subprocess.Popen(["sh", "-c", f"{burn}; echo over; sleep 30"], stdout=f, start_new_session=True)
+        self.addCleanup(lambda: (os.killpg(shell.pid, signal.SIGKILL), shell.wait()))
+        piped = subprocess.Popen(["sleep", "30"], stdout=subprocess.PIPE)
+        self.addCleanup(lambda: (piped.kill(), piped.wait(), piped.stdout.close()))
+        deadline = time.time() + 20
+        while "over" not in out.read_text() and time.time() < deadline:
+            time.sleep(0.05)
+        table = capacity.processes()
+        parent, age, used, command = table[shell.pid]
+        self.assertEqual((parent, command.split()[0]), (os.getpid(), "sh"))
+        self.assertLess(used, 0.5, "ps has its own time alone")
+        self.assertGreater(age, -1)
+        self.assertGreaterEqual(capacity.ended_cpu(shell.pid), 0.5)
+        self.assertEqual(capacity.ended_cpu(self.gone()), 0.0)
+        where = capacity.outputs([shell.pid, piped.pid, self.gone()])
+        self.assertEqual(sorted(where), sorted([shell.pid, piped.pid]), "one that ended is not in it")
+        self.assertEqual(capacity.TASK_OUTPUT.search(where[shell.pid]).group(1), "b77")
+        self.assertIsNone(capacity.TASK_OUTPUT.search(where[piped.pid]))
+
+    def test_ps_times_are_read_in_each_form(self):
+        self.assertEqual([capacity.ps_seconds(x) for x in ("00:07", "05:00", "02:05:54", "1-00:00:01", "820:12.34", "0:00,10")],
+                         [7, 300, 7554, 86401, 49212.34, 0.1])
+
+    def test_a_launch_in_no_queue_and_staged_devices_are_real_work(self):
+        rows = self.cost_world("a", "b")
+        ps, alive, queued = self.tmp / "ps.txt", self.sleeper(), self.sleeper()
+        state = self.claude / "capacity"
+        for sub in ("launching", "resources", "queue"):
+            (state / sub).mkdir(parents=True)
+        for pid, name in ((alive, "a-s2"), (queued, "a-s3")):
+            marker = state / "launching" / f"{pid}.json"
+            marker.write_text(json.dumps({"tree": "/w", "story": "", "name": name}))
+            os.utime(marker, (T - 40, T - 40))
+        (state / "queue" / "4.json").write_text(json.dumps({"story": "", "name": "a-s3", "flight": {"pid": queued, "at": T - 40}}))
+        ps.write_text("61001 python3 /x/bin/flowkit-spawn --name solo --single\n61002 python3 /x/bin/flowkit-spawn --from-queue 7 --name a-s4\n")
+        cost = self.costs(rows)[0]
+        self.assertEqual((cost["level"], [(x["name"], x["what"], x["since"]) for x in cost["lost"]]),
+                         ("work", [("a-s2", "launch", T - 40), ("solo", "launch", None)]), "one the queue holds is launched again")
+        self.assertEqual(cost["text"], "real work is lost: the launch, which is in no queue, would have to be started again (a-s2), and 1 more")
+        ps.write_text("")
+        (state / "launching" / f"{alive}.json").unlink()
+        self.story("demo.tests", "- login on the phone · !1 · ios · ready · \n")
+        lease = {"session": sid("1"), "name": "b", "story": "", "tree": "/w", "why": "take", "taken": T - 300, "purpose": "you", "phase": "ready",
+                 "readyAt": T - 200, "readyUntil": T + 900, "serves": [{"queue": "demo", "item": "login on the phone", "readyAt": T - 200}]}
+        for name in ("simulator", "backend"):
+            (state / "resources" / f"{name}.json").write_text(json.dumps(lease))
+        cost, notes = self.costs(rows)
+        self.assertEqual((cost["level"], [(x["name"], x["what"], x["title"], x["since"]) for x in cost["lost"]]),
+                         ("work", [("b", "staged", "login on the phone", T - 200)]), "once, whatever it holds")
+        self.assertEqual(cost["text"], "real work is lost: what is staged for your test (login on the phone) would have to be set up again (b)")
+        self.assertIn("b: what is staged for your test (login on the phone) would have to be set up again", notes)
+
+    def test_restart_check_says_who_needs_you_after_the_restart(self):
+        rows = self.cost_world("bg", "loose", "x-report", "fine", conf="")
+        rows[0]["kind"] = "background"
+        for n in (1, 2):
+            (self.claude / "sessions" / f"{51000 + n}.json").write_text(json.dumps({"sessionId": sid(str(n))}))
+        why = "capacity.conf names no restore_cmd"
+        self.assertEqual([(s["name"], s["why"]) for s in self.costs(rows)[0]["byHand"]], [
+            ("bg", "it runs in the background"), ("fine", why), ("loose", "it runs in no tmux pane")],
+            "a reporter does not: its story's next launch starts one")
+        self.conf.write_text("restore_cmd = /Users/me/bin/restore-sessions\n")
+        for row in rows:
+            row["status"] = "waiting"
+        cost = self.costs(rows)[0]
+        self.assertEqual(([s["name"] for s in cost["byHand"]], [(s["name"], s["what"]) for s in cost["cut"]], cost["level"]),
+                         (["bg", "loose"], [("fine", "question")], "cut"))
+        (self.claude / "sessions" / "51003.json").write_text('{"sessionId": ')  # Claude Code writes it in place
+        self.assertEqual([s["name"] for s in self.costs(rows)[0]["byHand"]], ["bg", "loose"], "a record met half-written claims nothing")
+        with mock.patch.object(capacity, "processes", return_value=None):
+            cost = self.costs(rows)[0]
+        self.assertEqual((cost["level"], cost["text"]), ("unknown", "not known (ps did not answer)"))
+
+    def test_the_cost_in_one_sentence(self):
+        who = lambda names, **more: [{"name": n, **more} for n in names]
+        lost = lambda what, title, minutes, name="demo-s2": {"name": name, "what": what, "title": title, "since": T - minutes * 60}
+
+        def said(cut=(), work=(), by_hand=()):
+            for x in work:
+                x["why"] = capacity.lost_words(x, T)
+            heavy = [x for x in work if T - x["since"] >= capacity.LOST_AFTER]
+            return capacity.cost_text(heavy, list(cut), list(work), list(by_hand), T)
+        turn, asks, suite = who("abc", what="turn"), who("d", what="question"), lost("command", "Run the E2E suite", 40)
+        for sentence, given in {
+            "nothing is lost": {},
+            "3 sessions are cut off and carry on by themselves (a, b, c)": {"cut": turn},
+            "1 session is cut off and carries on by itself (a)": {"cut": turn[:1]},
+            "3 sessions are cut off and carry on by themselves (a, b, c); 1 loses its open question (d); 2 need you after it (e, f)":
+                {"cut": turn + asks, "by_hand": who("ef")},
+            "1 session loses its open question (d)": {"cut": asks},
+            "2 sessions lose their open questions (d, e)": {"cut": who("de", what="question")},
+            "1 session needs you after it (e)": {"by_hand": who("e")},
+            "7 sessions need you after it (e, f, g, h, i and 2 more)": {"by_hand": who("efghijk")},
+            'real work is lost: "Run the E2E suite", 40 minutes in, would have to start over (demo-s2)': {"work": [suite]},
+            'real work is lost: "Run the E2E suite", 40 minutes in, would have to start over (demo-s2), and 2 more; '
+            "3 sessions are cut off and carry on by themselves (a, b, c); 2 commands under 10 minutes old start over":
+                {"cut": turn, "work": [suite, lost("agent", "Review", 12), lost("command", "x", 10), lost("command", "y", 9), lost("command", "z", 0)]},
+            "1 command under 10 minutes old starts over": {"work": [lost("command", "x", 9)]},
+            "2 commands, 1 agent and 1 workflow under 10 minutes old start over":
+                {"work": [lost("command", "x", 9), lost("agent", "x", 8), lost("workflow", "x", 7), lost("command", "x", 6)]},
+            "real work is lost: an agent, 3 hours in, would have to start over (a-coord)": {"work": [lost("agent", "an agent", 200, "a-coord")]},
+        }.items():
+            self.assertEqual(said(**given), sentence)
+        self.assertEqual([capacity.lasted(s) for s in (0, 59, 60, 7199, 7200, 86400)],
+                         ["under a minute", "under a minute", "1 minute", "119 minutes", "2 hours", "24 hours"])
 
     def sessions_world(self):
         """Six live sessions for the tick's pass: coord-1's and slice-1's turns are over with only
@@ -4362,10 +4700,8 @@ class Capacity(unittest.TestCase):
         bg-1 runs in the background and idle-1 is idle; each with Claude Code's record of its process,
         and the shells each runs (a Monitor's, a background command's)."""
         self.restart_env()
-        self.shells_file = self.tmp / "shells.txt"
-        self.shells_file.write_text("".join(f"{60000 + i} {pid} /bin/zsh -c source {SNAPSHOT} && eval 'watch'\n"
-                                            for i, pid in enumerate((52001, 52002, 52003, 52003, 52004))))
-        os.environ["FLOWKIT_CAPACITY_SHELLS"] = str(self.shells_file)
+        for i, pid in enumerate((52001, 52002, 52003, 52003, 52004)):
+            self.runs(60000 + i, pid, 500, 1, "watch", None)
         (self.claude / "sessions").mkdir()
         folder = self.claude / "projects" / "-repo"
         folder.mkdir(parents=True)
@@ -4412,7 +4748,7 @@ class Capacity(unittest.TestCase):
         with mock.patch.object(capacity.transcript_reader(), "since", side_effect=AssertionError("read")):
             again = capacity.pass_running(rows, T + 15)
         self.assertEqual(again["background"]["52001"]["work"], [["monitor", "kept", None, None]], "its record as it was: no read")
-        self.shells_file.write_text(self.shells_file.read_text() + f"61009 52001 /bin/zsh -c source {SNAPSHOT} && eval 'make test'\n")
+        self.runs(61009, 52001, 60, 1, "make test", "b9")
         self.assertEqual(capacity.pass_running(rows, T + 20)["background"]["52001"]["watches"], [],
                          "a second shell beside its one Monitor, a subagent's command: work")
         self.record(52001, sid("c"), "shell", 53501)
