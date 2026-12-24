@@ -605,7 +605,7 @@ class State(Case):
         self.assertEqual(self.b.kept(), {"sessions": {}, "places": {}}, "no file")
         entry = self.b.register(SID, "tmux", "%7", "my-story", pid=os.getpid())
         self.assertEqual(entry, {"backend": "tmux", "place": "%7", "story": "my-story", "adhoc": False, "pid": os.getpid(),
-                                 "at": entry["at"]})
+                                 "at": entry["at"], "config": None})
         self.assertAlmostEqual(entry["at"], time.time(), delta=5)
         self.assertEqual((self.b.registered("tmux", "%7"), self.b.registered("tmux", "%8"), self.b.registered("background", "%7")),
                          (entry, None, None))
@@ -720,7 +720,7 @@ class State(Case):
         self.b.register("in-the-pane", "tmux", "%7", "st", pid=os.getpid())
         entry = self.b.register("thread-1", "remote", "thread-1", pid=os.getpid(), workspace="notes")
         self.assertEqual(entry, {"backend": "remote", "place": "thread-1", "story": "", "adhoc": False, "pid": os.getpid(),
-                                 "at": entry["at"], "workspace": "notes"})
+                                 "at": entry["at"], "config": None, "workspace": "notes"})
         self.b.register("thread-2", "remote", "thread-2", pid=os.getpid())
         self.assertEqual(sorted(self.sessions()), ["in-the-pane", "thread-1", "thread-2"], "two threads of one bridge, and its pane's own")
         self.assertEqual((self.b.registered("remote", "thread-1"), self.b.registered("tmux", "thread-1")), (entry, None))
