@@ -1417,7 +1417,9 @@ What to expect: ten seconds; the run goes on by itself.
 STEP
 ```
 
-The step is a FOR ME step as a close writes one: its one line, then the four labelled lines. `need`
+The step is a FOR ME step as a close writes one: its one line, then the four labelled lines (a line
+that begins with a number is a step of its own for that reader, so what a part lists goes on the part's
+line). `need`
 appends one line to the story's file, `> need <session> · <time> · <session id> · <the step>`, under
 no heading (a `## <session> · <time>` section is that session's close: its slot, its devices and a
 start it holds would go), and keeps what the session waits for in
@@ -1446,8 +1448,10 @@ Your Done reaches it. `flowkit-start done <step>` with the step's key or its id,
 button runs, ticks the step and types `Done by me: "<its one line>"` into the session, with your answer
 after it where `--answer <one line>` gave one, and the session goes on. A session that takes no line now
 (it asks something, a line half typed stands in its box) is not told and the step stays open; the command
-says why ([docs/extending.md](../../docs/extending.md#flowkit-start-a-start-by-a-program)). A tick by any
-other road, a drop, or a Final report that leaves the step out reaches the session within a minute, from
+says why ([docs/extending.md](../../docs/extending.md#flowkit-start-a-start-by-a-program)). Where the line
+cannot go in at once (its terminal gave no answer, or it works in the background) the step stays ticked and
+the tick types the same line, your answer in it, within a minute or as soon as the session takes one. A tick
+by any other road, a drop, or a Final report that leaves the step out reaches the session within a minute, from
 the tick, as a line of flowkit's. Nothing takes the step off by itself: a prompt you type into the
 session meanwhile comes to it with one line that names the open to-do and how to mark it done, since what
 you wrote may be about something else. A session that marks another one's to-do done (a coordinator that
@@ -1459,8 +1463,8 @@ the same words again, now ended in `Starts:` (the same step, the same key; one t
 listed again). What ends is the wait: at the step's tick, at that session's close, or when the
 session is gone. The session holds its slot and its devices meanwhile as any idle session does, so
 the wait has an end: 20 minutes after the later of the to-do's writing and the session's last turn
-end, and at once when you go away, the tick types one line into the session, once it is idle,
-telling it to close with the step under FOR ME, ended in `Starts: <next session>`; your Done then
+end, and at once while you are away and typed nothing to it in the last five minutes, the tick types one
+line into the session, once it is at its prompt (idle, or with a Monitor of its own running), telling it to close with the step under FOR ME, ended in `Starts: <next session>`; your Done then
 starts that session. While a test of yours is on the devices it holds, ready for you or under way, the 20
 minutes do not count: a close would take them from you. The line opens with `flowkit: `, so it never
 counts as your word.
@@ -1483,8 +1487,9 @@ so nothing stops it.
 hook keeps since when the session sits at its prompt, and the first 600 characters of its last reply, in
 `~/.claude/flowkit/stopped/<session id>.json`, readable by you alone: `since` (the end of its first turn
 after the last line you or another session sent it), `at` (its newest turn's end), both in epoch seconds,
-and `words`. A line you or a session sends it takes the file away, and so does a question you answer; a
-task's notice and a line of flowkit's leave it, so a session that a finished build woke still says since
+and `words`. A line you or a session sends it takes the file away, and so do a question you answer and
+the line that tells it of a Done, a tick or a drop of the to-do it waits for; a task's notice and any other
+line of flowkit's leave it, so a session that a finished build woke still says since
 when it waits. The board shows such a session with its last words in grey, with no sound, and its export
 has `stoppedAt` and `lastWords` (the board README). The file goes 30 days after the session's last turn.
 
