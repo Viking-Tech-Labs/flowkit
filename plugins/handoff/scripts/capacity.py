@@ -15,6 +15,7 @@ import importlib.util
 import json
 import math
 import os
+import pwd
 import re
 import shlex
 import signal
@@ -131,6 +132,8 @@ LAUNCH_ABOUT = "FLOWKIT_LAUNCH_ABOUT"  # what a queued launch's task is for, for
 LAUNCH_ASKED = "FLOWKIT_LAUNCH_ASKED"  # who asked for a queued launch, for its `> asked` line: the same
 COORDINATOR = re.compile(r"^Coordinator: (\S+)", re.M)  # a coordination board names its coordinator
 COORD_NAME = re.compile(r"(?:^|-)coord(?:inator)?(?:-\d+)?$")  # coord-1, story-coord, story-coordinator
+CONSOLE = re.compile(r"^(\S+) +console +(\w+ \w+ +\d+ \d+ \d+:\d+) +(?:- (\S+))?", re.M)  # a login at the screen, as `last -y` lists it on
+# macOS: who, when it began, and its end: a time, `shutdown`, `crash` or none yet
 SECTION = re.compile(r"^\[(.+)\]$")
 RESOURCE = re.compile(r"^resource\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*=\s*(.*)$")
 SETTING = re.compile(r"^([a-z_]+)\s*=\s*(\S+)$")
@@ -2947,15 +2950,15 @@ def boot_id():
 
 
 def system_build():
-    """The system's build, which an update changes: `sysctl -n kern.osversion` (macOS), else the
-    kernel's release (Linux). FLOWKIT_CAPACITY_OS stands in for it in tests."""
+    """The system's build, which an update changes: `sysctl -n kern.osversion` (macOS; None when it does not
+    answer), else the kernel's release (Linux). FLOWKIT_CAPACITY_OS stands in for it in tests."""
     if os.environ.get("FLOWKIT_CAPACITY_OS"):
         return os.environ["FLOWKIT_CAPACITY_OS"]
     with contextlib.suppress(OSError, subprocess.SubprocessError):
         out = subprocess.run(["sysctl", "-n", "kern.osversion"], capture_output=True, text=True, timeout=5).stdout.strip()
         if out:
             return out
-    return os.uname().release
+    return None if sys.platform == "darwin" else os.uname().release
 
 
 def read_hold():
@@ -2998,15 +3001,19 @@ def hold_ends(hold):
 def void_hold(t):
     """The drain's first step, which the tick runs: a restart hold set before the last boot, or past its
     `until`, is removed, under the lock (left for the next tick without it), and logged as
-    `restart-hold` void or expired."""
+    `restart-hold` void or expired. One from before the boot stays until running.json is of this boot: the pass
+    that turns it reads there whether the restart was prepared (prepared())."""
     path = state_dir() / "restart-hold"
     if not path.exists() or restart_hold(t):
         return
     with lock(1) as got:
         if got and path.exists() and not restart_hold(t):
-            at, boot = read_hold()["at"], booted()
+            boot = booted()
+            void = boot is not None and read_hold()["at"] < boot
+            if void and read_running().get("bootId") not in (None, boot_id()):
+                return
             path.unlink(missing_ok=True)
-            log("restart-hold", t, state="void" if boot is not None and at < boot else "expired", boot=boot)
+            log("restart-hold", t, state="void" if void else "expired", boot=boot)
 
 
 def hold_restart(rows, on, me, t=None, minutes=None, keep=HOLD_KEEP):
@@ -3804,6 +3811,42 @@ def pass_running(rows, t):
     return data
 
 
+def prepared(old, boot):
+    """Whether the user had got ready for the restart between the last pass of running.json `old` and the boot at
+    `boot`: a restart hold with a limit was set in that pass's boot and not over at it, and the login before the
+    boot ended in order (login_ended()) or the system has another build now, since an update starts the record
+    of logins anew. What cannot be read is a no: the user presses then, as after a crash."""
+    hold = read_hold() or {}
+    try:
+        stood = hold["limit"] and hold["bootId"] and hold["bootId"] == old.get("bootId") and hold["until"] > old["at"]
+    except (KeyError, TypeError):
+        return False
+    if not stood:
+        return False
+    build = system_build()
+    return bool(build and hold.get("os")) and build != hold["os"] or login_ended(boot)
+
+
+def login_ended(boot):
+    """Whether the user's last login at the screen before the boot at `boot` ended in order: the newest of `LC_ALL=C last
+    -y` (macOS) that began before the boot's own minute, since it tells whole minutes, has a time or `shutdown`
+    as its end, not `crash`. False when nothing says so. FLOWKIT_CAPACITY_LAST names a file whose text stands
+    in for its answer in tests."""
+    try:
+        if os.environ.get("FLOWKIT_CAPACITY_LAST"):
+            text = Path(os.environ["FLOWKIT_CAPACITY_LAST"]).read_text()
+        else:
+            text = subprocess.run(["last", "-y"], stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
+                                  timeout=5, env={**os.environ, "LC_ALL": "C"}).stdout
+        me = pwd.getpwuid(os.getuid()).pw_name
+        for who, began, end in CONSOLE.findall(text):
+            if who == me and time.mktime(time.strptime(began, "%a %b %d %Y %H:%M")) + 60 <= boot:
+                return end not in ("", "crash")
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        pass
+    return False
+
+
 def turned(old, ident, boot, live, t):
     """running.json's `gone`, `before` and `back` as a pass at `t` writes them after the file `old`,
     with `live` the rows of the sessions in a terminal now. In the same boot, a session that left
@@ -3814,7 +3857,8 @@ def turned(old, ident, boot, live, t):
     each old one `carried` (it did not run just before this boot); each with its `role` (role_of(), by
     the story files and boards as they are now; a carried one keeps the role its own turn gave it) and
     `story` (a slice's, else None); `gone` and `back` start empty; `before.turned` is `t`, the first
-    pass of the boot, which the restart hold after a boot counts from (boot_hold). Either way `back`
+    pass of the boot, which the restart hold after a boot counts from (boot_hold), and `before.prepared` whether the
+    user had got ready for it (prepared()). Either way `back`
     ({id: the id it runs as}) takes the `before` sessions that run now (returned()). A reader that
     finds the file of an older boot applies the same turn (running_read())."""
     prior = old.get("before") if isinstance(old.get("before"), dict) else None
@@ -3833,7 +3877,7 @@ def turned(old, ident, boot, live, t):
             if s.get("role") is None:
                 s["role"] = role_of(s.get("name"), members, coords)
                 s["story"] = members.get(s.get("name")) if s["role"] == "slice" else None
-        prior, back, gone = {"at": old.get("at"), "turned": t, "sessions": list(sessions.values())}, {}, []
+        prior, back, gone = {"at": old.get("at"), "turned": t, "prepared": prepared(old, boot), "sessions": list(sessions.values())}, {}, []
     else:
         ids = {r["sessionId"] for r in live}
         gone = [s for s in last if s["id"] not in ids and t - (s.get("seen") or 0) <= GONE]
