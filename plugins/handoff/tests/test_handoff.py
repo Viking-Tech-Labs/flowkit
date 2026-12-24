@@ -7027,6 +7027,9 @@ esac
         self.session(status="busy")
         self.assertEqual(self.handoff("needs-pass").stdout, "", "at work: never told mid-turn")
         self.session(status="idle")
+        self.lease_put(self.SID, phase="testing")
+        self.assertEqual((self.handoff("needs-pass").stdout, typed()), ("", ""), "the user tests on what it holds: a close would take it")
+        self.lease_put(self.SID)
         self.assertEqual(self.handoff("needs-pass").stdout, "need s4: told to close\n")
         self.assertIn("flowkit: your to-do 'Tap Allow' waits and nobody marked it done in 20 minutes: close now (/handoff:close)", typed())
         self.assertIn("nudged", json.loads((needs / f"{self.SID}.json").read_text()))
@@ -7250,6 +7253,12 @@ esac
     NET_REPLY = ("The build is ready and waits for the phone.\n\n**DONE**\n- built\n\n**FOR ME**\n1. Unlock the phone, then say so "
                  "here. It needs your hands.\n\n**OPEN**\n- nothing\n")
 
+    def lease_put(self, sid, **more):
+        """The device `phone` held by the session `sid`, as capacity.py keeps a hold."""
+        path = self.tmp / "claude" / "capacity" / "resources" / "phone.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"session": sid, "name": "x", "taken": time.time() - 3600, **more}))
+
     def net_setup(self, story=None, **session):
         """need_setup's live session st-s1, launched into the story st and at work since then, its hooks its own."""
         self.need_setup(**({} if story is None else {"story": story}))
@@ -7329,6 +7338,12 @@ esac
         kept = self.tmp / "claude" / "flowkit" / "sessions.json"
         kept.write_text(json.dumps({"sessions": {self.NEED_SID: {"role": "coordinator"}}, "places": {}}))
         self.assertIsNone(self.turn_ends(), "a coordinator, whatever story names it")
+        kept.unlink()
+        for what, lease, stops in (("under way", {"phase": "testing"}, False), ("ready for them", {"phase": "ready", "readyUntil": time.time() + 600}, False),
+                                   ("never started", {"phase": "ready", "readyUntil": time.time() - 600}, True), ("still prepared", {}, True),
+                                   ("another session's", {"phase": "testing", "session": "0b"}, True)):
+            self.lease_put(self.NEED_SID, **lease)
+            self.assertEqual(self.turn_ends() is not None, stops, f"a test of theirs on its devices, {what}")
 
     def test_net_tells_a_session_to_close_while_the_user_is_away(self):
         self.net_setup()

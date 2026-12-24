@@ -1461,7 +1461,9 @@ session is gone. The session holds its slot and its devices meanwhile as any idl
 the wait has an end: 20 minutes after the later of the to-do's writing and the session's last turn
 end, and at once when you go away, the tick types one line into the session, once it is idle,
 telling it to close with the step under FOR ME, ended in `Starts: <next session>`; your Done then
-starts that session. The line opens with `flowkit: `, so it never counts as your word.
+starts that session. While a test of yours is on the devices it holds, ready for you or under way, the 20
+minutes do not count: a close would take them from you. The line opens with `flowkit: `, so it never
+counts as your word.
 
 **A step left in a reply.** A session that asks you for something in its reply alone is stopped once.
 Where the reply lists a step under FOR ME that its story does not list (by its words), the Stop hook
@@ -1472,9 +1474,10 @@ turn is stopped once: a session that finds it was no step for you, or that your 
 words, ends the turn as it is. The reply is read as a close's FOR ME is, its heading plain, in `**` or a
 Markdown one, and a line that says Nothing, whatever follows, is no step. Only a session of a story is
 stopped (the story whose newest close or `> launched` line names it, as the board files it), and never
-one that runs a close or has closed since its launch, one that waits for a to-do already, a reporter, a
-session with a role, one whose name is not one word, or a subagent. A turn you interrupt ends with no
-Stop hook, so nothing stops it.
+one that runs a close or has closed since its launch, one that waits for a to-do already, one with a test
+of yours on its devices (ready for you or under way: the test's line has told you), a reporter, a session
+with a role, one whose name is not one word, or a subagent. A turn you interrupt ends with no Stop hook,
+so nothing stops it.
 
 **A session that just stopped.** A question in plain words rings for nobody. At every other turn end the
 hook keeps since when the session sits at its prompt, and the first 600 characters of its last reply, in
