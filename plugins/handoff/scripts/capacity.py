@@ -27,7 +27,7 @@ import threading
 import time
 import unicodedata
 import zlib
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 DEFAULTS = {"slots": 3, "slice_minutes": 50, "coordinator_growth": 300_000, "stop_minutes": 20, "wait_minutes": 120}
@@ -74,6 +74,10 @@ RESTORE_WAIT = 10  # seconds the restore check has before its process group goes
 RESTORE_KEEP = 60  # seconds its answer is kept: a page that asks restart-check again and again runs it once a minute
 RESTORE_LINES = 10  # the most lines of its output restart-check takes, each cut to RESTORE_WIDTH
 RESTORE_WIDTH = 200
+UPDATES = "/Library/Preferences/com.apple.SoftwareUpdate.plist"  # macOS's record of the updates that wait, which every user may read
+REBOOT_REQUIRED = "/var/run/reboot-required"  # what Debian's and Ubuntu's package tools leave when an update waits for a restart
+REASONS_VERSION = 1  # restart-reasons.json's schema; the board reads it, its tests/fixtures/restart-reasons.ts shows it
+REASONS_EVERY = 10 * 60  # seconds between two looks of the tick's pass at whether a restart is needed
 RUNNING_VERSION = 1  # running.json's schema; the board and backend.watches() read it, the board's tests/fixtures/running.ts shows it
 WATCHES = ("monitor", "cron", "wakeup")  # background work that only waits for something: no work of the session's
 GONE = 10 * 60  # seconds a session that left `running` stays in `gone`: a shutdown that ends it before the last pass loses none
@@ -143,8 +147,9 @@ SETTING = re.compile(r"^([a-z_]+)\s*=\s*(\S+)$")
 CHECK = re.compile(r"^check\s*=\s*(.+)$")  # a repo's own answer for the watches on its MRs (watch.py)
 FORGE_CLI = re.compile(r"^(glab|gh)\s*=\s*(.+)$")  # the CLI the watch poller asks a forge through about a request no watch looks at
 FORGE_HOSTS = re.compile(r"^forge_hosts\s*=\s*(.+)$")  # the hosts it asks so beside gitlab.com and github.com (watch.py, forge_tools)
-RESTORE = re.compile(r"^\s*(restore_check|restore_cmd|save_cmd)\s*=\s*(\S.*?)\s*$")  # the user's commands for tmux's save (restart-check's),
-# for the sessions a restart stopped (`restore`'s) and to save tmux now (save_tmux()), each read raw: its `#` stays
+RESTORE = re.compile(r"^\s*(restore_check|restore_cmd|save_cmd|reason_cmd)\s*=\s*(\S.*?)\s*$")  # the user's commands for tmux's save
+# (restart-check's), for the sessions a restart stopped (`restore`'s), to save tmux now (save_tmux()) and for why a restart is
+# needed (own_reasons()), each read raw: its `#` stays
 ESCAPES = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[ -/]*[0-~])")  # a terminal's sequences:
 # CSI (a colour, a cursor move), OSC to BEL or ST (a title, a link) and the other ESC ones (a charset)
 AUDIT = re.compile(r"^audit\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*=\s*(.+)$")  # a resource's commands, for the audit hook
@@ -2964,6 +2969,16 @@ def system_build():
     return None if sys.platform == "darwin" else os.uname().release
 
 
+def system_version():
+    """macOS's version, `27.2.1`: `sysctl -n kern.osproductversion`; "" when it does not answer.
+    FLOWKIT_CAPACITY_VERSION stands in for it in tests."""
+    if os.environ.get("FLOWKIT_CAPACITY_VERSION"):
+        return os.environ["FLOWKIT_CAPACITY_VERSION"]
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        return subprocess.run(["sysctl", "-n", "kern.osproductversion"], capture_output=True, text=True, timeout=5).stdout.strip()
+    return ""
+
+
 def read_hold():
     """capacity/restart-hold as it is written, whether it still counts or not; None without one. A file
     that does not parse counts from its own time."""
@@ -3124,8 +3139,9 @@ def restart_check(rows, me, t=None):
     last turn ended and that has background work open waits for nothing: the work is its note.
     What a restart costs now, whatever the verdict, is `cost` (restart_cost()), and its sentence a
     note from: "cost"; there the asking session's commands and agents count too, its turn does not.
+    Why a restart is needed is `reasons`, as the tick's pass last wrote them (pass_reasons()): never in the verdict.
     Returns {version, at, verdict (safe, after, or unknown when `claude agents` did not answer),
-    until (after's latest wait), hold, cost, sessions, notes}."""
+    until (after's latest wait), hold, cost, sessions, notes, reasons}."""
     return restart_look(rows, me, now() if t is None else t)[0]
 
 
@@ -3257,7 +3273,8 @@ def restart_look(rows, me, t):
     waits += [x for x in cost["lost"] if x["what"] != "staged" and (x["since"] is None or t - x["since"] < HOLD_WAITS)]
     return {"version": RESTART_VERSION, "at": t, "verdict": verdict,
             "until": max([x["until"] for x in due if x["until"]] or [t]) if verdict == "after" else None,
-            "hold": hold, "cost": cost, "sessions": sorted(found, key=lambda row: row["name"]), "notes": notes}, \
+            "hold": hold, "cost": cost, "sessions": sorted(found, key=lambda row: row["name"]), "notes": notes,
+            "reasons": read_reasons(boot_id()).get("reasons", [])}, \
         [{k: x[k] for k in ("name", "sessionId", "what", "since")} for x in waits]
 
 
@@ -3627,24 +3644,7 @@ def restore_reasons(command, t):
     except (OSError, ValueError, KeyError, TypeError):
         answer = None
     if answer is None:
-        answer = {"command": command, "at": t, "code": None, "lines": [], "why": ""}
-        try:
-            proc = subprocess.Popen(command, shell=True, start_new_session=True, cwd=str(Path.home()),
-                                    env={**os.environ, OWN_MARK: "restore_check"}, stdin=subprocess.DEVNULL,
-                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
-            try:
-                out, err = proc.communicate(timeout=RESTORE_WAIT)
-                answer.update(code=proc.returncode, lines=out.splitlines(), why=(err.strip().splitlines() or [""])[-1])
-            except subprocess.TimeoutExpired:
-                with contextlib.suppress(OSError):
-                    os.killpg(proc.pid, signal.SIGKILL)
-                with contextlib.suppress(subprocess.TimeoutExpired, OSError, ValueError):
-                    proc.communicate(timeout=2)  # a child that left the group and holds the pipes is not waited for
-                answer["why"] = f"it did not answer in {RESTORE_WAIT} s"
-        except OSError as e:
-            answer["why"] = str(e)
-        answer["lines"] = [" ".join(line.split())[:RESTORE_WIDTH] for line in answer["lines"] if line.strip()][:RESTORE_LINES]
-        answer["why"] = " ".join(answer["why"].split())[:RESTORE_WIDTH]
+        answer = {"command": command, "at": t, **run_check(command, "restore_check")}
         with contextlib.suppress(OSError):
             kept.parent.mkdir(parents=True, exist_ok=True)
             fresh = kept.with_name(f".restore-check.{os.getpid()}")
@@ -3658,9 +3658,108 @@ def restore_reasons(command, t):
     return [said("step", f"the restore check failed: {why}")]
 
 
+def run_check(command, own):
+    """restore_check or reason_cmd (`own`, named so in OWN_MARK) through the shell from the home folder: {code, lines,
+    why}. After RESTORE_WAIT its process group goes and code is None. lines are its output's first, why its last
+    error line."""
+    ran = {"code": None, "lines": [], "why": ""}
+    try:
+        proc = subprocess.Popen(command, shell=True, start_new_session=True, cwd=str(Path.home()),
+                                env={**os.environ, OWN_MARK: own}, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
+        try:
+            out, err = proc.communicate(timeout=RESTORE_WAIT)
+            ran.update(code=proc.returncode, lines=out.splitlines(), why=(err.strip().splitlines() or [""])[-1])
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(OSError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            with contextlib.suppress(subprocess.TimeoutExpired, OSError, ValueError):
+                proc.communicate(timeout=2)  # a child that left the group and holds the pipes is not waited for
+            ran["why"] = f"it did not answer in {RESTORE_WAIT} s"
+    except OSError as e:
+        ran["why"] = str(e)
+    ran["lines"] = [" ".join(line.split())[:RESTORE_WIDTH] for line in ran["lines"] if line.strip()][:RESTORE_LINES]
+    ran["why"] = " ".join(ran["why"].split())[:RESTORE_WIDTH]
+    return ran
+
+
+def waiting_updates():
+    """flowkit's own reasons for a restart, `kind` `update`: on macOS each update in its record (UPDATES) that is the
+    system's own (`MobileSoftwareUpdate`: no other program's) and newer than this system, `since` its first offer,
+    None where the record has none; elsewhere REBOOT_REQUIRED, `since` its time. What cannot be read is no reason.
+    FLOWKIT_CAPACITY_UPDATES names a file that stands in for either in tests."""
+    record = Path(os.environ.get("FLOWKIT_CAPACITY_UPDATES") or (UPDATES if sys.platform == "darwin" else REBOOT_REQUIRED))
+    found = {}
+    try:
+        if sys.platform != "darwin":
+            return [{"kind": "update", "why": f"an update waits for a restart ({REBOOT_REQUIRED})", "since": record.stat().st_mtime}]
+        import plistlib
+        data = plistlib.loads(record.read_bytes())
+        here, offers = version_of(system_version()), data.get("FirstOfferDateDictionary") or {}
+        for update in data["RecommendedUpdates"]:
+            version = version_of(update.get("Display Version"))
+            if update.get("MobileSoftwareUpdate") and version and here and version > here:
+                first = offers.get(update.get("Product Key"))  # in UTC, with no zone
+                found.setdefault(f"macOS {update['Display Version']} waits in Software Update",
+                                 first.replace(tzinfo=timezone.utc).timestamp() if isinstance(first, datetime) else None)
+    except Exception:  # a record of another shape raises what it will
+        return []
+    return [{"kind": "update", "why": why, "since": since} for why, since in found.items()]
+
+
+def version_of(text):
+    """`27.3.1` as the numbers it is compared by, `27.3` as those of 27.3.0; None for what is no version."""
+    m = re.match(r"(\d+)(?:\.(\d+))?(?:\.(\d+))?", str(text))
+    return m and tuple(int(n or 0) for n in m.groups())
+
+
+def own_reasons(command, old, t):
+    """The user's own reasons for a restart, `kind` `own`: each line that capacity.conf's reason_cmd (`command`,
+    run_check()) prints at exit 0, `since` the look that first had these words, by the `old` ones of the last look. One
+    that fails claims nothing and leaves a line in the log."""
+    ran = run_check(command, "reason_cmd")
+    if ran["code"] != 0:
+        log("restart-reasons", t, code=ran["code"], why=ran["why"])
+        return []
+    since = {x["why"]: x["since"] for x in old}
+    return [{"kind": "own", "why": line, "since": since.get(line, t)} for line in dict.fromkeys(ran["lines"])]
+
+
+def read_reasons(ident):
+    """capacity/restart-reasons.json as the last look in the boot `ident` wrote it, {} without one of this version:
+    one of another boot counts for nothing."""
+    try:
+        data = json.loads((state_dir() / "restart-reasons.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) and data.get("version") == REASONS_VERSION and data.get("bootId") == ident else {}
+
+
+def pass_reasons():
+    """What the tick's pass does for why a restart is needed: capacity/restart-reasons.json, {version, at, bootId,
+    reasons}, each {kind, why, since}, written at the first pass of a boot and every REASONS_EVERY after; none with the
+    boot's id unknown. It is written twice: under the lock, which makes this look the only one, with waiting_updates()
+    and the user's own as the last look had them, then, the lock given back, with what reason_cmd says now."""
+    t, ident = now(), boot_id()
+    fresh = lambda data: 0 <= t - data.get("at", 0) < REASONS_EVERY
+    if ident is None or fresh(read_reasons(ident)):
+        return
+    command, updates = load_config().get("reason_cmd"), waiting_updates()
+    write = lambda own: write_json(state_dir() / "restart-reasons.json",
+                                   {"version": REASONS_VERSION, "at": t, "bootId": ident, "reasons": updates + own})
+    with lock(1) as got:
+        last = read_reasons(ident)
+        if not got or fresh(last):
+            return
+        own = [x for x in last.get("reasons", []) if command and x["kind"] == "own"]
+        write(own)
+    if command:
+        write(own_reasons(command, own, t))
+
+
 def restart_lines(data):
     """restart-check's text: the cost's sentence, then each wait (the soonest first), step and note,
-    once each."""
+    once each, and why a restart is needed."""
     reasons = [x for row in data["sessions"] for x in row["reasons"]] + [x for x in data["notes"] if x.get("from") != "cost"]
     order = sorted((x for x in reasons if x["kind"] == "wait"), key=lambda x: x["until"] or 0)
     order += [x for x in reasons if x["kind"] == "step"] + [x for x in reasons if x["kind"] == "note"]
@@ -3668,7 +3767,8 @@ def restart_lines(data):
     for x in order:
         if (x["kind"], x["why"]) not in said:
             said.append((x["kind"], x["why"]))
-    return [f"Restart: {data['cost']['text']}", *(f"{kind} · {why}" for kind, why in said)]
+    return [f"Restart: {data['cost']['text']}", *(f"{kind} · {why}" for kind, why in said),
+            *(f"reason · {x['why']}" for x in data["reasons"])]
 
 
 def running_path():
@@ -5505,7 +5605,8 @@ def main(argv=None):
     sub.add_parser("idle", help="the minute pass: keep the clock of what is staged for the user's test, and stop a resource "
                    "with a `stop` line that sat free for its minutes")
     sub.add_parser("running", help="the tick's pass: which sessions in a terminal only keep a watch, and which ran "
-                   "before the last restart; it moves a restart hold with --minutes on, and starts the restore after that restart")
+                   "before the last restart; it moves a restart hold with --minutes on, starts the restore after that restart, and "
+                   "looks every ten minutes whether a restart is needed")
     p = sub.add_parser("restore", help="bring back the sessions that ran before the last restart, by capacity.conf's "
                        "restore_cmd: exit 0 all back, nothing to bring back or started, 22 not all, 23 not run, 24 unknown, "
                        "25 declined")
@@ -5589,6 +5690,7 @@ def main(argv=None):
         restore_prepared(pass_running(rows, now()), rows)
         pass_hold(rows)
         look_logins(rows)
+        pass_reasons()
         return 0
     if args.cmd == "restore":
         code, data = restore(rows, args.detach)
