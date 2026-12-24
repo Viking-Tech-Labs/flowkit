@@ -1801,6 +1801,17 @@ until a release's notes say they stay, and while they do `version` does not coun
   session with one gets neither a line box nor Stop: `flowkit-session tell` and `stop` refuse it on
   the same rule. Every case is one of `plugins/handoff/tests/fixtures/closed.json`, which the
   board's tests read too.
+- `stoppedAt` and `lastWords` on every session in `stories[].sessions` (new in board 0.30.0, not yet
+  stable), with `handoff` 0.55.0: a task's session that sits at its prompt with nobody told of it. Since
+  when, epoch milliseconds (the end of its first turn after the last line you or another session sent it: a
+  turn that a notice or a line of flowkit's started does not move it), and the start of its last reply, at
+  most 600 characters, cut with `…`, line breaks kept, `null` where it has said nothing. Both are `null`
+  while the session works or asks, once it has closed since its launch, while it has a `limit` or a
+  `refused` or a step's `neededBy` names it, for the story's reporter, and for a session whose hooks are
+  older. No card state and no `needsYou` item comes of it, and how long is long enough to show it is the
+  reader's: the board's Pane takes ten minutes. They come from `~/.claude/flowkit/stopped/<session
+  id>.json`, which `handoff`'s hooks alone write (its README, "A to-do mid-run"); read the export, not
+  the file.
 - `handovers` (new in board 0.11.0, not yet stable), with `handoff` 0.32.0: what you handed a
   session through `flowkit-session hand`, one object each for 7 days from its `at`, whatever its
   state, the open ones first, then by `at`, oldest first: `id`, `at` (epoch milliseconds),

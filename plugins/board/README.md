@@ -56,6 +56,13 @@ line to run in a shell of your own. The start is noted as made by the session th
 `[ ]` and the text tick alone, as before: they start nothing, and the session waits on with `start
 <session>` still beside the ticked step.
 
+New in 0.30.0, with `handoff` 0.55.0 (its README's "A to-do mid-run"): under a step that a running
+session waits for the Pane says who, `<session> waits for this`, until it is ticked; the session is told
+of the tick within a minute. A task's session that has sat at its prompt for ten minutes with nobody told
+of it has a grey row in its card, `○ <session> · stopped 25m ago · <its last words>`, cut where the Pane
+ends, in place of its name among the idle ones: the export's `stoppedAt` (below) says which sessions those
+are. It changes no state and no count.
+
 ## What it reads
 
 - `~/.claude/stories/<story>.md`: sections `## <session> · <YYYY-MM-DD HH:MM>` with their `Next:` lines
@@ -108,6 +115,10 @@ line to run in a shell of your own. The start is noted as made by the session th
   and `untick`: the ticks' file").
 - `~/.claude/flowkit/waiting/*.json` (new in 0.24.0): the saved sessions that wait for your start, as
   `handoff`'s closes leave them, and whether each one's saved prompt is still there.
+- `~/.claude/flowkit/stopped/<session id>.json` (new in 0.30.0): since when a session sits at its prompt,
+  and its last words, as `handoff`'s Stop hook leaves them. For a session with such a file the Pane reads
+  the export's `~/.claude/flowkit/retry/` and `refused/` records of it too, and who has a role from
+  `~/.claude/flowkit/sessions.json`.
 
 The Pane writes one thing, a tick, and that through `flowkit-board tick` and `untick`, and once the
 carry through `flowkit-board carry` (the same section); `start <session>` runs `flowkit-start done`, the
@@ -228,8 +239,8 @@ flowkit-board snapshot --agents -   # reads that command's JSON from stdin inste
 
 It reads what the board reads ("What it reads"), and three things the Pane does not: the list of
 [workspaces](../../docs/extending.md#workspaces), `~/.config/flowkit/workspaces.conf`, the
-sessions' entries, `~/.claude/flowkit/sessions.json`, and the pending records of `handoff`'s
-[answer channel](../../docs/ask.md), `~/.claude/flowkit/ask/pending/`. It starts no command but
+sessions' entries, `~/.claude/flowkit/sessions.json` (of which the Pane takes the roles alone), and the
+pending records of `handoff`'s [answer channel](../../docs/ask.md), `~/.claude/flowkit/ask/pending/`. It starts no command but
 `claude agents`. It prints one JSON object:
 
 | Field | Holds |
@@ -478,6 +489,18 @@ minute it started), epoch milliseconds, `null` while none. An app shows such a s
 and no Stop; `handoff`'s `flowkit-session tell` and `stop` (0.32.0) refuse it on the same rule
 (`plugins/handoff/tests/fixtures/closed.json`, which the board's tests read too). A `> told` or
 `> stopped` line of a story file is no part of a section: no request link is taken from it.
+
+New in 0.30.0, and not yet stable: `stoppedAt` and `lastWords` on every session in `stories`: a session
+that sits at its prompt with nobody told of it. `stoppedAt` is since when, epoch milliseconds: the end of
+its first turn after the last line you or another session sent it, so a turn that a task's notice started
+does not move it. `lastWords` is the start of its last reply, at most 600 characters, cut with `…`, its
+line breaks kept; `null` where it has said nothing yet. Both come from `handoff`'s record
+(`~/.claude/flowkit/stopped/<session id>.json`, 0.55.0) and are `null` for a session that works or asks
+(one that only keeps watches is idle here), that has closed since its launch (its newest `> launched`
+line, or its start where that is earlier, so one resumed after its close stays closed), that has a
+`limit` or a `refused`, that a step's `neededBy` names, for the story's reporter, and for one whose hooks
+are older than the record. A session in `loose` has neither key. How long is long enough is yours to say:
+the Pane shows a row after ten minutes. A card's state and `needsYou` stay as they are.
 
 New in 0.11.0, and not yet stable: `handovers`, what you handed a session through `handoff`'s
 `flowkit-session hand` (0.32.0, `~/.claude/flowkit/handovers.jsonl`), one object each for 7 days
