@@ -1760,7 +1760,8 @@ export const watchesLabel = (n: number): string => `free, ${n} ${n === 1 ? 'watc
 // status.json as it was parsed, whatever it holds, requests.json likewise, the pending records of the answer channel, the
 // parked panes, the ticks of a ticks file that could be read, with their times, drops and titles,
 // every test queue, <name>.tests.md, by its name, the retry record and the refusal record of each live session's
-// process by its id, the record of each live session that sits at its prompt, the restart hold, the watches of each session that only keeps watches by its id (freeWatchesOf), and the restore.
+// process by its id, the record of each live session that sits at its prompt, the restart hold, the watches of each
+// session that only keeps watches by its id (freeWatchesOf), and the restore.
 export type Beside = {
   workspaces?: readonly string[]
   filed?: ReadonlyMap<string, string>
