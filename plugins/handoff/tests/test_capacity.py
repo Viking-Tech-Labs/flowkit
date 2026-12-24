@@ -5072,7 +5072,7 @@ class Capacity(unittest.TestCase):
         self.assertEqual([(s["name"], s["restorable"], s["tried"]) for s in gone], [("slice-1", True, False), ("work-1", True, False)])
         self.assertEqual(capacity.load_config()["restore_cmd"], f"{self.tmp / 'restore.sh'}   # the save of tonight")
         run = {"version": 1, "result": None, "why": None, "state": "running", "pid": 1, "bootId": "boot-2", "started": T + 700,
-               "ended": None, "sessions": [], "ran": None}
+               "ended": None, "sessions": [], "ran": None, "by": "press"}
         env = {"CLAUDECODE": "1", "FLOWKIT_OWN_COMMAND": "away_cmd", "FLOWKIT_ROLE": "coordinator", "FLOWKIT_TARGET": "main",
                "FLOWKIT_CAPACITY_NOW": str(T + 730), "LANG": "xx_XX.UTF-8"}
         with mock.patch.dict(os.environ, env), self.short(quiet=0.6, most=10, look=0.1):
@@ -5097,7 +5097,7 @@ class Capacity(unittest.TestCase):
         self.assertEqual(capacity.restore_lines(done), ["Restore: 1 of 2 came back", "came back: slice-1", "did not come back: work-1",
                                                         "restore_cmd: exit 0", "note · restored 1 window"])
         self.assertEqual(self.log_events()[-1], {"t": T + 730, "event": "restore", "result": "partly", "code": 0, "back": 1,
-                                                 "missing": 1})
+                                                 "missing": 1, "by": "press"})
 
     def test_restores_wait_counts_a_session_back_at_two_looks_and_ends_quiet_at_most_or_unknown(self):
         gone = [{"id": sid("5"), "name": "slice-1", "cwd": "/w/app", "pane": "main:@1.%2", "restorable": True, "tried": False},
@@ -5181,7 +5181,7 @@ class Capacity(unittest.TestCase):
                          [("slice-1", False, None, None), ("work-1", True, None, None)], "nobody tried by it; an earlier run's stays")
         self.assertEqual((done["ran"]["code"], done["ran"]["said"], done["ran"]["lines"][-1]),
                          (capacity.NOTHING_RESTORED, "a tmux server runs already: nothing restored", "step 10"))
-        self.assertEqual(self.log_events()[-1], {"t": T + 710, "event": "restore", "result": "declined", "code": 75})
+        self.assertEqual(self.log_events()[-1], {"t": T + 710, "event": "restore", "result": "declined", "code": 75, "by": None})
         capacity.restore_path().unlink()
         out = self.cli("restore", at=T + 720)
         self.assertEqual((out.returncode, out.stdout.splitlines()[:4]), (capacity.RESTORE_DECLINED, [
@@ -5227,7 +5227,7 @@ class Capacity(unittest.TestCase):
         code, data = capacity.restore(rows, t=T + 700)
         self.assertEqual((code, data["result"], data["why"], [s["name"] for s in data["sessions"]]),
                          (capacity.RESTORE_REFUSED, "refused", "no-command", ["slice-1", "work-1"]))
-        self.assertEqual(sorted(data), ["bootId", "ended", "pid", "ran", "result", "sessions", "started", "state", "version", "why"])
+        self.assertEqual(sorted(data), ["bootId", "by", "ended", "pid", "ran", "result", "sessions", "started", "state", "version", "why"])
         self.assertEqual(capacity.restore_lines(data), ["Restore: not run: capacity.conf names no restore_cmd",
                                                         "not running: slice-1, work-1"])
         self.conf.write_text(f"restore_cmd = {self.tmp / 'restore.sh'}\n")
@@ -5257,8 +5257,8 @@ class Capacity(unittest.TestCase):
         script.write_text(script.read_text().replace("#!/bin/sh\n", "#!/bin/sh\nsleep 1\n", 1))
         out = self.cli("restore", "--detach", "--json", at=T + 700)
         data = json.loads(out.stdout)
-        self.assertEqual((out.returncode, data["result"], data["state"], data["started"], [s["name"] for s in data["sessions"]]),
-                         (0, "started", "running", T + 700, ["slice-1", "work-1"]), out.stderr)
+        self.assertEqual((out.returncode, data["result"], data["by"], data["state"], data["started"], [s["name"] for s in data["sessions"]]),
+                         (0, "started", "press", "running", T + 700, ["slice-1", "work-1"]), out.stderr)
         self.assertEqual(capacity.read_restore()["pid"], data["pid"])
         out = self.cli("restore", "--json", at=T + 705)
         self.assertEqual((out.returncode, json.loads(out.stdout)["why"], json.loads(out.stdout)["pid"]),
@@ -5278,6 +5278,163 @@ class Capacity(unittest.TestCase):
         self.assertEqual((out.returncode, data["result"], data["state"], data["ended"]), (0, "done", "done", T + 900), out.stderr)
         self.assertEqual([(s["name"], s["status"]) for s in data["sessions"]], [
             ("coord-1", "busy"), ("deep-1", "busy"), ("idle-1", "idle"), ("slice-1", "busy"), ("work-1", "busy")])
+
+    # the restore nobody pressed, after a restart the user had got ready for
+
+    def prepared_world(self, **more):
+        """restore_world() after a restart the user had got ready for: a hold with a limit stood at boot-1's last pass,
+        and the login before boot-2 ended in order. The clock is at boot-2's first pass."""
+        rows, _ = self.restore_world(**more)
+        with self.booting(1, T - 86400):
+            self.at(T)
+            capacity.hold_restart(self.world, True, {}, minutes=20)
+        self.last((self.ME, T + 660, ""), (None, T + 600), (self.ME, T - 80000, "21:35"))
+        self.at(T + 700)
+        return rows
+
+    def test_after_a_prepared_restart_the_tick_brings_the_sessions_back_once_and_nobody_presses(self):
+        self.prepared_world(back=("slice-1", "work-1"))
+        out = self.cli("running")
+        run = capacity.read_restore()
+        self.assertEqual((out.returncode, out.stdout, run["by"], run["state"], run["started"], run["bootId"], [s["name"] for s in run["sessions"]]),
+                         (0, "", "prepared", "running", T + 700, "boot-2", ["slice-1", "work-1"]), out.stderr)
+        self.at(T + 715)
+        self.cli("running")
+        self.assertEqual(capacity.read_restore()["pid"], run["pid"], "one at work: the next pass starts none")
+        deadline = time.time() + 30
+        while capacity.read_restore()["state"] != "done" and time.time() < deadline:
+            time.sleep(0.1)
+        done = capacity.read_restore()
+        self.assertEqual((done["result"], done["by"], done["pid"], [(s["name"], s["status"]) for s in done["sessions"]]),
+                         ("done", "prepared", run["pid"], [("slice-1", "busy"), ("work-1", "busy")]))
+        self.at(T + 730)
+        self.agents([])  # tmux went down in this boot, with all of them
+        self.cli("running")
+        self.assertEqual((capacity.read_restore(), [e["by"] for e in self.log_events() if e["event"] == "restore"]), (done, ["prepared"]),
+                         "one preparation, one run")
+
+    def test_a_restore_begins_by_itself_only_while_everything_for_it_holds(self):
+        rows = self.prepared_world()
+        path, conf, turned = capacity.restore_path(), self.conf.read_text(), T + 700
+        with mock.patch.object(capacity, "restore") as run:
+            def began(t, mode="list"):
+                self.at(t)
+                self.agents(rows, mode)
+                self.assertEqual(capacity.main(["running"]), 0)
+                calls = [(c[0], c[1]) for c in run.call_args_list]
+                run.reset_mock()
+                self.assertIn(calls, ([], [((rows,), {"detach": True, "t": t, "by": "prepared"})]))
+                return bool(calls)
+            self.assertFalse(began(turned, "fail"), "claude agents did not answer")
+            self.assertEqual(capacity.read_running()["before"]["turned"], turned, "the clock of the quarter hour runs")
+            self.assertTrue(began(turned + 15), "it answers now")
+            self.assertTrue(began(turned + capacity.BOOT_HOLD - 1))
+            self.assertFalse(began(turned + capacity.BOOT_HOLD), "a quarter hour after the boot's first pass")
+            for by, boot, state in (("prepared", "boot-2", "running"), ("press", "boot-2", "done"), ("press", "boot-1", "done")):
+                capacity.write_json(path, {"version": 1, "bootId": boot, "state": state, "by": by, "pid": 1, "sessions": []})
+                self.assertEqual(began(turned + 30), boot == "boot-1", "one run of this boot, whoever began it")
+            path.unlink()
+            with open(capacity.state_dir() / "running.lock", "w") as held:
+                capacity.fcntl.flock(held, capacity.fcntl.LOCK_EX)
+                self.assertFalse(began(turned + 30), "another pass is at work")
+            for kind, begins in (("daemon (3)", False), ("interactive (4)", True), (None, True)):
+                self.timer(kind)
+                self.assertIs(began(turned + 30), begins, kind)
+            self.conf.write_text("")
+            self.assertFalse(began(turned + 30), "no restore_cmd")
+            self.conf.write_text(conf)
+            self.assertTrue(began(turned + 45))
+            data = capacity.read_running()
+            capacity.write_json(capacity.running_path(), {**data, "before": {**data["before"], "prepared": False}})
+            self.assertFalse(began(turned + 45), "after a crash, or a restart nobody got ready for, the user presses")
+            del data["before"]["prepared"]
+            capacity.write_json(capacity.running_path(), data)
+            self.assertFalse(began(turned + 45), "as the release before turned it")
+
+    def test_a_mac_that_goes_down_while_the_sessions_come_back_leaves_the_next_boot_to_the_user(self):
+        rows = self.prepared_world()
+        with mock.patch.object(capacity, "restore") as run:
+            capacity.main(["running"])
+            self.assertEqual(run.call_count, 1)
+            self.last((self.ME, T + 960, ""), (None, T + 900), (self.ME, T + 660, "03:35"), (None, T + 600), (self.ME, T - 80000, "21:35"))
+            with self.booting(3, T + 900):
+                self.at(T + 1000)
+                capacity.main(["running"])
+            self.assertEqual((run.call_count, capacity.read_running()["before"]["prepared"]), (1, False))
+            self.assertIn("slice-1", [s["name"] for s in capacity.missing(capacity.read_running(), rows, T + 1000)], "still looked for")
+
+    def test_two_passes_at_once_make_one_run_of_one_preparation(self):
+        rows = self.prepared_world()
+        self.assertTrue(capacity.pass_running(rows, T + 700)["before"]["prepared"])
+        ran = {"version": 1, "bootId": "boot-2", "state": "done", "result": "partly", "by": "prepared", "pid": 1, "sessions": []}
+        capacity.write_json(capacity.restore_path(), ran)  # by the pass that was first, and over already
+        with mock.patch.object(capacity.subprocess, "Popen", side_effect=AssertionError("a second run")):
+            self.assertEqual(capacity.restore(rows, detach=True, by="prepared")[1]["result"], "nothing")
+        self.assertEqual(capacity.read_restore(), ran)
+        self.assertEqual(capacity.restore(rows, detach=True)[1]["result"], "started", "the user may press as often as they like")
+        self.assertEqual(capacity.read_restore()["by"], "press")
+
+    def test_a_run_nobody_pressed_has_longer_times_and_looks_for_the_sessions_after_a_declined_command_too(self):
+        self.assertEqual((capacity.PREPARED_RUN, capacity.PREPARED_QUIET, capacity.PREPARED_MOST), (300, 60, 300))
+        gone = [{"id": sid(c), "name": name, "cwd": "/w/app", "pane": "main:@1.%2", "restorable": True, "tried": c == "6"}
+                for c, name in (("5", "slice-1"), ("6", "work-1"))]
+        row = lambda c, name: {"sessionId": sid(c), "name": name, "cwd": "/w/app", "kind": "interactive", "pid": 1, "status": "busy"}
+        first, both = [row("5", "slice-1")], [row("5", "slice-1"), row("6", "work-1")]
+        long = {"PREPARED_RUN": 10, "PREPARED_QUIET": 1, "PREPARED_MOST": 10}
+
+        def ran(by, command, *listings, **times):
+            shutil.rmtree(self.tmp / "looks", ignore_errors=True)
+            self.looks(*listings)
+            with self.short(run=0.3, quiet=0.2, most=0.6, look=0.05), mock.patch.multiple(capacity, **{**long, **times}):
+                started = time.monotonic()
+                done = capacity.restore_run(command, gone, {"version": 1, "by": by})
+            return done, time.monotonic() - started
+        self.assertEqual([ran(by, "sleep 0.8", both)[0]["ran"]["code"] for by in ("press", "prepared")], [None, 0], "the command's own time")
+        for by, least, most in (("press", 0.2, 0.9), ("prepared", 1, 5)):
+            took = ran(by, "true", [])[1]
+            self.assertTrue(least <= took < most, f"{by}: quiet after {took}")
+        flips = [[row("6", "work-1")], []] * 60  # new at every other look: only the most ends it
+        self.assertGreaterEqual(ran("prepared", "true", *flips, PREPARED_MOST=2)[1], 2)
+        told = lambda done: (done["result"], [(s["name"], s["status"], s["tried"]) for s in done["sessions"]])
+        self.assertEqual(told(ran("prepared", "exit 75", [], [], first, both, both)[0]),
+                         ("done", [("slice-1", "busy", False), ("work-1", "busy", False)]), "the terminal's own restore was first, and brought them back")
+        done = ran("prepared", "echo a tmux server runs already; exit 75", first)[0]
+        self.assertEqual((told(done), done["ran"]["said"]), (("declined", [("slice-1", "busy", False), ("work-1", None, True)]), "a tmux server runs already"),
+                         "one is not back: nobody is tried anew")
+        self.assertEqual(self.log_events()[-1]["result"], "declined")
+        self.assertEqual(told(ran("prepared", "exit 75", None)[0])[0], "declined")
+        self.assertEqual(told(ran("press", "exit 75", both)[0]), ("declined", [("slice-1", None, False), ("work-1", None, True)]), "one pressed: at once")
+
+    def test_launches_wait_on_after_a_declined_run_nobody_pressed_that_brought_not_all_back(self):
+        rows = self.prepared_world()
+        capacity.pass_running(rows, T + 700)
+        for result, holds in (("declined", True), ("partly", False)):
+            capacity.write_json(capacity.restore_path(), {"version": 1, "bootId": "boot-2", "state": "done", "by": "prepared", "result": result})
+            self.assertIs(bool(capacity.boot_hold(rows, T + 800)), holds, "the terminal's own restore may still be at work" if holds else "")
+
+    def test_what_fails_in_a_run_nobody_pressed_ends_in_restore_json(self):
+        rows = self.prepared_world()
+        capacity.pass_running(rows, T + 700)
+        self.agents(rows)
+        hold = mock.patch.object(capacity, "pass_hold")
+        with mock.patch.object(capacity, "missing", side_effect=OSError("no more processes")), hold as held:
+            self.assertEqual(capacity.main(["running"]), 0, "never an exception of the pass")
+            held.assert_called_once()
+        failed = capacity.read_restore()
+        self.assertEqual((failed["state"], failed["result"], failed["by"], failed["bootId"], failed["started"], failed["ended"], failed["ran"]["why"]),
+                         ("done", "unknown", "prepared", "boot-2", T + 700, T + 700, "the restore failed: no more processes"))
+        with mock.patch.object(capacity, "restore") as run:
+            capacity.main(["running"])
+            run.assert_not_called()
+        for by in ("press", "prepared"):
+            job = {"command": "true", "sessions": [], "run": {**failed, "state": "running", "by": by, "ran": None}}
+            with mock.patch.object(capacity, "restore_run", side_effect=ValueError("odd")), mock.patch("sys.stdin", io.StringIO(json.dumps(job))):
+                self.assertEqual(capacity.restore_worker(), 0)
+            self.assertEqual([capacity.read_restore()[k] for k in ("by", "result", "state")], [by, "unknown", "done"])
+            self.assertEqual(capacity.read_restore()["ran"]["why"], "the restore failed: odd")
+        with mock.patch.object(capacity, "restore", side_effect=OSError), mock.patch.object(capacity, "write_json", side_effect=OSError("disk full")):
+            capacity.restore_path().unlink()
+            capacity.restore_prepared(capacity.read_running(), rows)  # nowhere to write it: the pass goes on all the same
 
     def test_the_restart_hold_queues_a_continuation_and_a_watchs_launch_and_launches_nothing(self):
         self.restart_env()
