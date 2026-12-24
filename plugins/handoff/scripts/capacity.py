@@ -25,6 +25,7 @@ import tempfile
 import threading
 import time
 import unicodedata
+import zlib
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -50,6 +51,11 @@ LOGIN_SOON = 12 * 3600  # seconds before a login ends from which on restart-chec
 LOGIN_KEEP = 10 * 60  # seconds an answer about a login is kept
 LOGIN_AGAIN = 60  # seconds one is that says it is out or soon out, or says nothing: a /login shows a minute later
 LOGIN_WAIT = 5  # seconds `claude auth status` has to answer
+HOLD_FIELDS = ("bootId", "os", "limit", "until", "readyAt", "why", "waits", "steps", "cost", "saved")  # what a restart hold with a
+# limit (restart-hold on --minutes) has beside `at` and `by`
+HOLD_KEEP = 60  # minutes launches stay held after its limit, without --keep
+HOLD_WAITS = 60 * 60  # seconds a command, an agent, a workflow or a launch has run from which on it does not wait for it: nine of ten end within 50 minutes
+HOLD_AGAIN = 60  # seconds between two of its looks while nobody's status changes, and between two saves for a session that no save has
 NEXT_SLICE = "a slice's close starts the next one: hold launches first (flowkit-capacity restart-hold on)"
 WORK = {"monitor": ("Monitor", "Monitors"), "bash": ("background command", "background commands"),
         "agent": ("background agent", "background agents"), "workflow": ("workflow", "workflows"), "cron": ("cron", "crons"),
@@ -1446,12 +1452,17 @@ def status_lines(data, rows=None):
     lines += [f"cap {c['kind']} {'?' if c['used'] is None else c['used']}/{c['cap']}"
               + (f" · {', '.join(c['chains'])}" if c["chains"] else "") for c in data["caps"]]
     lines += [f"repo {r['path']} · {r['used']}/{r['slots']}" for r in data["repos"]]
-    hold = restart_hold()
+    hold = restart_hold(data["at"])
     after = None if hold else boot_hold(rows, data["at"])
     if hold:
+        ready = ""
+        if hold.get("limit"):
+            on = ", ".join(dict.fromkeys(w["name"] for w in hold["waits"] or []))
+            ready = f"ready since {when(hold['readyAt'])} · " if hold["readyAt"] else \
+                f"getting ready until {when(hold['limit'])} at most{', waits for ' + on if on else ''} · "
         lines.append(f"restart hold · set {time.strftime('%Y-%m-%d %H:%M', time.localtime(hold['at']))}"
-                     f"{' by ' + hold['by'] if hold['by'] else ''} · every launch waits in the queue until the restart · "
-                     f"flowkit-capacity restart-hold off lifts it")
+                     f"{' by ' + hold['by'] if hold['by'] else ''} · {ready}every launch waits in the queue until the restart"
+                     f"{hold_ends(hold)} · flowkit-capacity restart-hold off lifts it")
     elif after:
         lines.append(f"restart hold · after the restart · every launch waits in the queue until {', '.join(after['names'])} "
                      f"{'is' if len(after['names']) == 1 else 'are'} back, a restore has run, or {clock(after['until'])} · "
@@ -1900,7 +1911,7 @@ def hours(cfg, found, held, waiting, t, past):
     checkouts = {section.get("checkout") for section in cfg["repos"].values()}
     holds = {n: {"readyAbout": row(ready_hour(lease)), "endsAbout": None if n in checkouts else row(end_hour(lease, past[2]))}
              for n, lease in held.items()}
-    stands = found is None or restart_hold() or load_held()  # nothing starts, until nobody knows when
+    stands = found is None or restart_hold(t) or load_held()  # nothing starts, until nobody knows when
     plans = [forecast(cfg, found, waiting, [], t, past=past, side=side) for side in (0, 1)] if waiting and not stands else []
     launches = {}
     for e in waiting:
@@ -2160,7 +2171,7 @@ def gate(rows, pid, tree, story, name, prompt, argv, me, over_cap=False, dry=Fal
                 cfg, found, e.get("tree") or "", e.get("story") or "", *weigh(cfg, e.get("work") or "", e.get("needs", [])))))
         def passable(e):  # one that waits for a slot now, short of the wait limit: a launch that fits passes it
             return found is not None and not waited(cfg, e, t) and on_slots(e)
-        why = forced or ("restart hold" if restart_hold() or after else held_words(back[0]) if 0 in back else None)
+        why = forced or ("restart hold" if restart_hold(t) or after else held_words(back[0]) if 0 in back else None)
         if not why:
             room = None
             if not cont:
@@ -2530,7 +2541,7 @@ def drain(rows, t=None, ending=()):
     if not queued():
         return []
     gap = drain_gap(t)
-    if load_held() or restart_hold() or boot_hold(rows, t):
+    if load_held() or restart_hold(t) or boot_hold(rows, t):
         return []
     cfg = load_config()
     started = []
@@ -2649,8 +2660,9 @@ def start(rows, which, me, t=None, test=None, saved=None):
                                               if ev["event"] == "dequeue" and ev.get("id") == e["id"]), None)
             code, msg = 0 if alive else QUEUED, (f"{said} launching{' since ' + clock(since) if since else ''}, "
                                                  f"flowkit-spawn pid {pid} ({'alive' if alive else 'gone'})")
-        elif restart_hold():
-            code, msg = QUEUED, (f"{said} waits for the restart hold: starts first after the restart, or once "
+        elif hold := restart_hold(t):
+            code, msg = QUEUED, (f"{said} waits for the restart hold: starts first after the restart, "
+                                 f"{'at ' + when(hold['until']) + ' without one, ' if hold.get('until') else ''}or once "
                                  f"`flowkit-capacity restart-hold off` lifts it")
         elif after:
             code, msg = QUEUED, (f"{said} waits for the restart hold after the restart: starts first once it ends, "
@@ -2934,11 +2946,21 @@ def boot_id():
     return None
 
 
-def restart_hold():
-    """The restart hold, {at, by}, while capacity/restart-hold is set and younger than the last boot
-    (with the boot unknown it holds); None without one, and for one set before the last boot, which
-    is void: the first drain after that boot removes it (void_hold). A file that does not parse
-    counts from its own time."""
+def system_build():
+    """The system's build, which an update changes: `sysctl -n kern.osversion` (macOS), else the
+    kernel's release (Linux). FLOWKIT_CAPACITY_OS stands in for it in tests."""
+    if os.environ.get("FLOWKIT_CAPACITY_OS"):
+        return os.environ["FLOWKIT_CAPACITY_OS"]
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        out = subprocess.run(["sysctl", "-n", "kern.osversion"], capture_output=True, text=True, timeout=5).stdout.strip()
+        if out:
+            return out
+    return os.uname().release
+
+
+def read_hold():
+    """capacity/restart-hold as it is written, whether it still counts or not; None without one. A file
+    that does not parse counts from its own time."""
     path = state_dir() / "restart-hold"
     try:
         at, text = path.stat().st_mtime, path.read_text(errors="replace")
@@ -2949,50 +2971,81 @@ def restart_hold():
     except ValueError:
         data = None
     data = data if isinstance(data, dict) else {}
-    at = data["at"] if isinstance(data.get("at"), (int, float)) else at
+    return {**data, "at": data["at"] if isinstance(data.get("at"), (int, float)) else at}
+
+
+def restart_hold(t=None):
+    """The restart hold at `t`, {at, by}, while capacity/restart-hold is set and younger than the last boot
+    (with the boot unknown it holds); one that gets this machine ready for a restart (`restart-hold on
+    --minutes`) has a `limit`, and HOLD_FIELDS with it, and ends by itself: past its `until` it holds
+    nothing. None without one, for one that has ended, and for one set before the last boot, which is
+    void: the next drain removes either (void_hold)."""
+    data = read_hold()
+    if data is None or isinstance(data.get("until"), (int, float)) and (now() if t is None else t) >= data["until"]:
+        return None
     boot = booted()
-    return None if boot is not None and at < boot else {"at": at, "by": str(data.get("by") or "")}
+    if boot is not None and data["at"] < boot:
+        return None
+    hold = {"at": data["at"], "by": str(data.get("by") or "")}
+    return {**hold, **{k: data.get(k) for k in HOLD_FIELDS}} if isinstance(data.get("limit"), (int, float)) else hold
+
+
+def hold_ends(hold):
+    """When a restart hold ends with no restart, for a sentence: "" for one that waits for the boot alone."""
+    return f", until {when(hold['until'])} at most" if hold.get("until") else ""
 
 
 def void_hold(t):
-    """The drain's first step, which the tick runs: a restart hold set before the last boot is
-    removed, under the lock (left for the next tick without it), and logged as `restart-hold` void."""
+    """The drain's first step, which the tick runs: a restart hold set before the last boot, or past its
+    `until`, is removed, under the lock (left for the next tick without it), and logged as
+    `restart-hold` void or expired."""
     path = state_dir() / "restart-hold"
-    if not path.exists() or restart_hold():
+    if not path.exists() or restart_hold(t):
         return
     with lock(1) as got:
-        if got and path.exists() and not restart_hold():
+        if got and path.exists() and not restart_hold(t):
+            at, boot = read_hold()["at"], booted()
             path.unlink(missing_ok=True)
-            log("restart-hold", t, state="void", boot=booted())
+            log("restart-hold", t, state="void" if boot is not None and at < boot else "expired", boot=boot)
 
 
-def hold_restart(rows, on, me, t=None):
+def hold_restart(rows, on, me, t=None, minutes=None, keep=HOLD_KEEP):
     """`restart-hold on|off`: (exit code, message). on writes capacity/restart-hold with the time and
     who set it, unless one is in effect, which stays as it is; off removes it, writes
     capacity/restart-hold-off ({at, by, bootId}), which lifts the restart hold after a boot
     (boot_hold) for the rest of this boot, and drains the queue. Each change is logged as
     `restart-hold`. While it is in effect the gate queues every launch, and the drain and `start`
-    launch none, until it is removed or a reboot voids it."""
+    launch none, until it is removed or a reboot voids it. on with `minutes` gets this machine ready for a
+    restart, in place of a hold in effect: it waits that long for what runs (`limit`) and holds launches
+    `keep` minutes more (`until`), both fixed here; pass_hold() moves it on."""
     t = now() if t is None else t
     path = state_dir() / "restart-hold"
     after = None if on else boot_hold(rows, t)  # read only, so before the lock
+    new = {"at": t, "by": runner(me)}
+    if minutes is not None:
+        new.update({**dict.fromkeys(HOLD_FIELDS), "bootId": boot_id(), "os": system_build(), "limit": t + minutes * 60,
+                    "until": t + (minutes + keep) * 60})
     with lock():
-        held = restart_hold()
-        if on and held:
+        held = restart_hold(t)
+        if on and held and minutes is None:
             return 0, (f"restart hold already set at {clock(held['at'])}{' by ' + held['by'] if held['by'] else ''}: "
-                       f"every launch waits in the queue until the restart")
+                       f"every launch waits in the queue until the restart{hold_ends(held)}")
         if on:
-            write_json(path, {"at": t, "by": runner(me)})
-            log("restart-hold", t, state="on", by=runner(me))
-            return 0, ("restart hold set: every launch waits in the queue until the restart; "
+            write_json(path, new)
+            log("restart-hold", t, state="on", by=runner(me), **{k: new[k] for k in ("limit", "until") if k in new})
+            return 0, (f"getting ready for a restart: what runs has until {when(new['limit'])}, and every launch waits in the "
+                       f"queue until the restart{hold_ends(new)}; `flowkit-capacity restart-hold off` lifts it" if minutes is not None else
+                       "restart hold set: every launch waits in the queue until the restart; "
                        "`flowkit-capacity restart-hold off` lifts it")
         write_json(state_dir() / "restart-hold-off", {"at": t, "by": runner(me), "bootId": boot_id()})
         if not path.exists() and not after:
             return 0, "no restart hold was set"
+        ended = (read_hold() or {}).get("until") or 0
         path.unlink(missing_ok=True)
         log("restart-hold", t, state="off", by=runner(me))
     drain(rows, t)
-    return 0, "restart hold lifted: the queue drains again" if held or after else "restart hold removed: it was set before the last boot"
+    return 0, "restart hold lifted: the queue drains again" if held or after else (
+        "restart hold removed: it " + (f"ended at {when(ended)}" if 0 < ended <= t else "was set before the last boot"))
 
 
 def spawning():
@@ -3063,9 +3116,16 @@ def restart_check(rows, me, t=None):
     note from: "cost"; there the asking session's commands and agents count too, its turn does not.
     Returns {version, at, verdict (safe, after, or unknown when `claude agents` did not answer),
     until (after's latest wait), hold, cost, sessions, notes}."""
-    t = now() if t is None else t
+    return restart_look(rows, me, now() if t is None else t)[0]
+
+
+def restart_look(rows, me, t):
+    """restart_check()'s answer, and what a restart hold with a limit waits for (move_hold()), each {name,
+    sessionId, what, since}: every session in the middle of a turn, whether or not it comes back by itself, since
+    its status last changed, then what would start over, the longest first: the commands that work, the agents,
+    workflows and launches in no queue, but one that has run HOLD_WAITS. Never a session at an open question."""
     cfg = load_config()
-    hold = restart_hold()
+    hold = restart_hold(t)
     members, closed = stories()
     coords = coordinators()
     log_events = events()
@@ -3099,7 +3159,8 @@ def restart_check(rows, me, t=None):
         turn = r.get("status") == "busy" and not (work and tx.reply(lines))
         live.append({"name": name, "sessionId": sid, "kind": kind, "pid": r["pid"], "status": r.get("status"),
                      "what": "turn" if turn else "question" if r.get("status") == "waiting" else None, "path": path, "work": work,
-                     "calls": tx.calls(lines), "background": r.get("kind") == "background", "nowhere": bool(info) and not info.get("tmux")})
+                     "calls": tx.calls(lines), "background": r.get("kind") == "background", "nowhere": bool(info) and not info.get("tmux"),
+                     "since": (info.get("statusUpdatedAt") or 0) / 1000 or None})
         if sid == me.get("sessionId"):
             continue
         row = holders_of[sid] = {"name": name, "sessionId": sid, "pane": info.get("tmux") or None, "kind": kind, "reasons": []}
@@ -3155,7 +3216,7 @@ def restart_check(rows, me, t=None):
                          f"{'asleep in the load hold' if load_held() else 'not started yet'}, and a reboot loses it", t + OVERDUE)
     if hold:
         add(None, "note", f"restart hold set at {clock(hold['at'])}{' by ' + hold['by'] if hold['by'] else ''}: every "
-                          f"launch waits in the queue until the restart; flowkit-capacity restart-hold off lifts it")
+                          f"launch waits in the queue until the restart{hold_ends(hold)}; flowkit-capacity restart-hold off lifts it")
     leased = {n: lease for n, lease in leases().items()
               if lease.get("why") != STOPPING and why_free(lease, rows, closed, t) is None}
     yours = sorted(n for n, lease in leased.items() if lease["session"] == ME)
@@ -3182,9 +3243,12 @@ def restart_check(rows, me, t=None):
     notes.insert(0, {"kind": "note", "why": cost["text"], "until": None, "from": "cost"})
     due = [x for row in found for x in row["reasons"] if x["kind"] != "note"] + [x for x in notes if x["kind"] != "note"]
     verdict = "unknown" if rows is None else "after" if due else "safe"
+    waits = [s for s in sorted(live, key=lambda s: s["name"]) if s["what"] == "turn"]
+    waits += [x for x in cost["lost"] if x["what"] != "staged" and (x["since"] is None or t - x["since"] < HOLD_WAITS)]
     return {"version": RESTART_VERSION, "at": t, "verdict": verdict,
             "until": max([x["until"] for x in due if x["until"]] or [t]) if verdict == "after" else None,
-            "hold": hold, "cost": cost, "sessions": sorted(found, key=lambda row: row["name"]), "notes": notes}
+            "hold": hold, "cost": cost, "sessions": sorted(found, key=lambda row: row["name"]), "notes": notes}, \
+        [{k: x[k] for k in ("name", "sessionId", "what", "since")} for x in waits]
 
 
 def restart_cost(live, launches, held, table, restores, asker, unknown, t):
@@ -3961,6 +4025,111 @@ def save_tmux(command, rows):
     said = ran["said"] if code in (0, NOTHING_RESTORED) else ran["why"] if code is None else ran["said"] or f"exit {code}"
     log("restart-hold", t, state="save", code=code, took=round(time.monotonic() - started, 1))
     return {"at": t, "code": code, "said": said}, None
+
+
+def pass_hold(rows):
+    """What the tick's pass does for a restart hold with a limit: move_hold(), one pass at a time
+    (restart-hold.lock), since a save may outlast the next tick. A pass that finds another such hold set
+    meanwhile goes on with that one: its own first pass found this one at work and ended."""
+    if not (state_dir() / "restart-hold").exists():
+        return
+    with open(state_dir() / "restart-hold.lock", "w") as held:
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return
+        done = None
+        while (hold := restart_hold()) and hold.get("limit") and hold["at"] != done:
+            move_hold(hold["at"], rows if done is None else snapshot())
+            done = hold["at"]
+
+
+def move_hold(at, rows):
+    """One pass over the restart hold with a limit that was set at `at`, toward its `readyAt`. It saves tmux
+    (save_tmux()) at the first pass, when it gets ready, and for a session in a pane that no save of its has,
+    HOLD_AGAIN apart: a shutdown only takes sessions away, so it starts no save. It looks (look_hold()) after a save,
+    when a status changed or HOLD_AGAIN passed, and at every pass while it could be ready. It is ready once a look is
+    quiet (`why` `quiet`) or at the `limit`, after a save of that same pass, and a turn that begins later takes nothing
+    back: `cost` and `steps` go on, `waits` stays. While tmux cannot be saved yet it is ready at the limit alone. What
+    it writes counts only while this hold stands (keep_hold())."""
+    hold = read_hold() or {}
+    if hold.get("at") != at:
+        return
+    command, saved, ready = load_config().get("save_cmd"), hold.get("saved"), hold.get("readyAt")
+    t, here, looked = now(), in_panes(rows), hold.get("looked") or {"at": 0}
+    late = ready is None and t >= hold["limit"]
+    saves = saved is None or late or bool(command and here - set(hold.get("panes") or [])) and not 0 <= t - saved["at"] < HOLD_AGAIN
+    if not saves and (ready or hold.get("waits")) and looked.get("of") == statuses(rows) and 0 <= t - looked["at"] < HOLD_AGAIN:
+        return
+    for again in (False, True):
+        why = None
+        if saves:
+            done, why = save_tmux(command, rows)
+            if done or late and saved is None:
+                saved = done or {"at": now(), "code": None, "said": why}
+                if not keep_hold(at, saved=saved, **({"panes": sorted(here)} if saved["code"] in (0, NOTHING_RESTORED) else {})):
+                    return
+            rows = snapshot() if done and command else rows
+        owed = f"tmux waits to be saved: {why}" if why else \
+            f"tmux was not saved: {saved['said']}" if command and saved["code"] not in (0, NOTHING_RESTORED) else None
+        new, quiet = look_hold(rows, hold.get("waits") or [], [owed] if owed else [])
+        quiet = quiet and not why
+        if again or saves or ready or not quiet or not command:
+            break
+        saves = True  # nothing is left: saved once more, and looked at once more
+    if ready:
+        new.pop("waits", None)
+    elif quiet or late:
+        new.update(readyAt=now(), why="quiet" if quiet else "limit")
+    if keep_hold(at, **new) and "readyAt" in new:
+        log("restart-hold", new["readyAt"], state="ready", why=new["why"])
+
+
+def look_hold(rows, waited, owed):
+    """A look for a restart hold with a limit (restart_look()): (what it keeps of it, whether it is quiet). It keeps
+    the `cost`, the `steps` that are the user's, those of `owed` first, and what is left to wait for (`waits`), but of
+    a look `claude agents` or `ps` did not answer, which says of nobody that they are done. Quiet is nothing left to wait for and everybody
+    of `waited`, the last look's, still listed: one that is gone may be going with a shutdown, which the next look settles."""
+    t = now()
+    try:
+        data, waits = restart_look(rows, {}, t)
+    except Exception as e:  # nobody reads this process's output: the hold says it, and its clock goes on
+        data, waits = {"cost": {"level": "unknown", "text": f"not known ({e})"}, "sessions": [], "notes": []}, []
+    reasons = [x for row in data["sessions"] for x in row["reasons"]] + data["notes"]
+    new = {"cost": {k: data["cost"][k] for k in ("level", "text")}, "steps": owed + [x["why"] for x in reasons if x["kind"] == "step"],
+           "looked": {"at": t, "of": statuses(rows)}}
+    if data["cost"]["level"] == "unknown":
+        return new, False
+    listed = {r.get(k) for r in rows if r.get("pid") for k in ("sessionId", "name")}
+    return {**new, "waits": waits}, not waits and all((w["sessionId"] or w["name"]) in listed for w in waited)
+
+
+def keep_hold(at, **fields):
+    """Writes `fields` into the restart hold that was set at `at`, under the lock, and says whether it did: not once
+    that one was lifted, set anew or over meanwhile, and not without the lock."""
+    with lock(5) as got:
+        hold = restart_hold()
+        if not got or not hold or hold["at"] != at:
+            return False
+        write_json(state_dir() / "restart-hold", {**read_hold(), **fields})
+        return True
+
+
+def in_panes(rows):
+    """The ids of the live sessions in a tmux pane, by Claude Code's own record of each."""
+    return {r["sessionId"] for r in rows or [] if in_terminal(r) and session_file(r["pid"]).get("tmux")}
+
+
+def statuses(rows):
+    """One number for who lives with which status now; None with `claude agents` unknown."""
+    return None if rows is None else zlib.crc32(json.dumps(sorted([r["sessionId"], str(r.get("status"))] for r in rows if r.get("pid"))).encode())
+
+
+def start_pass():
+    """Starts the tick's pass now, detached: a restart hold with a limit does not wait for the next tick."""
+    with contextlib.suppress(OSError):
+        subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "running"], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
 def last_line(text):
@@ -5158,8 +5327,12 @@ def main(argv=None):
     p = sub.add_parser("restart-check", help="what a restart costs now, and what to wait for or do first: nothing (exit 0), "
                        "something (exit 20), unknown (exit 21); writes nothing")
     p.add_argument("--json", action="store_true", help="print it as JSON (new, not yet stable)")
-    p = sub.add_parser("restart-hold", help="on: queue every launch until the next restart; off: launch again")
+    p = sub.add_parser("restart-hold", help="on: queue every launch until the next restart, and with --minutes get this machine ready "
+                       "for it; off: launch again")
     p.add_argument("state", choices=["on", "off"])
+    p.add_argument("--minutes", type=int, help="with on: save tmux and wait that long at most for what runs; the hold then ends by itself")
+    p.add_argument("--keep", type=int, help=f"with --minutes: how long launches stay held after that (default {HOLD_KEEP})")
+    p.add_argument("--json", action="store_true", help="print the hold as JSON (new, not yet stable)")
     p = sub.add_parser("waves", help="plan a batch: each item's wave, start and ready times, and the plan line")
     p.add_argument("items", nargs="+", metavar="NAME=TREE[:SLICES[:NEEDS[:KIND]]]")
     p.add_argument("--story", default="", help="the story whose test queue the plan line counts (and --write fills)")
@@ -5192,7 +5365,7 @@ def main(argv=None):
     sub.add_parser("idle", help="the minute pass: keep the clock of what is staged for the user's test, and stop a resource "
                    "with a `stop` line that sat free for its minutes")
     sub.add_parser("running", help="the tick's pass: which sessions in a terminal only keep a watch, and which ran "
-                   "before the last restart")
+                   "before the last restart; it moves a restart hold with --minutes on")
     p = sub.add_parser("restore", help="bring back the sessions that ran before the last restart, by capacity.conf's "
                        "restore_cmd: exit 0 all back, nothing to bring back or started, 22 not all, 23 not run, 24 unknown, "
                        "25 declined")
@@ -5258,8 +5431,13 @@ def main(argv=None):
         print(limit(args.repo, args.delta, args.hours, now()))
         return 0
 
+    if args.cmd == "restart-hold":
+        given = [n for n in (args.minutes, args.keep) if n is not None]
+        if given and (args.state == "off" or args.minutes is None or min(given) < 1):
+            print("restart-hold: --minutes goes with on, --keep with --minutes, each a whole number, 1 or more", file=sys.stderr)
+            return 2
     if args.cmd == "drain":
-        void_hold(now())  # the tick's drain after a reboot removes a restart hold set before it
+        void_hold(now())  # the tick's drain after a reboot removes a restart hold set before it, and one that has ended
         if not queued():
             return 0  # an empty queue costs one directory read: no snapshot, no lock
     if args.cmd == "idle" and not idle_pending(load_config()):
@@ -5269,6 +5447,7 @@ def main(argv=None):
     rows = snapshot()  # before the lock, never under it
     if args.cmd == "running":
         pass_running(rows, now())
+        pass_hold(rows)
         return 0
     if args.cmd == "restore":
         code, data = restore(rows, args.detach)
@@ -5280,8 +5459,10 @@ def main(argv=None):
         return {"safe": 0, "after": RESTART_AFTER}.get(data["verdict"], RESTART_UNKNOWN)
     see(rows)
     if args.cmd == "restart-hold":
-        code, msg = hold_restart(rows, args.state == "on", self_session(rows))
-        print(msg)
+        code, msg = hold_restart(rows, args.state == "on", self_session(rows), minutes=args.minutes, keep=args.keep or HOLD_KEEP)
+        if args.minutes is not None:
+            start_pass()
+        print(json.dumps({"version": RESTART_VERSION, "hold": restart_hold(), "said": msg}, indent=2) if args.json else msg)
         return code
     if args.cmd == "idle":
         for line in idle(rows):

@@ -5335,11 +5335,34 @@ class Capacity(unittest.TestCase):
                              "without a restore_cmd the hold ends at the boot, as before")
             spawned.assert_called_once()
 
+
     # getting ready for a restart: the restart hold with a limit (restart-hold on --minutes)
 
     def at(self, t):
         """The clock of all that runs from here on, in this process and in those it starts."""
         os.environ["FLOWKIT_CAPACITY_NOW"] = str(t)
+
+    def hold(self):
+        """capacity/restart-hold as it is written."""
+        return json.loads((self.claude / "capacity" / "restart-hold").read_text())
+
+    def saver(self, more="echo saved 3 panes"):
+        """A save_cmd that leaves a line in the file `saves` each time it runs."""
+        script = self.tmp / "save.sh"
+        script.write_text(f"#!/bin/sh\necho saved >> {self.tmp / 'saves'}\n{more}\n")
+        script.chmod(0o755)
+        return f"restore_cmd = /x/restore\nsave_cmd = {script}\n"
+
+    def saves(self):
+        path = self.tmp / "saves"
+        return len(path.read_text().splitlines()) if path.exists() else 0
+
+    def passes(self, t, rows, mode="list"):
+        """The tick's pass at `t`, with `rows` what `claude agents` lists then; the hold after it."""
+        self.at(t)
+        self.agents(rows, mode)
+        capacity.pass_hold(rows if mode == "list" else None)
+        return self.hold()
 
     def test_save_cmd_saves_tmux_and_each_end_of_it_is_told(self):
         self.restart_env()
@@ -5387,6 +5410,331 @@ class Capacity(unittest.TestCase):
         self.assertIn("LANG=en_BG.UTF-8", env, "without a locale tmux-resurrect writes an empty save and exits 0")
         self.assertIn("FLOWKIT_OWN_COMMAND=save_cmd", env)
         self.assertFalse([line for line in env if line.startswith(("CLAUDECODE=", "TMUX="))], "nothing of the session that asked")
+
+    def test_tmux_is_not_saved_while_a_restore_runs_or_sessions_from_before_the_boot_are_awaited(self):
+        rows, _ = self.restore_world()  # boot-2: slice-1 and work-1 are missing
+        self.conf.write_text(self.saver())
+        self.at(T + 710)
+        capacity.pass_running(rows, T + 705)
+        awaited = "the sessions from before the last restart are not back yet (slice-1, work-1)"
+        self.assertEqual(capacity.save_tmux(capacity.load_config()["save_cmd"], rows), (None, awaited), "the save has them: not over it")
+        capacity.hold_restart(rows, True, {}, minutes=20)
+        hold = self.passes(T + 711, rows)
+        self.assertEqual((self.saves(), hold["saved"], hold["readyAt"], hold["steps"]), (0, None, None, [f"tmux waits to be saved: {awaited}"]),
+                         "not ready with a restart that would lose them")
+        with open(capacity.state_dir() / "restore.lock", "w") as held:
+            capacity.fcntl.flock(held, capacity.fcntl.LOCK_EX)
+            hold = self.passes(T + 726, self.world)  # all are back, and the restore still runs
+            self.assertEqual((self.saves(), hold["steps"]), (0, ["tmux waits to be saved: a restore is at work"]))
+            hold = self.passes(T + 1910, self.world)
+            self.assertEqual((hold["why"], hold["readyAt"], hold["saved"]), (
+                "limit", T + 1910, {"at": T + 1910, "code": None, "said": "a restore is at work"}), "the limit waits for nobody")
+        self.assertEqual((self.passes(T + 1971, self.world)["saved"]["code"], self.saves()), (0, 1), "over: saved now")
+        locked = self.tmp / "locked"
+        capacity.save_tmux(f"{sys.executable} -c 'import fcntl; fcntl.flock(open(\"{capacity.state_dir()}/restore.lock\"), 6)' 2> {locked}", self.world)
+        self.assertIn("BlockingIOError", locked.read_text(), "and no restore starts while it saves")
+
+    def test_restart_hold_on_minutes_writes_its_file_whole_and_fixes_its_limit_and_its_end(self):
+        self.restart_env()
+        self.at(T)
+        _, rows, me = self.one_checkout()
+        with mock.patch.dict(os.environ, {"FLOWKIT_CAPACITY_OS": "26B131"}):
+            code, msg = capacity.hold_restart(rows, True, me, minutes=20)
+        clock = capacity.when
+        self.assertEqual((code, msg), (0, f"getting ready for a restart: what runs has until {clock(T + 1200)}, and every launch waits in the "
+                                          f"queue until the restart, until {clock(T + 4800)} at most; `flowkit-capacity restart-hold off` lifts it"))
+        new = {"at": T, "by": capacity.runner(me), "bootId": "boot-1", "os": "26B131", "limit": T + 1200, "until": T + 4800,
+               "readyAt": None, "why": None, "waits": None, "steps": None, "cost": None, "saved": None}
+        self.assertEqual((self.hold(), capacity.restart_hold()), (new, new))
+        self.assertEqual(self.log_events()[-1], {"t": T, "event": "restart-hold", "state": "on", "by": capacity.runner(me),
+                                                 "limit": T + 1200, "until": T + 4800})
+        line = lambda: capacity.status_lines(capacity.status(rows, T + 60))[1]
+        said = f"restart hold · set {time.strftime('%Y-%m-%d %H:%M', time.localtime(T))} by {capacity.runner(me)} · %severy launch waits in " \
+               f"the queue until the restart, until {clock(T + 4800)} at most · flowkit-capacity restart-hold off lifts it"
+        self.assertEqual(line(), said % f"getting ready until {clock(T + 1200)} at most · ")
+        turn = {"name": "demo-s1", "sessionId": sid("d"), "what": "turn", "since": None}
+        capacity.write_json(self.claude / "capacity" / "restart-hold", {**new, "waits": [turn, {**turn, "what": "command"}], "panes": [sid("d")]})
+        self.assertEqual(line(), said % f"getting ready until {clock(T + 1200)} at most, waits for demo-s1 · ", "each name once")
+        self.assertNotIn("panes", capacity.restart_check(rows, {}, t=T + 60)["hold"], "a key of flowkit's own is in no answer")
+        capacity.write_json(self.claude / "capacity" / "restart-hold", {**new, "readyAt": T + 300, "why": "quiet"})
+        self.assertEqual(line(), said % f"ready since {clock(T + 300)} · ")
+        self.assertEqual(capacity.gate(rows, "4402", self.tmp / "app", "demo", "demo-s2", "", ["next"], me, t=T + 60)[1].rpartition(" · ")[2],
+                         "restart hold")
+        self.assertEqual(capacity.start(rows, "demo-s2", {}, t=T + 61), (capacity.QUEUED, (
+            f"id=1 demo-s2 waits for the restart hold: starts first after the restart, at {clock(T + 4800)} without one, or once "
+            "`flowkit-capacity restart-hold off` lifts it")))
+        self.assertIn(f"every launch waits in the queue until the restart, until {clock(T + 4800)} at most; flowkit-capacity restart-hold off "
+                      "lifts it", "".join(x["why"] for x in capacity.restart_check(rows, {}, t=T + 60)["notes"]))
+        with mock.patch.dict(os.environ, {"FLOWKIT_CAPACITY_OS": ""}):
+            for out, build in (("26B131\n", "26B131"), ("", os.uname().release)):
+                with mock.patch.object(capacity.subprocess, "run", return_value=mock.Mock(stdout=out)):
+                    self.assertEqual(capacity.system_build(), build)
+
+    def test_past_its_until_a_hold_holds_nothing_whoever_looks_and_the_drain_removes_it(self):
+        self.restart_env()
+        self.at(T)
+        app, rows, me = self.one_checkout()
+        path, until = self.claude / "capacity" / "restart-hold", T + 180
+        capacity.hold_restart(rows, True, {}, minutes=1, keep=2)
+        self.assertEqual(capacity.gate(rows, "4402", app, "demo", "demo-s2", "", ["next"], me, t=until - 1)[0], capacity.QUEUED)
+        with mock.patch.object(capacity, "spawn", side_effect=lambda e: self.sleeper()) as spawned:
+            self.assertEqual(capacity.drain(rows, t=until - 1), [])
+            capacity.void_hold(until - 1)
+            self.assertTrue(path.exists())
+            self.at(until)
+            self.assertIsNone(capacity.restart_hold())
+            self.assertFalse([line for line in capacity.status_lines(capacity.status(rows, until), rows) if line.startswith("restart hold")])
+            self.assertIsNone(capacity.restart_check(rows, {}, t=until)["hold"])
+            self.assertEqual(capacity.gate(rows, str(self.sleeper()), self.repo("lib"), "side", "side-s1", "", [], {}, dry=True, t=until)[0], 0)
+            before = path.read_text()
+            capacity.pass_hold(rows)
+            self.assertEqual(path.read_text(), before, "no pass writes into it")
+            self.assertEqual([e["name"] for e in capacity.drain(rows, t=until)], ["demo-s2"], "the queue goes on, its file still there")
+            spawned.assert_called_once()
+        out = self.cli("drain")  # the tick's, on an empty queue too
+        self.assertEqual((out.returncode, path.exists()), (0, False), out.stderr)
+        self.assertEqual([(e["state"], e.get("t")) for e in self.log_events() if e["event"] == "restart-hold"], [("on", T), ("expired", until)])
+        capacity.hold_restart(rows, True, {}, minutes=1, keep=1)
+        self.at(until + 500)
+        self.assertEqual(capacity.hold_restart(rows, False, {}),
+                         (0, f"restart hold removed: it ended at {capacity.when(until + 120)}"))
+        capacity.hold_restart(rows, True, {}, minutes=1, keep=1)
+        self.at(until + 900)
+        self.assertTrue(capacity.hold_restart(rows, True, {})[1].startswith("restart hold set: "), "a plain one in the place of one that ended")
+        self.assertEqual(self.hold(), {"at": until + 900, "by": "you"})
+
+    def test_a_restart_hold_over_one_that_stands(self):
+        self.restart_env()
+        self.at(T)
+        _, rows, me = self.one_checkout()
+        capacity.hold_restart(rows, True, {})
+        self.at(T + 60)
+        capacity.hold_restart(rows, True, me, minutes=20, keep=180)  # over a plain one
+        first = self.hold()
+        self.assertEqual((first["at"], first["by"], first["limit"], first["until"]),
+                         (T + 60, capacity.runner(me), T + 1260, T + 60 + 200 * 60))
+        capacity.write_json(self.claude / "capacity" / "restart-hold", first := {**first, "readyAt": T + 90, "saved": {"at": T + 61, "code": 0, "said": None}})
+        self.at(T + 120)
+        self.assertEqual(capacity.hold_restart(rows, True, {}), (0, (
+            f"restart hold already set at {capacity.clock(T + 60)} by {capacity.runner(me)}: every launch waits in the queue until the restart, "
+            f"until {capacity.when(first['until'])} at most")), "a plain on changes nothing")
+        self.assertEqual(self.hold(), first)
+        capacity.hold_restart(rows, True, {}, minutes=10)
+        self.assertEqual((self.hold()["limit"], self.hold()["until"], self.hold()["readyAt"], self.hold()["saved"]),
+                         (T + 720, T + 4320, None, None), "new times, and a new save")
+        self.assertEqual(capacity.hold_restart(rows, False, {}), (0, "restart hold lifted: the queue drains again"))
+        self.assertEqual((capacity.restart_hold(), json.loads((self.claude / "capacity" / "restart-hold-off").read_text())["at"]), (None, T + 120))
+        for args in (["on", "--minutes", "0"], ["on", "--keep", "5"], ["on", "--minutes", "5", "--keep", "0"], ["off", "--minutes", "5"],
+                     ["on", "--minutes", "soon"]):
+            self.assertEqual((self.cli("restart-hold", *args).returncode, capacity.restart_hold()), (2, None), args)
+        out = self.cli("restart-hold", "on", "--json", at=T + 130)
+        self.assertEqual(json.loads(out.stdout), {"version": 1, "hold": {"at": T + 130, "by": capacity.runner(me)}, "said": (
+            "restart hold set: every launch waits in the queue until the restart; `flowkit-capacity restart-hold off` lifts it")}, out.stderr)
+        self.assertIsNone(json.loads(self.cli("restart-hold", "off", "--json", at=T + 140).stdout)["hold"])
+
+    def test_getting_ready_saves_waits_for_what_runs_and_saves_again_once_nothing_is_left(self):
+        lines = {"build": [tool_use(T - 900, "Bash", "t1", command="npm test", description="Test"), tool_result(T - 900, "t1", backgroundTaskId="b1"),
+                           tool_use(T - 300, "Agent", "t2", description="Review"), tool_result(T - 300, "t2", isAsync=True, agentId="a2")],
+                 "soak": [tool_use(T - 3700, "Bash", "t3", command="make soak", description="Soak"), tool_result(T - 3700, "t3", backgroundTaskId="b3")]}
+        rows = self.cost_world("asks", "build", "soak", "works", conf=self.saver(), transcripts=lines)
+        rows[0]["status"], rows[3]["status"] = "waiting", "busy"
+        self.record(51003, sid("3"), "busy", (T - 120) * 1000)
+        self.runs(60001, 51001, 900, 600, "npm test", "b1")
+        self.runs(60003, 51002, 3700, 3700, "make soak", "b3")
+        self.at(T)
+        capacity.hold_restart(rows, True, {}, minutes=20)
+        hold = self.passes(T + 1, rows)
+        self.assertEqual((self.saves(), hold["saved"]), (1, {"at": T + 1, "code": 0, "said": "saved 3 panes"}), "at the first pass")
+        self.assertEqual([(w["name"], w["sessionId"], w["what"], w["since"]) for w in hold["waits"]], [
+            ("works", sid("3"), "turn", T - 120), ("build", sid("1"), "command", T + 1 - 900), ("build", sid("1"), "agent", T - 300)],
+            "not one at an open question, nor what has run for an hour")
+        self.assertEqual((hold["readyAt"], hold["steps"], hold["cost"]["level"]), (None, [], "work"))
+        self.assertEqual(hold["cost"]["text"], capacity.restart_check(rows, {})["cost"]["text"])
+        rows[3]["status"] = "idle"  # its turn is over, and the test run and the agent have ended
+        self.shells_file.write_text("".join(line for line in self.shells_file.read_text().splitlines(True) if "6000" in line and "60001" not in line and "60101" not in line))
+        with (self.claude / "projects" / "-repo" / f"{sid('1')}.jsonl").open("a") as f:
+            f.writelines(json.dumps(task_done(T + 20, task)) + "\n" for task in ("b1", "a2"))
+        hold = self.passes(T + 31, rows)
+        self.assertEqual((self.saves(), hold["saved"]["at"], hold["waits"], hold["readyAt"], hold["why"]), (2, T + 31, [], T + 31, "quiet"))
+        self.assertIn('"Soak"', hold["cost"]["text"], "what it does not wait for is in the cost")
+        rows[3]["status"] = "busy"
+        hold = self.passes(T + 46, rows)
+        self.assertEqual((hold["readyAt"], hold["why"], hold["waits"], self.saves()), (T + 31, "quiet", [], 2),
+                         "a turn that begins later takes nothing back")
+        self.assertIn("1 session is cut off and carries on by itself (works)", hold["cost"]["text"], "the cost says it")
+        self.assertEqual((hold["limit"], hold["until"]), (T + 1200, T + 4800))
+        self.assertEqual([(e["state"], e["t"], e.get("why")) for e in self.log_events() if e["event"] == "restart-hold"], [
+            ("on", T, None), ("save", T + 1, None), ("save", T + 31, None), ("ready", T + 31, "quiet")])
+
+    def test_getting_ready_with_nothing_to_wait_for_takes_one_pass_and_one_save_and_goes_on_without_a_save_cmd(self):
+        rows = self.cost_world("a", conf=self.saver())
+        self.at(T)
+        capacity.hold_restart(rows, True, {}, minutes=20)
+        hold = self.passes(T + 1, rows)
+        self.assertEqual((self.saves(), hold["readyAt"], hold["why"], hold["waits"], hold["cost"]), (
+            1, T + 1, "quiet", [], {"level": "none", "text": "nothing is lost"}))
+        self.conf.write_text("restore_cmd = /x/restore\n")
+        capacity.hold_restart(rows, True, {}, minutes=20)
+        hold = self.passes(T + 2, rows)
+        self.assertEqual((hold["saved"], hold["steps"], hold["readyAt"]), (
+            {"at": T + 2, "code": None, "said": "capacity.conf names no save_cmd"}, [], T + 2), "no save, and no step of the user's")
+        self.conf.write_text("save_cmd = /x\n")
+        self.agents(rows)
+        capacity.hold_restart(rows, True, {}, minutes=20)
+        with mock.patch.object(capacity, "restart_look", side_effect=ValueError("odd")):
+            self.at(T + 3)
+            capacity.pass_hold(rows)
+            self.assertEqual((self.hold()["cost"], self.hold()["waits"], self.hold()["readyAt"]), (
+                {"level": "unknown", "text": "not known (odd)"}, None, None), "a look that fails is told, never taken for quiet")
+            self.at(T + 1300)
+            capacity.pass_hold(rows)
+            self.assertEqual(self.hold()["why"], "limit", "and the clock goes on")
+
+    def test_a_hold_is_ready_at_its_limit_with_who_still_works(self):
+        rows = self.cost_world("a", status="busy", conf=self.saver())
+        self.at(T)
+        capacity.hold_restart(rows, True, {}, minutes=1, keep=1)
+        self.assertIsNone(self.passes(T + 1, rows)["readyAt"])
+        self.assertIsNone(self.passes(T + 59, rows)["readyAt"])
+        hold = self.passes(T + 60, rows)
+        self.assertEqual((hold["readyAt"], hold["why"], [w["name"] for w in hold["waits"]], hold["saved"]["at"], self.saves()),
+                         (T + 60, "limit", ["a"], T + 60, 2))
+        rows[0]["status"] = "idle"
+        self.assertEqual([w["name"] for w in self.passes(T + 75, rows)["waits"]], ["a"], "who still worked then")
+
+    def test_the_clocks_run_while_claude_agents_is_silent(self):
+        rows = self.cost_world("a", conf=self.saver())
+        self.at(T)
+        capacity.hold_restart(rows, True, {}, minutes=2, keep=1)
+        hold = self.passes(T + 1, [], mode="fail")
+        self.assertEqual((hold["saved"]["code"], hold["waits"], hold["readyAt"], hold["cost"]), (
+            0, None, None, {"level": "unknown", "text": "not known (claude agents did not answer)"}), "saved, and never taken for quiet")
+        rows[0]["status"] = "busy"
+        waits = self.passes(T + 16, rows)["waits"]
+        self.assertEqual([w["name"] for w in waits], ["a"])
+        hold = self.passes(T + 31, [], mode="fail")
+        self.assertEqual((hold["waits"], hold["cost"]["level"]), (waits, "unknown"), "unknown is not that nobody is left")
+        hold = self.passes(T + 120, [], mode="fail")
+        self.assertEqual((hold["readyAt"], hold["why"], hold["waits"]), (T + 120, "limit", waits))
+        self.at(T + 180)
+        self.assertIsNone(capacity.restart_hold())
+
+    def test_an_off_in_the_middle_of_a_pass_is_never_undone_and_a_new_hold_is_taken_up(self):
+        rows = self.cost_world("a", conf=self.saver())
+        path = self.claude / "capacity" / "restart-hold"
+        run, look = capacity.run_restore, capacity.restart_look
+        for where, real in (("run_restore", run), ("restart_look", look)):
+            def meanwhile(*args, **kw):
+                capacity.hold_restart(rows, False, {})
+                return real(*args, **kw)
+            self.at(T)
+            capacity.hold_restart(rows, True, {}, minutes=20)
+            with mock.patch.object(capacity, where, side_effect=meanwhile):
+                self.at(T + 1)
+                capacity.pass_hold(rows)
+            self.assertFalse(path.exists(), f"off during {where}")
+
+            def anew(*args, **kw):
+                capacity.hold_restart(rows, False, {})
+                capacity.hold_restart(rows, True, {})
+                return real(*args, **kw)
+            capacity.hold_restart(rows, True, {}, t=T, minutes=20)
+            with mock.patch.object(capacity, where, side_effect=anew):
+                capacity.pass_hold(rows)
+            self.assertEqual(self.hold(), {"at": T + 1, "by": "you"}, f"off, and a plain hold set, during {where}")
+            capacity.hold_restart(rows, False, {})
+        calls = []
+
+        def renewed(*args, **kw):
+            calls.append(self.hold()["at"])
+            if len(calls) == 1:
+                self.at(T + 40)
+                capacity.hold_restart(rows, True, {}, minutes=5)
+            return run(*args, **kw)
+        capacity.hold_restart(rows, True, {}, t=T, minutes=20)
+        with mock.patch.object(capacity, "run_restore", side_effect=renewed):
+            capacity.pass_hold(rows)
+        self.assertEqual((calls, self.hold()["at"], self.hold()["limit"], self.hold()["readyAt"]), ([T, T + 40], T + 40, T + 340, T + 40),
+                         "the pass at work goes on with the hold set anew, whose own first pass could not")
+
+    def test_a_shutdown_starts_no_save_and_a_session_that_starts_is_saved(self):
+        rows = self.cost_world("a", "b", conf=self.saver())
+        a, b = {**rows[0], "status": "busy"}, rows[1]
+        self.at(T)
+        capacity.hold_restart(rows, True, {}, minutes=20)
+        self.passes(T + 1, [a, b])
+        hold = self.passes(T + 16, [b])
+        self.assertEqual((self.saves(), hold["readyAt"], hold["waits"]), (1, None, []), "who it waited for is gone: a shutdown takes sessions too")
+        hold = self.passes(T + 31, [b])
+        self.assertEqual((self.saves(), hold["readyAt"], hold["why"]), (2, T + 31, "quiet"), "still here at the next look: ready")
+        self.assertEqual((self.passes(T + 100, [])["readyAt"], self.saves()), (T + 31, 2), "fewer sessions: no save")
+        new = {**b, "sessionId": sid("7"), "name": "new", "pid": 51007}
+        self.passes(T + 170, [b, new])
+        self.assertEqual(self.saves(), 2, "in no pane: no restore brings it back")
+        self.record(51007, sid("7"), "idle", (T + 160) * 1000)
+        self.passes(T + 185, [b, new])
+        self.assertEqual((self.saves(), self.hold()["readyAt"]), (3, T + 31))
+        again = {**new, "sessionId": sid("8")}  # a /clear: another session in the same pane
+        self.passes(T + 200, [b, again])
+        self.assertEqual(self.saves(), 3, "a minute apart")
+        self.passes(T + 246, [b, again])
+        self.assertEqual(self.saves(), 4)
+
+    def test_a_save_that_failed_is_a_step_stops_nothing_and_is_tried_again(self):
+        rows = self.cost_world("a", conf=self.saver("echo 1 pane of 9 >&2; exit 1"))
+        self.at(T)
+        capacity.hold_restart(rows, True, {}, minutes=20)
+        hold = self.passes(T + 1, rows)
+        self.assertEqual((hold["saved"]["code"], hold["saved"]["said"], hold["steps"], hold["readyAt"]),
+                         (1, "1 pane of 9", ["tmux was not saved: 1 pane of 9"], T + 1))
+        self.passes(T + 60, rows)
+        self.assertEqual(self.saves(), 1)
+        self.saver()
+        hold = self.passes(T + 61, rows)
+        self.assertEqual((self.saves(), hold["saved"]["code"], hold["steps"], hold["readyAt"]), (2, 0, [], T + 1), "its step goes")
+        self.saver("echo no server; exit 75")
+        capacity.hold_restart(rows, True, {}, minutes=20)
+        hold = self.passes(T + 62, rows)
+        self.assertEqual((hold["saved"]["code"], hold["steps"], hold["readyAt"]), (75, [], T + 62), "nothing to save is no failure")
+        self.passes(T + 130, rows)
+        self.assertEqual(self.saves(), 3)
+
+    def test_one_pass_at_a_time_and_one_that_finds_nothing_changed_costs_no_look(self):
+        rows = self.cost_world("a", "b", status="busy", conf=self.saver())
+        self.at(T)
+        capacity.hold_restart(rows, True, {}, minutes=20)
+        with open(self.claude / "capacity" / "restart-hold.lock", "w") as held:
+            capacity.fcntl.flock(held, capacity.fcntl.LOCK_EX)
+            self.assertEqual((self.passes(T + 1, rows)["saved"], self.saves()), (None, 0), "another pass is at work")
+        with mock.patch.object(capacity, "restart_look", wraps=capacity.restart_look) as look:
+            for t, status, looks in ((1, "busy", 1), (16, "busy", 1), (31, "idle", 2), (46, "idle", 2), (90, "idle", 2), (91, "idle", 3), (80, "idle", 4)):
+                rows[1]["status"] = status
+                self.passes(T + t, rows)
+                self.assertEqual(look.call_count, looks, f"{t}: a status changed, or a minute passed; the last, a clock set back")
+        self.assertTrue(self.lock_free())
+
+    def test_a_hold_waits_for_every_session_that_works_not_only_for_those_that_come_back_by_themselves(self):
+        rows = self.cost_world("a", "b", status="busy", conf="")  # no restore_cmd: both need the user after a restart
+        data, waits = capacity.restart_look(rows, {}, T)
+        self.assertEqual((data["cost"]["cut"], [(w["name"], w["what"]) for w in waits]), ([], [("a", "turn"), ("b", "turn")]))
+        (self.tmp / "ps.txt").write_text("61001 python3 /x/bin/flowkit-spawn --name solo --single\n")
+        self.assertEqual(capacity.restart_look(rows, {}, T)[1][-1], {"name": "solo", "sessionId": None, "what": "launch", "since": None},
+                         "a launch on its way: its turn is about to begin")
+
+    def test_restart_hold_on_minutes_from_a_shell_starts_its_first_pass_at_once(self):
+        rows = self.cost_world("a", conf=self.saver())
+        self.agents(rows)
+        out = self.cli("restart-hold", "on", "--minutes", "20", "--keep", "30", "--json", at=T)
+        data = json.loads(out.stdout)
+        self.assertEqual((out.returncode, data["version"], data["hold"]["limit"], data["hold"]["until"], sorted(data["hold"])), (
+            0, 1, T + 1200, T + 3000, sorted(["at", "by", *capacity.HOLD_FIELDS])), out.stderr)
+        self.assertTrue(data["said"].startswith("getting ready for a restart: "))
+        deadline = time.time() + 30
+        while not self.hold()["readyAt"] and time.time() < deadline:
+            time.sleep(0.1)
+        self.assertEqual((self.hold()["readyAt"], self.hold()["why"], self.saves()), (T, "quiet", 1))
+        self.assertTrue(capacity.running_path().exists(), "it is the tick's pass")
+        self.assertEqual(self.cli("restart-hold", "off", at=T + 5).stdout, "restart hold lifted: the queue drains again\n")
 
 
 if __name__ == "__main__":

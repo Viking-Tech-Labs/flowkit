@@ -4,12 +4,13 @@
   flowkit-tick [--timer]  one pass now. Each job runs on its own, so one that fails, or whose
                           program is missing, stops no other:
                             - drains the capacity queue (`capacity.py drain`), which also
-                              removes a restart hold set before the last boot;
+                              removes a restart hold set before the last boot, or over;
                             - stops a resource left free for its minutes, and keeps the clock of
                               the devices staged for a test of yours (`capacity.py idle`);
                             - keeps what the sessions in a terminal do (`capacity.py running`):
                               which of those `claude agents` calls busy only keep a watch,
                               and, after a restart, which of those that ran did not come back;
+                              it moves a restart hold with --minutes on, too;
                             - starts again the watch poller that went (`watch.py run`), and
                               one for a pass over the requests no watch looks at every
                               ten minutes;
