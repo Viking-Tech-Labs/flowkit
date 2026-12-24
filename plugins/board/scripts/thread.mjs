@@ -8,6 +8,7 @@ import { homedir } from 'node:os'
 import {
   ASKED,
   LAUNCHED,
+  NEED,
   QUESTION,
   THREAD_FILE,
   THREAD_VERSION,
@@ -128,6 +129,8 @@ const didOf = ({ said, done, rest }) => {
 
 const timeOf = (y, mo, d, h, mi) => (y === undefined ? null : new Date(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi)).getTime())
 const TOLD = /^> told (\S+) · (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) · (.*)$/
+// the ids of the steps a session waits for (`> need`): a close that lists one again did not write it
+const waited = new Set()
 const thread = threadOf(filed)
 const questions = new Map(thread.questions.map(q => [q.id, q]))
 const events = []
@@ -146,7 +149,7 @@ for (const line of body.split('\n')) {
     const n = (refs.get(line) ?? 0) + 1
     refs.set(line, n)
     const ref = digitsOf(line) + (n === 1 ? '' : `-${n}`)
-    const own = [...new Map(section.forMe.map(t => [idOf(name, t), t]))].filter(([id]) => !section.isFinal || !steps.has(id))
+    const own = [...new Map(section.forMe.map(t => [idOf(name, t), t]))].filter(([id]) => (!section.isFinal || !steps.has(id)) && !waited.has(id))
     const next = section.nexts.map(({ kind, names, text: words }) => ({ kind, names, text: words }))
     const event =
       section.watch === undefined
@@ -158,6 +161,16 @@ for (const line of body.split('\n')) {
     for (const [id, words] of own) {
       steps.set(id, headOf(words))
       events.push({ kind: 'step', at: section.at, what: 'written', id, text: headOf(words), ref })
+    }
+    continue
+  }
+  const waits = NEED.exec(line)
+  if (waits !== null) {
+    if (waits[8].trim() !== '') {
+      const id = idOf(name, waits[8].trim())
+      waited.add(id)
+      steps.set(id, headOf(waits[8].trim()))
+      events.push({ kind: 'need', at: timeOf(...waits.slice(2, 7)), id, text: headOf(waits[8].trim()), name: waits[1], session: waits[7], ref: null })
     }
     continue
   }
@@ -236,6 +249,7 @@ const lineOf = e => {
   }
   if (e.kind === 'step') return `${e.what === 'written' ? 'to do' : e.what} #${e.id}: ${e.text}${e.by ? ` · by ${e.by}` : ''}${e.why ? ` · ${e.why}` : ''}`
   if (e.kind === 'watch') return `watch ${e.name}: ${e.what} [${e.ref}]`
+  if (e.kind === 'need') return `${e.name} waits for you, to do #${e.id}: ${e.text}`
   if (e.kind === 'close') return `${e.final ? 'final report' : `closed ${e.name}`} [${e.ref}]${e.did === null ? '' : `: ${e.did}`}${e.next.map(n => ` · Next: ${n.text}`).join('')}`
   return [`${asker(e)}:`, under(e.text), ...e.replies.map(r => `  ${minute(r.at)} ${r.name ?? 'reply'}:\n${under(r.text)}`)].join('\n')
 }

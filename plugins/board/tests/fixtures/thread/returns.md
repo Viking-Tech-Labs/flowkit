@@ -107,3 +107,5 @@ OPEN
 LEFT
 - nothing left
 > question e5e5e5e5 · 2026-12-02 09:00
+> launched returns-fix · 2026-12-02 10:00 · by you
+> need returns-fix · 2026-12-02 10:20 · 77777777-8888-9999-0000-111111111111 · Sign in to the carrier's test account What happened: the label call answers 401 on staging. Why you: the account is yours, behind your phone's code. What to do: sign in at the carrier's test site and paste the new key into the settings page. What to expect: two minutes; returns-fix goes on by itself.

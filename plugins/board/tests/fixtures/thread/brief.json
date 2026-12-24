@@ -1,9 +1,16 @@
 {
   "version": 1,
   "story": "returns",
-  "token": "a45f5c0d87c182af",
+  "token": "56c8114806632d59",
   "about": "Customers return an order from their account page.",
   "steps": [
+    {
+      "id": "7e7e8928a9",
+      "key": "returns|returns-fix|sign in to the carrier's test account",
+      "text": "Sign in to the carrier's test account",
+      "from": "returns-fix",
+      "at": 1796206800000
+    },
     {
       "id": "04200e8b0a",
       "key": "returns|Final report|send dana the draft of the page (message to dana)",

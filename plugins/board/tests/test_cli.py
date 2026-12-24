@@ -23,7 +23,7 @@ KEY = "a|a-s1|push main."  # that step's key
 STEP_AT = 1792144800000  # and its close's time, read in UTC
 MARKS = {"id": "dfebea8765", "requests": [], "asksOnly": None, "watch": None, "later": [], "askedBy": None, "message": None,
          "parts": None, "origin": {"name": "a-s1", "at": STEP_AT, "kind": "session"},
-         "checked": None, "starts": None}  # what the board reads in it: nothing, but the close it came from
+         "checked": None, "starts": None, "neededBy": None}  # what the board reads in it: nothing, but the close it came from
 AGENTS = [{"kind": "interactive", "status": "busy", "name": "a-s2", "sessionId": "x1", "cwd": "/w/app"}]
 
 # One whole export, every key of it: what the command prints for the small world below, with `at`

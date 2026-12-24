@@ -47,3 +47,5 @@
 2026-12-01 17:00 to do #f487e6d647: Try a return on your phone (optional)
 2026-12-02 09:00 shop-night asked shop-coordinator about #f487e6d647, #04200e8b0a (e5e5e5e5):
     Say what is left to test on a phone.
+2026-12-02 10:00 launched returns-fix · by you
+2026-12-02 10:20 returns-fix waits for you, to do #7e7e8928a9: Sign in to the carrier's test account

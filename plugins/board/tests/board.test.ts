@@ -1143,6 +1143,33 @@ test('the FOR ME steps of a story and their keys are what handoff reads in it', 
   }
 })
 
+test('a to-do a running session waits for says who waits: while it is open, that session is live and no close of it stands below', () => {
+  const sid = '0a1b2c3d-0000-4000-8000-0000000000aa'
+  const need = `> need n-s2 · ${stamp(HOUR)} · ${sid} · Tap Allow on the phone What happened: a. Why you: b. What to do: c. What to expect: d.\n`
+  const text = `${close('n-s1', 3 * HOUR, 'started n-s2')}> launched n-s2 · ${stamp(2 * HOUR)} · by you\n${need}`
+  const live: Agent[] = [{ kind: 'interactive', status: 'idle', name: 'n-s2', sessionId: sid, startedAt: NOW - 2 * HOUR }]
+  const of = (body: string, agents: Agent[], ticks?: Record<string, true>) => {
+    const story = parseStory('n', body, NOW) as Story
+    const out = exportOf([story], buildSnapshot([story], agents, new Map(), NOW), ticks === undefined ? {} : { ticks }).stories[0]
+    return out?.steps.map(s => [s.key, s.from, s.origin.name, s.origin.kind, s.neededBy])
+  }
+  const key = 'n|n-s2|tap allow on the phone'
+  expect(of(text, live)).toEqual([[key, 'n-s2', 'n-s2', 'session', { session: sid, name: 'n-s2' }]])
+  // a need is no section: nothing closed, and the story's last close is still the one above it
+  expect(parseStory('n', text, NOW)?.sections.map(s => s.name)).toEqual(['n-s1'])
+  expect(parseStory('n', text, NOW)?.needs).toEqual([{ name: 'n-s2', session: sid, at: NOW - HOUR, text: 'Tap Allow on the phone What happened: a. Why you: b. What to do: c. What to expect: d.', after: 1 }])
+  expect(of(text, [])?.[0]?.[4]).toBeNull() // its session is gone: a to-do like any other
+  expect(of(text, live, { [key]: true })?.[0]?.[4]).toBeNull() // ticked
+  // its session closed below the need: the step stays, nobody waits; the close that lists the words again is the same step
+  const closed = of(`${text}${close('n-s2', MIN, 'none')}`, live)
+  expect(closed).toEqual([[key, 'n-s2', 'n-s2', 'session', null]])
+  const again = of(`${text}${close('n-s2', MIN, 'none', 'FOR ME\n1. Tap Allow on the phone\n   What happened: a.\n   Why you: b.\n   What to do: c.\n   What to expect: d.\n')}`, live)
+  expect(again).toEqual([[key, 'n-s2', 'n-s2', 'session', null]])
+  // a file with a need alone is a story for every reader, and the need's link is no section's
+  expect(parseStory('n', need, NOW)?.sections).toEqual([])
+  expect(parseStory('n', `${close('n-s1', 3 * HOUR, 'none')}> need n-s2 · ${stamp(HOUR)} · ${sid} · Approve https://gitlab.com/g/p/-/merge_requests/7 What to do: c.\n`, NOW)?.sections[0]?.links).toEqual([])
+})
+
 // A close that saves `<story>-s2` behind its one step, and the entry handoff keeps of it.
 const PARTS = '\n   What happened: the plan is written.\n   Why you: it is yours to decide.\n   What to do: read it.\n   What to expect: ten minutes; the next slice starts.'
 const saving = (name: string, body = '') =>
@@ -2582,7 +2609,7 @@ test('the ticks file is read by its version, and a step of the export says wheth
   const steps = (ticks?: Record<string, true>, tickedAt?: Record<string, number>) =>
     exportOf(stories(), snap(), { ticks, tickedAt }).stories.find(s => s.story === 'chain')?.steps ?? []
   const [first, second] = steps()
-  expect(Object.keys(first ?? {})).toEqual(['key', 'text', 'from', 'at', 'id', 'requests', 'asksOnly', 'watch', 'later', 'askedBy', 'message', 'parts', 'origin', 'checked', 'starts'])
+  expect(Object.keys(first ?? {})).toEqual(['key', 'text', 'from', 'at', 'id', 'requests', 'asksOnly', 'watch', 'later', 'askedBy', 'message', 'parts', 'origin', 'checked', 'starts', 'neededBy'])
   expect(steps({ [second?.key ?? '']: true, 'gone|s|x': true }).map(s => [s.key === second?.key, 'ticked' in s && s.ticked])).toEqual([
     [false, false],
     [true, true],

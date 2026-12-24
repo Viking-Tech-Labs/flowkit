@@ -70,7 +70,12 @@ export type Story = {
   isMarkedPriority?: true
   // the session ids of its recorded closes, their `Session: <id>` lines (handoff's capacity.py, SESSION_LINE)
   closedIds?: string[]
+  // the to-dos a running session waits for, its `> need` lines (NEED): no section's, and no close
+  needs?: Waited[]
 }
+// A `> need` line: who waits (the session's name and id), since when, the step's text as a close's reader makes it, and
+// the number of sections above its line.
+export type Waited = { name: string; session: string; at: number; text: string; after: number }
 
 // The sections of a story file: "## <name> · <YYYY-MM-DD HH:MM>", as the handoff close writes them.
 const HEADING = /^## (.+?) · (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})\s*$/
@@ -118,6 +123,10 @@ const HANDOVER = /^> handover ([0-9a-f]{8}) · (into|[A-Za-z0-9][A-Za-z0-9._-]*)
 // <story>.thread.jsonl (threadOf): no part of a section
 export const QUESTION = /^> question ([0-9a-f]{8}) · \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/
 export const questionNote = (id: string, ms: number): string => `> question ${id} · ${stampOf(ms)}`
+// "> need <session> · <YYYY-MM-DD HH:MM> · <session id> · <the step on one line>", as handoff's `need` writes it: a
+// to-do a running session waits for. No part of a section and no close: a heading would be that session's close, and its
+// links are no section's. handoff's handoff.py (STORY_NEED) reads the same.
+export const NEED = /^> need (\S+) · (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) · ([0-9a-f-]{36}) · (.*)$/
 // `> asked <session> · <time> · <name>, <where>` (flowkit-spawn --asked-by): no part of a section either
 export const ASKED = /^> asked (\S+) · (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) · ([\s\S]*)$/
 // who asked, "<name>, <where>": `where` is what follows the first comma, null without one
@@ -215,11 +224,11 @@ const parseNext = (rest: string): Next => {
 // Every name a section's `Next:` lines carry, whatever their kind.
 const namesOf = (s: Section): string[] => s.nexts.flatMap(n => n.names)
 
-// The sessions a story's file names: its `> launched` and `> handover` lines, and the names of its `Next:` lines.
+// The sessions a story's file names: its `> launched`, `> handover` and `> need` lines, and the names of its `Next:` lines.
 const namedIn = (text: string): ReadonlySet<string> =>
   new Set(
     text.split('\n').flatMap(line => {
-      const name = LAUNCHED.exec(line)?.[1] ?? HANDOVER.exec(line)?.[2]
+      const name = LAUNCHED.exec(line)?.[1] ?? HANDOVER.exec(line)?.[2] ?? NEED.exec(line)?.[1]
       return name === undefined ? parseNext(NEXT.exec(line)?.[1] ?? '').names : [name]
     }),
   )
@@ -250,7 +259,8 @@ const watchOf = (line: string): { what: string; url: string | null } => {
 // handoff's handoff.py skips it, even when its text quotes a close.
 export const isStoryFile = (name: string): boolean => name.endsWith('.md') && !name.slice(0, -3).includes('.')
 
-// A file with no section is no story; with isUnclosedRead, one that a `> launched` line started is. A close with a
+// A file with no section is no story, unless a `> need` line stands in it; with isUnclosedRead, one that a `> launched`
+// line started is too. A close with a
 // title in front of its session's name, `## <title> · <session> · <time>`, is that session's where the file names it
 // (namedIn, of `whole` when the text is a part of the file): its section has a `Next:` line, as every close has and a
 // note does not. handoff's handoff.py (story_read) reads the same, held to its tests/fixtures/handover-windows.json.
@@ -272,9 +282,17 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
   let titled: string | undefined
   let sessions: ReadonlySet<string> | undefined
   const asks: Mark[] = []
+  const needs: Waited[] = []
   for (const line of text.split('\n')) {
     const isUnderHead = isHead
     isHead = false
+    const waits = NEED.exec(line)
+    if (waits !== null) {
+      const [, name = '', y, mo, d, h, mi, session = '', said = ''] = waits
+      const at = new Date(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi)).getTime()
+      if (said.trim() !== '') needs.push({ name, session, at, text: said.trim(), after: sections.length })
+      continue
+    }
     // what the task is for (aboutOf): no part of a section, its links none of the section's
     if (ABOUT.test(line) || UNABOUT.test(line) || REACHED.test(line) || HANDOVER.test(line) || QUESTION.test(line)) continue
     if (line.startsWith('> asked ')) {
@@ -362,7 +380,7 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
       else if (/^\s+\S/.test(line) && steps.length > 0) steps[steps.length - 1] += ` ${clean(line)}`
     }
   }
-  if (sections.length === 0 && !(isUnclosedRead && launched.length > 0)) return undefined
+  if (sections.length === 0 && needs.length === 0 && !(isUnclosedRead && launched.length > 0)) return undefined
   const closedIds = [...text.matchAll(/^Session: ([0-9a-f-]{36})\b/gm)].map(m => m[1] ?? '')
   for (const s of sections) s.forMe = s.forMe.filter(step => step !== '' && !NOTHING.test(step))
   const about = aboutOf(text)
@@ -380,6 +398,7 @@ export const parseStory = (name: string, text: string, mtimeMs: number, isUnclos
     ...(asks.length === 0 ? {} : { asks }),
     ...(priority === 'on' ? { isMarkedPriority: true as const } : {}),
     ...(closedIds.length === 0 ? {} : { closedIds }),
+    ...(needs.length === 0 ? {} : { needs }),
   }
 }
 
@@ -613,15 +632,35 @@ const normal = (text: string): string => text.toLowerCase().replace(/\s+/g, ' ')
 const urlsOf = (story: Story | undefined): string[] =>
   [...new Set((story?.sections ?? []).flatMap(s => s.links.map(canonical)).filter((u): u is string => u !== null))]
 
+// A story's sections from `start` on with its needs among them, in the file's order: each need as a section of its
+// session's name that lists its one step and is no close (`need`: that session's id). `isAboveToo`: whether the needs
+// above the first of those sections count. handoff's handoff.py (story_listings) reads the same.
+export type Listing = Section & { need?: string }
+export const listingsOf = (story: Story, start = 0, isAboveToo = true): Listing[] => {
+  const found: Listing[] = []
+  for (let n = start; n <= story.sections.length; n += 1) {
+    for (const w of story.needs ?? []) {
+      if (w.after === n && (isAboveToo || n > start))
+        found.push({ name: w.name, at: w.at, isFinal: false, next: { kind: 'none', names: [], text: '' }, nexts: [], forMe: [w.text], links: [], need: w.session })
+    }
+    const s = story.sections[n]
+    if (s !== undefined) found.push(s)
+  }
+  return found
+}
+
 // The sections a story's steps come from: its newest final report (the reporter merged and pruned
 // the list there) and every section after it (a watch's, a fix's close), or every section when it
-// has no final report.
-const cutOf = (story: Story): Section[] => story.sections.slice(Math.max(0, story.sections.map(s => s.isFinal).lastIndexOf(true)))
+// has no final report; and the needs among them (listingsOf), those above a final report aside.
+const cutOf = (story: Story): Listing[] => {
+  const last = story.sections.map(s => s.isFinal).lastIndexOf(true)
+  return listingsOf(story, Math.max(0, last), last < 0)
+}
 
 // Of those sections, the ones whose FOR ME counts: a watch's section that a later watch's section of
 // its name follows lists none, since that later one is the watch added again (handoff's watch.py,
 // rearmed), which took over the start and the steps its end left the user.
-const listing = (from: readonly Section[]): Section[] => {
+const listing = (from: readonly Listing[]): Listing[] => {
   const later = new Set<string>()
   return [...from]
     .reverse()
@@ -641,7 +680,7 @@ const listing = (from: readonly Section[]): Section[] => {
 // handoff's handoff.py (story_steps), by which its record checks a close's FOR ME against the ticks,
 // reads the same steps and keys, held to the same cases: handoff's tests/fixtures/for-me.json, the
 // board's copy beside its tests.
-const stepsIn = (story: Story, from: readonly Section[]): Step[] => {
+const stepsIn = (story: Story, from: readonly Listing[]): Step[] => {
   const seen = new Map<string, Step>()
   for (const s of listing(from).reverse()) {
     for (const text of s.forMe) {
@@ -725,7 +764,7 @@ export const chainOf = (story: Story, session: string, apart: ReadonlySet<string
 }
 
 // The section that lists a step, as stepsIn folds it: the newest of the cut of its name with its text.
-export const sectionOf = (story: Story, step: Step): Section | undefined =>
+export const sectionOf = (story: Story, step: Step): Listing | undefined =>
   listing(cutOf(story)).reverse().find(s => s.name === step.from && s.forMe.some(t => normal(headOf(t)) === normal(headOf(step.text))))
 
 // The session a section's step holds, or null: the one its own last words name, or for a final report's copy without
@@ -822,7 +861,9 @@ export const heldOf = (stories: readonly Story[], snap: Snapshot, waiting: reado
 export const carryOf = (stories: readonly Story[], ticks: Ticks): string[] =>
   stories.flatMap(story => {
     const last = story.sections[story.sections.length - 1]
-    const before = stepsIn(story, last?.isFinal === true ? [last] : story.sections.filter(s => !s.isFinal))
+    // a need was never hidden by the rule before the cut: it is shown before, and open it keeps the story's steps open
+    const waits = listingsOf(story).filter(s => s.need !== undefined)
+    const before = stepsIn(story, [...(last?.isFinal === true ? [last] : story.sections.filter(s => !s.isFinal)), ...waits])
     if (before.some(s => ticks[s.key] !== true)) return []
     const shown = new Set(before.map(s => s.key))
     return stepsOf(story)
@@ -858,9 +899,10 @@ export const reportTicksOf = (stories: readonly Story[], ticks: Ticks, at: TickT
       const key = `${story.name}|${report?.name}|${words}`
       const lists = (x: Section): boolean => !x.isFinal && x.forMe.some(t => normal(headOf(t)) === words)
       const since = at[key]
-      const isStale = ticks[key] === true && since !== undefined && story.sections.some(x => lists(x) && x.at >= since - (since % 60_000))
+      const all = listingsOf(story)
+      const isStale = ticks[key] === true && since !== undefined && all.some(x => lists(x) && x.at >= since - (since % 60_000))
       if (isStale) carried.stale.push(key)
-      const source = story.sections.slice(0, n).reverse().find(lists)
+      const source = all.slice(0, report === undefined ? 0 : all.indexOf(report)).reverse().find(lists)
       const from = `${story.name}|${source?.name}|${words}`
       if ((ticks[key] === true && !isStale) || source === undefined || ticks[from] !== true || (unticked[key] ?? -Infinity) > (at[from] ?? -Infinity)) continue
       carried.ticks[key] = true
@@ -1791,13 +1833,13 @@ type Need = {
 const ASIDES = /\(([^()]*)\)/g
 export const originOf = (story: Story | undefined, step: Step, ticks?: Ticks): { name: string; at: number; kind: 'session' | 'watch' | 'report' } => {
   const head = normal(headOf(step.text))
-  const listings = (story?.sections ?? []).filter(x => x.forMe.some(t => normal(headOf(t)) === head))
+  const listings = (story === undefined ? [] : listingsOf(story)).filter(x => x.forMe.some(t => normal(headOf(t)) === head))
   const last = listings.map(x => x.name !== step.from && ticks?.[`${story?.name}|${x.name}|${head}`] === true).lastIndexOf(true)
   // a final report's step that is ticked as its newest listing before it is (reportTicksOf) is that listing's step
   const isCopy = ticks?.[step.key] === true && listings[last]?.isFinal === false && listings.slice(last + 1).every(x => x.isFinal)
   const after = listings.slice(isCopy ? last : last + 1)
   const kindOf = (x: Section) => (x.isFinal ? ('report' as const) : x.watch !== undefined ? ('watch' as const) : ('session' as const))
-  let first = after[0]
+  let first: Section | undefined = after[0]
   if (first?.isFinal === true && story !== undefined) {
     const before = story.sections.filter(x => !x.isFinal && x.at <= (first?.at ?? 0))
     const text = headOf(step.text)
@@ -2158,7 +2200,17 @@ export const exportOf = (stories: readonly Story[] | undefined, snap: Snapshot, 
                   person: seen.person,
                   checkedAt: seen.checkedAt,
                 }
-          const step = { ...s, id: idOf(card.story, s.text), ...marks(s), askedBy, message: messageOf(headOf(s.text)), parts, origin, checked: said, starts: startsOf(s) }
+          const id = idOf(card.story, s.text)
+          // the session that waits for it (handoff's `need`): the newest need of its id with no close of that session's
+          // name below its line, while the step is open and that session is live
+          const waits = [...(story?.needs ?? [])].reverse().find(w => idOf(card.story, w.text) === id)
+          const isWaited =
+            waits !== undefined &&
+            beside.ticks?.[s.key] !== true &&
+            story?.sections.slice(waits.after).some(x => !x.isFinal && x.name === waits.name) !== true &&
+            sessions.some(x => x.chip.id === waits.session && x.chip.state !== 'ended')
+          const neededBy = waits !== undefined && isWaited ? { session: waits.session, name: waits.name } : null
+          const step = { ...s, id, ...marks(s), askedBy, message: messageOf(headOf(s.text)), parts, origin, checked: said, starts: startsOf(s), neededBy }
           if (beside.ticks === undefined) return step
           const ticked = beside.ticks[s.key] === true
           const title = beside.titles?.[s.key]
