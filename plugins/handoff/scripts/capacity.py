@@ -468,7 +468,21 @@ def now():
 def snapshot():
     """`claude agents --json --all`, or None when the answer is unknown: the call failed, hung past
     FLOWKIT_CAPACITY_AGENTS_TIMEOUT (15 s) or came back in a shape this script does not know. Unknown
-    is never read as "everyone is dead". Take it before the lock, never under it."""
+    is never read as "everyone is dead". Take it before the lock, never under it. A session that is being
+    restarted (restarting()) and is not listed is there as a busy one, under the pid of the process that
+    restarts it: it keeps its slot and what it holds."""
+    away = restarting()  # and once more behind the list: a session may end while Claude Code lists them
+    rows = listed_agents()
+    if rows is None:
+        return None
+    live = {r["sessionId"] for r in rows if r.get("pid")}
+    return rows + [{"pid": job["worker"]["pid"], "sessionId": sid, "name": job.get("name") or "", "cwd": job.get("folder") or "",
+                    "kind": "interactive", "status": "busy", "startedAt": round((job.get("ended") or now()) * 1000)}
+                   for sid, job in {job["session"]: job for job in [*away, *restarting()]}.items() if sid not in live]
+
+
+def listed_agents():
+    """The rows of `claude agents --json --all`, None where the answer is unknown (snapshot())."""
     timeout = float(os.environ.get("FLOWKIT_CAPACITY_AGENTS_TIMEOUT") or 15)
     try:
         proc = subprocess.Popen(["claude", "agents", "--json", "--all"], stdout=subprocess.PIPE,
@@ -597,6 +611,38 @@ def pid_alive(pid):
     except (TypeError, ValueError):
         return False
     return True
+
+
+def born(pid):
+    """When a process started, in ps's words, in UTC and English (`Thu Dec 25 01:50:00 2026`), "" for one
+    that is gone: with it a pid names one process, since pids come round again."""
+    try:
+        out = subprocess.run(["ps", "-o", "lstart=", "-p", str(int(pid))], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                             timeout=10, env={**os.environ, "LC_ALL": "C", "TZ": "UTC"}).stdout
+    except (OSError, subprocess.SubprocessError, TypeError, ValueError):
+        return ""
+    return " ".join(out.split())
+
+
+def runs(process):
+    """Whether the process a {"pid", "born"} names still runs; a live one ps says nothing of does."""
+    return isinstance(process, dict) and pid_alive(process.get("pid")) and born(process["pid"]) in ("", process.get("born"))
+
+
+def restarting():
+    """The jobs of the sessions that `flowkit-session restart` is ending now or has ended and not brought
+    back yet (flowkit/restarts/<session id>.json, restart.py's, in phase `ending` or `back`), each while the
+    process that does it runs."""
+    found = []
+    for path in sorted((claude_dir() / "flowkit" / "restarts").glob("*.json")):
+        try:
+            job = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(job, dict) and job.get("phase") in ("ending", "back") and isinstance(job.get("session"), str) \
+                and runs(job.get("worker")):
+            found.append(job)
+    return found
 
 
 def markers():

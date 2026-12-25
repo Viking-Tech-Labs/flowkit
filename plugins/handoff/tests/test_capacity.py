@@ -289,6 +289,76 @@ class Capacity(unittest.TestCase):
             self.assertIsNone(capacity.chains(None))
             self.assertIsNone(capacity.slots(capacity.load_config(), None))
 
+    def restarted(self, sid, phase="back", **more):
+        """restart.py's job of a session, done by this process, whose folder is `folder`."""
+        path = self.claude / "flowkit" / "restarts" / f"{sid}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"session": sid, "name": "demo-s1", "phase": phase, "ended": T, "pid": 4242,
+                                    "worker": {"pid": os.getpid(), "born": capacity.born(os.getpid())}, **more}))
+        return path
+
+    def test_a_process_is_named_by_its_pid_and_its_start(self):
+        own = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(lambda: (own.kill(), own.wait()))
+        born = capacity.born(own.pid)
+        self.assertAlmostEqual(datetime.strptime(born, "%a %b %d %H:%M:%S %Y").replace(tzinfo=timezone.utc).timestamp(), time.time(), delta=5)
+        self.assertEqual((capacity.runs({"pid": own.pid, "born": born}), capacity.runs({"pid": own.pid, "born": "Thu Dec 25 01:50:00 2025"})),
+                         (True, False), "its pid came round again")
+        with mock.patch.object(capacity, "born", return_value=""):
+            self.assertTrue(capacity.runs({"pid": own.pid, "born": born}), "ps says nothing: it lives, so it is that one")
+        own.kill()
+        own.wait()
+        self.assertEqual((capacity.born(own.pid), capacity.born(None), capacity.runs({"pid": own.pid, "born": born})), ("", "", False))
+        for none in (None, {}, {"pid": None, "born": ""}, "x"):
+            self.assertFalse(capacity.runs(none), none)
+
+    def test_a_session_that_is_being_restarted_keeps_its_slot_and_its_devices(self):
+        """Between its process's end and its return nothing lists it: its job stands in, while what restarts it runs."""
+        app, a = self.devices(), sid("a")
+        self.story("demo", "> launched demo-s1\n")
+        listed = [self.row("demo-s1", a, app)]
+        self.agents(listed)
+        t = time.time()
+        self.assertEqual(capacity.take(capacity.snapshot(), a, {"simulator"}, t=t)[0], 0)
+        used = lambda: capacity.slots(capacity.load_config(), capacity.chains(capacity.snapshot(), t))["used"]
+        job = self.restarted(a, "waiting", folder=str(app))
+        self.assertEqual(capacity.snapshot(), listed, "it still runs")
+        for phase in ("ending", "back"):
+            self.restarted(a, phase, folder=str(app))
+            self.agents(listed)
+            self.assertEqual(capacity.snapshot(), listed, "listed as itself")
+            self.agents([])
+            self.assertEqual(capacity.snapshot(), [{"pid": os.getpid(), "sessionId": a, "name": "demo-s1", "cwd": str(app), "kind": "interactive",
+                                                    "status": "busy", "startedAt": int(T * 1000)}])
+            self.agents([{k: v for k, v in listed[0].items() if k != "pid"}])
+            self.assertEqual([r.get("pid") for r in capacity.snapshot()], [None, os.getpid()], "listed with no process")
+            self.agents([])
+            capacity.refresh(capacity.snapshot(), t + 3 * 3600)
+            self.assertEqual((used(), self.held()), (1, {"simulator": a}), phase)
+        for mode in ("fail", "shape"):
+            self.agents([], mode)
+            self.assertIsNone(capacity.snapshot(), "unknown stays unknown")
+        self.agents([])
+        for over in ({"phase": "failed"}, {"phase": "waiting"}, {"worker": {"pid": os.getpid(), "born": "another's"}}, {"worker": None}, {"session": None}):
+            self.restarted(a, **{"phase": "back", "folder": str(app), **over})
+            self.assertEqual(capacity.snapshot(), [], over)
+        job.write_text("{")
+        job.with_name(f"{a}.asked.json").write_text(json.dumps({"at": T, "by": "", "cuts": []}))
+        self.assertEqual((capacity.snapshot(), used()), ([], 0))
+        capacity.refresh(capacity.snapshot(), t)
+        self.assertEqual(self.held(), {}, "it did not come back: what it held is free")
+
+    def test_a_restart_that_ends_the_session_while_claude_lists_is_seen(self):
+        a = sid("a")
+        def listing():
+            self.restarted(a, "ending", folder=str(self.tmp))
+            return []
+        with mock.patch.object(capacity, "listed_agents", side_effect=listing):
+            self.assertEqual([r["sessionId"] for r in capacity.snapshot()], [a], "read once more behind the list")
+        job = self.claude / "flowkit" / "restarts" / f"{a}.json"
+        with mock.patch.object(capacity, "listed_agents", side_effect=lambda: job.unlink() or []):
+            self.assertEqual([r["sessionId"] for r in capacity.snapshot()], [a], "and before it: back since, and not in that list yet")
+
     def test_a_kill_at_the_timeout_that_finds_the_group_gone_is_unknown(self):
         # `claude agents` ends just after the timeout: its leader exited, not yet reaped, and killpg says EPERM
         proc = mock.Mock(pid=4242)

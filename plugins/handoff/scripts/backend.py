@@ -87,7 +87,9 @@ reads it, keep(change) changes it under its lock, register() writes a session's 
 start, note() adds to one, registered() finds the entry of a place. A launch writes there what a
 place was opened for before a session runs in it (launched()), and the session takes that over as
 it registers. Until then the record is the launch's claim on the place (claimed()): no other
-launch types into it, and a session of that name counts as running (launching()).
+launch types into it, and a session of that name counts as running (launching()). A session that is
+restarted has its own pane claimed so from before its process is ended (`restart`): while the process
+that restarts it runs, nothing else types there (Tmux.held()).
 
 One launch into a story at a time makes and types (locked(), unlock()): a second one waits, then
 sees what the first made.
@@ -498,9 +500,10 @@ class Launch(types.SimpleNamespace):
     `workspace`: the one the session and the story's reporter are filed under, "" when nothing
     named one; `role`: the session's own there (coordinator), never the reporter's; `program`:
     what is started in a terminal's place, `claude` unless a driver is being
-    tried; `unlock`: called, when given, once every place is made and every line typed: the
+    tried; `restart`: the id of the session taken up again there; `unlock`: called, when given,
+    once every place is made and every line typed: the
     launcher's lock on the story goes before the wait for the sessions."""
-    args = reporter = reporter_args = place = target = workspace = role = ""
+    args = reporter = reporter_args = place = target = workspace = role = restart = ""
     program = "claude"
     unlock = None
     adhoc = fresh = False
@@ -544,7 +547,7 @@ def kept():
     entry is what is known of a place that has no session yet: `story`, `adhoc`, `born` (when the
     launch was typed) and `workspace` (where one was named) from the launch into it, `parked`
     (when a start-up dialog was first seen there), and the launch's claim: `name` (the session it
-    starts there) and `by` (the launcher's pid)."""
+    starts there), `by` (the launcher's pid) and `restart` (the id of the session restarted there)."""
     try:
         doc = json.loads(STATE.read_text())
     except (OSError, ValueError):
@@ -695,27 +698,30 @@ def launching(name):
                  if record.get("name") == name and claimed(record)), "")
 
 
-def launched(backend, place, story, adhoc=False, name="", workspace="", role=""):
+def launched(backend, place, story, adhoc=False, name="", workspace="", role="", restart=""):
     """A launch into a place, written before its session runs: what the place was opened for and
     when, under which workspace where one was named, with which role where the launch gives one,
     and for whom (`name`, the session, which
     makes the record this launcher's claim on the place). It replaces what was known of the
     place, a start-up dialog seen for its last session too. False, with nothing written, when
     another launch's claim holds the place: compared and set under the file's lock, so of two
-    launches that found one pane idle one gets it. A background launch's record is its claim
-    alone and goes once that holds no more. A file that cannot be written stops no launch."""
+    launches that found one pane idle one gets it. `restart`, the id of the session restarted there,
+    goes into the claim, and takes over one left for the same session by a process that is gone. A
+    background launch's record is its claim alone and goes once that holds no more. A file that
+    cannot be written stops no launch."""
     won = []
 
     def change(doc):
         key = f"{backend} {place}"
-        if claimed(doc["places"].get(key) or {}):
+        held = doc["places"].get(key) or {}
+        if claimed(held) and not (restart and held.get("restart") == restart and not alive(held["by"])):
             return
         for other, record in list(doc["places"].items()):
             if other.startswith(f"{BACKGROUND.name} ") and not claimed(record, False):
                 del doc["places"][other]
         doc["places"][key] = {"story": "" if adhoc else story, "adhoc": bool(adhoc), "born": int(time.time()),
                               **({"workspace": workspace} if workspace else {}), **({"role": role} if role else {}),
-                              **({"name": name, "by": os.getpid()} if name else {})}
+                              **({"name": name, "by": os.getpid()} if name else {}), **({"restart": restart} if restart else {})}
         won.append(key)
     try:
         keep(change)
@@ -1100,8 +1106,14 @@ class Tmux(Backend):
             found.pop()
         return found[-BOTTOM:]
 
+    def held(self, place):
+        """Whether another process restarts the session of this pane, and still runs: nothing else types
+        there until it is back."""
+        record = kept()["places"].get(f"{self.name} {self.pane(place)}") or {}
+        return bool(record.get("restart")) and claimed(record) and alive(record["by"])
+
     def parked(self, place):
-        return stuck(self.screen(place))
+        return "busy" if self.held(place) else stuck(self.screen(place))
 
     def draft(self, place):
         """Text sits in the prompt box: the last row that starts with the prompt mark."""
@@ -1111,11 +1123,13 @@ class Tmux(Backend):
     def type(self, place, text, how=LINE, settled=None):
         """The text and Enter go in one tmux call, so nothing else typing into panes lands in
         between. A `;` that ends the text goes as its key: tmux takes one that ends an argument for
-        the end of a command and types the text without it. Why not: copy mode and parked's (FREE,
-        COMMAND), copy mode again for a text of several lines however it is typed, not settled
-        (ESCAPE, when `settled` is given and, called after the Escape, does not answer True), not
-        typed (tmux refused the keys)."""
+        the end of a command and types the text without it. Why not: busy (held(), however it is typed
+        but as LINE), copy mode and parked's (FREE, COMMAND), copy mode again for a text of several
+        lines however it is typed, not settled (ESCAPE, when `settled` is given and, called after the
+        Escape, does not answer True), not typed (tmux refused the keys)."""
         pane = self.pane(place)
+        if how != LINE and self.held(pane):
+            return "busy"
         if "\n" in text and (place if isinstance(place, Place) else self.place(pane)).copy:
             return "copy mode"  # there a paste reaches the program without its brackets, and the Enter after it does not
         if how in (FREE, COMMAND):
@@ -1218,6 +1232,31 @@ class Tmux(Backend):
         """The process a pane started, its shell's: None for a pane that is gone."""
         pid = tmux("display-message", "-p", "-t", self.pane(place), "#{pane_pid}").stdout.strip()
         return int(pid) if pid.isdigit() else None
+
+    def front(self, place):
+        """Whether the shell a pane started is what its terminal runs now, at its prompt: False while a
+        program it started is, None where the pane or its shell is gone."""
+        pid = self.shell(place)
+        ids = subprocess.run(["ps", "-o", "pgid=,tpgid=", "-p", str(pid)], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                             timeout=10).stdout.split() if pid else []
+        return ids[0] == ids[1] if len(ids) == 2 else None
+
+    def home(self, place):
+        """The tmux session a pane is in, "" for a pane that is gone."""
+        return tmux("display-message", "-p", "-t", self.pane(place), "#{session_name}").stdout.strip()
+
+    def plain(self, place):
+        """The pane out of copy mode and of any other of tmux's modes, in which keys reach no program."""
+        tmux("copy-mode", "-q", "-t", self.pane(place))
+
+    def tab(self, sess, name, cwd):
+        """The pane of a new tab after the last one of a tmux session, or of the server's first where that
+        one is gone. The tab is no story's: it carries no mark."""
+        if tmux("has-session", "-t", only(sess)).returncode:
+            sess = (tmux("list-sessions", "-F", "#{session_name}").stdout.splitlines() or [""])[0]
+        if not sess:
+            raise Refused("nowhere", "no tmux session to open a tab in")
+        return self.ask("new-window", "-d", "-a", "-t", within(sess, "{end}"), "-n", name, "-c", cwd, "-P", "-F", "#{pane_id}")
 
     def marked(self, place):
         """What the tab a pane sits in was opened for, as the launch marked it: (story, adhoc). The
@@ -1504,7 +1543,7 @@ class Tmux(Backend):
         the line ran, and a launcher that removes it first has taken the line back for good. The
         stamp in the pane is for a tick of 0.15.0, which reads the launch from there; what an
         older tick kept of the pane's last session goes with it."""
-        launched(self.name, pane, launch.story, launch.adhoc, name, launch.workspace, launch.role if name == launch.name else "")
+        launched(self.name, pane, launch.story, launch.adhoc, name, launch.workspace, launch.role if name == launch.name else "", launch.restart)
         tokens = STATE.parent / "typed"
         tokens.mkdir(parents=True, exist_ok=True)
         for old in tokens.iterdir():  # of a line that never ran: it starts nothing later either

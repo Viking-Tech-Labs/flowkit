@@ -2705,6 +2705,14 @@ def session_ended(sid):
     return [{"sessionId": sid, "name": transcript_named(path)[0], "pid": None}] if path else []
 
 
+def session_restarted(word, rows):
+    """Whether a restart is ending the session a word names, or has ended it and not brought it back yet
+    (capacity.py's restarting()): the one of `rows` it was found as, else one of that id or name."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import capacity
+    return any(job["session"] == rows[0]["sessionId"] if rows else word in (job["session"], job.get("name")) for job in capacity.restarting())
+
+
 def session_box(at, found):
     """What is in the way of a FREE line at a place, "" when nothing is."""
     if at is BACKGROUND:
@@ -3775,6 +3783,9 @@ def session_cmd(argv):
             row, found = None, at.place(opts["--place"])
         else:
             rows = session_named(words[0]) or (session_ended(words[0]) if verb in ("last", "turns") else [])
+            if verb in ("type", "tell", "stop", "hand") and len(rows) < 2 and session_restarted(words[0], rows):
+                print("it is being restarted")
+                return 5
             if len(rows) != 1:
                 print(f"flowkit-session: {'no session answers' if not rows else f'{len(rows)} sessions answer'} to "
                       f"{words[0]!r}" + "".join(f"\n  {r.get('sessionId')}  pid {r.get('pid') or '-'}  {r.get('name') or '-'}"
@@ -4897,7 +4908,7 @@ def users_test_on(sid):
 
 def needs_pass():
     """The minute tick's look at the to-dos sessions wait for. A file whose session is gone for certain goes (one whose
-    sessions file was met half-written is looked at again). A session whose to-do was
+    sessions file was met half-written is looked at again, one that is being restarted waits for its to-do as before). A session whose to-do was
     ticked, dropped or left out by any road but `flowkit-start done` is told so (need_over), or given the line of a Done
     that could not be typed at once (`say`, the user's own noted as `done` notes it), and its file goes once the line
     went in: it has not sat at its prompt since. A session at its prompt (idle, or with a Monitor of its own) with its
@@ -4907,11 +4918,14 @@ def needs_pass():
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import capacity
     rows, away, now = {row["sessionId"]: row for row in sessions()}, away_since(), time.time()
+    restarted = {job["session"] for job in capacity.restarting()}  # after the rows: such a session is in one of the two
     for path in sorted(NEEDS.glob("*.json")):
         with need_lock():
             rec, row = need_read(path.stem), rows.get(path.stem)
             if rec is None:
                 path.unlink(missing_ok=True)
+                continue
+            if row is None and path.stem in restarted:
                 continue
             if row is None:  # gone for certain, or its sessions file was met half-written: then the next pass looks again
                 left = session_left(rec.get("pid"), path.stem)

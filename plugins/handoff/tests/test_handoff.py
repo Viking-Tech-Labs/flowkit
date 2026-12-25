@@ -7460,6 +7460,52 @@ esac
         self.handoff("needs-pass")
         self.assertFalse((needs / f"{self.SID}.json").exists(), "its session is gone: so is the file")
 
+    def restart_put(self, phase="back", worker=True, **more):
+        """The job of a restart of s4 (restart.py's), done by a process that runs, or by one that is gone."""
+        spec = importlib.util.spec_from_file_location("flowkit_capacity_of_a_job", HANDOFF.with_name("capacity.py"))
+        capacity = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(capacity)
+        path = self.tmp / "claude" / "flowkit" / "restarts" / f"{self.SID}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"session": self.SID, "name": "s4", "phase": phase, "folder": "/r", "ended": time.time(),
+                                    "worker": {"pid": os.getpid(), "born": capacity.born(os.getpid()) if worker else "another's start"}, **more}))
+        return path
+
+    def test_a_to_do_waits_for_a_session_that_is_being_restarted(self):
+        self.waiting_session()
+        (self.tmp / "claude" / "sessions" / f"{self.pid}.json").unlink()  # its process has ended
+        for phase in ("ending", "back"):
+            self.restart_put(phase)
+            self.assertEqual((self.handoff("needs-pass").stdout, self.needs.exists()), ("", True), phase)
+        self.restart_put("back", worker=False)
+        self.handoff("needs-pass")
+        self.assertFalse(self.needs.exists(), "nothing brings it back any more")
+        self.waiting_session()
+        (self.tmp / "claude" / "sessions" / f"{self.pid}.json").unlink()
+        self.restart_put("failed")
+        self.handoff("needs-pass")
+        self.assertFalse(self.needs.exists(), "a restart that did not bring it back: it is gone as any other")
+
+    def test_no_line_goes_to_a_session_that_is_being_restarted(self):
+        self.retry_setup(autoretry="off", away=False)
+        lines = (("tell", "s4", "go on"), ("stop", "s4"), ("type", "s4", "go on"), ("type", "s4", "go on", "--how", "line"), ("hand", "s4", "go on"))
+        job = self.restart_put("ending")
+        for gone in (False, True):
+            if gone:
+                (self.tmp / "claude" / "sessions" / f"{self.pid}.json").unlink()
+            for words in lines:
+                self.assertEqual(self.said(*words), (5, "it is being restarted"), (gone, words))
+            self.assertEqual(self.said("tell", self.SID, "go on"), (5, "it is being restarted"), "by its id")
+        self.assertFalse(self.calls.exists(), "nothing typed or pressed")
+        self.assertEqual(self.said("tell", "s5", "go on")[0], 3, "another name")
+        self.restart_put("failed")
+        self.assertEqual(self.said("tell", "s4", "go on")[0], 3, "it is gone")
+        self.session(status="idle")
+        for phase in ("waiting", "failed"):  # not ended yet, or back by its own means since
+            self.restart_put(phase)
+            self.assertEqual(self.said("type", "s4", "go on"), (0, "%7"), phase)
+        job.unlink()
+
     NEED_KEY = "st|s4|tap allow"
 
     def waiting_session(self, screen="│ > \n", in_mode="0", status="idle", more=""):
