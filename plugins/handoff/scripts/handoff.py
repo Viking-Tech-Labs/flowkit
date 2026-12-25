@@ -2674,7 +2674,8 @@ Exit 9: the session ended and is not back, or is back and not at work: claude ex
 in its pane (`Resume this conversation?` for a long one: choose, and it goes on by itself; flowkit answers none), its first
 answer is an error (a model it may not use). The line says why and what brings it back, and the user gets it as a
 notification too. The same command on the ended session, by its id or its name, takes it up again as it was: in its pane, or
-in a new tab where that is gone; --model and --effort may name others. Exit 3 for an ended session no restart ended.
+in a new tab where that is gone; --model and --effort may name others, and a session names max on the line here too. Exit 3 for
+an ended session no restart ended.
 """,
 }
 HOWS = {"free": backend.FREE, "line": backend.LINE, "over": backend.OVER, "escape": backend.ESCAPE,

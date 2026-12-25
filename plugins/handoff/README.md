@@ -1016,7 +1016,8 @@ flowkit-session restart billing-s2 --off                     # calls off one tha
   once. `cuts "Run the E2E suite", 40 minutes in; once the user says yes: the same command with --yes` is exit 8, with
   nothing ended. Cut are its background commands and workflows, a command auto mode refused that waits for you, a start
   flag flowkit does not know, and a variable of its start that picks an account or a provider (by its name, never its value).
-  What starts after you said yes is named anew. Asked by a session, `--yes` counts only once you have written to that session.
+  What starts after you said yes is named anew. Asked by a session, `--yes` counts only once you have written to that session
+  or answered its question: a scheduled prompt of its own is no such line.
 - **It waits for the turn**, for a question and for its agents, 30 minutes at most (`--within`), and for a free prompt box.
 - **It comes back as it was**: its name, its flags, its permission mode, its story, workspace and role, its slot and the devices
   it holds. `--effort` names another effort. Its first message says that it was restarted and which Monitors, wakeups and
@@ -1038,6 +1039,8 @@ account is another than before.
 - Only a session in a tmux pane whose shell started it: a background session, a thread of the Remote Control bridge, one in an
   outside driver's place or in a terminal outside tmux is exit 4, a pane that would close with its session exit 5.
 - Folders added with `/add-dir` are not restored, and nothing names them; those of `--add-dir` are kept.
+- A session you moved into bypass mode by hand, started with the flag that only allows it, comes back in the default mode:
+  Claude Code restores every mode but that one, and flowkit adds no flag its start did not have.
 - On a subscription Claude Code may ask `Resume this conversation?` first, for a long one after a break or on another model.
   flowkit never answers it: exit 9, and the session goes on by itself once you chose in its pane.
 
