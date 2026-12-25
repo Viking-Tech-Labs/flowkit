@@ -375,7 +375,7 @@ per event, each starting with `> `:
 | `> unabout <name> · <time>` | `flowkit-board apply` took a task's goal off (its `unabout`, a To Do page's Remove): the task has none until a newer `> about` line of `apply`'s ([The board's JSON](#the-boards-json)). New in board 0.15.0, and not yet stable |
 | `> told <name> · <time> · <line>` | `flowkit-session tell` typed a line to the session: its text as typed (new in handoff 0.44.0, a line a session sent opens with `From session <name>, not the user. ` or `From a session, not the user. `), one line (white space one space) of at most 200 characters, cut with `…` (Allow Once's, see `refused`, without its command: ` …` stands for it; new in 0.45.0), everything after the second ` · `; no request link is read from it. New in handoff 0.32.0 and board 0.11.0, and not yet stable |
 | `> stopped <name> · <time>` | `flowkit-session stop` (or `tell --stop`) pressed Escape to end the session's turn. New in handoff 0.32.0, and not yet stable |
-| `> restarted <name> · <time> · <old model> → <new model> · by <who>` | `flowkit-session restart` ended the session after its turn and brought it back, at work on the new model: exact ids, the old one `a model not recorded` where nothing recorded it. `<who>` is the session that asked, `you` for a call with no session above it. A restart that did not bring it back writes none. New in handoff 0.57.0, and not yet stable |
+| `> restarted <name> · <time> · <old model> → <new model> · by <who>` | `flowkit-session restart` ended the session after its turn and brought it back, at work on the new model: exact ids, the old one `a model not recorded` where nothing recorded it. `<who>` is the session that asked, `you` for a call with no session above it. A restart that did not bring it back writes none. New in handoff 0.58.0, and not yet stable |
 | `> handover <id> · <name> · <time>` | where a hand-over of `flowkit-session hand` went: a launch for it, `<name>` the launched session's, written before its `> launched` line (before `> queued` for a launch the gate queues); `into` in place of the name for one sent into a task already running (`flowkit-session hand --into`). The file from it down to the next `> handover` line is that target's window, which the board works its state out from; no request link is read from it. New in handoff 0.32.0 and board 0.11.0, and not yet stable |
 | `> question <id> · <time>` | a question about the task was filed under it (`flowkit-session hand --about`, `about`, `flowkit-board ask`): its words and every reply are in `<slug>.thread.jsonl` beside the file ([below](#a-tasks-thread)). `<time>` is when it was filed, `<id>` its hand-over's. Once for each question; one filed elsewhere since keeps its line, which then says nothing. No part of a section. New in handoff 0.51.0 and board 0.26.0, and not yet stable |
 | `> need <name> · <time> · <session id> · <the step>` | a running session waits for your hands: `handoff.py need <story>` wrote the to-do it waits for, its one line and its four parts on this one line, under no heading, since a section is a close and this session goes on (the `handoff` README, "A to-do mid-run"). A reader takes it as a FOR ME step listed under the session's name: its key is `<slug>|<name>|<its words>`, the one a close of that session gives the same words; it is no section, ends no session's work, and a request link in it is no section's. New in handoff 0.55.0 and board 0.30.0, and not yet stable |
@@ -563,7 +563,7 @@ flowkit-session reply <hand-over id> -          one more reply to it, on stdin (
                                                 yet stable)
 flowkit-session restart <session> [--model <model>] [--effort <level>] [--within <minutes>] [--yes] [--dry-run] [--json]
                                                 ends it after its turn and resumes it in its pane on
-                                                that model (new in 0.57.0, not yet stable)
+                                                that model (new in 0.58.0, not yet stable)
 flowkit-session restart <session> --off         calls off a restart that still waits (the same)
 ```
 
@@ -675,7 +675,7 @@ it is never found in the pane. `read` says `no screen` for a thread, `type` and 
 below it, not in copy mode; a background session that is neither at work nor waiting on a prompt is
 resumed with the text. It prints the place's id, or why nothing was typed (exit 5): `copy mode`,
 `no prompt box`, `dialog`, `draft`, `waiting`, `busy` (a launch or a restart of flowkit's own has the pane), and, new in
-0.57.0, `it is being restarted`, which `tell`, `stop` and `hand` say too. `--how line` types without a look, `over`
+0.58.0, `it is being restarted`, which `tell`, `stop` and `hand` say too. `--how line` types without a look, `over`
 clears a half-typed line first, `escape` sends Escape first (it ends a question's turn), `command`
 is for a slash command. `read` and `type` take `--place <id>` in place of a session, for a place of
 the configured driver with no session in it: a shell that should start one, say.
@@ -922,7 +922,7 @@ they are now, and exits 5 with `no workspace named <name> in <file>` for one tha
 What the session spawns from then on goes to its workspace. Not yet stable, like the rest of
 workspaces.
 
-**`restart`** (new in 0.57.0, not yet stable) ends a running session once its turn is over and resumes the same one in its tmux
+**`restart`** (new in 0.58.0, not yet stable) ends a running session once its turn is over and resumes the same one in its tmux
 pane, on the model named. It is a call's alone: no tick and no watch of flowkit's makes one. What it cuts is said first, and
 `--json` gives that as one object, here of exit 8, with nothing ended:
 
@@ -1996,7 +1996,7 @@ until a release's notes say they stay, and while they do `version` does not coun
   session with one gets neither a line box nor Stop: `flowkit-session tell` and `stop` refuse it on
   the same rule. Every case is one of `plugins/handoff/tests/fixtures/closed.json`, which the
   board's tests read too.
-- `model` on every session in `stories[].sessions` and `loose` (new in board 0.32.0, not yet stable): the exact id of the
+- `model` on every session in `stories[].sessions` and `loose` (new in board 0.33.0, not yet stable): the exact id of the
   model the session is set to, also while a fallback model answers, as `handoff`'s status line last wrote it into
   `session-stats/<session id>.json` (`model_id`, for example `claude-opus-5-5`); `null` with no such record and with one from before the session's process began, never a guess.
   It says nothing of newer versions: a session on an older one of a family than another live session is the reader's to tell.

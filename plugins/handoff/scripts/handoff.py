@@ -2625,7 +2625,7 @@ replied to by then it adds none. Prints the id (exit 0); exit 5 with one line: `
     "restart": """flowkit-session restart <session> [--model <model>] [--effort <level>] [--within <minutes>] [--yes] [--dry-run] [--json]
 flowkit-session restart <session> --off
 
-New in 0.57.0, and not yet stable. Ends a running session once its turn is over and resumes it in its own tmux pane, the
+New in 0.58.0, and not yet stable. Ends a running session once its turn is over and resumes it in its own tmux pane, the
 same session id, on the model named, with the flags it was started with and a first message that says it was restarted. Only
 a call of this starts a restart: no tick and no watch does.
 

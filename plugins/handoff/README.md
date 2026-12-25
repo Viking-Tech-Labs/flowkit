@@ -168,7 +168,7 @@ file is UTF-8: `handoff.py conf` writes it so and reads it so, whatever the loca
 | `permission_gate_wait` | `3` | The seconds the night gate waits before it denies, so that a hook of your own decides first, 1 to 600 (the same section). New in 0.26.0 and not yet stable. |
 | `chain_end` | `mr-ready` | What a story's chain ends with, proposed when its first prompt is drafted (see "Where a chain ends"): `branch`, `draft-mr`, `mr-ready` or `merge`. `/handoff:setup` offers it. |
 | `report_to` | `off` | `on` writes `Report-to: <the launching session>` into the brief of a helper (`/handoff:spawn` with a prompt, or a close's review or investigation beside the chain), so its close sends the verdict back (see "A helper reports back"); a name sends every helper's verdict to that session. `/handoff:setup` offers it. |
-| `restart_login` | `session` | The login `flowkit-session restart` resumes a session on: `session`, the config folder its process had; `folder`, the default one, for a `claude` of your own that picks the login by the folder it runs in (see "Restarting a session"). New in 0.57.0, and not yet stable. Written by hand. |
+| `restart_login` | `session` | The login `flowkit-session restart` resumes a session on: `session`, the config folder its process had; `folder`, the default one, for a `claude` of your own that picks the login by the folder it runs in (see "Restarting a session"). New in 0.58.0, and not yet stable. Written by hand. |
 | `rung_cmd` | empty | A shell command that prints the rung `flowkit-launch` starts a session at (see "Starting a session by hand"). Yours to write: `handoff.py conf` refuses it. |
 | `account_cmd` | empty | A shell command that prints the login a session in a folder gets, for `rung_cmd` (the same section). Yours to write as well. |
 | `tmux_cmd` | empty | A shell command that brings your tmux up when no server runs, your restore where you have one: what `flowkit-start tmux` runs, and all it runs (see "Starting from a program"). Yours to write as well. |
@@ -849,8 +849,8 @@ flowkit-session reply <hand-over id> -          one more reply to it, on stdin (
 flowkit-session restart <session> [--model <model>] [--effort <level>] [--within <minutes>] [--yes] [--dry-run] [--json]
                                                 ends it after its turn and resumes it in its pane on that
                                                 model, what that cuts said first ("Restarting a session";
-                                                new in 0.57.0)
-flowkit-session restart <session> --off         calls off a restart that still waits (new in 0.57.0)
+                                                new in 0.58.0)
+flowkit-session restart <session> --off         calls off a restart that still waits (new in 0.58.0)
 ```
 
 `<session>` is a session id, a name as `claude agents` lists it, or a process id. `locate` prints
@@ -1001,7 +1001,7 @@ promised to stay.
 
 ### Restarting a session
 
-New in 0.57.0, and not yet stable. A running session keeps the model it was started on until somebody types `/model` in it.
+New in 0.58.0, and not yet stable. A running session keeps the model it was started on until somebody types `/model` in it.
 `flowkit-session restart` moves it from outside: it ends the session once its turn is over and resumes the same one, same
 id, same pane, on the model you name. Nothing of flowkit's starts one by itself.
 
