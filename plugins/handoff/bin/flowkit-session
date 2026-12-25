@@ -24,6 +24,9 @@
                                                   take over a session a usage limit stopped: flowkit's
                                                   waiter stands down
   flowkit-session release <session> --by <name>   give it back
+  flowkit-session restart <session> [--model <model>] [--effort <level>] [--yes] [--dry-run]
+                                                  end it after its turn and resume it in its pane on that model,
+                                                  what that cuts said first
 
 <session> is a session id, a name or a process id; `read`, `watch`, `type`, `key` and `pick` take
 `--place <id>` in its place. `flowkit-session --help` and `flowkit-session <command> --help` have what each prints and

@@ -1214,6 +1214,11 @@ class Tmux(Backend):
         seen = [int(x) for x in tmux("list-clients", "-F", "#{client_activity}").stdout.split() if x.isdigit()]
         return max(seen) if seen else None
 
+    def shell(self, place):
+        """The process a pane started, its shell's: None for a pane that is gone."""
+        pid = tmux("display-message", "-p", "-t", self.pane(place), "#{pane_pid}").stdout.strip()
+        return int(pid) if pid.isdigit() else None
+
     def marked(self, place):
         """What the tab a pane sits in was opened for, as the launch marked it: (story, adhoc). The
         mark is the tab's place in the layout, which plan() reads to find a story's tabs. What a
