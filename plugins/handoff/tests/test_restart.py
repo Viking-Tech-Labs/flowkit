@@ -415,6 +415,9 @@ class Refuses(World):
         side = self.tmp / "side"
         side.mkdir()
         self.assertEqual(self.r.facts(self.session(cwd=str(side)), {}, {"id": ""}, T)["folder"], str(self.repo), "it moved since")
+        path = self.transcript()
+        path.write_text(path.read_text().replace(json.dumps(str(self.repo)), json.dumps(str(side))))
+        self.refused("the folder its transcript is filed under is not known: a resume would not find it")
 
 
 class Restarts(World):
