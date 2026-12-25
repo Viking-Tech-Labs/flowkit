@@ -4965,6 +4965,9 @@ def needs_pass():
                 if left or left is False and not alive(rec["pid"]):
                     path.unlink(missing_ok=True)
                 continue
+            if "pid" in rec and row["pid"] != rec["pid"]:  # taken up again in another process (a restart): the look above asks after that one
+                rec["pid"] = row["pid"]
+                need_put(path.stem, rec)
             state = need_state(rec)
             if state != "open":
                 said = rec.get("say") if state == "ticked" and isinstance(rec.get("say"), str) else None
