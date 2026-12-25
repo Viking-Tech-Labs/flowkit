@@ -24,7 +24,7 @@ from unittest import mock
 
 PLUGIN = Path(__file__).resolve().parent.parent
 SESSION_BIN = PLUGIN / "bin" / "flowkit-session"
-SID, OTHER = "0a1b2c3d-0000-4000-8000-000000000001", "0a1b2c3d-0000-4000-8000-000000000002"
+SID, OTHER, BEAT = "0a1b2c3d-0000-4000-8000-000000000001", "0a1b2c3d-0000-4000-8000-000000000002", "0a1b2c3d-0000-4000-8000-000000000003"
 T = 1796700000.0
 YES = "; once the user says yes: the same command with --yes"
 SNAPSHOT = "/Users/me/.claude/shell-snapshots/snapshot-zsh-1.sh"
@@ -165,10 +165,19 @@ class World(unittest.TestCase):
         self.said = err.getvalue()
         return code, json.loads(out.getvalue()) if out.getvalue() else err.getvalue()
 
-    def called_by(self, sid, own=None):
-        """A session calls, whose last line of the user's own came at `own`."""
+    def called_by(self, sid, own=None, **line):
+        """A session calls, whose last line of the user's own came at `own` and stands in its transcript: one they typed, unless said."""
         self.r.handoff.caller = lambda: {"sessionId": sid, "name": "coord-1"}
         (self.claude / "flowkit" / "context" / f"{sid}.json").write_text(json.dumps({"own": own} if own is not None else {"typed": T + 50}))
+        if own:
+            self.heard(sid, {"type": "user", "timestamp": stamped(own), "message": {"content": "yes"}, **line})
+
+    def heard(self, sid, *rows):
+        """Lines more in a session's transcript."""
+        path = next((self.claude / "projects").glob(f"*/{sid}.jsonl"), self.claude / "projects" / "-coord" / f"{sid}.jsonl")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a") as f:
+            f.write("".join(json.dumps(row) + "\n" for row in rows))
 
 
 class Flags(World):
@@ -314,6 +323,10 @@ class Says(World):
         for own in (T - 5, 0, None):
             self.called_by(OTHER, own=own)
             self.assertEqual((self.ask("yes")[0], self.ask("yes")[1]["text"]), (5, "nobody said yes yet"), f"own at {own}")
+        self.called_by(BEAT, own=T + 5, isMeta=True, turnOrigin="scheduled", promptSource="system")
+        self.assertEqual((self.ask("yes")[0], self.ask("yes")[1]["text"]), (8, "nobody said yes yet"), "a cron's prompt sets the mark, and is nobody's word")
+        self.heard(BEAT, tool(T + 6, "AskUserQuestion", "q1"), result(T + 7, "q1"))
+        self.assertEqual(self.ask("yes")[1]["text"], "restarts", "the user answered its question")
         self.r.handoff.caller, self.r.handoff.in_session = lambda: None, lambda: True
         self.ask()
         self.assertEqual(self.ask("yes")[1]["text"], "nobody said yes yet", "a session that cannot be told which")

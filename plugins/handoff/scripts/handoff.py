@@ -2645,7 +2645,8 @@ its workflows, a command auto mode refused that waits for the user, a flag of it
 variable of its start that picked its account or provider, by its name alone. Its turn, a question it asks and its agents are
 waited for; Monitors and wakeups stop, and the first message has them armed again; crons come back by themselves.
 --yes counts for the caller that was told and for what it was told, for a tool of the user's own at once and for a session once
-the user has written to it, or answered it, since; what runs by then and was not named is named anew (8).
+the user has written to it, or answered it, since (a scheduled prompt of its own is no such line); what runs by then and was not
+named is named anew (8).
 
 --json prints one object: session, name, status, model, effort, cuts (each id, what, title, since: `what` is command, workflow,
 refused, flag or variable; since in epoch seconds, null for the last two), rearm (each what, title: monitor or wakeup) and

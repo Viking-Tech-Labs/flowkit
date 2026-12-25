@@ -378,13 +378,22 @@ def same(a, b):
 def agreed(sid, by, cuts):
     """Whether the user's yes stands for these cuts: None where the last note names them not all or named them for another
     caller, who is told anew; False where a session calls and the user has written it nothing since, and answered no
-    question of its own (the `own` mark, which no line another session typed sets)."""
+    question of its own (the `own` mark, which no line another session typed sets, and wrote())."""
     note = handoff.refused_read(asked_file(sid)) or {}
     named = note.get("cuts") if isinstance(note.get("cuts"), list) else []
     if not note or note.get("by") != by["id"] or not all(any(same(x, y) for y in named) for x in cuts):
         return None
     own = handoff.mark_read(by["id"]).get("own") if by["id"] else None
-    return by["id"] == "" or isinstance(own, (int, float)) and own > note["at"]
+    return by["id"] == "" or isinstance(own, (int, float)) and own > note["at"] and wrote(by["id"], note["at"])
+
+
+def wrote(sid, since):
+    """Whether a session's transcript holds, from after `since`, a prompt the user typed or sent, or their answer to a question
+    of its own. A scheduled prompt sets the `own` mark too, and is nobody's word."""
+    path = capacity.transcript_path(sid)
+    said = [each for row in (capacity.transcript_reader().since(path, since) if path else ()) for each in handoff.turn_said(row)]
+    asked = {each[2] for each in said if each[0] == "step" and each[3].startswith("AskUserQuestion")}
+    return any(each[0] in ("prompt", "queued") and each[3] == "you" or each[0] == "result" and each[2] in asked and not each[3] for each in said)
 
 
 def answer(opts, code, text, seen=None):
