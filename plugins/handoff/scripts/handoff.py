@@ -2654,8 +2654,9 @@ text, the line above.
 
 Exit 5 with one line, the session as it was: this computer is getting ready for a restart, its close is recorded, its pane
 has no shell of its own or another program stands between, its command line cannot be read, its folder or a file its command
-line names is gone, no `claude` on its own PATH, no model recorded and none named, `nobody said yes yet`. Exit 4 for a session
-in no tmux pane: a background session, a thread of the Remote Control bridge, one in an outside driver's place.
+line names is gone, the folder its transcript is filed under is not known, no `claude` on its own PATH, no model recorded and
+none named, `nobody said yes yet`. Exit 4 for a session in no tmux pane: a background session, a thread of the Remote Control
+bridge, one in an outside driver's place.
 
 Then it waits until the session has sat at its prompt for a few seconds, its turn over, nothing in its box and no dialog
 open, and says once on standard error that it waits. Past --within: exit 5, `not restarted: after 30 minutes <what was in

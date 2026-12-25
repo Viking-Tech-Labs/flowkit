@@ -217,13 +217,13 @@ def recorded(row):
 
 
 def home_of(row, path, tail):
-    """The folder a session is resumed in: the one its transcript is filed under, by Claude Code's own spelling of a path.
-    `tail` is the transcript's end."""
+    """The folder a session is resumed in: the one its transcript is filed under, by Claude Code's own spelling of a path, ""
+    where none it worked in is that one. `tail` is the transcript's end."""
     for folder in dict.fromkeys(each["cwd"] for each in [row, *tail] if isinstance(each.get("cwd"), str)):
         name = re.sub(r"[^A-Za-z0-9]", "-", folder)
         if path.parent.name == name or len(name) > 200 and path.parent.name.startswith(name[:200]):
             return folder
-    return row.get("cwd") or ""
+    return ""
 
 
 def facts(row, opts, by, t=None):
@@ -258,6 +258,8 @@ def facts(row, opts, by, t=None):
         raise Refused("it has no transcript yet: there is nothing to resume")
     tail = handoff.transcript_tail(path)
     folder = home_of(row, path, tail)
+    if not folder:
+        raise Refused("the folder its transcript is filed under is not known: a resume would not find it")
     if not os.path.isdir(folder):
         raise Refused(f"its folder is gone: {folder}")
     given = parsed(words)
