@@ -106,7 +106,7 @@ a program of yours (a script that restarts the machine at night, an update tool)
 | 21 | the sessions are not known (`claude agents` did not answer): ask again |
 
 **Exit 0 does not promise that no command starts over**: a session whose turn is over waits for
-nothing while a test run of its own is 40 minutes in. New in `handoff` 0.56.0: a script that must not
+nothing while a test run of its own is 40 minutes in. New in `handoff` 0.57.0: a script that must not
 lose work goes on only on exit 0 with `cost.level` `none` or `cut` in `--json`. The text's first line is
 the cost since then (`Restart: nothing is lost`), no longer the verdict: read the exit code, not the line.
 
@@ -140,7 +140,7 @@ the session, null for none; `reasons` may be empty. A reason's `kind` is `wait` 
 the restart hold, open watches and queued launches. `reasons`, at the top, is another list: [why a restart
 is needed](#why-a-restart-is-needed-reasons), new in `handoff` 0.56.0. Pass over a key or a `kind` you do not know.
 
-`cost` (new in `handoff` 0.56.0, not yet stable) is what a restart would cost at this moment, whatever the
+`cost` (new in `handoff` 0.57.0, not yet stable) is what a restart would cost at this moment, whatever the
 verdict. `level`: `none`; `cut` (sessions are cut off or need you after it, or something under 10
 minutes old starts over); `work` (real work is lost); `unknown` (`claude agents` or `ps` did not answer).
 `text` is the sentence of the first line, for people; the first of `notes` has it too, `from: "cost"`.
@@ -183,7 +183,7 @@ reader with no boot id takes it as of this boot when its `at` is at or after the
 
 ### Why a restart is needed: `reasons`
 
-New in `handoff` 0.56.0, and not yet stable: the file, its fields and `reason_cmd`. The tick's pass looks whether
+New in `handoff` 0.57.0, and not yet stable: the file, its fields and `reason_cmd`. The tick's pass looks whether
 this machine needs a restart, at its first run in a boot and every ten minutes after, and writes what it found to
 `~/.claude/capacity/restart-reasons.json` (under `$CLAUDE_CONFIG_DIR` when that is set):
 
@@ -217,7 +217,7 @@ where no tick runs there is none. Show a `kind` you do not know by its `why`.
 
 ### Getting ready: `restart-hold on --minutes`
 
-New in `handoff` 0.56.0, and not yet stable: the flags, the file's fields and `save_cmd`.
+New in `handoff` 0.57.0, and not yet stable: the flags, the file's fields and `save_cmd`.
 `flowkit-capacity restart-hold on --minutes <n> [--keep <n>]` is the same hold with an end of its own. It
 saves tmux, waits for what runs, `<n>` minutes at most, says when this machine is ready, and holds the
 launches `--keep` minutes more (60). Then it is over, restarted or not; the restart itself is yours. Over a
@@ -284,7 +284,7 @@ restored nothing here (a tmux server runs already, say): the run is `declined`, 
 and marks nobody `tried`. It must not launch through `flowkit-spawn`: after a restart every launch
 waits for the sessions from before it, its own too.
 
-New in `handoff` 0.56.0, and not yet stable: after a restart you got ready for ([Getting
+New in `handoff` 0.57.0, and not yet stable: after a restart you got ready for ([Getting
 ready](#getting-ready-restart-hold-on---minutes)) the run begins by itself, a tick or two after the
 login. The tick's pass starts it, once for one preparation, while all of this holds:
 
@@ -295,7 +295,7 @@ login. The tick's pass starts it, once for one preparation, while all of this ho
 - `restore.json` has no run of this boot, whoever began it: when the machine goes down while the sessions
   come back, the next boot is yours;
 - `capacity.conf` names a `restore_cmd`, and the timer that launchd runs is of the class `/handoff:setup`
-  writes since 0.56.0: what an older one starts would run below the rest of the Mac.
+  writes since 0.57.0: what an older one starts would run below the rest of the Mac.
 
 Your command has 300 seconds then, and the wait goes on until 60 seconds pass with nobody new, 300 at
 most. After an exit 75 such a run waits for the sessions too, since a restore of your terminal's own may
@@ -322,13 +322,13 @@ the same exit code:
  "ran": {"code": 0, "why": null, "lines": ["restored 1 window"], "said": "restored 1 window"}}
 ```
 
-`why` is set with `refused` alone; `by` (new in `handoff` 0.56.0) is who asked for the run: `press`, this
+`why` is set with `refused` alone; `by` (new in `handoff` 0.57.0) is who asked for the run: `press`, this
 command, or `prepared`, the tick after a restart you got ready for; null where no run is told of; `state` is
 `running` or `done`; times are epoch seconds. A session
 is `id`, `name` (else its folder, else the start of its id), `cwd`, `pane`, `restorable`, `tried`,
 new in `handoff` 0.41.0 `role` (`coordinator`, `slice`, `reporter`, `one-off`, or null when the
 release before turned the file) and `story` (a slice's story, else null), and once back `as` (the id
-it runs as, when that is another), `status` and, new in 0.56.0, `login`, all null while it is not. `login` is
+it runs as, when that is another), `status` and, new in 0.57.0, `login`, all null while it is not. `login` is
 `ok`, `out` (it stands at an expired login: type `/login` in it, or in another session of that login), or null
 where flowkit does not know it, as for a session outside tmux. The tick asks a login that is `out` again
 once a minute while this boot lasts, and writes `ok` into the file once it is, or null when that session has
@@ -483,7 +483,7 @@ keep for it:
 A session's entry is written at its start and kept for a day after its process went: `backend`
 (`tmux`, `background`, or an outside driver's name) and `place` (the place's id there) say where it
 runs, `story` which story it was started for (`""` outside one, and for a one-off, which has
-`"adhoc": true`), `born` when its launch was typed. New in 0.56.0, and not yet stable: `config`, its
+`"adhoc": true`), `born` when its launch was typed. New in 0.57.0, and not yet stable: `config`, its
 `CLAUDE_CONFIG_DIR` as it spells it, `null` when it has none, which is the login it runs on; an entry
 written before has no such key, nor has a background session's, which its launcher writes. `places` holds what a launch wrote for a place
 no session has registered in yet; since 0.19.0 with `name`, the session it starts there, and `by`,
@@ -1916,10 +1916,10 @@ until a release's notes say they stay, and while they do `version` does not coun
   "by": "<who>"}`, read from `capacity/restart-hold` itself (not from `status.json`) and `null` once the
   machine has booted since it was set, as `flowkit-capacity restart-hold` and the gate read it ([Before
   a restart](#before-a-restart-restart-check-and-the-restart-hold)); `null` without one. New in board
-  0.31.0: `bootId`, `os`, `limit`, `until`, `readyAt`, `why`, `waits`, `steps`, `cost` and `saved`, what
+  0.32.0: `bootId`, `os`, `limit`, `until`, `readyAt`, `why`, `waits`, `steps`, `cost` and `saved`, what
   the file of one that gets the machine ready says ([Getting ready](#getting-ready-restart-hold-on---minutes)),
   every time in milliseconds, each null for a plain one; and `null` past its `until`.
-- `restartReasons` at the top (new in board 0.31.0, not yet stable), with `handoff` 0.56.0: why this machine needs a
+- `restartReasons` at the top (new in board 0.32.0, not yet stable), with `handoff` 0.57.0: why this machine needs a
   restart, each `{"kind", "why", "since"}` as [`restart-check`'s `reasons`](#why-a-restart-is-needed-reasons) has it but
   for `since`, in milliseconds or null. Always a list, empty while nothing asks for one, whatever `status.json` says.
 - `limit` on every session, in `stories[].sessions` and in `loose` (new in board 0.10.0, not yet
@@ -2049,7 +2049,7 @@ until a release's notes say they stay, and while they do `version` does not coun
   (it restored nothing here); and `hold`, `{"until": <ms>}` while launches wait for the sessions
   from before the restart, else `null` ([After a restart](#after-a-restart-restore)); while it
   holds, no `eta` in `capacity.queue` is earlier than its `until`.
-  New in board 0.31.0, with `handoff` 0.56.0: the run's `by` (`press`, or `prepared` for one that began by
+  New in board 0.32.0, with `handoff` 0.57.0: the run's `by` (`press`, or `prepared` for one that began by
   itself, `null` of an older handoff) and `sessions`, each `{id, name, role, story, back, as, login}`: whom it
   was for, whether it saw each back, and whether that one stands at a login that is `out`. `missing` is live,
   `sessions` as the run ended but for `login`: count who is back by `missing`.

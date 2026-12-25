@@ -107,8 +107,8 @@ are. It changes no state and no count.
   `~/.claude/capacity/restart-hold-off` too, which `flowkit-capacity restart-hold off` writes. To know
   the boot (once) and whether a run's worker lives, it asks the system (`sysctl kern.boottime`,
   `/proc/stat`, `kill -0`) while either file is there.
-- `~/.claude/capacity/restart-reasons.json`, when it exists (new in 0.31.0), for the export alone: why this machine needs a
-  restart, as `handoff`'s tick pass last wrote it (0.56.0).
+- `~/.claude/capacity/restart-reasons.json`, when it exists (new in 0.32.0), for the export alone: why this machine needs a
+  restart, as `handoff`'s tick pass last wrote it (0.57.0).
 - `~/.claude/flowkit/parked.json`, when it exists: the panes the `handoff` tmux kit found parked
   at a start-up prompt (its README's "Start-up prompts"), by story. The kit rewrites the file
   every few seconds while a pane waits and removes it after, so the card goes back once the
@@ -259,7 +259,7 @@ pending records of `handoff`'s [answer channel](../../docs/ask.md), `~/.claude/f
 | `watches` | new, not yet stable: the open watches, each as a watch below |
 | `capacity` | new, not yet stable: the capacity gate's slots, queue and resources, as below |
 | `restore` | new in 0.14.0, not yet stable: the sessions from before the last restart that are missing, and the last restore, as below; `null` when nothing is missing and no run is known |
-| `restartReasons` | new in 0.31.0, not yet stable: why this machine needs a restart (`handoff` 0.56.0, its README's "Before a restart"), each `{kind, why, since}`: `kind` `update` or `own`, `why` the sentence to show, `since` in epoch milliseconds or `null`; `[]` while nothing asks for one, and for what was found before the last boot |
+| `restartReasons` | new in 0.32.0, not yet stable: why this machine needs a restart (`handoff` 0.57.0, its README's "Before a restart"), each `{kind, why, since}`: `kind` `update` or `own`, `why` the sentence to show, `since` in epoch milliseconds or `null`; `[]` while nothing asks for one, and for what was found before the last boot |
 | `todoCheck` | new in 0.15.0, not yet stable: where the To Do Check's automatic run stands, for a page's head line: `at`, `state`, `error`, `text` and `next` ("The To Do Check by itself" below); `null` while no run has left its file |
 | `todoWalk` | new in 0.16.0, not yet stable: the walkthrough of the To Do list started last (an app's Walk Me Through…), for a page's head line: `name`, `at`, `workspace`, `state`, `task`, `taskAt`, `order` and `endedAt` (below); `null` while none was started |
 
@@ -388,7 +388,7 @@ entries, still shows it under that story.
 New in 0.10.0, and not yet stable: `restartHold` in `capacity`, the restart hold `{at, by}` (`at` in
 epoch milliseconds) while `~/.claude/capacity/restart-hold` is set and the machine has not booted
 since, else `null`. It is read from that file, as `handoff`'s gate reads it, not from `status.json`.
-New in 0.31.0, with `handoff` 0.56.0: what a hold that gets the machine ready for a restart
+New in 0.32.0, with `handoff` 0.57.0: what a hold that gets the machine ready for a restart
 (`restart-hold on --minutes`) says of itself, each null for a plain one: `bootId` and `os`, the boot and
 the system's build it was set in; `limit` and `until`, when it stops waiting and when it is over (past
 that `restartHold` is `null`); `readyAt` and `why` (`quiet` or `limit`); `waits` (`{name, sessionId,
@@ -468,8 +468,8 @@ slice's story, else `null`). `command` is whether `capacity.conf` names a `resto
 the last restore, `{state, started, ended, result, said}` (`state` `running` or `done`; `result`
 `done`, `partly`, `unknown`, new in 0.19.0 `declined` (the command restored nothing here), or `null`;
 `said`, new in 0.19.0, the command's last line, `null` before it ran or when it printed none; new in
-0.31.0, `by`, who asked for it, `press`, or `prepared` for one that began by itself after a restart
-`handoff` 0.56.0 had got ready for, `null` of an older one; and `sessions`, below), else
+0.32.0, `by`, who asked for it, `press`, or `prepared` for one that began by itself after a restart
+`handoff` 0.57.0 had got ready for, `null` of an older one; and `sessions`, below), else
 `null`. New in 0.19.0, `hold` is `{until}` (epoch milliseconds) while `handoff`'s hold after a restart
 holds the queue (its README's "After a restart": a `restore_cmd` is named, a session that ran in a
 tmux pane just before the boot is missing, no restore of this boot has ended but a declined one,
@@ -481,7 +481,7 @@ before this boot, is `done` with `ended` and `result` `null`: it ended with no r
 `isAgentsKnown` is `false`, `missing` is what the files say alone: a session back since the last
 pass may be in it.
 
-New in 0.31.0, and not yet stable: `run.sessions`, whom the last restore was for, each `id` (the one from
+New in 0.32.0, and not yet stable: `run.sessions`, whom the last restore was for, each `id` (the one from
 before the boot, as in `missing`), `name`, `role`, `story`, `back` (the run saw it back), `as` (the id it
 runs as, `null` when that is `id`) and `login`: `ok`, `out` (it came back at an expired login and does nothing
 until somebody types `/login` in it, or in another session of that login) or `null` where that is not

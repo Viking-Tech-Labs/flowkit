@@ -294,7 +294,7 @@ is not installed, stops no other. Two things can run it:
   `claude`, `tmux` and code host's command are found through it) and `CLAUDE_CONFIG_DIR`,
   `XDG_CONFIG_HOME` and `LANG` where your shell sets them. The timer ticks the one config folder
   the setup ran in; run the setup again after you change any of those and it shows the difference.
-  New in 0.56.0: the job's `ProcessType` is `Interactive`, the class of an app. What the tick starts keeps
+  New in 0.57.0: the job's `ProcessType` is `Interactive`, the class of an app. What the tick starts keeps
   the class of its job: with `Standard`, which the setup wrote since 0.20.1, a tmux server that comes up
   from it after a restart, and every session and build in it, would run below the rest of the Mac
   (priority 20, not 31) until the next restart; with `Background`, before that, a minute pass that had the
@@ -341,7 +341,7 @@ tick kept in a pane is still honoured; both stop with the first minor release af
 not a version). The file is flowkit's own: read it if you like, write it through nothing but a
 session's start.
 
-New in 0.56.0: an entry has `config`, the session's `CLAUDE_CONFIG_DIR` as it spells it, `null` when
+New in 0.57.0: an entry has `config`, the session's `CLAUDE_CONFIG_DIR` as it spells it, `null` when
 it has none: which login the session runs on ("Two logins on one config folder"), for `restart-check`.
 Only the session's own start writes it: a background session, which its launcher registers, has none.
 
@@ -1700,7 +1700,7 @@ by spaces or commas, above the first section too. A host is matched whole, case 
 above the first section; its value is taken whole, a `#` in it included (see "Before a restart").
 `restore_cmd =` (new in 0.37.0; it should tell a session that was cut off in the middle of a turn to
 carry on and to arm its Monitors, crons and wakeups again: `restart-check` counts on it) is the command of yours that `flowkit-capacity restore` runs to bring
-your sessions back after a restart (new in 0.56.0: the tick too, by itself, after one you got ready for),
+your sessions back after a restart (new in 0.57.0: the tick too, by itself, after one you got ready for),
 above the first section and taken whole like `restore_check`:
 an executable or a shell line, with absolute paths, not a shell function or an alias (it runs
 through `/bin/sh` with an environment of its own, where your shell's functions are not; see "After a
@@ -1708,11 +1708,11 @@ restart"). It brings the sessions back in their panes (tmux's own restore, `clau
 through `flowkit-spawn`: after a restart every launch waits for the sessions from before it, so a
 launch of the restore's would wait for the restore itself. New in 0.41.0: it exits 75, on purpose
 only, to say it restored nothing here.
-`save_cmd =` (new in 0.56.0) is the command of yours that saves tmux now, as `restore_cmd` restores it, while
+`save_cmd =` (new in 0.57.0) is the command of yours that saves tmux now, as `restore_cmd` restores it, while
 this machine gets ready for a restart: above the first section, taken whole and run like that one. It exits
 0 when it saved, 75, on purpose only, when there is nothing to save here and it left the save it found alone,
 and with anything else when the save does not hold (see "Before a restart").
-`reason_cmd =` (new in 0.56.0) is the command of yours that says why this machine needs a restart: above the first
+`reason_cmd =` (new in 0.57.0) is the command of yours that says why this machine needs a restart: above the first
 section, taken whole and run like `restore_check`, by the tick every ten minutes. Each line it prints at exit 0 is a
 reason, none is none, and any other exit claims nothing (see "Why one is needed" under "Before a restart").
 `priority =` and `wait_minutes =` (new in 0.34.0) order the queue, above the first section too
@@ -1856,11 +1856,11 @@ read high until the chains started that way reach their next slice.
 | `flowkit-capacity start <id\|name>` | Launches a queued launch now, over the cap and first in line (behind a watch's launches only): its id, from the `QUEUED` line, the story file or `status`, or its name when one queued launch alone has it. While a resource it needs is held or wanted by a launch ahead of it, a launch hold is set, it waits for its tmux server (`waits`), or it is held back until you are there (new in 0.53.0, "Prepare, and a rig that waits for you"), it launches nothing, says what it waits for (and, where somebody knows, when it starts), and exits 11: it starts first once that is gone. One the drain is starting says since when. Logged as `start`, and as `over-cap` with the chains counted when it had no slot. |
 | `flowkit-capacity drop <id\|name>` | Takes a waiting launch out of the queue: its test-queue tie goes, `drop` is logged and the story file gets `> dropped <name> · <time> · by <who>`. One the drain is starting is refused. Both commands refuse when the lock stays busy (exit 1), and exit 2, listing the ids queued now, for an id or a name that names no queued launch, or a name more than one has. |
 | `flowkit-capacity priority <id\|name> on\|off` | New in 0.34.0: puts a waiting launch among the priority ones (`on`) or the rest (`off`), over what its folder says, and prints its place as `status` does, `id=7 demo-s1 (demo) · priority on · queue priority #3`; one of the rest also says when it joins priority, and one a watch launches or `start` put first that it goes first anyway. It stops nothing and starts nothing over the slots: a launch it moves up starts once the drain finds room. It drains right after, and a launch that starts then gets the drain's line under its place, `launched #7 demo-s1 (flowkit-spawn pid 4242)`. Refused, as `drop` is, for one the drain is starting and when the lock stays busy (exit 1), and exit 2 the same way. Logged as `priority` with `on` and who ran it. A coordinator runs it only on your explicit word ("make X priority", "X can wait"). New in 0.46.0, and not yet stable: it writes the launch's task's `> priority` line too, and `priority --story <slug> on\|off` marks a task whether it runs or waits, with each of its waiting launches ("Priority, and what passes in the queue"); `story demo · priority on · 1 waiting launch marked`, exit 2 for a story with no file. |
-| `flowkit-capacity restart-check [--json]` | What a restart costs now, in one line (`Restart: nothing is lost`, `Restart: 3 sessions are cut off and carry on by themselves (a, b, c)`, `Restart: real work is lost: …`), then a line for each thing to wait for, to do first or that it costs, and, new in 0.56.0, for each reason why one is needed. Exit 0: nothing to wait for or to do first; 20: something is; 21: `claude agents` did not answer. Writes nothing but a restore check's answer and the logins'. See "Before a restart" below. |
+| `flowkit-capacity restart-check [--json]` | What a restart costs now, in one line (`Restart: nothing is lost`, `Restart: 3 sessions are cut off and carry on by themselves (a, b, c)`, `Restart: real work is lost: …`), then a line for each thing to wait for, to do first or that it costs, and, new in 0.57.0, for each reason why one is needed. Exit 0: nothing to wait for or to do first; 20: something is; 21: `claude agents` did not answer. Writes nothing but a restore check's answer and the logins'. See "Before a restart" below. |
 | `flowkit-capacity restart-hold on\|off` | on: every launch waits in the queue until the machine has booted again; off: launches go on, and the queue drains (new in 0.41.0: it also lifts the hold after a restart for the rest of that boot). Exit 0. See "Before a restart" and "After a restart" below. |
-| `flowkit-capacity restart-hold on --minutes <n> [--keep <n>] [--json]` | New in 0.56.0: gets this machine ready for a restart: saves tmux (`capacity.conf`'s `save_cmd`), waits at most `<n>` minutes for what runs, says when it is ready, holds launches `--keep` minutes more (60) and then ends by itself. `off` lifts it. Exit 0; 2 for flags that do not go together. See "Getting ready" under "Before a restart" below. |
-| `flowkit-capacity restore [--json] [--detach]` | New in 0.37.0: brings back the sessions that ran before the last restart and are missing, by `capacity.conf`'s `restore_cmd`: exit 0 (all back, nothing to bring back, or started with `--detach`), 22 (not all came back), 23 (not run), 24 (`claude agents` did not answer at the end), and new in 0.41.0 25 (`restore_cmd` declined: it restored nothing here). New in 0.56.0: after a restart you got ready for the tick starts it by itself. See "After a restart" below. |
-| `flowkit-capacity running` | New in 0.37.0: the tick's pass, which writes `capacity/running.json`: which sessions in a terminal only keep a watch, and which ran before the boot (the tick runs it; see "A session that only keeps a watch"). New in 0.41.0: with `claude agents` unknown it still writes a new boot's turn. New in 0.56.0: it moves a restart hold with `--minutes` on, starts the restore by itself after that restart, asks a login again that a session came back on and that is out, and looks every ten minutes why a restart is needed (`capacity/restart-reasons.json`). |
+| `flowkit-capacity restart-hold on --minutes <n> [--keep <n>] [--json]` | New in 0.57.0: gets this machine ready for a restart: saves tmux (`capacity.conf`'s `save_cmd`), waits at most `<n>` minutes for what runs, says when it is ready, holds launches `--keep` minutes more (60) and then ends by itself. `off` lifts it. Exit 0; 2 for flags that do not go together. See "Getting ready" under "Before a restart" below. |
+| `flowkit-capacity restore [--json] [--detach]` | New in 0.37.0: brings back the sessions that ran before the last restart and are missing, by `capacity.conf`'s `restore_cmd`: exit 0 (all back, nothing to bring back, or started with `--detach`), 22 (not all came back), 23 (not run), 24 (`claude agents` did not answer at the end), and new in 0.41.0 25 (`restore_cmd` declined: it restored nothing here). New in 0.57.0: after a restart you got ready for the tick starts it by itself. See "After a restart" below. |
+| `flowkit-capacity running` | New in 0.37.0: the tick's pass, which writes `capacity/running.json`: which sessions in a terminal only keep a watch, and which ran before the boot (the tick runs it; see "A session that only keeps a watch"). New in 0.41.0: with `claude agents` unknown it still writes a new boot's turn. New in 0.57.0: it moves a restart hold with `--minutes` on, starts the restore by itself after that restart, asks a login again that a session came back on and that is out, and looks every ten minutes why a restart is needed (`capacity/restart-reasons.json`). |
 | `flowkit-capacity idle` | The minute pass: stops a resource with a `stop` line that sat free for its minutes (the tick runs it, see "A free resource is stopped"), and new in 0.52.0 keeps the clock of what is staged for your test ("Whose test a device is held for"). |
 | `flowkit-capacity waves a=/Users/me/app:2:simulator b=/Users/me/lib [--story s --write]` | Plans a batch (`NAME=TREE[:SLICES[:NEEDS[:KIND]]]`, needs joined by `+`, in launch order; `b=/Users/me/lib:1::review` names a kind and no need): each item's wave, start and ready times, and one plan line. See "Waves" below. |
 | `flowkit-capacity testq <story> [set\|drop <item>] [--state …] [--eta HH:MM] [--mr …] [--device …] [--gate …] [--launch name]` | The story's test queue, `<story>.tests.md`, one line at a time under the lock, each change logged as `test`. The file goes once its last line does. `--gate` sets what the item waits for before it merges ("The test queue's fields" below). `--launch` ties a line to a queued launch: its drain sets it `running` with its ready time. |
@@ -2229,7 +2229,7 @@ refused because a session of its name runs already counts as launched, no longer
 and what to wait for or to do first, and writes nothing: no status.json, no log line, no cache (but the
 answer of a restore check and those of the logins, below). What is over (a dead `launching/` marker,
 an in-flight entry whose `flowkit-spawn` is gone, a lease that ended) is left out as it is read, and
-so is the session that asks. New in 0.56.0, and not yet stable: its first line is the cost (it was the
+so is the session that asks. New in 0.57.0, and not yet stable: its first line is the cost (it was the
 verdict, `Restart: safe now` or `Restart: after …, about HH:MM`):
 
 | First line | `cost.level` | Means |
@@ -2249,7 +2249,7 @@ A sentence goes on with what else applies: `; 1 loses its open question (d)`, `;
 | 21 | `claude agents` did not answer; the lines that need none follow |
 
 Then one line for each finding, each once: `wait · …` (it ends first), `step · …` (yours to do
-first) or `note · …` (what the restart costs); and last, new in 0.56.0, `reason · …` for each reason why a
+first) or `note · …` (what the restart costs); and last, new in 0.57.0, `reason · …` for each reason why a
 restart is needed ("Why one is needed", below):
 
 | Finding | Line |
@@ -2262,10 +2262,10 @@ restart is needed ("Why one is needed", below):
 | a coordinator or a reporter busy | note: `<name> is cut off mid-turn; the restore tells it to carry on` |
 | a resource a session holds | note: `<resource> (held by <name>) stops: what runs on it does not come back` |
 | background work open | what the session started since its process started and has not ended, read from its transcript. Monitors, crons and wakeups are a note, `<name>: 2 Monitors, 1 cron stop; the restore tells it to re-arm them`. An agent (a forked skill, one a message took up again) and a workflow start over: `<name>: the agent "Review the diff", 12 minutes in, would have to start over`. A session busy with such work alone, its last turn ended, waits for nothing else |
-| a command that works (new in 0.56.0) | note: `<name>: "Run the E2E suite", 40 minutes in, would have to start over`; the session's own or a subagent's, in the foreground or not |
-| a command that waits or serves (new in 0.56.0) | note: `<name>: "Start Metro", 48 minutes old, stops (it uses next to no CPU: a wait, a server, or work done elsewhere)`: work in a container, on another machine or in a build daemon looks the same from here, so its title and age are there to judge by |
-| a login (new in 0.56.0) | note: `the login of 7 sessions expired at 20:14: type /login in one of them (<name>) before the restart`, `is out` where Claude Code gives no time, `expires at …` from 12 hours before |
-| macOS (new in 0.56.0) | note: `files under /private/tmp go with a restart, every session's scratchpad among them` |
+| a command that works (new in 0.57.0) | note: `<name>: "Run the E2E suite", 40 minutes in, would have to start over`; the session's own or a subagent's, in the foreground or not |
+| a command that waits or serves (new in 0.57.0) | note: `<name>: "Start Metro", 48 minutes old, stops (it uses next to no CPU: a wait, a server, or work done elsewhere)`: work in a container, on another machine or in a build daemon looks the same from here, so its title and age are there to judge by |
+| a login (new in 0.57.0) | note: `the login of 7 sessions expired at 20:14: type /login in one of them (<name>) before the restart`, `is out` where Claude Code gives no time, `expires at …` from 12 hours before |
+| macOS (new in 0.57.0) | note: `files under /private/tmp go with a restart, every session's scratchpad among them` |
 | a session in no pane | note: an interactive one is not in the tmux restore; a background one says how to take it up again, `cd <folder> && claude --bg --resume <id>`. Reporters are left out |
 | open watches, queued launches | note: they go on after login, once the tick runs and, with `driver=tmux`, a tmux server is up |
 | tmux's save (new in 0.31.0) | what `capacity.conf`'s `restore_check =` answers: exit 0, the save holds, each line it prints a note; exit 1, it does not, each line a step (`tmux's save does not hold (restore_check): save it first` when it prints none); anything else a step `the restore check failed: <why>` (its exit code and last stderr line, or `it did not answer in 10 s`). Without the key one note: `tmux's save is not checked: capacity.conf names no restore_check` |
@@ -2278,7 +2278,7 @@ whole process group goes after 10 seconds, and its answer is kept for a minute i
 again and again runs it once a minute. In `--json` each of its reasons has `from: "restore"`, and all
 of them are machine-wide, in `notes`.
 
-New in 0.56.0, how the cost is read. **What works.** Claude Code runs a command as a shell, a child of
+New in 0.57.0, how the cost is read. **What works.** Claude Code runs a command as a shell, a child of
 the session's process. A command works when its process tree used a CPU second or more for each minute
 of its age, its first minute a whole one: a test run or a build does (2 to 50), a wait or a dev server
 does not (0.01 to 0.3). Its children that ended count too, read from the kernel, since `ps` leaves them
@@ -2297,10 +2297,10 @@ each login the sessions run on is asked once, `claude auth status --json`, of wh
 `loginExpiresAt` alone are read and kept, in `~/.claude/capacity/login-check.json`: for ten minutes, for one
 when it says out, soon out or nothing, so that a `/login` shows. `loggedIn` false counts as out only where
 the login's account file names an account: it is false too for an API key that the asking process does
-not have. Of a session that started before 0.56.0, or outside tmux, nothing is claimed. A login moves
+not have. Of a session that started before 0.57.0, or outside tmux, nothing is claimed. A login moves
 neither the verdict nor the exit code.
 
-**Why one is needed** (new in 0.56.0). The tick looks at a boot's first pass and every ten minutes after, and keeps what
+**Why one is needed** (new in 0.57.0). The tick looks at a boot's first pass and every ten minutes after, and keeps what
 it found in `~/.claude/capacity/restart-reasons.json`; `restart-check` reads it, a line each, `reason · macOS 27.3.1
 waits in Software Update`. flowkit's own reason is an update of the system: on macOS each that waits in Software Update
 and is newer than what runs, never another program's; on Linux `/var/run/reboot-required`. The others are yours: each
@@ -2329,7 +2329,7 @@ without one, or with none of them missing, the queue drains as before.
 it is, and `flowkit-capacity status` has a line for it until then. Both exit 0, and each change is logged as `restart-hold`. A `--single` launch never meets the
 gate, so the hold does not stop it.
 
-**Getting ready** (new in 0.56.0). `flowkit-capacity restart-hold on --minutes 20` is that hold with an end:
+**Getting ready** (new in 0.57.0). `flowkit-capacity restart-hold on --minutes 20` is that hold with an end:
 it gets this machine ready, and you restart it. Launches wait in the queue at once, and the tick's pass
 moves it on, one pass at a time (`restart-hold.lock`), the first as soon as it is set:
 
@@ -2385,13 +2385,13 @@ notes when it ran (`before.turned`: the tick's first pass of the boot), marks ea
 carries on from an older `before` (`carried`: it did not run just before this boot), and gives
 every session its `role` by `restart-check`'s rule: `reporter` (a name ending `-report`),
 `coordinator`, `slice` (a story file names it; `story` is that story) or `one-off`; `story` is null
-but for a slice, and both are null in a turn of 0.37.0. New in 0.56.0, it notes whether you had got
+but for a slice, and both are null in a turn of 0.37.0. New in 0.57.0, it notes whether you had got
 ready for this restart (`before.prepared`): a restart hold with `--minutes` stood at the last pass before
 the boot, set in that boot, and your last login at the screen before it ended in order, by macOS's own
 record (`last -y`: a time or `shutdown`, not `crash`), or the system has another build now (an update
 starts that record anew). What cannot be read is a no, as on Linux, whose record says no such thing.
 
-**Back by itself** (new in 0.56.0). After a restart you got ready for the same pass starts `restore`, below,
+**Back by itself** (new in 0.57.0). After a restart you got ready for the same pass starts `restore`, below,
 with nobody pressing: once, a tick or two after the login, or as soon as `claude agents` answers, for 15
 minutes after the boot's first pass. Any run of this boot counts, yours too, so one preparation is one run:
 a Mac that goes down while the sessions come back leaves the next boot to you, as a crash does and a
@@ -2400,7 +2400,7 @@ your command, then the wait until 60 seconds pass with nobody new, 300 at most. 
 after an exit 75 too: a restore of your terminal's own was first then, and brings them. When all are back it is
 `done`, else it stays `declined`, with nobody `tried`, and launches wait on. What goes wrong is in
 `restore.json` and never tried again: you press. Nothing starts by itself with no `restore_cmd`, nor while
-launchd runs the timer in the class the setup wrote before 0.56.0 ("The tick"): getting ready has a step for
+launchd runs the timer in the class the setup wrote before 0.57.0 ("The tick"): getting ready has a step for
 that.
 
 **Launches wait for them** (new in 0.41.0). With a `restore_cmd` set, a restart holds every launch
@@ -2432,7 +2432,7 @@ pane and every later launch there: `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`,
 out; on macOS with none of `LANG`, `LC_ALL` and `LC_CTYPE`, `LANG` is your region's UTF-8 locale, as
 Terminal sets it. Then it waits for the restorable missing sessions to be listed, each at two looks
 in a row (3 seconds apart), until all are back or 30 seconds pass with none new, 120 at most; those
-that did not come back are `tried`. New in 0.56.0, it then asks `claude auth status` for the login of each that
+that did not come back are `tried`. New in 0.57.0, it then asks `claude auth status` for the login of each that
 did, one question a login ("Before a restart" has how a login is known), and the tick asks one that is
 out again once a minute until it is not: seven sessions back at an expired login are back, and do nothing.
 The run is kept in `~/.claude/capacity/restore.json`, written
@@ -2450,14 +2450,14 @@ shows the command's last line.
 | 24 | `unknown` | `claude agents` did not answer at the end, or the worker ended with no result |
 | 25 | `declined` | new in 0.41.0: `restore_cmd` exited 75, it restored nothing here; nobody is tried |
 
-`--json` prints one object always: `version`, `result`, `why` (with `refused`, else null), new in 0.56.0
+`--json` prints one object always: `version`, `result`, `why` (with `refused`, else null), new in 0.57.0
 `by` (`press`, or `prepared` for a run that began by itself), `state`, `pid`, `bootId`, `started`, `ended`, `sessions` and `ran` (`code`, `why`, `lines`: what the command
 did, or null before it ran; new in 0.41.0, `said`: the last line it printed, its errors' first when it
 exited other than 0, else its output's first, from the whole of each, with terminal sequences and control
 characters taken out, cut to 200 characters, null for none). A session is `id`, `name` (else its
 folder, else the start of its id), `cwd`, `pane`, `restorable`, `tried`, new in 0.41.0 `role` and
 `story` (as `before` has them), and once back `as` (the id it runs as, when that is another), `status`
-and, new in 0.56.0, `login` (`ok`, `out`, or null where it is not known). A reader of `restore.json` takes `state: running` only while its `pid` lives and its
+and, new in 0.57.0, `login` (`ok`, `out`, or null where it is not known). A reader of `restore.json` takes `state: running` only while its `pid` lives and its
 `bootId` is this boot's: else that run ended with no result. Without `--json` the first line says how
 it went (`Restore: 2 of 3 came back`; `Restore: declined: <what it said>`), then who came back, who of
 them needs a `/login`, who did not, who ran in no tmux pane, and what the command said.
