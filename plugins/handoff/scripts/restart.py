@@ -519,6 +519,8 @@ def again(word, opts):
     if gone:
         return answer(opts, 5, f"it cannot be brought back, this is gone: {gone}", known)
     by = asker()
+    if job["effort"] == "max" and "--effort" not in opts and by["id"] != "":
+        return answer(opts, 5, "it ran at effort max, which a session names on the line: --effort max, or another", known)
     return follow({**job, "phase": "again", "at": time.time(), "by": by["id"], "who": by["name"], "own": False,
                    "model": opts.get("--model", job["model"]), "effort": opts.get("--effort", job["effort"])}, opts)
 
@@ -554,7 +556,7 @@ def follow(job, opts):
             return answer(opts, 0, "restarts once this turn is over: end your turn", job)
         time.sleep(0.05)
     now = job_of(job["session"]) or {}
-    if now.get("id") == job["id"] and now["phase"] not in ("waiting", "again") and not capacity.runs(job["process"]):
+    if now.get("id") == job["id"] and now["phase"] != "waiting" and not (now["phase"] == "ending" and capacity.runs(job["process"])):
         return answer(opts, 9, f"{called(job)} ended and is not back, what restarted it is gone: {bring_back(job)}", job)
     drop(job)
     return answer(opts, 1, "not restarted: the process that does it ended without a word", job)

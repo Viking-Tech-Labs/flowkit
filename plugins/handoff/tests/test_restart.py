@@ -826,8 +826,25 @@ class Restarts(World):
         for phase in ("waiting", "ending"):
             code, said = gone(phase, False)
             self.assertEqual((code, said["text"], self.job.exists()), (1, "not restarted: the process that does it ended without a word", False), phase)
-        code, said = gone("back", True)
-        self.assertEqual((code, said["text"], self.job.exists()), (9, f"s4 ended and is not back, what restarted it is gone: {self.AGAIN}tries again", True))
+        for ended in (False, True):  # the signal went: the job brings it back, also where its process is still ending
+            code, said = gone("back", ended)
+            self.assertEqual((code, said["text"], self.job.exists()), (9, f"s4 ended and is not back, what restarted it is gone: {self.AGAIN}tries again", True))
+            if not ended:
+                self.job.unlink()
+        self.job.write_text(json.dumps({**json.loads(self.job.read_text()), "worker": {"pid": 1, "born": "x"}}))
+        self.serve = lambda args: []
+        self.assertEqual((self.again("s4"), self.job.exists()), ((9, f"s4 ended and is not back, what restarted it is gone: {self.AGAIN}tries again"), True),
+                         "the one that takes it up again went too: its job still brings it back")
+
+    def test_a_session_brings_none_back_at_effort_max_unless_it_names_it(self):
+        comes, self.runs = self.comes, lambda: None
+        self.stats(effort="max")
+        self.assertEqual(self.ask()[0], 9)
+        self.called_by(OTHER)
+        self.assertEqual((self.again("s4"), self.job.exists(), len(self.lines())),
+                         ((5, "it ran at effort max, which a session names on the line: --effort max, or another"), True, 1))
+        self.runs = comes
+        self.assertEqual((self.again("s4", effort="max"), self.gap[0]["effort"]), ((0, "restarted on claude-opus-5-6"), "max"))
 
     def test_one_called_off_before_its_worker_ran_says_so(self):
         serve = self.serve
