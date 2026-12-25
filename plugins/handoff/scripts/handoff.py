@@ -137,6 +137,10 @@ saved prompts and story files. The skills call this with plain arguments; nothin
                                                  the last text it wrote, its workspace and role, and a
                                                  usage-limit stop taken over from the waiter, for a hook
                                                  outside flowkit (`session --help`)
+  handoff.py restart-wait <session id> <job>     `flowkit-session restart`'s: the process that does it, on
+                                                 its own once started (scripts/restart.py)
+  handoff.py resumed <job>                       the line that restart types into the session's pane: this
+                                                 process becomes the session's claude again
   handoff.py reconnect [--all | <session id>]    the tick's and the Stop hook's, after the account of a login
                                                  changed: /remote-control typed into each session that lost
                                                  its link to it, once it is idle with a free prompt box
@@ -255,6 +259,7 @@ REFUSED = CLAUDE / "flowkit" / "refused"  # <session id>.json while a session wa
 REFUSED_CHARS = 8000  # characters of a refused command its record keeps; a longer one is cut there, and says so
 UNRUN = ("Permission for this action was denied by the Claude Code auto mode classifier.",
          "auto mode classifier gave no verdict")  # what the result of a call holds that auto mode did not let run
+RESTARTS = CLAUDE / "flowkit" / "restarts"  # restart.py's: what a restart of a session was said to cut, <session id>.asked.json
 STOPPED = CLAUDE / "flowkit" / "stopped"  # <session id>.json: since when a session sits at its prompt, and what it said last
 STOPPED_CHARS = 600  # characters of those words
 ALLOW_ONCE = "Yes, run this exact command once, as one whole string:"  # Allow Once's line; the command follows, in quotes
@@ -2277,6 +2282,8 @@ SESSION = """flowkit-session: a Claude Code session from outside it, for a hook 
   flowkit-session hand --into <story> [--handover <id>]
   flowkit-session about <hand-over id> <story>[#<step id>]...
   flowkit-session reply <hand-over id> -
+  flowkit-session restart <session> [--model <model>] [--effort <level>] [--within <minutes>] [--yes] [--dry-run] [--json]
+  flowkit-session restart <session> --off
 
 <session> is a session id, a name as `claude agents` lists it, or a process id (digits alone).
 `last` and `turns` take the id of a session that has ended too. `read`, `watch`, `type`, `key` and `pick` take `--place <id>` in its place: a place of the driver handoff.conf
@@ -2291,6 +2298,8 @@ names (a tmux pane's id, an outside driver's own), as `locate` printed it, a ses
   5  not done, and the reason is the one line it prints
   6  `key` alone: a key it does not know
   7  `watch` alone: the place it showed is gone
+  8  `restart` alone: it would cut something, nothing was ended
+  9  `restart` alone: the session ended and is not back, or not at work; the line says how to bring it back
 """
 SESSION_HELP = {
     "locate": """flowkit-session locate <session> [--json]
@@ -2350,7 +2359,8 @@ into (exit 0), or why it was not, one line (exit 5).
   --how free     the default: only where nothing is in its way. A prompt box on screen, empty, no
                  dialog below it, not in copy mode; a background session that is neither at work nor
                  waiting on a prompt (it is resumed with the text). Why not: `copy mode`,
-                 `no prompt box`, `dialog`, `draft`, `waiting`, `busy`
+                 `no prompt box`, `dialog`, `draft`, `waiting`, `busy` (a launch or a restart of
+                 flowkit's own has the pane)
   --how line     the text and Enter, without a look: for a place that runs a shell
   --how over     what is half typed is cleared first
   --how escape   Escape first, which ends the turn of a session that waits on a question, then as
@@ -2358,8 +2368,9 @@ into (exit 0), or why it was not, one line (exit 5).
   --how command  a slash command, as free; a background session has no prompt box to take one
 
 `not typed` (the driver refused the keys), `not stopped` (a background session's process did not
-go) and `not settled` are reasons too. A line typed with --how free into a session at work is
-queued by Claude Code as its next prompt.
+go), `not settled` and `it is being restarted` (`flowkit-session restart` has ended it and brings
+it back) are reasons too. A line typed with --how free into a session at work is queued by Claude
+Code as its next prompt.
 
 A text of several lines is one prompt: it is pasted, not typed, so that no line's end is an Enter
 of its own, and Enter follows once. tmux puts the paste in brackets where the program in the pane
@@ -2530,7 +2541,7 @@ Code's own.
 Exit 5 with one line, nothing pressed: `it asks something now, nothing was pressed` (a question or a
 permission prompt), `it is not at work, nothing was pressed`, `its close is recorded, it ends by
 itself`, `another stop or line is under way` (a stop or `tell` of the same session that has not
-ended), `copy mode`, `not typed`; once pressed, `pressed, and it still works`. Exit 4 for a session no
+ended), `it is being restarted`, `copy mode`, `not typed`; once pressed, `pressed, and it still works`. Exit 4 for a session no
 terminal shows. The story file gets `> stopped <session> · <YYYY-MM-DD HH:MM>` once the key went.
 """,
     "tell": """flowkit-session tell <session> <text> [--stop]
@@ -2559,8 +2570,9 @@ the line as its next prompt, nothing pressed: `told`.
 Exit 5 with one line, nothing typed: `its close is recorded, a line now would start it again` (its
 story file has a section of its name since it started), `it stopped on the usage limit, nothing was
 typed` (or `on an API error`: flowkit's waiter or `continue` goes on with it), `it asks something
-now, nothing was typed`, `another stop or line is under way`, `draft` (text in its box, left as it
-is), `copy mode`, `no prompt box`, `not typed`; with --stop, `stopped, not told: <why>`, and `told,
+now, nothing was typed`, `another stop or line is under way`, `it is being restarted` (told once it is
+back), `draft` (text in its box, left as it
+is), `copy mode`, `no prompt box`, `busy`, `not typed`; with --stop, `stopped, not told: <why>`, and `told,
 not stopped: pressed, and it still works` (the line typed all the same). Exit 4 for a session no
 terminal shows.
 """,
@@ -2571,8 +2583,8 @@ Hands a session a piece of work, as the app's Hand over does: the text is typed 
 with the hand-over's id at its end, `[hand-over <id>]`, so that the session can name it; once typed,
 one line goes into <config>/flowkit/handovers.jsonl: {"id", "at" (epoch ms, before the typing),
 "session", "name", "workspace" (the session's), "text" (as given, without the id)}, and "by", the name
-of the session that ran `hand`, where one did. Prints the id (exit 0). Refused as `type` is refused,
-with nothing written. A line leaves the file at the first hand-over 8 days after its "at", which
+of the session that ran `hand`, where one did. Prints the id (exit 0). Refused as `type` is refused
+(`it is being restarted` too), with nothing written. A line leaves the file at the first hand-over 8 days after its "at", which
 writes the file again whole.
 
 --about files the text as a question about a task, once for each task or step it is about: <story> is
@@ -2610,12 +2622,70 @@ keeps the text of the turn that read a hand-over as its reply by itself; to one 
 replied to by then it adds none. Prints the id (exit 0); exit 5 with one line: `no hand-over
 <id> is recorded`.
 """,
+    "restart": """flowkit-session restart <session> [--model <model>] [--effort <level>] [--within <minutes>] [--yes] [--dry-run] [--json]
+flowkit-session restart <session> --off
+
+New in 0.58.0, and not yet stable. Ends a running session once its turn is over and resumes it in its own tmux pane, the
+same session id, on the model named, with the flags it was started with and a first message that says it was restarted. Only
+a call of this starts a restart: no tick and no watch does.
+
+  --model <model>    as Claude Code takes it: an alias (opus) or an exact id. Without it the exact model it runs now
+  --effort <level>   low, medium, high, xhigh or max; without it the level it runs at. A session that calls this names max
+                     on the line, or is refused
+  --within <minutes> how long it waits for the turn's end: 30 without it, 1440 at most
+  --yes              the user said yes to what the last answer named
+  --dry-run          says what would be cut, and ends nothing
+  --off              calls off a restart that still waits: `called off` (exit 0), or `no restart of it waits` (exit 5); one
+                     that has begun to end the session goes on (`it is being restarted`, exit 5)
+
+What it would cut is said first, in one sentence to relay as it stands: `nothing is cut; 1 Monitor stops and is armed again
+("Watch the pipeline")` (exit 0), or `cuts "Run the E2E suite", 40 minutes in; once the user says yes: the same command with
+--yes` (exit 8, nothing ended). Cut for good are the commands it runs in the background, one that only waits or serves too,
+its workflows, a command auto mode refused that waits for the user, a flag of its start that flowkit does not know, and a
+variable of its start that picked its account or provider, by its name alone. Its turn, a question it asks and its agents are
+waited for; Monitors and wakeups stop, and the first message has them armed again; crons come back by themselves.
+--yes counts for the caller that was told and for what it was told, for a tool of the user's own at once and for a session once
+the user has written to it, or answered it, since (a scheduled prompt of its own is no such line); what runs by then and was not
+named is named anew (8).
+
+--json prints one object: session, name, status, model, effort, cuts (each id, what, title, since: `what` is command, workflow,
+refused, flag or variable; since in epoch seconds, null for the last two), rearm (each what, title: monitor or wakeup) and
+text, the line above.
+
+Exit 5 with one line, the session as it was: this computer is getting ready for a restart, its close is recorded, its pane
+has no shell of its own or another program stands between, its command line cannot be read, its folder or a file its command
+line names is gone, the folder its transcript is filed under is not known, no `claude` on its own PATH, no model recorded and
+none named, `nobody said yes yet`. Exit 4 for a session in no tmux pane: a background session, a thread of the Remote Control
+bridge, one in an outside driver's place.
+
+Then it waits until the session has sat at its prompt for a few seconds, its turn over, nothing in its box and no dialog
+open, and says once on standard error that it waits. Past --within: exit 5, `not restarted: after 30 minutes <what was in
+the way>`. What began to run meanwhile and was not named is named then (8), and nothing is ended. The session's process gets
+SIGTERM, never a kill; its pane's shell takes it up again. `restarted on <model>` (exit 0) is printed at its first answer,
+by the model that gave it. The story file gets `> restarted <session> · <YYYY-MM-DD HH:MM> · <old model> → <new model> · by
+<who>`. From its end until it is back `type`, `tell`, `stop` and `hand` say `it is being restarted`, and it keeps its slot
+and its devices.
+
+The call only follows the work: stopped, or its caller ended, the restart goes on. It may take as long as --within, longer
+than a session's Bash call lasts, so a session runs it in the background. A session that restarts itself gets `restarts once
+this turn is over: end your turn` at once (exit 0); where nothing comes of it, that line is typed into it.
+
+Exit 9: the session ended and is not back, or is back and not at work: claude exited at its start, a start-up dialog waits
+in its pane (`Resume this conversation?` for a long one: choose, and it goes on by itself; flowkit answers none), its first
+answer is an error (a model it may not use). The line says why and what brings it back, and the user gets it as a
+notification too. The same command on the ended session, by its id or its name, takes it up again as it was: in its pane, or
+in a new tab where that is gone; --model and --effort may name others, and a session names max on the line here too. Exit 3 for
+an ended session no restart ended.
+""",
 }
 HOWS = {"free": backend.FREE, "line": backend.LINE, "over": backend.OVER, "escape": backend.ESCAPE,
         "command": backend.COMMAND}
 CLAIM = 15  # minutes a claim on a usage-limit stop holds when its claimer names no other time
 CLAIM_MOST = 24 * 60  # the most minutes one claim holds; in seconds, the longest `claim` waits
 ROWS_MOST = 10000  # more rows than a place shows
+WITHIN = 30  # minutes `restart` waits for the turn's end when its caller names no other time; CLAIM_MOST at most
+MODEL = re.compile(r"(?=.*(?:opus|sonnet|haiku|fable|mythos|claude|[:/]))[A-Za-z0-9][A-Za-z0-9._\[\]:/@-]*", re.I)  # a model's name as `restart` takes
+# it: an alias or an id of one of Claude's families, or a provider's own id
 CLAIM_WAIT = 5  # seconds `claim` waits for the stop's record: the claimer's hook and flowkit's run side by side
 NO_STOP = "no-stop"  # the first line `claim` prints, with exit 3, where no usage-limit stop is recorded
 NO_REFUSAL = "no-refusal"  # what `leave` prints, with exit 3, where no refused command waits
@@ -2663,6 +2733,14 @@ def session_ended(sid):
     its row, with the name the transcript gives it and no process, in a list; [] without a transcript."""
     path = next(CLAUDE.glob(f"projects/*/{sid}.jsonl"), None) if SAFE.match(sid) else None
     return [{"sessionId": sid, "name": transcript_named(path)[0], "pid": None}] if path else []
+
+
+def session_restarted(word, rows):
+    """Whether a restart is ending the session a word names, or has ended it and not brought it back yet
+    (capacity.py's restarting()): the one of `rows` it was found as, else one of that id or name."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import capacity
+    return any(job["session"] == rows[0]["sessionId"] if rows else word in (job["session"], job.get("name")) for job in capacity.restarting())
 
 
 def session_box(at, found):
@@ -3656,7 +3734,8 @@ def session_cmd(argv):
              "turns": {"--json": 0, "--after": 1, "--earlier": 0},
              "tag": {"--workspace": 1, "--role": 1}, "claim": {"--by": 1, "--for": 1, "--wait": 1},
              "release": {"--by": 1}, "continue": {}, "leave": {}, "stop": {}, "tell": {"--stop": 0},
-             "hand": {"--into": 1, "--handover": 1, "--about": 1}, "about": {}, "reply": {}}[verb]
+             "hand": {"--into": 1, "--handover": 1, "--about": 1}, "about": {}, "reply": {},
+             "restart": {"--model": 1, "--effort": 1, "--within": 1, "--yes": 0, "--dry-run": 0, "--json": 0, "--off": 0}}[verb]
     opts, words, wrong = {}, [], False
     while args:
         word = args.pop(0)
@@ -3707,6 +3786,9 @@ def session_cmd(argv):
             or (verb == "tag" and (not opts or not SAFE.match(opts.get("--workspace", "x"))
                                    or not re.fullmatch(r"-|[A-Za-z0-9][A-Za-z0-9._-]*", opts.get("--role", "-")))) \
             or (verb == "turns" and not ("--after" in opts and number("--after", True))) \
+            or (verb == "restart" and ("--off" in opts and len(opts) > 1 or opts.get("--effort", "max") not in (*PLAIN, "max")
+                                       or not MODEL.fullmatch(opts.get("--model", "opus")))) \
+            or not number("--within") or not 0 < float(opts.get("--within", WITHIN)) <= CLAIM_MOST \
             or not number("--rows", True) or not 1 <= float(opts.get("--rows", 1)) <= ROWS_MOST \
             or not number("--for") or not 0 < float(opts.get("--for", CLAIM)) <= CLAIM_MOST \
             or not number("--wait") or not float(opts.get("--wait", CLAIM_WAIT)) <= CLAIM_MOST * 60:
@@ -3731,6 +3813,13 @@ def session_cmd(argv):
             row, found = None, at.place(opts["--place"])
         else:
             rows = session_named(words[0]) or (session_ended(words[0]) if verb in ("last", "turns") else [])
+            if verb in ("type", "tell", "stop", "hand") and len(rows) < 2 and session_restarted(words[0], rows):
+                print("it is being restarted")
+                return 5
+            if verb == "restart" and not rows:
+                code = _beside("restart").again(words[0], opts)
+                if code is not None:
+                    return code
             if len(rows) != 1:
                 print(f"flowkit-session: {'no session answers' if not rows else f'{len(rows)} sessions answer'} to "
                       f"{words[0]!r}" + "".join(f"\n  {r.get('sessionId')}  pid {r.get('pid') or '-'}  {r.get('name') or '-'}"
@@ -3768,6 +3857,8 @@ def session_cmd(argv):
                     print(f"flowkit-session: no refused command waits on {row.get('name') or row['sessionId']}", file=sys.stderr)
                 print(said)
                 return code
+            if verb == "restart":
+                return _beside("restart").command(row, opts)
             if verb == "last":
                 text = session_last(row["sessionId"])
                 print(json.dumps({"session": row["sessionId"], "text": text}) if "--json" in opts else text or "",
@@ -4851,7 +4942,7 @@ def users_test_on(sid):
 
 def needs_pass():
     """The minute tick's look at the to-dos sessions wait for. A file whose session is gone for certain goes (one whose
-    sessions file was met half-written is looked at again). A session whose to-do was
+    sessions file was met half-written is looked at again, one that is being restarted waits for its to-do as before). A session whose to-do was
     ticked, dropped or left out by any road but `flowkit-start done` is told so (need_over), or given the line of a Done
     that could not be typed at once (`say`, the user's own noted as `done` notes it), and its file goes once the line
     went in: it has not sat at its prompt since. A session at its prompt (idle, or with a Monitor of its own) with its
@@ -4861,17 +4952,23 @@ def needs_pass():
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import capacity
     rows, away, now = {row["sessionId"]: row for row in sessions()}, away_since(), time.time()
+    restarted = {job["session"] for job in capacity.restarting()}  # after the rows: such a session is in one of the two
     for path in sorted(NEEDS.glob("*.json")):
         with need_lock():
             rec, row = need_read(path.stem), rows.get(path.stem)
             if rec is None:
                 path.unlink(missing_ok=True)
                 continue
+            if row is None and path.stem in restarted:
+                continue
             if row is None:  # gone for certain, or its sessions file was met half-written: then the next pass looks again
                 left = session_left(rec.get("pid"), path.stem)
                 if left or left is False and not alive(rec["pid"]):
                     path.unlink(missing_ok=True)
                 continue
+            if "pid" in rec and row["pid"] != rec["pid"]:  # taken up again in another process (a restart): the look above asks after that one
+                rec["pid"] = row["pid"]
+                need_put(path.stem, rec)
             state = need_state(rec)
             if state != "open":
                 said = rec.get("say") if state == "ticked" and isinstance(rec.get("say"), str) else None
@@ -8314,9 +8411,9 @@ def setup_remove(dry):
 
 def prune_marks():
     """A session's hook state (`mark_file`) goes PRUNE_DAYS after its last prompt, what it said last
-    (STOPPED) as long after its last turn."""
+    (STOPPED) as long after its last turn, what a restart of it was said to cut (RESTARTS) as long after that."""
     cutoff = time.time() - PRUNE_DAYS * 86400
-    for folder in (CLAUDE / "flowkit" / "context", STOPPED):
+    for folder in (CLAUDE / "flowkit" / "context", STOPPED, RESTARTS):
         try:
             for f in folder.iterdir():
                 if f.suffix == ".json" and f.stat().st_mtime < cutoff:
@@ -8493,6 +8590,10 @@ def main(argv):
             pass
     elif cmd == "session":
         sys.exit(session_cmd(args))
+    elif cmd == "restart-wait" and len(args) == 2 and SAFE.match(args[0]):
+        _beside("restart").worker(*args)
+    elif cmd == "resumed" and len(args) == 1:
+        sys.exit(_beside("restart").resumed(args[0]))
     elif cmd == "reconnect" and (args in ([], ["--all"]) or (len(args) == 1 and SAFE.match(args[0]))):
         try:
             reconnect(args[0], patience=SETTLE) if args and args != ["--all"] else reconnect_pass(bool(args))

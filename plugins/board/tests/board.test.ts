@@ -94,7 +94,7 @@ import {
   orderOf,
   stillSet,
 } from '../hooks/model'
-import type { Agent, Checks, Digest, DigestStep, Look, Story, Waiting } from '../hooks/model'
+import type { Agent, Checks, Digest, DigestStep, Look, Stats, Story, Waiting } from '../hooks/model'
 import type { CapacityStatus, Restore, RestoreRun } from '../types'
 
 const HOUR = 3_600_000
@@ -705,6 +705,29 @@ test('a pane parked at a start-up prompt makes its story need you, until the fil
   expect(needy?.why).toBe('n-s2 waits (permission prompt)')
 })
 
+test('the export says the exact model each session runs, as its status line recorded it since its process began, else null', () => {
+  const started = NOW - 20 * MIN // n-s2's process
+  const stamp = (at: number) => new Date(at).toISOString().replace(/\.\d+Z$/, 'Z') // the status line's, in whole seconds
+  const model = (record: Stats | undefined, id = 's5'): (string | null | undefined)[] => {
+    // a process starts inside a second, and the record's time is that second
+    const agents = AGENTS.map(a => ({ ...a, startedAt: (a.startedAt ?? 0) + 700 }))
+    const all = buildSnapshot(stories(), agents, new Map(record === undefined ? [] : [[id, record]]), NOW)
+    const out = exportOf(stories(), all)
+    return [...out.stories.flatMap(s => s.sessions), ...out.loose].filter(c => c.id === id).map(c => c.model)
+  }
+  expect(model({ model_id: 'claude-opus-5-5', updated: stamp(NOW) })).toEqual(['claude-opus-5-5'])
+  expect(model({ model_id: 'claude-sonnet-5-6[1m]', updated: stamp(started) })).toEqual(['claude-sonnet-5-6[1m]'])
+  // a record of the process before a resume, one with no time, one with no model, none at all: nobody knows
+  expect(model({ model_id: 'claude-opus-5-5', updated: stamp(started - 1000) })).toEqual([null])
+  expect(model({ model_id: 'claude-opus-5-5' })).toEqual([null])
+  expect(model({ model_id: null, updated: stamp(NOW) })).toEqual([null])
+  expect(model({ model_id: '', updated: stamp(NOW) })).toEqual([null])
+  expect(model({ ctx_pct: 61, updated: stamp(NOW) })).toEqual([null])
+  expect(model(undefined)).toEqual([null])
+  expect(model({ model_id: 'claude-fable-5-2', updated: stamp(NOW) }, 's9')).toEqual(['claude-fable-5-2'])
+  expect(model(undefined, 's9')).toEqual([null])
+})
+
 test('the export for scripts names each card\'s sessions, the section of its newest FOR ME list and its members', () => {
   const out = exportOf(stories(), snap())
   expect([out.version, out.at, out.isAgentsKnown, out.isStoriesKnown]).toEqual([1, NOW, true, true])
@@ -727,6 +750,7 @@ test('the export for scripts names each card\'s sessions, the section of its new
       repo: 'a-repository-with-a-long-name',
       cwd: '/w/a-repository-with-a-long-name',
       isReporter: false,
+      model: null,
       workspace: 'default',
       limit: null,
       refused: null,

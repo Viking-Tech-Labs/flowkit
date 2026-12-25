@@ -513,6 +513,11 @@ and no Stop; `handoff`'s `flowkit-session tell` and `stop` (0.32.0) refuse it on
 (`plugins/handoff/tests/fixtures/closed.json`, which the board's tests read too). A `> told` or
 `> stopped` line of a story file is no part of a section: no request link is taken from it.
 
+New in 0.33.0, and not yet stable: `model` on every session in `stories` and `loose`, the exact id of the model it runs
+(`claude-opus-5-5`), as `handoff`'s status line last recorded it: the one it is set to, also while a fallback model answers; `null` where nothing did (no status line of `handoff`'s) and
+while the only record is from before the session's process began. A session keeps the version it started with, so two of one
+family may differ. Whether a newer one is out is the reader's to say, from the other sessions.
+
 New in 0.30.0, and not yet stable: `stoppedAt` and `lastWords` on every session in `stories`: a session
 that sits at its prompt with nobody told of it. `stoppedAt` is since when, epoch milliseconds: the end of
 its first turn after the last line you or another session sent it, so a turn that a task's notice started

@@ -468,7 +468,21 @@ def now():
 def snapshot():
     """`claude agents --json --all`, or None when the answer is unknown: the call failed, hung past
     FLOWKIT_CAPACITY_AGENTS_TIMEOUT (15 s) or came back in a shape this script does not know. Unknown
-    is never read as "everyone is dead". Take it before the lock, never under it."""
+    is never read as "everyone is dead". Take it before the lock, never under it. A session that is being
+    restarted (restarting()) and is not listed is there as a busy one, under the pid of the process that
+    restarts it: it keeps its slot and what it holds."""
+    away = restarting()  # and once more behind the list: a session may end while Claude Code lists them
+    rows = listed_agents()
+    if rows is None:
+        return None
+    live = {r["sessionId"] for r in rows if r.get("pid")}
+    return rows + [{"pid": job["worker"]["pid"], "sessionId": sid, "name": job.get("name") or "", "cwd": job.get("folder") or "",
+                    "kind": "interactive", "status": "busy", "startedAt": round((job.get("ended") or now()) * 1000)}
+                   for sid, job in {job["session"]: job for job in [*away, *restarting()]}.items() if sid not in live]
+
+
+def listed_agents():
+    """The rows of `claude agents --json --all`, None where the answer is unknown (snapshot())."""
     timeout = float(os.environ.get("FLOWKIT_CAPACITY_AGENTS_TIMEOUT") or 15)
     try:
         proc = subprocess.Popen(["claude", "agents", "--json", "--all"], stdout=subprocess.PIPE,
@@ -597,6 +611,38 @@ def pid_alive(pid):
     except (TypeError, ValueError):
         return False
     return True
+
+
+def born(pid):
+    """When a process started, in ps's words, in UTC and English (`Thu Dec 25 01:50:00 2026`), "" for one
+    that is gone: with it a pid names one process, since pids come round again."""
+    try:
+        out = subprocess.run(["ps", "-o", "lstart=", "-p", str(int(pid))], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                             timeout=10, env={**os.environ, "LC_ALL": "C", "TZ": "UTC"}).stdout
+    except (OSError, subprocess.SubprocessError, TypeError, ValueError):
+        return ""
+    return " ".join(out.split())
+
+
+def runs(process):
+    """Whether the process a {"pid", "born"} names still runs; a live one ps says nothing of does."""
+    return isinstance(process, dict) and pid_alive(process.get("pid")) and born(process["pid"]) in ("", process.get("born"))
+
+
+def restarting():
+    """The jobs of the sessions that `flowkit-session restart` is ending now or has ended and not brought
+    back yet (flowkit/restarts/<session id>.json, restart.py's, in phase `ending` or `back`), each while the
+    process that does it runs."""
+    found = []
+    for path in sorted((claude_dir() / "flowkit" / "restarts").glob("*.json")):
+        try:
+            job = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(job, dict) and job.get("phase") in ("ending", "back") and isinstance(job.get("session"), str) \
+                and runs(job.get("worker")):
+            found.append(job)
+    return found
 
 
 def markers():
@@ -3297,7 +3343,7 @@ def restart_cost(live, launches, held, table, restores, asker, unknown, t):
     def lose(s, what, title, since):
         lost.append({**{k: s[k] for k in ("name", "sessionId", "kind")}, "what": what, "title": title, "since": since})
 
-    for s, title, since, works in commands(live, table, t):
+    for s, title, since, works, *_ in commands(live, table, t):
         if works:
             lose(s, "command", title, since)
         else:
@@ -3404,41 +3450,46 @@ def lasted(seconds):
 
 def commands(live, table, t):
     """The shell commands of the live sessions and their subagents, in the foreground or not, from
-    `table` (processes()): [(the session's entry of `live`, its title, when it started, whether it works)].
-    A shell Claude Code started (SHELL_CHILD) is a child of the session's process. Not a Monitor's, whose
-    stdout is a pipe (outputs()): the restore has it armed again; nor the one this process runs in. A
+    `table` (processes()): [(the session's entry of `live`, its title, when it started, whether it works, its id,
+    whether its call has no result yet: one in the foreground)]. A command is a child of the session's process whose
+    stdout is a task's file (outputs()), a shell or the program it became: a shell whose last command takes its place shows
+    no snapshot any more. Where no stdout is known it is a shell Claude Code started (SHELL_CHILD). Not a Monitor's, whose
+    stdout is a pipe: the restore has it armed again; nor the one this process runs in. A
     command works when its process tree, the children that ended too, used a CPU second for each
     minute of its age, its first minute a whole one: a test run or a build does, a wait or a dev server
     does not. Its title is the call's description, else its command's first characters: the call
-    whose task id its stdout names, else the one with no result yet whose text the shell runs."""
+    whose task id its stdout names, else the one with no result yet whose text the shell runs. Its id is that task's,
+    else `<pid>@<its start>`."""
     children, above, pid = {}, set(), os.getpid()
     for each, (parent, *_) in table.items():
         children.setdefault(parent, []).append(each)
     while pid in table and pid not in above:
         above.add(pid)
         pid = table[pid][0]
-    found = [(s, pid) for s in live for pid in children.get(s["pid"], []) if SHELL_CHILD.search(table[pid][3]) and pid not in above]
+    found = [(s, pid) for s in live for pid in children.get(s["pid"], []) if pid not in above]
     where, forks, out = outputs([pid for _, pid in found]), {}, []
+    if where is None:
+        found = [(s, pid, None) for s, pid in found if SHELL_CHILD.search(table[pid][3])]
+    else:  # one with no task's file is a Monitor, a server of the session's own, or it ended meanwhile
+        found = [(s, pid, task.group(1)) for s, pid in found if (task := TASK_OUTPUT.search(where.get(pid, "")))]
 
     def tree(pid):
         return [pid] + [p for child in children.get(pid, []) if child != pid for p in tree(child)]
 
-    for s, pid in found:
-        if where is not None and pid not in where:
-            continue  # it ended meanwhile
-        task = TASK_OUTPUT.search(where[pid]) if where is not None else None
-        if where is not None and not task:
-            continue
+    for s, pid, task in found:
         _, age, _, line = table[pid]
-        call = call_of(s["calls"], task and task.group(1), line)
+        calls = s["calls"]
+        call = call_of(calls, task, line)
         if call is None and s["path"]:
             if s["sessionId"] not in forks:
-                forks[s["sessionId"]] = fork_calls(s["path"], t - max(table[p][1] for x, p in found if x is s) - FORKS_BACK)
-            call = call_of(forks[s["sessionId"]], task and task.group(1), line)
+                forks[s["sessionId"]] = fork_calls(s["path"], t - max(table[p][1] for x, p, _ in found if x is s) - FORKS_BACK)
+            calls = forks[s["sessionId"]]
+            call = call_of(calls, task, line)
         if call and call["tool"] == "Monitor":
             continue  # told by its text, where no stdout is known
         title = one_line(call["title"]) or one_line(call["command"], 60) if call else ""
-        out.append((s, title or "a command", t - age, sum(table[p][2] + ended_cpu(p) for p in tree(pid)) >= max(age, 60) / 60))
+        out.append((s, title or "a command", t - age, sum(table[p][2] + ended_cpu(p) for p in tree(pid)) >= max(age, 60) / 60,
+                    task or f"{pid}@{round(t - age)}", any(call is c for c in calls[1])))
     return out
 
 

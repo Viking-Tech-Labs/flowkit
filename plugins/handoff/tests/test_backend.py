@@ -948,6 +948,75 @@ class Launching(Case):
         self.assertEqual(busy.exception.why, "busy")
         self.assertEqual([c for c in self.calls() if "send-keys" in c], [], "nothing is typed into it")
 
+    def test_a_session_that_is_restarted_gets_no_line_while_the_one_that_restarts_it_runs(self):
+        """Its claim stands from before its process ends until it is back: every line but a program's own (LINE) is `busy`."""
+        (self.tmp / "screen").write_text("\u276f\u00a0\n")
+        pane, runs = self.b.Place("%7", False, None), os.getppid()
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        hows = (self.b.FREE, self.b.COMMAND, self.b.OVER, self.b.ESCAPE)
+        typed = lambda: [self.t.type(pane, "a line", how) for how in hows]
+        for by, age, restart, why in ((runs, 0, SID, "busy"), (runs, self.b.CLAIMED + 1, SID, "busy"), (gone.pid, 0, SID, ""),
+                                      (os.getpid(), 0, SID, ""), (runs, 0, "", ""), (runs, 10 * self.b.CLAIMED + 1, SID, "")):
+            self.claim("%7", "st-s2", by, age)
+            self.b.keep(lambda doc: doc["places"]["tmux %7"].update(restart=restart))
+            self.calls()
+            self.assertEqual((self.t.parked(pane), self.t.parked("%7"), typed()), (why, why, [why] * 4), (by, age, restart))
+            if why:
+                self.assertEqual(self.calls(), [], "nothing is asked, no Escape pressed")
+            self.assertEqual(self.t.type(pane, "a line"), "")
+        self.assertEqual(self.t.parked("%8"), "", "another pane")
+
+    def test_a_restart_s_claim_is_its_own_s_and_takes_over_one_of_a_process_that_is_gone(self):
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        mine = lambda restart=SID: self.b.launched("tmux", "%7", "st", name="st-s2", workspace="app", role="coordinator", restart=restart)
+        for by, of, won in ((os.getppid(), SID, False), (gone.pid, SID, True), (gone.pid, "another", False), (gone.pid, "", False)):
+            theirs = self.claim("%7", "st-s2", by)
+            self.b.keep(lambda doc: doc["places"]["tmux %7"].update(restart=of))
+            self.assertEqual(mine(), won, (by, of))
+            if won:
+                self.assertEqual({k: v for k, v in self.record().items() if k != "born"}, {
+                    "story": "st", "adhoc": False, "workspace": "app", "role": "coordinator", "name": "st-s2", "by": os.getpid(), "restart": SID})
+            else:
+                self.assertEqual(self.record()["by"], theirs["by"])
+        self.claim("%7", "st-s2", gone.pid)
+        self.b.keep(lambda doc: doc["places"]["tmux %7"].update(restart=SID))
+        self.assertFalse(self.b.launched("tmux", "%7", "st", name="st-s3"), "a launch waits as for any claim")
+        self.b.keep(lambda doc: doc["places"].clear())
+        self.t.typed("%7", "st-s2", "resumed '/j'", self.asked(restart=SID))
+        self.assertEqual(self.record()["restart"], SID, "the line typed keeps the claim a restart's")
+        entry = self.b.register(SID, "tmux", "%7", "its tab's", pid=os.getpid())
+        self.assertEqual((entry["story"], self.record()), ("st", None), "back: anyone types again")
+
+    def test_a_restart_asks_what_runs_in_front_of_the_pane_and_leaves_copy_mode(self):
+        (self.tmp / "story").write_text("4242\n")
+        self.stub("ps", f'echo "ps $*" >> {self.tmp}/calls; cat {self.tmp}/ps\n')
+        for ps, front in ((" 4242  4242\n", True), (" 4242  5151\n", False), ("", None)):
+            (self.tmp / "ps").write_text(ps)
+            self.assertIs(self.t.front("%7"), front, ps)
+        self.assertEqual(self.calls()[:2], ["tmux display-message -p -t %7 #{pane_pid}", "ps -o pgid=,tpgid= -p 4242"])
+        (self.tmp / "story").write_text("")
+        self.assertEqual((self.t.front(self.b.Place("%7", False, None)), self.calls()), (None, ["tmux display-message -p -t %7 #{pane_pid}"]),
+                         "a pane that is gone: ps is not asked")
+        self.t.plain("%7")
+        self.assertEqual(self.calls(), ["tmux copy-mode -q -t %7"])
+        (self.tmp / "story").write_text("work\n")
+        self.assertEqual((self.t.home("%7"), self.calls()), ("work", ["tmux display-message -p -t %7 #{session_name}"]))
+
+    def test_a_tab_for_a_session_whose_pane_went_carries_no_story_s_mark(self):
+        self.stub("tmux", f'echo "tmux $*" >> {self.tmp}/calls\ncase "$1" in\nhas-session) [ ! -f {self.tmp}/nosession ];;\n'
+                          f"list-sessions) cat {self.tmp}/sessions;;\nnew-window) echo %12;;\nesac\n")
+        self.assertEqual(self.t.tab("work", "s4", "/r"), "%12")
+        self.assertEqual(self.calls(), ["tmux has-session -t =work:", "tmux new-window -d -a -t =work:{end} -n s4 -c /r -P -F #{pane_id}"])
+        (self.tmp / "nosession").write_text("")
+        (self.tmp / "sessions").write_text("main\nside\n")
+        self.assertEqual((self.t.tab("work", "s4", "/r"), self.calls()[-1]), ("%12", "tmux new-window -d -a -t =main:{end} -n s4 -c /r -P -F #{pane_id}"))
+        (self.tmp / "sessions").write_text("")
+        with self.assertRaises(self.b.Refused) as none:
+            self.t.tab("work", "s4", "/r")
+        self.assertEqual((none.exception.why, str(none.exception)), ("nowhere", "no tmux session to open a tab in"))
+
     def test_the_story_s_lock_is_one_launcher_s_and_says_whose(self):
         held = self.b.locked("st")
         path = self.b.STATE.parent / "launch" / "st.lock"

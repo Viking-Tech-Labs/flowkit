@@ -19,7 +19,7 @@ the words of its warnings.
 | [After a restart](#after-a-restart-restore) | bring back the sessions that ran before the last restart and are missing, by a command of yours, and read how it went, as text or JSON | new, not yet stable |
 | [The story file's lines](#the-story-files-lines) | read what happened in a story, and add a line of your own | stable |
 | [The sessions file](#the-sessions-file) | read where each session runs and which story it is filed under | stable to read, never to write |
-| [`flowkit-session`](#flowkit-session-a-session-from-outside) | find a session, read its screen, watch it as frames, type a line into it, press a key, turn the terminal to it, read its last text | stable; `watch`, `key`, `pick`, `last`, `read --above` and a text of several lines not yet |
+| [`flowkit-session`](#flowkit-session-a-session-from-outside) | find a session, read its screen, watch it as frames, type a line into it, press a key, turn the terminal to it, read its last text | stable; `watch`, `key`, `pick`, `last`, `restart`, `read --above` and a text of several lines not yet |
 | [The hand-off at a usage limit](#the-hand-off-at-a-usage-limit) | take a session over that a usage limit stopped | stable |
 | [`flowkit-launch`](#flowkit-launch-a-session-at-its-kinds-rung) | start a session by hand at the rung your own ladder gives its kind | stable |
 | [`flowkit-start`](#flowkit-start-a-start-by-a-program) | start a coordinator, a session, a session that waits for your start or tmux from a program with no terminal, read the workspace list, what waits and the coordinators that run outside a workspace, make a workspace and end a start that waits, as JSON | new, not yet stable |
@@ -375,6 +375,7 @@ per event, each starting with `> `:
 | `> unabout <name> · <time>` | `flowkit-board apply` took a task's goal off (its `unabout`, a To Do page's Remove): the task has none until a newer `> about` line of `apply`'s ([The board's JSON](#the-boards-json)). New in board 0.15.0, and not yet stable |
 | `> told <name> · <time> · <line>` | `flowkit-session tell` typed a line to the session: its text as typed (new in handoff 0.44.0, a line a session sent opens with `From session <name>, not the user. ` or `From a session, not the user. `), one line (white space one space) of at most 200 characters, cut with `…` (Allow Once's, see `refused`, without its command: ` …` stands for it; new in 0.45.0), everything after the second ` · `; no request link is read from it. New in handoff 0.32.0 and board 0.11.0, and not yet stable |
 | `> stopped <name> · <time>` | `flowkit-session stop` (or `tell --stop`) pressed Escape to end the session's turn. New in handoff 0.32.0, and not yet stable |
+| `> restarted <name> · <time> · <old model> → <new model> · by <who>` | `flowkit-session restart` ended the session after its turn and brought it back, at work on the new model: exact ids, the old one `a model not recorded` where nothing recorded it. `<who>` is the session that asked, `you` for a call with no session above it. A restart that did not bring it back writes none. New in handoff 0.58.0, and not yet stable |
 | `> handover <id> · <name> · <time>` | where a hand-over of `flowkit-session hand` went: a launch for it, `<name>` the launched session's, written before its `> launched` line (before `> queued` for a launch the gate queues); `into` in place of the name for one sent into a task already running (`flowkit-session hand --into`). The file from it down to the next `> handover` line is that target's window, which the board works its state out from; no request link is read from it. New in handoff 0.32.0 and board 0.11.0, and not yet stable |
 | `> question <id> · <time>` | a question about the task was filed under it (`flowkit-session hand --about`, `about`, `flowkit-board ask`): its words and every reply are in `<slug>.thread.jsonl` beside the file ([below](#a-tasks-thread)). `<time>` is when it was filed, `<id>` its hand-over's. Once for each question; one filed elsewhere since keeps its line, which then says nothing. No part of a section. New in handoff 0.51.0 and board 0.26.0, and not yet stable |
 | `> need <name> · <time> · <session id> · <the step>` | a running session waits for your hands: `handoff.py need <story>` wrote the to-do it waits for, its one line and its four parts on this one line, under no heading, since a section is a close and this session goes on (the `handoff` README, "A to-do mid-run"). A reader takes it as a FOR ME step listed under the session's name: its key is `<slug>|<name>|<its words>`, the one a close of that session gives the same words; it is no section, ends no session's work, and a request link in it is no section's. New in handoff 0.55.0 and board 0.30.0, and not yet stable |
@@ -383,7 +384,7 @@ per event, each starting with `> `:
 
 Stable: the file's place, the section heading, the `Next:` line of a close (a close may carry
 several, and since board 0.20.0 and handoff 0.43.0 each counts for its own kind), and for each line above
-but `> discarded`, `> dropped`, `> autoclosed`, `> about`, `> unabout`, `> told`, `> stopped`, `> handover`, `> question`, `> need`, `> asked` and `> priority` its first word and that a name follows
+but `> discarded`, `> dropped`, `> autoclosed`, `> about`, `> unabout`, `> told`, `> stopped`, `> restarted`, `> handover`, `> question`, `> need`, `> asked` and `> priority` its first word and that a name follows
 it. The text after that is for people and may be reworded, but for the `· by <who>` that ends a
 `> launched` line and the whole of a `> about` line, which are data, new and not yet stable.
 `> discarded`, `> dropped`, `> autoclosed` and `> about` are new and not yet stable, as what writes
@@ -560,6 +561,10 @@ flowkit-session about <hand-over id> <story>[#<step id>]...
                                                 `-` under none (new in 0.51.0, not yet stable)
 flowkit-session reply <hand-over id> -          one more reply to it, on stdin (new in 0.51.0, not
                                                 yet stable)
+flowkit-session restart <session> [--model <model>] [--effort <level>] [--within <minutes>] [--yes] [--dry-run] [--json]
+                                                ends it after its turn and resumes it in its pane on
+                                                that model (new in 0.58.0, not yet stable)
+flowkit-session restart <session> --off         calls off a restart that still waits (the same)
 ```
 
 `stop` and `tell` are what an app's Stop and its line to a session call. Each reads the session file
@@ -669,7 +674,8 @@ it is never found in the pane. `read` says `no screen` for a thread, `type` and 
 **`type`** types only into a free prompt box unless told otherwise: on screen, empty, no dialog
 below it, not in copy mode; a background session that is neither at work nor waiting on a prompt is
 resumed with the text. It prints the place's id, or why nothing was typed (exit 5): `copy mode`,
-`no prompt box`, `dialog`, `draft`, `waiting`, `busy`. `--how line` types without a look, `over`
+`no prompt box`, `dialog`, `draft`, `waiting`, `busy` (a launch or a restart of flowkit's own has the pane), and, new in
+0.58.0, `it is being restarted`, which `tell`, `stop` and `hand` say too. `--how line` types without a look, `over`
 clears a half-typed line first, `escape` sends Escape first (it ends a question's turn), `command`
 is for a slash command. `read` and `type` take `--place <id>` in place of a session, for a place of
 the configured driver with no session in it: a shell that should start one, say.
@@ -916,14 +922,39 @@ they are now, and exits 5 with `no workspace named <name> in <file>` for one tha
 What the session spawns from then on goes to its workspace. Not yet stable, like the rest of
 workspaces.
 
+**`restart`** (new in 0.58.0, not yet stable) ends a running session once its turn is over and resumes the same one in its tmux
+pane, on the model named. It is a call's alone: no tick and no watch of flowkit's makes one. What it cuts is said first, and
+`--json` gives that as one object, here of exit 8, with nothing ended:
+
+```json
+{"session": "0a1b2c3d-0000-4000-8000-00000000000d", "name": "billing-s2", "status": "shell", "model": "claude-opus-5-6", "effort": "high", "cuts": [{"id": "b0a1b2c3d", "what": "command", "title": "Run the E2E suite", "since": 1798190400}], "rearm": [{"what": "monitor", "title": "Watch the pipeline"}], "text": "cuts \"Run the E2E suite\", 40 minutes in; 1 Monitor stops and is armed again (\"Watch the pipeline\"); once the user says yes: the same command with --yes"}
+```
+
+| Key | What it holds |
+|---|---|
+| `session`, `name`, `status` | the session's id, its name (`null` for none) and Claude Code's word for what it does |
+| `model`, `effort` | what it is resumed on: the call's, else what it runs on now; after exit 0 the model of its first answer. `null` where the call was refused before they were read |
+| `cuts` | what is lost for good and needs the user's yes, each `id`, `what` (`command`, `workflow`, `refused`, `flag` or `variable`), `title` and `since` (epoch seconds, `null` for the last two) |
+| `rearm` | what stops and is armed again by the session itself, each `what` (`monitor` or `wakeup`) and `title` |
+| `text` | the line the plain form prints: a sentence to show or relay as it stands |
+
+Show `text`, and call again with `--yes` once the user agreed: it counts for the same caller and for what was named. Without a
+cut the same call goes ahead. The call lasts until the session's first answer, `--within` minutes and more; killed, it stops
+nothing of the restart. Its exit codes beside the common ones: 0 also for `--dry-run` with nothing to cut and for a session
+that restarts itself, 5 with the session as it was, 8 for a cut nobody agreed to, 9 for a session that ended and is not back,
+or not at work, where the same command on the ended session takes it up again. From the signal until it is listed again
+`claude agents` does not have it. `flowkit-capacity` counts it as busy meanwhile, under the process id of what restarts it, so that
+its slot and its leases stay; a program that reads `claude agents` itself sees it leave and come back. The rest is in `flowkit-session
+restart --help` and the `handoff` README, "Restarting a session".
+
 Every command exits 0 when done, 1 when the driver's program did not answer (or the plugin is not
 installed), 2 when called wrongly, 3 when no session answers to the word or more than one does, 4
 when the session runs in no place flowkit reaches, and 5 when it was not done, with the reason as
-the one line it prints. `flowkit-session <command> --help` has each command's output in full.
+the one line it prints; `restart` alone exits 8 and 9. `flowkit-session <command> --help` has each command's output in full.
 Stable: the commands, their arguments, the keys `locate` prints, the reason words and the exit
 codes. Not yet stable, and so not in that promise: `key` with its `--hex`, `pick` and `last`, their
 reason words (`no client`, `not picked`) and `key`'s exit 6, `watch` with its frames and its exit
-7, `read --above`, `turns`, `rc` and the backend `remote` in what `locate` prints, and what `type` does
+7, `restart` with its JSON, its exits 8 and 9 and `it is being restarted`, `read --above`, `turns`, `rc` and the backend `remote` in what `locate` prints, and what `type` does
 with a text of several lines.
 
 A line that a script types counts as typed by you unless it starts the way flowkit's own lines do.
@@ -1965,6 +1996,10 @@ until a release's notes say they stay, and while they do `version` does not coun
   session with one gets neither a line box nor Stop: `flowkit-session tell` and `stop` refuse it on
   the same rule. Every case is one of `plugins/handoff/tests/fixtures/closed.json`, which the
   board's tests read too.
+- `model` on every session in `stories[].sessions` and `loose` (new in board 0.33.0, not yet stable): the exact id of the
+  model the session is set to, also while a fallback model answers, as `handoff`'s status line last wrote it into
+  `session-stats/<session id>.json` (`model_id`, for example `claude-opus-5-5`); `null` with no such record and with one from before the session's process began, never a guess.
+  It says nothing of newer versions: a session on an older one of a family than another live session is the reader's to tell.
 - `stoppedAt` and `lastWords` on every session in `stories[].sessions` (new in board 0.30.0, not yet
   stable), with `handoff` 0.55.0: a task's session that sits at its prompt with nobody told of it. Since
   when, epoch milliseconds (the end of its first turn after the last line you or another session sent it: a
