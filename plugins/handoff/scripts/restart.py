@@ -7,12 +7,24 @@ a variable that picked its account or provider (ACCOUNT). Those need the user's 
 <config>/flowkit/restarts/<session id>.asked.json, and `--yes` counts for that alone (agreed()). facts() reads all a restart
 needs of the session, changes nothing, and raises Refused where it cannot be restarted.
 
+The restart itself is a job, <config>/flowkit/restarts/<session id>.json, one per session and readable by its owner alone: all
+of facts(), and how far it is (`phase`): `waiting` for the turn's end, `ending`, `back` (the process has ended, the session is
+taken up again), `failed` (it did not come back), `again` (a later call brings it back). A process of its own does it, the
+job's `worker` (`handoff.py restart-wait`, work()): it waits (rest()), ends the session (ended()) and brings it back (back()),
+and the call that started it only follows it, so that call may be stopped. A `waiting` job whose worker is gone is none; past
+that the session has ended, and the job is what brings it back.
+
 A flag's or a variable's value is never printed: a command line can hold a key."""
+import contextlib
+import fcntl
 import importlib.util
 import json
 import os
 import re
+import shlex
 import shutil
+import signal
+import subprocess
 import sys
 import time
 from datetime import datetime
@@ -62,12 +74,29 @@ FILES = ("--add-dir", "--agents", "--append-system-prompt-file", "--mcp-config",
          "--system-prompt-file")  # whose words name files, but for a word that is JSON
 
 
-class Refused(Exception):
-    """A restart that is not done, the session as it was: the line that says why, and the exit code."""
+LOOK = float(os.environ.get("FLOWKIT_RESTART_LOOK") or 1)  # seconds between two looks; what follows counts looks, so that a computer asleep in between is late for nothing
+QUIET = 4  # looks in a row with nothing in the way before the session is ended: 3 seconds
+LATE = 90  # looks after which a process that is still ending is said
+CLAIM = 60  # looks after which the claim on the pane is made anew (backend.CLAIMED)
+LISTED = 60  # looks the session has to run in its pane again
+UNRUN = 5  # looks a typed line has to run before it is taken back and typed again
+EXITED = 3  # looks of a bare shell behind a line that ran: claude exited at its start
+ANSWERED = 120  # looks the session has for its first answer
+WAYS = {"dialog": "a dialog was open in its pane", "draft": "a draft stood in its prompt box", "copy mode": "its pane was in copy mode",
+        "no prompt box": "its pane showed no prompt box", "busy": "something else held its pane"}  # backend's words, as the end of `after 30 minutes `
+SILENT = "tmux or ps did not answer"
 
-    def __init__(self, text, code=5):
+
+class Refused(Exception):
+    """A restart that is not done, the session as it was: the line that says why, the exit code, and what is known of it."""
+
+    def __init__(self, text, code=5, seen=None):
         super().__init__(text)
-        self.code = code
+        self.code, self.seen = code, seen
+
+
+class Over(Refused):
+    """A restart that was called off, or whose session ended or became another: there is nobody left to tell."""
 
 
 def titled(program, argv):
@@ -211,10 +240,13 @@ def facts(row, opts, by, t=None):
     story = at.story(found) or ""
     if handoff.closed_at(row, story):
         raise Refused("its close is recorded, it ends by itself")
-    table, ran = backend.processes(), process(pid)
-    why = in_front(pid, at.shell(found), table)
+    table, ran, shell = backend.processes(), process(pid), at.shell(found)
+    started = {each: {"pid": each, "born": capacity.born(each)} for each in (pid, shell)}
+    why = in_front(pid, shell, table)
     if why:
         raise Refused(why)
+    if not (started[pid]["born"] and started[shell]["born"]):
+        raise OSError("ps did not answer")
     if ran is None:
         raise Refused("its command line or its environment cannot be read, so what it was started with would be lost")
     _, argv, env = ran
@@ -239,11 +271,11 @@ def facts(row, opts, by, t=None):
     program = shutil.which("claude", path=env.get("PATH", ""))
     if not program:
         raise Refused("there is no `claude` on its own PATH")
-    stats, started = recorded(row), [values[0] for name, _, values, _ in given if name == "--effort" and values]
+    stats, efforts = recorded(row), [values[0] for name, _, values, _ in given if name == "--effort" and values]
     model = opts.get("--model") or stats.get("model_id")
     if not model:
         raise Refused("its model is not recorded: name one with --model")
-    effort = opts.get("--effort") or next((e for e in (stats.get("effort"), *started[-1:]) if e in EFFORTS), None)
+    effort = opts.get("--effort") or next((e for e in (stats.get("effort"), *efforts[-1:]) if e in EFFORTS), None)
     if effort == "max" and "--effort" not in opts and by["id"] != "":
         raise Refused("it runs at effort max, which a session names on the line: --effort max, or another")
     entry = backend.kept()["sessions"].get(sid) or {}
@@ -253,7 +285,8 @@ def facts(row, opts, by, t=None):
             os.path.realpath(os.path.expanduser(login)) == os.path.realpath(handoff.HOME / ".claude"):
         login = None
     seen = {"session": sid, "name": row.get("name") or None, "status": row.get("status"), "model": model, "effort": effort,
-            "pane": found.id, "pid": pid, "folder": folder, "program": program, "flags": flags, "login": login, "account": account,
+            "pane": found.id, "pid": pid, "process": started[pid], "shell": started[shell],
+            "tmux": at.home(found), "folder": folder, "program": program, "flags": flags, "login": login, "account": account,
             "variables": sorted(name for name, value in env.items() if value and ACCOUNT.fullmatch(name)),
             "claim": {"story": story, "adhoc": bool(entry.get("adhoc")), "workspace": entry.get("workspace") or "", "role": entry.get("role") or ""},
             "was": stats.get("model_id"), "path": str(path),
@@ -361,24 +394,540 @@ def answer(opts, code, text, seen=None):
     return code
 
 
+def job_file(sid):
+    return handoff.RESTARTS / f"{sid}.json"
+
+
+def job_of(sid):
+    """The job of a session's restart, None for none."""
+    return handoff.refused_read(job_file(sid))
+
+
+@contextlib.contextmanager
+def job_lock():
+    """One process at a time looks at a job and changes it by what it found."""
+    handoff.RESTARTS.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with open(handoff.RESTARTS / ".lock", "a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        yield
+
+
+def mine(job):
+    """Whether a job still stands in its file: --off takes one that waits away, and a later call puts its own there."""
+    return (job_of(job["session"]) or {}).get("id") == job["id"]
+
+
+def put(job, **fields):
+    """The job with these fields, in its file too."""
+    job.update(fields)
+    handoff.refused_put(job_file(job["session"]), job)
+
+
+def keep(job, **fields):
+    """put() for a job that may have been called off meanwhile: Over then."""
+    with job_lock():
+        if not mine(job):
+            raise Over("not restarted: it was called off")
+        put(job, **fields)
+
+
+def drop(job):
+    with job_lock():
+        if mine(job):
+            job_file(job["session"]).unlink(missing_ok=True)
+
+
+def under_way(job):
+    """What a process is doing for a session's restart now, as the line that refuses another, "" for nothing."""
+    if not job or job.get("phase") == "failed" or not capacity.runs(job.get("worker")):
+        return ""  # a worker that has given up still runs for a moment
+    return "a restart of it waits already: --off calls it off" if job.get("phase") == "waiting" else "it is being restarted"
+
+
+def call_off(sid):
+    """`--off`: (exit code, the line). The worker of a restart that waits looks for its job, and ends without it."""
+    with job_lock():
+        job = job_of(sid)
+        doing = under_way(job)
+        if job and job.get("phase") == "waiting":
+            job_file(sid).unlink(missing_ok=True)
+            return (0, "called off") if doing else (5, "no restart of it waits")
+        return 5, doing or "no restart of it waits"
+
+
+def called(job):
+    return job.get("name") or job["session"]
+
+
+def bring_back(job, then="tries again"):
+    """The words that say how a session that did not come back is brought back."""
+    return f"`flowkit-session restart {job['session']}` {then}"
+
+
 def command(row, opts):
     """`flowkit-session restart` of the running session `row`: the exit code, its answer printed."""
-    t = time.time()
+    t, sid = time.time(), row["sessionId"]
+    known = {"session": sid, "name": row.get("name") or None, "status": row.get("status")}
     if "--off" in opts:
-        return answer(opts, 5, "no restart of it waits")
-    by = asker()
+        return answer(opts, *call_off(sid), known)
+    by, doing = asker(), under_way(job_of(sid))
+    if doing:
+        return answer(opts, 5, doing, known)
     try:
         seen = facts(row, opts, by, t)
     except Refused as e:
         if e.code == 4:
             print(f"flowkit-session: {e}", file=sys.stderr)
             return 4
-        return answer(opts, e.code, str(e), {"session": row["sessionId"], "name": row.get("name") or None, "status": row.get("status")})
+        return answer(opts, e.code, str(e), known)
     cuts, text = seen["cuts"], said(seen["cuts"], seen["rearm"], t)
-    yes = agreed(row["sessionId"], by, cuts) if "--yes" in opts and "--dry-run" not in opts else None
+    yes = agreed(sid, by, cuts) if "--yes" in opts and "--dry-run" not in opts else None
     if "--dry-run" in opts or cuts and yes is None:
-        ask(row["sessionId"], by, cuts, t)
+        ask(sid, by, cuts, t)
         return answer(opts, 8 if cuts else 0, text, seen)
     if cuts and not yes:
         return answer(opts, 5, "nobody said yes yet", seen)
-    return answer(opts, 5, "not built yet", seen)
+    minutes = float(opts.get("--within", handoff.WITHIN))
+    return follow({**seen, "phase": "waiting", "at": t, "within": minutes, "until": t + minutes * 60, "by": by["id"], "who": by["name"],
+                   "own": by["id"] == sid, "opts": {key: opts[key] for key in ("--model", "--effort") if key in opts},
+                   "allowed": (handoff.refused_read(asked_file(sid)) or {}).get("cuts") or [] if yes else []}, opts)
+
+
+def again(word, opts):
+    """`flowkit-session restart` of a session that runs no more, by its id or its name: the exit code where a restart ended it
+    and did not bring it back, which this does. None for any other."""
+    jobs = [job for path in handoff.RESTARTS.glob("*.json") if not path.name.endswith(".asked.json")
+            for job in [handoff.refused_read(path) or {}] if word in (job.get("session"), job.get("name")) and job.get("phase")]
+    job = max(jobs, key=lambda job: job.get("at") or 0, default=None)
+    if job is None:
+        return None
+    known, doing = {**job, "status": None, "cuts": [], "rearm": []}, under_way(job)
+    if "--off" in opts:
+        return answer(opts, *call_off(job["session"]), known)
+    if doing:
+        return answer(opts, 5, doing, known)
+    if job["phase"] == "waiting" or any(first_answer(job)):  # it ended by itself, or came back since and ended later
+        drop(job)
+        return None
+    if "--dry-run" in opts:
+        return answer(opts, 0, "it has ended, so nothing is cut: the same command without --dry-run brings it back", known)
+    if capacity.restart_hold():
+        return answer(opts, 5, "this computer is getting ready for a restart, which ends every session: nothing was done", known)
+    if any(job["session"] in line.split() for _, line in backend.processes().values() if "--resume" in line):
+        return answer(opts, 5, "a claude that takes it up again runs already: answer what it asks in its pane", known)
+    gone = next((path for path in (job["folder"], job["path"], job["program"]) if not os.path.exists(path)), "") or files_gone(job["flags"], job["folder"])
+    if gone:
+        return answer(opts, 5, f"it cannot be brought back, this is gone: {gone}", known)
+    by = asker()
+    return follow({**job, "phase": "again", "at": time.time(), "by": by["id"], "who": by["name"], "own": False,
+                   "model": opts.get("--model", job["model"]), "effort": opts.get("--effort", job["effort"])}, opts)
+
+
+def follow(job, opts):
+    """Hands a job to a worker of its own and prints what comes of it, what it says meanwhile on stderr. A session that restarts
+    itself is told to end its turn: a call that waited would keep that turn going."""
+    me = {"pid": os.getpid(), "born": capacity.born(os.getpid())}
+    job.update(id=os.urandom(4).hex(), worker=me)  # this process is the worker until the other one is
+    with job_lock():
+        doing = under_way(job_of(job["session"]))
+        if not doing:
+            put(job)
+    if doing:
+        return answer(opts, 5, doing, job)
+    worker = subprocess.Popen([sys.executable, str(Path(handoff.__file__).resolve()), "restart-wait", job["session"], job["id"]],
+                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL if job["own"] else subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              start_new_session=True, text=True)
+    told = {}
+    try:
+        for line in () if job["own"] else worker.stdout:
+            told = json.loads(line)
+            if "said" in told:
+                print(told["said"], file=sys.stderr, flush=True)
+        worker.wait()
+    except KeyboardInterrupt:
+        print("the restart goes on without this call: --off calls it off while it waits", file=sys.stderr)
+        return 130
+    if "exit" in told:
+        return answer(opts, told["exit"], told["text"], told["seen"])
+    for _ in range(100 if job["own"] else 0):
+        if (job_of(job["session"]) or {}).get("worker") != me:
+            return answer(opts, 0, "restarts once this turn is over: end your turn", job)
+        time.sleep(0.05)
+    now = job_of(job["session"]) or {}
+    if now.get("id") == job["id"] and now["phase"] not in ("waiting", "again") and not capacity.runs(job["process"]):
+        return answer(opts, 9, f"{called(job)} ended and is not back, what restarted it is gone: {bring_back(job)}", job)
+    drop(job)
+    return answer(opts, 1, "not restarted: the process that does it ended without a word", job)
+
+
+def worker(sid, ident):
+    """`handoff.py restart-wait <session id> <job>`: the job's worker. It goes on when the call that started it is stopped with
+    all it started: its parent is gone before it begins."""
+    if os.fork():
+        os._exit(0)
+    serve(sid, ident)
+
+
+def serve(sid, ident):
+    """Does a job in this process and says how it goes as JSON lines: {"said"}, then {"exit", "text", "seen"}."""
+    def tell(**what):
+        with contextlib.suppress(OSError):  # nobody follows any more
+            print(json.dumps(what), flush=True)
+
+    with job_lock():
+        job = job_of(sid)
+        if not job or job.get("id") != ident:
+            return tell(exit=5, text="not restarted: it was called off", seen={"session": sid})
+        put(job, worker={"pid": os.getpid(), "born": capacity.born(os.getpid())})
+    code, text = work(job, lambda line: tell(said=line))
+    tell(exit=code, text=text, seen={key: job.get(key) for key in KEYS[:-1]})
+
+
+def work(job, say):
+    """A job from where it stands to its outcome: (exit code, the line). `say` takes a line for the call that follows it. The
+    session's reach lock is held from its end to the outcome: no `stop` and no `tell` in between."""
+    sid = job["session"]
+    lock = handoff.CLAUDE / "flowkit" / "reach" / f"{sid}.lock"
+    try:
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        with open(lock, "a") as held:
+            if job["phase"] == "waiting":
+                while True:
+                    rest(job, held, say)
+                    why = end(job, say)
+                    if not why:
+                        break
+                    backend.released(backend.TMUX.name, job["pane"])
+                    keep(job, phase="waiting", ended=None)
+                    fcntl.flock(held, fcntl.LOCK_UN)
+                    late(job, why)
+                    time.sleep(LOOK)
+            return back(job)
+    except Refused as e:
+        drop(job)
+        job.update(e.seen or {})
+        backend.released(backend.TMUX.name, job["pane"])
+        if job["own"] and not isinstance(e, Over):
+            unrestarted(job, f"not restarted: it {e}" if e.code == 8 else str(e))
+        return e.code, str(e)
+    except Exception as e:  # flowkit's own fault, or a full disk: a session that has ended is not left without a word
+        if job["phase"] in ("waiting", "ending"):
+            drop(job)
+            return 1, f"not restarted: {type(e).__name__}: {e}"
+        return failed(job, f"{called(job)} ended and is not back ({type(e).__name__}: {e}): {bring_back(job)}")
+    finally:
+        backend.released(backend.TMUX.name, job["pane"])
+
+
+def unrestarted(job, why):
+    """The session that asked for its own restart is told that there is none, but for one whose close is recorded: a line would
+    start it again. The user, where the line cannot be typed."""
+    row = handoff.session_file(job["pid"], job["session"])
+    if not row or handoff.closed_at(row, job["claim"]["story"]):
+        return
+    if handoff.type_noted({**row, "pid": job["pid"]}, f"flowkit: this session was {why}")[1]:
+        capacity.notice(f"{called(job)} was {why}")
+
+
+def way(job):
+    """What is in the way of ending the session now, as the end of `after 30 minutes `, "" for nothing. Its status is read last.
+    Raises Over where there is nothing to end any more."""
+    sid, pid = job["session"], job["pid"]
+    typing = (handoff.retry_record(sid) or {}).get("typing") or 0
+    try:
+        place = backend.TMUX.place(job["pane"])
+        box = "copy mode" if place.copy else backend.TMUX.parked(place)
+    except (OSError, subprocess.SubprocessError):
+        return SILENT
+    left = handoff.session_left(pid, sid)
+    if left is None:
+        return "its record could not be read"  # Claude Code writes it in place: met half-written
+    if left or not capacity.pid_alive(pid):
+        other = capacity.pid_alive(pid) and handoff.session_file(pid)
+        raise Over("not restarted: " + ("it is another conversation now" if other else "it ended by itself"))
+    status = handoff.session_file(pid, sid).get("status")
+    if status not in REST:
+        return "it still waited on a question or a permission" if status == "waiting" else "its turn still ran"
+    return "flowkit was typing into it" if time.time() - typing < handoff.TYPING else WAYS.get(box, box)
+
+
+def late(job, why):
+    """Raises Refused with what is in the way once the time the restart waits is over."""
+    if time.time() >= job["until"]:
+        raise Refused(f"not restarted: after {job['within']:g} minute{'' if job['within'] == 1 else 's'} {why}", 1 if why == SILENT else 5)
+
+
+def rest(job, held, say):
+    """Waits until QUIET looks in a row found nothing in the way, and takes the session's reach lock with the last of them."""
+    quiet = 0
+    while True:
+        if not mine(job):
+            raise Over("not restarted: it was called off")
+        why = way(job)
+        if not why and quiet == QUIET - 1:
+            try:
+                fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return
+            except BlockingIOError:
+                why = "a line or a stop of another's was under way"
+        if why:
+            late(job, why)
+            if not job.get("told"):
+                job["told"] = True
+                say(f"waits until it sits at its prompt with nothing in the way, {job['within']:g} minutes at most")
+        quiet = 0 if why else quiet + 1
+        time.sleep(LOOK)
+
+
+def claim(job):
+    """The session's pane is this process's until the session registers there again (backend.launched): with its story, its
+    workspace and its role, which the session takes over then."""
+    own = job["claim"]
+    return backend.launched(backend.TMUX.name, job["pane"], own["story"], own["adhoc"], job["name"] or job["session"][:8], own["workspace"],
+                            own["role"], job["session"])
+
+
+def end(job, say):
+    """Ends the session's process, its reach lock held, and waits until it is gone: "" then, else what came in the way, with
+    nothing ended. All a restart needs is read once more first. Raises Refused where it is not to be ended any more: 8 for a
+    cut nobody was asked about."""
+    sid, pid = job["session"], job["pid"]
+    row = handoff.session_file(pid, sid)
+    if not capacity.runs(job["process"]):
+        raise Over("not restarted: it ended by itself")
+    if not row:
+        return way(job) or "its record could not be read"
+    try:
+        seen = facts({**row, "pid": pid}, job["opts"], {"id": job["by"], "name": job["who"]})
+    except Refused as e:
+        raise Refused(f"not restarted: {e}") from None
+    except (OSError, subprocess.SubprocessError):
+        return SILENT
+    if not all(any(same(cut, each) for each in job["allowed"]) for cut in seen["cuts"]):
+        t = time.time()
+        ask(sid, {"id": job["by"]}, seen["cuts"], t)
+        raise Refused(said(seen["cuts"], seen["rearm"], t), 8, seen)
+    keep(job, **seen, phase="ending", ended=time.time())
+    if not claim(job):
+        return WAYS["busy"]
+    if sid in backend.kept()["sessions"]:
+        backend.note(sid)  # an entry is kept a day from its last write
+    why = way(job)
+    if why:
+        return why
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        raise Over("not restarted: it ended by itself") from None
+    put(job, phase="back")
+    looks = 0
+    while capacity.runs(job["process"]):
+        time.sleep(LOOK)
+        looks += 1
+        if looks == LATE:
+            say(f"{called(job)} is still ending after {LATE} seconds: it is waited for, and brought back once it is gone")
+        if looks % CLAIM == 0:
+            claim(job)
+    return ""
+
+
+def back(job):
+    """Takes the ended session up again and waits for its first answer: (exit code, the line)."""
+    if job["phase"] == "again":
+        placed(job)
+    text = first_message(job, unanswered(job))
+    put(job, phase="back", message=text)
+    note = handoff.told_note({"sessionId": job["session"], "name": job["name"]}, text)
+    row, why = listed(job)
+    if row is None:
+        if not job.get("ran"):
+            handoff.told_drop(note)
+        return failed(job, f"{called(job)} ended and is not back: {why}")
+    return answered(job, row)
+
+
+def failed(job, text, back=False):
+    """A session that did not come back, or not to work: 9, and the user is told wherever they are. The job stays for one that is
+    not back."""
+    if back:
+        drop(job)
+    else:
+        put(job, phase="failed", why=text)
+        own = job["claim"]  # no claim any more, and still whose pane it is: an answer to a start-up dialog brings it back later
+        backend.launched(backend.TMUX.name, job["pane"], own["story"], own["adhoc"], workspace=own["workspace"], role=own["role"])
+    capacity.notice(text)
+    return 9, text
+
+
+def placed(job):
+    """Where an ended session is taken up again: its own pane while the shell it was started from is there and in front, else a
+    new tab."""
+    tmux = backend.TMUX
+    if capacity.runs(job["shell"]) and tmux.shell(job["pane"]) == job["shell"]["pid"] and tmux.front(job["pane"]):
+        return
+    pane = tmux.tab(job["tmux"], job["name"] or job["session"][:8], job["folder"])
+    shell = tmux.shell(pane)
+    put(job, pane=pane, shell={"pid": shell, "born": capacity.born(shell)})
+
+
+def unanswered(job):
+    """The start of a prompt that came in as the session ended and that nothing answers, "" for none: its status was read before."""
+    said = [each for row in capacity.transcript_reader().since(job["path"], job["ended"] - CLOCK) for each in handoff.turn_said(row)]
+    last = max((n for n, each in enumerate(said) if each[0] in ("prompt", "queued") and each[3] not in ("task", "schedule")), default=None)
+    if last is None or any(each[0] in ("text", "step", "error") for each in said[last:]):
+        return ""
+    return capacity.one_line(said[last][4])
+
+
+def first_message(job, missed=""):
+    """What the session reads first: that it was restarted, by whom, and what of its own stopped. `flowkit: ` says that nobody
+    typed it."""
+    words = {"monitor": "a Monitor", "wakeup": "a wakeup "}
+    stopped = [words["wakeup"] + x["title"] if x["what"] == "wakeup" else x["title"] if x["title"] == words["monitor"] else capacity.quoted(x["title"])
+               for x in (*job["rearm"], *job["cuts"]) if x["what"] in ("monitor", "wakeup", "command", "workflow")]
+    refused = [capacity.quoted(x["title"]) for x in job["cuts"] if x["what"] == "refused"]
+    return " ".join([
+        f"flowkit: this session was restarted at {capacity.clock(time.time())} on {job['model']}, asked for by "
+        f"{'the session itself' if job['own'] else job['who'] or 'the user'}.",
+        *([f"Its Monitors, wakeups and background commands stopped ({', '.join(stopped)}): look at how things stand first, since events "
+           "meanwhile were missed, then start again what is still needed and carry on from where you were."] if stopped else
+          ["Nothing of it ran in the background: carry on from where you were."]),
+        *([f"What auto mode refused ({', '.join(refused)}) waits for the user no more: ask for it again where it is still needed."] if refused else []),
+        *([f'A prompt came in as it ended and has no answer yet, so answer it first: "{missed}"'] if missed else []),
+        "With nothing under way, say so in one line and end your turn."])
+
+
+def listed(job):
+    """Types the line that takes the session up again into its pane, once the pane's own shell is in front, and waits for the
+    session: (its row, "") once it runs there, else (None, why not and what brings it back). `ran` in the job says that the line ran."""
+    tmux, pane, sid, own = backend.TMUX, job["pane"], job["session"], job["claim"]
+    launch = backend.Launch(story=own["story"], adhoc=own["adhoc"], name=job["name"] or sid[:8], workspace=own["workspace"], role=own["role"],
+                            restart=sid, cwd=job["folder"].replace("'", "'\\''"),
+                            program=f"{shlex.quote(sys.executable)} {shlex.quote(str(Path(handoff.__file__).resolve()))}")
+    token, at, bare, why = None, 0, 0, SILENT
+    for look in range(LISTED):
+        if look:
+            time.sleep(LOOK)
+        try:
+            rows = {getattr(tmux.locate(pid=row["pid"]), "id", None): row for row in handoff.sessions()
+                    if row["sessionId"] == sid and row["pid"] != job["pid"]}
+            if rows:
+                job["ran"] = token is not None and not untyped(token)
+                return (rows[pane], "") if pane in rows else (None, "it was taken up again in another place meanwhile")
+            front = tmux.front(pane)
+            if front is None:
+                return None, f"its pane is gone: {bring_back(job, 'brings it back in a new tab')}"
+            why = "something else runs in its pane"
+            if front and (token is None or look - at >= UNRUN and untyped(token)):
+                token = None
+                tmux.plain(pane)
+                job["typed"] = time.time()
+                token, at = tmux.typed(pane, launch.name, f"resumed {shlex.quote(str(job_file(sid)))}", launch), look
+                put(job)
+            elif front and not token.exists():
+                bare += 1
+                if bare >= EXITED:
+                    job["ran"] = True
+                    return None, f"claude exited at its start, and its pane says why: {bring_back(job)}"
+            else:
+                bare = 0
+        except (OSError, subprocess.SubprocessError, backend.Refused):
+            continue
+    if token is None or untyped(token):
+        return None, f"{why if token is None else 'the line typed into its pane never ran'}: {bring_back(job)}"
+    job["ran"] = True
+    asks = dialog(pane)
+    return None, f'it waits at a start-up dialog in its pane, "{asks}": answer it there, and it goes on by itself' if asks else \
+        f"its claude runs and is not listed after {LISTED} seconds: look at its pane"
+
+
+def resumed(path):
+    """`handoff.py resumed <job>`, the line listed() types: this process, started by the pane's own shell, becomes the session's
+    `claude`, on the login of the job and with no account or provider that the session's process did not have. Returns 1, the
+    reason said in the pane, where nothing could be started."""
+    job = handoff.refused_read(Path(path))
+    if not job:
+        print(f"flowkit: nothing was started, the restart's job is gone: {path}", file=sys.stderr)
+        return 1
+    for name in [name for name in os.environ if ACCOUNT.fullmatch(name) and name not in job["variables"]]:
+        del os.environ[name]
+    os.environ.pop("CLAUDE_CODE_EFFORT_LEVEL", None)  # it would win over --effort
+    os.environ.pop("CLAUDE_CONFIG_DIR", None)
+    if job["login"]:
+        os.environ["CLAUDE_CONFIG_DIR"] = job["login"]
+    line = [job["program"], "--resume", job["session"], job["message"], *job["flags"], "--model", job["model"]]
+    line += ["--effort", job["effort"]] if job["effort"] else []
+    line += ["--name", job["name"]] if job["name"] and job["named"] else []
+    line += ["--remote-control"] if job["remote"] else []  # last: a word behind it would be its name
+    try:
+        backend.become(line, job["folder"])
+    except OSError as e:
+        print(f"flowkit: nothing was started: {e}", file=sys.stderr)
+    return 1
+
+
+def untyped(token):
+    """Whether a typed line had not run yet and now never will: it starts nothing without its token (backend.Tmux.typed)."""
+    try:
+        token.unlink()
+    except OSError:
+        return False
+    return True
+
+
+def dialog(pane):
+    """The first line of the start-up dialog a pane ends on, "" for none, as a launch reads it."""
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        screen = "\n".join(text for text, _ in backend.TMUX.screen(pane))
+        return subprocess.run([sys.executable, str(Path(__file__).resolve().parent.parent / "bin" / "flowkit-tmux"), "dialog"], input=screen,
+                              capture_output=True, text=True, timeout=10).stdout.strip()
+    return ""
+
+
+def first_answer(job):
+    """(the model of the session's first answer since its line was typed, the text of an error in its place), each "" while
+    there is none. Claude Code's own `<synthetic>` line is no answer and no error."""
+    path = capacity.transcript_path(job["session"]) if job.get("typed") else None
+    for row in capacity.transcript_reader().since(path, job["typed"]) if path else ():
+        if row.get("type") != "assistant" or row.get("isSidechain"):
+            continue
+        message = row.get("message") if isinstance(row.get("message"), dict) else {}
+        if row.get("isApiErrorMessage"):
+            return "", capacity.one_line(" ".join(str(b.get("text") or "") for b in capacity.transcript_reader().blocks(row))) or "an API error"
+        if message.get("model") not in (None, "<synthetic>"):
+            return message["model"], ""
+    return "", ""
+
+
+def answered(job, row):
+    """What came of the turn a session was taken up again with: (exit code, the line)."""
+    name, pid, model, error, alive = called(job), row["pid"], "", "", True
+    for look in range(ANSWERED):
+        if look:
+            time.sleep(LOOK)
+        alive = capacity.pid_alive(pid)
+        model, error = first_answer(job)
+        if model or error or not alive:
+            break
+    if error:
+        was = job.get("was")
+        return failed(job, f'{name} is back, and its first answer is an error: "{error}"' + (
+            f": `flowkit-session restart {job['session']} --model {was}` puts it back on the model it had" if was and was != job["model"] else ""), True)
+    if not model and not alive:
+        return failed(job, f"{name} came back and ended before its first answer: {bring_back(job)}")
+    status = handoff.session_file(pid, job["session"]).get("status")
+    if not model and status != "busy":
+        asks = dialog(job["pane"])
+        if asks:
+            return failed(job, f'{name} is back and waits at a dialog in its pane, "{asks}": answer it there, and it goes on by itself', True)
+        if status != "waiting":
+            return failed(job, f"{name} is back and has not answered: look at its pane", True)
+    job.update(status=status, model=model or job["model"])
+    drop(job)
+    asked_file(job["session"]).unlink(missing_ok=True)
+    handoff.reach_note(job["claim"]["story"], "restarted", name if handoff.SAFE.fullmatch(name) else job["session"],
+                       f"{job.get('was') or 'a model not recorded'} → {job['model']} · by {job['who'] or 'you'}")
+    ran = process(pid)
+    account = handoff.identity(ran[2].get("CLAUDE_CONFIG_DIR") or None) if ran else None
+    return 0, f"restarted on {job['model']}" + ("" if model else ": its first answer is still to come") + (
+        ", on another account than before" if account and job["account"] and account != job["account"] else "")
