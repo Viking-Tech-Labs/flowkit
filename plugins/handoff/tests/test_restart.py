@@ -868,8 +868,16 @@ class Restarts(World):
         self.untouched(5, "not restarted: it was called off")
 
     def test_a_fault_of_flowkit_s_own_leaves_no_session_without_a_word(self):
-        with mock.patch.object(self.r, "facts", side_effect=[self.r.facts(self.session(), {}, {"id": ""}, T), KeyError("x")]):
+        seen = self.r.facts(self.session(), {}, {"id": ""}, T)
+        with mock.patch.object(self.r, "facts", side_effect=[seen, KeyError("x")]):
             self.untouched(1, "not restarted: KeyError: 'x'")
+        self.called_by(SID, own=T)
+        with mock.patch.object(self.r, "facts", side_effect=[seen, KeyError("x")]):
+            self.assertEqual(self.ask()[0], 0)
+            self.later()
+        self.assertEqual((re.findall(r"-l -- (flowkit: .*?) ; run-shell", self.typed()), self.job.exists()),
+                         (["flowkit: this session was not restarted: KeyError: 'x'"], False), "the session that asked for its own hears it")
+        self.r.handoff.caller = lambda: None
         with mock.patch.object(self.r, "first_message", side_effect=OSError(28, "No space left on device")):
             self.lost(f"s4 ended and is not back (OSError: [Errno 28] No space left on device): {self.AGAIN}tries again")
 
