@@ -55,12 +55,12 @@ DEFAULTS = {
 }
 FULL_PLANS = {"max", "team", "enterprise"}
 
-# A launch: flowkit-spawn, flowkit-start, or `claude` as a command word (not ~/.claude/ paths,
+# A launch: flowkit-spawn, flowkit-start, flowkit-session restart, or `claude` as a command word (not ~/.claude/ paths,
 # claude-* tools, or a backtick code span in prose); at effort max by flag or environment, or by
 # the rung flowkit-start is told the person said yes to (--confirm <model>/max).
-LAUNCH = re.compile(r"flowkit-spawn|flowkit-start|(^|[^\w.`-])claude(\s|$)")
+LAUNCH = re.compile(r"flowkit-spawn|flowkit-start|flowkit-session[\"']?\s+restart|(^|[^\w.`-])claude(\s|$)")
 MAX = re.compile(r"(--effort[= ]+|CLAUDE_CODE_EFFORT_LEVEL=|--confirm[= ]+[\"']?[\w.:\[\]-]*/)([\"']?)max([^\w-]|$)")
-LAUNCHERS = {"claude", "flowkit-spawn", "flowkit-start"}
+LAUNCHERS = {"claude", "flowkit-spawn", "flowkit-start", "flowkit-session"}
 OPUS = re.compile(r"(^|[^a-z])opus([^a-z]|$)")  # claude-opus-5-5, opus[1m]; not opusplan
 MODES = {"on": "on", "off": "off", "except-opus": "on except opus"}
 
@@ -176,7 +176,7 @@ def max_mode(text=None, managed=None):
 def opus_launches(cmd):
     """Every launch at max in the command names an Opus model and nothing else. The command is
     read as shell words, split at ; & | ( ) and newlines, so a model named in a quoted prompt or
-    another command never counts: per launch, `--model` (claude, flowkit-spawn), the model of
+    another command never counts: per launch, `--model` (claude, flowkit-spawn, flowkit-session restart), the model of
     `--confirm <model>/` (flowkit-start), and an `ANTHROPIC_MODEL=` assignment in front of a
     direct `claude`. A command that cannot be read as words, or holds no launch at max, is not."""
     try:
@@ -194,7 +194,8 @@ def opus_launches(cmd):
             cur.append(w)
     found = False
     for seg in segments:
-        at = next((i for i, w in enumerate(seg) if w.rsplit("/", 1)[-1] in LAUNCHERS), None)
+        at = next((i for i, w in enumerate(seg) if w.rsplit("/", 1)[-1] in LAUNCHERS
+                   and (not w.endswith("flowkit-session") or seg[i + 1:i + 2] == ["restart"])), None)
         if at is None or not MAX.search(" ".join(seg)):
             continue
         found, launcher, models = True, seg[at].rsplit("/", 1)[-1], []

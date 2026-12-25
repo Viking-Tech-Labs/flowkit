@@ -255,6 +255,7 @@ REFUSED = CLAUDE / "flowkit" / "refused"  # <session id>.json while a session wa
 REFUSED_CHARS = 8000  # characters of a refused command its record keeps; a longer one is cut there, and says so
 UNRUN = ("Permission for this action was denied by the Claude Code auto mode classifier.",
          "auto mode classifier gave no verdict")  # what the result of a call holds that auto mode did not let run
+RESTARTS = CLAUDE / "flowkit" / "restarts"  # restart.py's: what a restart of a session was said to cut, <session id>.asked.json
 STOPPED = CLAUDE / "flowkit" / "stopped"  # <session id>.json: since when a session sits at its prompt, and what it said last
 STOPPED_CHARS = 600  # characters of those words
 ALLOW_ONCE = "Yes, run this exact command once, as one whole string:"  # Allow Once's line; the command follows, in quotes
@@ -2277,6 +2278,8 @@ SESSION = """flowkit-session: a Claude Code session from outside it, for a hook 
   flowkit-session hand --into <story> [--handover <id>]
   flowkit-session about <hand-over id> <story>[#<step id>]...
   flowkit-session reply <hand-over id> -
+  flowkit-session restart <session> [--model <model>] [--effort <level>] [--within <minutes>] [--yes] [--dry-run] [--json]
+  flowkit-session restart <session> --off
 
 <session> is a session id, a name as `claude agents` lists it, or a process id (digits alone).
 `last` and `turns` take the id of a session that has ended too. `read`, `watch`, `type`, `key` and `pick` take `--place <id>` in its place: a place of the driver handoff.conf
@@ -2291,6 +2294,7 @@ names (a tmux pane's id, an outside driver's own), as `locate` printed it, a ses
   5  not done, and the reason is the one line it prints
   6  `key` alone: a key it does not know
   7  `watch` alone: the place it showed is gone
+  8  `restart` alone: it would cut something, nothing was ended
 """
 SESSION_HELP = {
     "locate": """flowkit-session locate <session> [--json]
@@ -2610,12 +2614,48 @@ keeps the text of the turn that read a hand-over as its reply by itself; to one 
 replied to by then it adds none. Prints the id (exit 0); exit 5 with one line: `no hand-over
 <id> is recorded`.
 """,
+    "restart": """flowkit-session restart <session> [--model <model>] [--effort <level>] [--within <minutes>] [--yes] [--dry-run] [--json]
+flowkit-session restart <session> --off
+
+New in 0.57.0, and not yet stable. Ends a running session once its turn is over and resumes it in its own tmux pane, the
+same session id, on the model named, with the flags it was started with and a first message that says it was restarted. Only
+a call of this starts a restart: no tick and no watch does.
+
+  --model <model>    as Claude Code takes it: an alias (opus) or an exact id. Without it the exact model it runs now
+  --effort <level>   low, medium, high, xhigh or max; without it the level it runs at. A session that calls this names max
+                     on the line, or is refused
+  --within <minutes> how long it waits for the turn's end: 30 without it, 1440 at most
+  --yes              the user said yes to what the last answer named
+  --dry-run          says what would be cut, and ends nothing
+  --off              calls off a restart that still waits
+
+What it would cut is said first, in one sentence to relay as it stands: `nothing is cut; 1 Monitor stops and is armed again
+("Watch the pipeline")` (exit 0), or `cuts "Run the E2E suite", 40 minutes in; once the user says yes: the same command with
+--yes` (exit 8, nothing ended). Cut for good are the commands it runs in the background, one that only waits or serves too,
+its workflows, a command auto mode refused that waits for the user, a flag of its start that flowkit does not know, and a
+variable of its start that picked its account or provider, by its name alone. Its turn, a question it asks and its agents are
+waited for; Monitors and wakeups stop, and the first message has them armed again; crons come back by themselves.
+--yes counts for the caller that was told and for what it was told, for a tool of the user's own at once and for a session once
+the user has written to it, or answered it, since; what runs by then and was not named is named anew (8).
+
+--json prints one object: session, name, status, model, effort, cuts (each id, what, title, since: `what` is command, workflow,
+refused, flag or variable; since in epoch seconds, null for the last two), rearm (each what, title: monitor or wakeup) and
+text, the line above.
+
+Exit 5 with one line, the session as it was: this computer is getting ready for a restart, its close is recorded, its pane
+has no shell of its own or another program stands between, its command line cannot be read, its folder or a file its command
+line names is gone, no `claude` on its own PATH, no model recorded and none named, `nobody said yes yet`. Exit 4 for a session
+in no tmux pane: a background session, a thread of the Remote Control bridge, one in an outside driver's place.
+""",
 }
 HOWS = {"free": backend.FREE, "line": backend.LINE, "over": backend.OVER, "escape": backend.ESCAPE,
         "command": backend.COMMAND}
 CLAIM = 15  # minutes a claim on a usage-limit stop holds when its claimer names no other time
 CLAIM_MOST = 24 * 60  # the most minutes one claim holds; in seconds, the longest `claim` waits
 ROWS_MOST = 10000  # more rows than a place shows
+WITHIN = 30  # minutes `restart` waits for the turn's end when its caller names no other time; CLAIM_MOST at most
+MODEL = re.compile(r"(?=.*(?:opus|sonnet|haiku|fable|mythos|claude|[:/]))[A-Za-z0-9][A-Za-z0-9._\[\]:/@-]*", re.I)  # a model's name as `restart` takes
+# it: an alias or an id of one of Claude's families, or a provider's own id
 CLAIM_WAIT = 5  # seconds `claim` waits for the stop's record: the claimer's hook and flowkit's run side by side
 NO_STOP = "no-stop"  # the first line `claim` prints, with exit 3, where no usage-limit stop is recorded
 NO_REFUSAL = "no-refusal"  # what `leave` prints, with exit 3, where no refused command waits
@@ -3656,7 +3696,8 @@ def session_cmd(argv):
              "turns": {"--json": 0, "--after": 1, "--earlier": 0},
              "tag": {"--workspace": 1, "--role": 1}, "claim": {"--by": 1, "--for": 1, "--wait": 1},
              "release": {"--by": 1}, "continue": {}, "leave": {}, "stop": {}, "tell": {"--stop": 0},
-             "hand": {"--into": 1, "--handover": 1, "--about": 1}, "about": {}, "reply": {}}[verb]
+             "hand": {"--into": 1, "--handover": 1, "--about": 1}, "about": {}, "reply": {},
+             "restart": {"--model": 1, "--effort": 1, "--within": 1, "--yes": 0, "--dry-run": 0, "--json": 0, "--off": 0}}[verb]
     opts, words, wrong = {}, [], False
     while args:
         word = args.pop(0)
@@ -3707,6 +3748,9 @@ def session_cmd(argv):
             or (verb == "tag" and (not opts or not SAFE.match(opts.get("--workspace", "x"))
                                    or not re.fullmatch(r"-|[A-Za-z0-9][A-Za-z0-9._-]*", opts.get("--role", "-")))) \
             or (verb == "turns" and not ("--after" in opts and number("--after", True))) \
+            or (verb == "restart" and ("--off" in opts and len(opts) > 1 or opts.get("--effort", "max") not in (*PLAIN, "max")
+                                       or not MODEL.fullmatch(opts.get("--model", "opus")))) \
+            or not number("--within") or not 0 < float(opts.get("--within", WITHIN)) <= CLAIM_MOST \
             or not number("--rows", True) or not 1 <= float(opts.get("--rows", 1)) <= ROWS_MOST \
             or not number("--for") or not 0 < float(opts.get("--for", CLAIM)) <= CLAIM_MOST \
             or not number("--wait") or not float(opts.get("--wait", CLAIM_WAIT)) <= CLAIM_MOST * 60:
@@ -3768,6 +3812,8 @@ def session_cmd(argv):
                     print(f"flowkit-session: no refused command waits on {row.get('name') or row['sessionId']}", file=sys.stderr)
                 print(said)
                 return code
+            if verb == "restart":
+                return _beside("restart").command(row, opts)
             if verb == "last":
                 text = session_last(row["sessionId"])
                 print(json.dumps({"session": row["sessionId"], "text": text}) if "--json" in opts else text or "",
@@ -8314,9 +8360,9 @@ def setup_remove(dry):
 
 def prune_marks():
     """A session's hook state (`mark_file`) goes PRUNE_DAYS after its last prompt, what it said last
-    (STOPPED) as long after its last turn."""
+    (STOPPED) as long after its last turn, what a restart of it was said to cut (RESTARTS) as long after that."""
     cutoff = time.time() - PRUNE_DAYS * 86400
-    for folder in (CLAUDE / "flowkit" / "context", STOPPED):
+    for folder in (CLAUDE / "flowkit" / "context", STOPPED, RESTARTS):
         try:
             for f in folder.iterdir():
                 if f.suffix == ".json" and f.stat().st_mtime < cutoff:

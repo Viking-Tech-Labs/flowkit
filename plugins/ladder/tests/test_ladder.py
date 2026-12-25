@@ -106,6 +106,10 @@ class Ladder(unittest.TestCase):
         self.run_("write", "max=on")
         self.assertEqual(self.gate("flowkit-spawn --effort max x")["permissionDecision"], "ask")
         self.assertEqual(self.gate("CLAUDE_CODE_EFFORT_LEVEL=max claude")["permissionDecision"], "ask")
+        for restart in ("flowkit-session restart s4 --effort max", '"/x/bin/flowkit-session"  restart s4 --yes --effort=max'):
+            self.assertEqual(self.gate(restart)["permissionDecision"], "ask", restart)
+        self.assertIsNone(self.gate("flowkit-session restart s4 --model opus --effort xhigh"))
+        self.assertIsNone(self.gate('flowkit-session tell s4 "it ran at --effort max"'), "no launch")
         for said in ("flowkit-start coord shop --confirm opus/max", "env -u CLAUDECODE flowkit-start coord shop --confirm='opus[1m]/max'",
                      "flowkit-start next st-s2 --confirm /max",  # a launch line with an effort and no model
                      "~/.local/bin/flowkit-start session shop --kind plan --single --confirm \"claude-opus-5-5/max\" p.md"):
