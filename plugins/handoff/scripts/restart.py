@@ -626,7 +626,11 @@ def work(job, say):
     except Exception as e:  # flowkit's own fault, or a full disk: a session that has ended is not left without a word
         if job["phase"] in ("waiting", "ending"):
             drop(job)
-            return 1, f"not restarted: {type(e).__name__}: {e}"
+            text = f"not restarted: {type(e).__name__}: {e}"
+            if job["own"]:
+                with contextlib.suppress(Exception):
+                    unrestarted(job, text)
+            return 1, text
         return failed(job, f"{called(job)} ended and is not back ({type(e).__name__}: {e}): {bring_back(job)}")
     finally:
         backend.released(backend.TMUX.name, job["pane"])
