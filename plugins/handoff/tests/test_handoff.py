@@ -7486,6 +7486,17 @@ esac
         self.handoff("needs-pass")
         self.assertFalse(self.needs.exists(), "a restart that did not bring it back: it is gone as any other")
 
+    def test_a_to_do_follows_its_session_into_the_process_that_took_it_up_again(self):
+        self.waiting_session()
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        self.needs.write_text(json.dumps({**json.loads(self.needs.read_text()), "pid": gone.pid}))  # the process a restart ended
+        self.handoff("needs-pass")
+        self.assertEqual(json.loads(self.needs.read_text())["pid"], self.pid)
+        (self.tmp / "claude" / "sessions" / f"{self.pid}.json").write_text("{")
+        self.handoff("needs-pass")
+        self.assertTrue(self.needs.exists(), "its sessions file met half-written: looked at again, as before a restart")
+
     def test_no_line_goes_to_a_session_that_is_being_restarted(self):
         self.retry_setup(autoretry="off", away=False)
         lines = (("tell", "s4", "go on"), ("stop", "s4"), ("type", "s4", "go on"), ("type", "s4", "go on", "--how", "line"), ("hand", "s4", "go on"))
