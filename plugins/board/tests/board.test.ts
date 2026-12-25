@@ -2469,7 +2469,7 @@ test('the restore lists who ran before the boot and is missing: not back, not li
       { id: UUID(2), name: 'notes', cwd: '/w/notes/', pane: null, restorable: false, tried: false, role: null, story: null },
     ],
     command: true,
-    // a restore.json of a handoff before 0.56.0 says neither who asked nor of any login
+    // a restore.json of a handoff before 0.57.0 says neither who asked nor of any login
     run: {
       state: 'done',
       started: NOW - 600_000,

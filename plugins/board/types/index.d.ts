@@ -167,7 +167,7 @@ export type RestoreSession = {
   story: string | null
 }
 // `by` who asked for the run (`press`, or `prepared` for one that began by itself; null of a handoff before
-// 0.56.0), and whom it was for: whether it saw each back, the id it runs as when that is another, and its login (`ok`, `out`)
+// 0.57.0), and whom it was for: whether it saw each back, the id it runs as when that is another, and its login (`ok`, `out`)
 export type RestoreRun = {
   state: 'running' | 'done'
   started: number | null

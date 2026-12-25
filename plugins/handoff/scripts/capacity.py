@@ -3525,7 +3525,7 @@ def usage_call():
 
 def logins_of(sids):
     """{session id: its login}, of the sessions given: the CLAUDE_CONFIG_DIR its start kept in flowkit/sessions.json
-    (backend.register()'s `config`), None for unset. A session with none there (started before 0.56.0, or
+    (backend.register()'s `config`), None for unset. A session with none there (started before 0.57.0, or
     outside tmux) is left out: nothing is claimed of its login."""
     try:
         entries = json.loads((claude_dir() / "flowkit" / "sessions.json").read_text())["sessions"]
