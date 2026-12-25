@@ -2299,6 +2299,7 @@ names (a tmux pane's id, an outside driver's own), as `locate` printed it, a ses
   6  `key` alone: a key it does not know
   7  `watch` alone: the place it showed is gone
   8  `restart` alone: it would cut something, nothing was ended
+  9  `restart` alone: the session ended and is not back, or not at work; the line says how to bring it back
 """
 SESSION_HELP = {
     "locate": """flowkit-session locate <session> [--json]
@@ -2358,7 +2359,8 @@ into (exit 0), or why it was not, one line (exit 5).
   --how free     the default: only where nothing is in its way. A prompt box on screen, empty, no
                  dialog below it, not in copy mode; a background session that is neither at work nor
                  waiting on a prompt (it is resumed with the text). Why not: `copy mode`,
-                 `no prompt box`, `dialog`, `draft`, `waiting`, `busy`
+                 `no prompt box`, `dialog`, `draft`, `waiting`, `busy` (a launch or a restart of
+                 flowkit's own has the pane)
   --how line     the text and Enter, without a look: for a place that runs a shell
   --how over     what is half typed is cleared first
   --how escape   Escape first, which ends the turn of a session that waits on a question, then as
@@ -2366,8 +2368,9 @@ into (exit 0), or why it was not, one line (exit 5).
   --how command  a slash command, as free; a background session has no prompt box to take one
 
 `not typed` (the driver refused the keys), `not stopped` (a background session's process did not
-go) and `not settled` are reasons too. A line typed with --how free into a session at work is
-queued by Claude Code as its next prompt.
+go), `not settled` and `it is being restarted` (`flowkit-session restart` has ended it and brings
+it back) are reasons too. A line typed with --how free into a session at work is queued by Claude
+Code as its next prompt.
 
 A text of several lines is one prompt: it is pasted, not typed, so that no line's end is an Enter
 of its own, and Enter follows once. tmux puts the paste in brackets where the program in the pane
@@ -2538,7 +2541,7 @@ Code's own.
 Exit 5 with one line, nothing pressed: `it asks something now, nothing was pressed` (a question or a
 permission prompt), `it is not at work, nothing was pressed`, `its close is recorded, it ends by
 itself`, `another stop or line is under way` (a stop or `tell` of the same session that has not
-ended), `copy mode`, `not typed`; once pressed, `pressed, and it still works`. Exit 4 for a session no
+ended), `it is being restarted`, `copy mode`, `not typed`; once pressed, `pressed, and it still works`. Exit 4 for a session no
 terminal shows. The story file gets `> stopped <session> · <YYYY-MM-DD HH:MM>` once the key went.
 """,
     "tell": """flowkit-session tell <session> <text> [--stop]
@@ -2567,8 +2570,9 @@ the line as its next prompt, nothing pressed: `told`.
 Exit 5 with one line, nothing typed: `its close is recorded, a line now would start it again` (its
 story file has a section of its name since it started), `it stopped on the usage limit, nothing was
 typed` (or `on an API error`: flowkit's waiter or `continue` goes on with it), `it asks something
-now, nothing was typed`, `another stop or line is under way`, `draft` (text in its box, left as it
-is), `copy mode`, `no prompt box`, `not typed`; with --stop, `stopped, not told: <why>`, and `told,
+now, nothing was typed`, `another stop or line is under way`, `it is being restarted` (told once it is
+back), `draft` (text in its box, left as it
+is), `copy mode`, `no prompt box`, `busy`, `not typed`; with --stop, `stopped, not told: <why>`, and `told,
 not stopped: pressed, and it still works` (the line typed all the same). Exit 4 for a session no
 terminal shows.
 """,
@@ -2579,8 +2583,8 @@ Hands a session a piece of work, as the app's Hand over does: the text is typed 
 with the hand-over's id at its end, `[hand-over <id>]`, so that the session can name it; once typed,
 one line goes into <config>/flowkit/handovers.jsonl: {"id", "at" (epoch ms, before the typing),
 "session", "name", "workspace" (the session's), "text" (as given, without the id)}, and "by", the name
-of the session that ran `hand`, where one did. Prints the id (exit 0). Refused as `type` is refused,
-with nothing written. A line leaves the file at the first hand-over 8 days after its "at", which
+of the session that ran `hand`, where one did. Prints the id (exit 0). Refused as `type` is refused
+(`it is being restarted` too), with nothing written. A line leaves the file at the first hand-over 8 days after its "at", which
 writes the file again whole.
 
 --about files the text as a question about a task, once for each task or step it is about: <story> is
@@ -2631,7 +2635,8 @@ a call of this starts a restart: no tick and no watch does.
   --within <minutes> how long it waits for the turn's end: 30 without it, 1440 at most
   --yes              the user said yes to what the last answer named
   --dry-run          says what would be cut, and ends nothing
-  --off              calls off a restart that still waits
+  --off              calls off a restart that still waits: `called off` (exit 0), or `no restart of it waits` (exit 5); one
+                     that has begun to end the session goes on (`it is being restarted`, exit 5)
 
 What it would cut is said first, in one sentence to relay as it stands: `nothing is cut; 1 Monitor stops and is armed again
 ("Watch the pipeline")` (exit 0), or `cuts "Run the E2E suite", 40 minutes in; once the user says yes: the same command with
@@ -2650,6 +2655,24 @@ Exit 5 with one line, the session as it was: this computer is getting ready for 
 has no shell of its own or another program stands between, its command line cannot be read, its folder or a file its command
 line names is gone, no `claude` on its own PATH, no model recorded and none named, `nobody said yes yet`. Exit 4 for a session
 in no tmux pane: a background session, a thread of the Remote Control bridge, one in an outside driver's place.
+
+Then it waits until the session has sat at its prompt for a few seconds, its turn over, nothing in its box and no dialog
+open, and says once on standard error that it waits. Past --within: exit 5, `not restarted: after 30 minutes <what was in
+the way>`. What began to run meanwhile and was not named is named then (8), and nothing is ended. The session's process gets
+SIGTERM, never a kill; its pane's shell takes it up again. `restarted on <model>` (exit 0) is printed at its first answer,
+by the model that gave it. The story file gets `> restarted <session> · <YYYY-MM-DD HH:MM> · <old model> → <new model> · by
+<who>`. From its end until it is back `type`, `tell`, `stop` and `hand` say `it is being restarted`, and it keeps its slot
+and its devices.
+
+The call only follows the work: stopped, or its caller ended, the restart goes on. It may take as long as --within, longer
+than a session's Bash call lasts, so a session runs it in the background. A session that restarts itself gets `restarts once
+this turn is over: end your turn` at once (exit 0); where nothing comes of it, that line is typed into it.
+
+Exit 9: the session ended and is not back, or is back and not at work: claude exited at its start, a start-up dialog waits
+in its pane (`Resume this conversation?` for a long one: choose, and it goes on by itself; flowkit answers none), its first
+answer is an error (a model it may not use). The line says why and what brings it back, and the user gets it as a
+notification too. The same command on the ended session, by its id or its name, takes it up again as it was: in its pane, or
+in a new tab where that is gone; --model and --effort may name others. Exit 3 for an ended session no restart ended.
 """,
 }
 HOWS = {"free": backend.FREE, "line": backend.LINE, "over": backend.OVER, "escape": backend.ESCAPE,

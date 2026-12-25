@@ -168,6 +168,7 @@ file is UTF-8: `handoff.py conf` writes it so and reads it so, whatever the loca
 | `permission_gate_wait` | `3` | The seconds the night gate waits before it denies, so that a hook of your own decides first, 1 to 600 (the same section). New in 0.26.0 and not yet stable. |
 | `chain_end` | `mr-ready` | What a story's chain ends with, proposed when its first prompt is drafted (see "Where a chain ends"): `branch`, `draft-mr`, `mr-ready` or `merge`. `/handoff:setup` offers it. |
 | `report_to` | `off` | `on` writes `Report-to: <the launching session>` into the brief of a helper (`/handoff:spawn` with a prompt, or a close's review or investigation beside the chain), so its close sends the verdict back (see "A helper reports back"); a name sends every helper's verdict to that session. `/handoff:setup` offers it. |
+| `restart_login` | `session` | The login `flowkit-session restart` resumes a session on: `session`, the config folder its process had; `folder`, the default one, for a `claude` of your own that picks the login by the folder it runs in (see "Restarting a session"). New in 0.57.0, and not yet stable. Written by hand. |
 | `rung_cmd` | empty | A shell command that prints the rung `flowkit-launch` starts a session at (see "Starting a session by hand"). Yours to write: `handoff.py conf` refuses it. |
 | `account_cmd` | empty | A shell command that prints the login a session in a folder gets, for `rung_cmd` (the same section). Yours to write as well. |
 | `tmux_cmd` | empty | A shell command that brings your tmux up when no server runs, your restore where you have one: what `flowkit-start tmux` runs, and all it runs (see "Starting from a program"). Yours to write as well. |
@@ -845,6 +846,11 @@ flowkit-session about <hand-over id> <story>[#<step id>]...
                                                 files a hand-over under tasks afterwards (new in
                                                 0.51.0)
 flowkit-session reply <hand-over id> -          one more reply to it, on stdin (new in 0.51.0)
+flowkit-session restart <session> [--model <model>] [--effort <level>] [--within <minutes>] [--yes] [--dry-run] [--json]
+                                                ends it after its turn and resumes it in its pane on that
+                                                model, what that cuts said first ("Restarting a session";
+                                                new in 0.57.0)
+flowkit-session restart <session> --off         calls off a restart that still waits (new in 0.57.0)
 ```
 
 `<session>` is a session id, a name as `claude agents` lists it, or a process id. `locate` prints
@@ -855,7 +861,7 @@ place it typed into or why it did not (`copy mode`, `no prompt box`, `dialog`, `
 `busy`); `read` and `type` take `--place <id>` in place of a session, for a pane with none in it.
 Exit codes, the same for all: 0 done, 1 the driver's program did not answer, 2 called wrongly, 3
 no such session (or more than one of the name), 4 it runs in no place flowkit reaches, 5 not
-done, the reason printed. `flowkit-session <command> --help` has each in full. On the `PATH` of a
+done, the reason printed; 8 and 9 are `restart`'s alone. `flowkit-session <command> --help` has each in full. On the `PATH` of a
 session's Bash tool; for a hook outside a session `/handoff:setup-tmux` and the timer's setup
 copy it to `~/.local/bin`.
 
@@ -992,6 +998,48 @@ its id, from its transcript, with the same JSON; `--after 0` is its whole histor
 flowkit (the flag files, the launch hold, the story file's lines, the sessions file, these
 commands, `flowkit-launch`, workspaces, the board's JSON, a launch driver) and says which of it is
 promised to stay.
+
+### Restarting a session
+
+New in 0.57.0, and not yet stable. A running session keeps the model it was started on until somebody types `/model` in it.
+`flowkit-session restart` moves it from outside: it ends the session once its turn is over and resumes the same one, same
+id, same pane, on the model you name. Nothing of flowkit's starts one by itself.
+
+```sh
+flowkit-session restart billing-s2 --model opus --dry-run    # what it would cut; nothing is ended
+flowkit-session restart billing-s2 --model opus              # does it, or says what it would cut (exit 8)
+flowkit-session restart billing-s2 --model opus --yes        # you said yes to what the last answer named
+flowkit-session restart billing-s2 --off                     # calls off one that still waits
+```
+
+- **What it costs is said first.** `nothing is cut; 1 Monitor stops and is armed again ("Watch the pipeline")` goes ahead at
+  once. `cuts "Run the E2E suite", 40 minutes in; once the user says yes: the same command with --yes` is exit 8, with
+  nothing ended. Cut are its background commands and workflows, a command auto mode refused that waits for you, a start
+  flag flowkit does not know, and a variable of its start that picks an account or a provider (by its name, never its value).
+  What starts after you said yes is named anew. Asked by a session, `--yes` counts only once you have written to that session.
+- **It waits for the turn**, for a question and for its agents, 30 minutes at most (`--within`), and for a free prompt box.
+- **It comes back as it was**: its name, its flags, its permission mode, its story, workspace and role, its slot and the devices
+  it holds. `--effort` names another effort. Its first message says that it was restarted and which Monitors, wakeups and
+  background commands stopped, so that it starts again what is still needed. Crons come back by themselves.
+- **The outcome** is `restarted on <model>`, by its first answer, and a line in the story file: `> restarted billing-s2 ·
+  2026-12-25 10:20 · claude-sonnet-5-5 → claude-opus-5-6 · by billing-coord`.
+- **When it does not come back** (exit 9) the line says why, and you get it as a notification: claude exited at its start, a
+  dialog waits in its pane, the model is refused. The same command on the ended session brings it back.
+- **From a session**, run it in the background, since it may wait longer than a call lasts; it goes on when that call or that
+  session ends. A session may restart itself: it is told to end its turn, and the restart follows.
+
+**Its login.** A session is resumed on the config folder its process had, whatever its pane's shell has now. Where a `claude` of your
+own picks the login by the folder it runs in, set `restart_login=folder` in `handoff.conf`: the resume then leaves that choice to
+it. A config folder other than `~/.claude` is kept either way, since the transcript is in it. The outcome says so when the
+account is another than before.
+
+**Limits.**
+
+- Only a session in a tmux pane whose shell started it: a background session, a thread of the Remote Control bridge, one in an
+  outside driver's place or in a terminal outside tmux is exit 4, a pane that would close with its session exit 5.
+- Folders added with `/add-dir` are not restored, and nothing names them; those of `--add-dir` are kept.
+- On a subscription Claude Code may ask `Resume this conversation?` first, for a long one after a break or on another model.
+  flowkit never answers it: exit 9, and the session goes on by itself once you chose in its pane.
 
 ## A question outside the terminal
 
