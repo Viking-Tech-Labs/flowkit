@@ -137,6 +137,10 @@ saved prompts and story files. The skills call this with plain arguments; nothin
                                                  the last text it wrote, its workspace and role, and a
                                                  usage-limit stop taken over from the waiter, for a hook
                                                  outside flowkit (`session --help`)
+  handoff.py restart-wait <session id> <job>     `flowkit-session restart`'s: the process that does it, on
+                                                 its own once started (scripts/restart.py)
+  handoff.py resumed <job>                       the line that restart types into the session's pane: this
+                                                 process becomes the session's claude again
   handoff.py reconnect [--all | <session id>]    the tick's and the Stop hook's, after the account of a login
                                                  changed: /remote-control typed into each session that lost
                                                  its link to it, once it is idle with a free prompt box
@@ -3786,6 +3790,10 @@ def session_cmd(argv):
             if verb in ("type", "tell", "stop", "hand") and len(rows) < 2 and session_restarted(words[0], rows):
                 print("it is being restarted")
                 return 5
+            if verb == "restart" and not rows:
+                code = _beside("restart").again(words[0], opts)
+                if code is not None:
+                    return code
             if len(rows) != 1:
                 print(f"flowkit-session: {'no session answers' if not rows else f'{len(rows)} sessions answer'} to "
                       f"{words[0]!r}" + "".join(f"\n  {r.get('sessionId')}  pid {r.get('pid') or '-'}  {r.get('name') or '-'}"
@@ -8553,6 +8561,10 @@ def main(argv):
             pass
     elif cmd == "session":
         sys.exit(session_cmd(args))
+    elif cmd == "restart-wait" and len(args) == 2 and SAFE.match(args[0]):
+        _beside("restart").worker(*args)
+    elif cmd == "resumed" and len(args) == 1:
+        sys.exit(_beside("restart").resumed(args[0]))
     elif cmd == "reconnect" and (args in ([], ["--all"]) or (len(args) == 1 and SAFE.match(args[0]))):
         try:
             reconnect(args[0], patience=SETTLE) if args and args != ["--all"] else reconnect_pass(bool(args))

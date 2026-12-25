@@ -1,16 +1,23 @@
 """Run with `python3 -m unittest discover plugins/handoff/tests`. restart.py in a config folder of the test's own, with a `tmux`,
-a `ps` and a `claude` that answer from files: the session is a `sleep`, its command line and environment are made up, and
-nothing here ends or types into anything."""
+a `ps` and a `claude` that answer from files: the session is a `sleep`, its command line and environment are made up, the clock
+is the test's own, and what happens meanwhile happens while restart.py sleeps. No real session is ended or typed into."""
 import contextlib
+import fcntl
+import hashlib
+import heapq
 import importlib.util
 import io
 import json
 import os
+import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -42,6 +49,26 @@ def result(t, tid, **got):
     return {"type": "user", "timestamp": stamped(t), "toolUseResult": got, "message": {"content": [{"type": "tool_result", "tool_use_id": tid}]}}
 
 
+class Clock:
+    """restart.py's `time`: sleep() waits for nothing, and what is due by then happens."""
+
+    def __init__(self, now):
+        self.now, self.due, self.each = now, [], []
+
+    def time(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+        while self.due and self.due[0][0] <= self.now:
+            heapq.heappop(self.due)[2]()
+        for look in list(self.each):
+            look()
+
+    def after(self, seconds, what):
+        heapq.heappush(self.due, (self.now + seconds, len(self.due), what))
+
+
 class World(unittest.TestCase):
     def setUp(self):
         self.tmp = tmp = Path(os.path.realpath(tempfile.mkdtemp()))
@@ -53,11 +80,16 @@ class World(unittest.TestCase):
         self.proc = subprocess.Popen(["sleep", "60"])
         self.addCleanup(lambda: (self.proc.kill(), self.proc.wait()))
         self.pid = self.proc.pid
-        for name, body in (("tmux", f'case "$1" in list-panes) cat {tmp}/panes;; display-message) echo 4242;; *) echo "$@" >> {tmp}/typed;; esac'),
-                           ("ps", f"cat {tmp}/ps"), ("claude", "echo '[]'")):
+        for name, body in (("tmux", f'case "$1" in list-panes) cat {tmp}/panes;; display-message) cat {tmp}/shell;; capture-pane) cat {tmp}/screen;;\n'
+                                    f'new-window) echo %9; echo "4343 %9 0" >> {tmp}/panes; echo 4343 > {tmp}/shell;; '
+                                    f'set-option|has-session) ;; *) echo "$@" >> {tmp}/typed;; esac'),
+                           ("ps", f'case "$2" in pgid=*) cat {tmp}/front;; *) cat {tmp}/ps;; esac'), ("claude", "echo '[]'")):
             (tmp / "bin" / name).write_text(f"#!/bin/sh\n{body}\n")
             (tmp / "bin" / name).chmod(0o755)
         (tmp / "panes").write_text("4242 %7 0\n")
+        (tmp / "shell").write_text("4242\n")
+        (tmp / "front").write_text(" 4242  4242\n")
+        self.shows()
         self.table(f"4242 1 -zsh\n{self.pid} 4242 claude\n")
         self.shells()
         env = {"PATH": f"{tmp / 'bin'}:/usr/bin:/bin", "HOME": str(tmp / "home"), "CLAUDE_CONFIG_DIR": str(self.claude),
@@ -67,7 +99,14 @@ class World(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
         self.r = load()
-        self.r.time = mock.Mock(time=lambda: T)
+        self.clock = self.r.time = Clock(T)
+        self.clock.each.append(self.proc.poll)  # the pane's shell, which waits for what it started
+        alive = self.r.capacity.pid_alive
+        self.r.capacity.pid_alive = lambda pid: pid == 4242 or alive(pid)  # the pane's shell, which is no process here
+        self.r.capacity.born = lambda pid: f"born {pid}" if pid == 4242 or self.r.capacity.pid_alive(pid) else ""
+        self.follow, self.r.follow = self.r.follow, lambda job, opts: self.r.answer(opts, 0, "restarts", job)  # agreed, and no further
+        self.notices = []
+        self.r.capacity.notice = self.notices.append
         self.r.handoff.caller, self.r.handoff.in_session = lambda: None, lambda: False  # a tool of the user's own calls
         (self.claude / "flowkit" / "sessions.json").write_text(json.dumps({"places": {}, "sessions": {SID: {
             "backend": "tmux", "place": "%7", "story": "st", "adhoc": False, "workspace": "app", "role": "coordinator"}}}))
@@ -79,6 +118,15 @@ class World(unittest.TestCase):
 
     def table(self, text):
         (self.tmp / "ps").write_text(text)
+
+    def shows(self, box="\u276f\u00a0", *below):
+        """What the pane shows: Claude Code's prompt box, a free one unless said."""
+        (self.tmp / "screen").write_text("\n".join(["an answer", "─" * 20, box, "─" * 20, *below]) + "\n")
+
+    def typed(self):
+        """What went into the panes: the arguments of tmux's calls that changed something."""
+        path = self.tmp / "typed"
+        return path.read_text() if path.exists() else ""
 
     def session(self, status="idle", **more):
         row = {"pid": self.pid, "sessionId": SID, "name": "s4", "nameSource": "user", "kind": "interactive", "status": status,
@@ -114,6 +162,7 @@ class World(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = self.r.command(json.loads(file.read_text()), {"--json": True, **{f"--{f}": True for f in flags}, **{f"--{k}": v for k, v in opts.items()}})
+        self.said = err.getvalue()
         return code, json.loads(out.getvalue()) if out.getvalue() else err.getvalue()
 
     def called_by(self, sid, own=None):
@@ -252,16 +301,16 @@ class Says(World):
         code, said = self.ask("yes")
         self.assertEqual((code, said["text"]), (8, named), "a yes to nothing named")
         self.assertEqual((json.loads(note.read_text())["by"], note.stat().st_mode & 0o777), ("", 0o600))
-        self.assertEqual(self.ask("yes")[1]["text"], "not built yet", "the user's own tool: its --yes is their word")
+        self.assertEqual(self.ask("yes")[1]["text"], "restarts", "the user's own tool: its --yes is their word")
         self.shells((60001, 2400, "e2e", "b2"), (60002, 60, "make", "b3"))
         self.assertEqual(self.ask("yes")[0], 8, "something new is named anew")
-        self.assertEqual(self.ask("yes")[1]["text"], "not built yet")
+        self.assertEqual(self.ask("yes")[1]["text"], "restarts")
         self.shells((60002, 60, "make", "b3"))
-        self.assertEqual(self.ask("yes")[1]["text"], "not built yet", "less than was named")
+        self.assertEqual(self.ask("yes")[1]["text"], "restarts", "less than was named")
         self.called_by(OTHER, own=T + 5)
         self.assertEqual(self.ask("yes")[0], 8, "another caller was told nothing")
         self.assertEqual(json.loads(note.read_text())["by"], OTHER)
-        self.assertEqual(self.ask("yes")[1]["text"], "not built yet", "the user wrote to it after the note")
+        self.assertEqual(self.ask("yes")[1]["text"], "restarts", "the user wrote to it after the note")
         for own in (T - 5, 0, None):
             self.called_by(OTHER, own=own)
             self.assertEqual((self.ask("yes")[0], self.ask("yes")[1]["text"]), (5, "nobody said yes yet"), f"own at {own}")
@@ -269,7 +318,7 @@ class Says(World):
         self.ask()
         self.assertEqual(self.ask("yes")[1]["text"], "nobody said yes yet", "a session that cannot be told which")
         self.shells()
-        self.assertEqual(self.ask()[1]["text"], "not built yet", "nothing to cut needs no yes")
+        self.assertEqual(self.ask()[1]["text"], "restarts", "nothing to cut needs no yes")
 
     def test_a_command_known_by_its_process_alone_is_the_same_one_a_second_later(self):
         a = lambda id, what="command": {"id": id, "what": what}
@@ -355,6 +404,443 @@ class Refuses(World):
         self.assertEqual(self.r.facts(self.session(cwd=str(side)), {}, {"id": ""}, T)["folder"], str(self.repo), "it moved since")
 
 
+class Restarts(World):
+    """A restart from the call to its outcome, its worker in this process. The pane's shell runs a line typed into it as soon as
+    restart.py sleeps, `runs` says what comes of it; whatever else happens meanwhile is put on the clock."""
+    AGAIN = f"`flowkit-session restart {SID}` "
+
+    def setUp(self):
+        super().setUp()
+        self.r.follow, self.runs, self.fresh, self.died, self.later = self.follow, self.comes, None, None, None
+        self.places = lambda: self.r.backend.kept()["places"]
+        self.job = self.claude / "flowkit" / "restarts" / f"{SID}.json"
+        self.front(False)
+        self.clock.each.append(self.pane)
+        self.r.os = types.SimpleNamespace(**{k: getattr(os, k) for k in dir(os) if not k.startswith("__")})
+        self.r.os.kill = lambda pid, sig: (os.kill(pid, sig), self.proc.wait())  # gone at once: the made clock waits for no process
+        world = self
+
+        class Worker:
+            """In place of the process follow() starts."""
+            def __init__(self, args, stdout, **more):
+                self.stdout = []
+                if stdout == subprocess.DEVNULL:
+                    job = json.loads(world.job.read_text())
+                    world.job.write_text(json.dumps({**job, "worker": {"pid": 1, "born": "born 1"}}))
+                    world.later = lambda: world.serve(args)
+                else:
+                    self.stdout = world.serve(args)
+
+            def wait(self):
+                pass
+        self.r.subprocess = types.SimpleNamespace(Popen=Worker, **{k: getattr(subprocess, k) for k in ("DEVNULL", "PIPE", "run", "SubprocessError")})
+
+    def serve(self, args):
+        self.assertEqual(args[2], "restart-wait")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.r.serve(*args[3:])
+        return out.getvalue().splitlines(True)
+
+    def dies(self):
+        self.proc.kill()
+        self.proc.wait()
+
+    def front(self, shell):
+        (self.tmp / "front").write_text(f" 4242  {4242 if shell else 5151}\n")
+
+    def pane(self):
+        if self.proc.poll() is not None and self.died is None:
+            self.died = self.clock.now
+            (self.claude / "sessions" / f"{self.pid}.json").unlink(missing_ok=True)
+            self.table("4242 1 -zsh\n")
+            self.front(True)
+        for token in re.findall(r"command rm -- '([^']+)'", self.typed()):
+            if self.runs and os.path.exists(token):
+                os.unlink(token)
+                self.runs()
+
+    def row(self, text="Done.", model="claude-opus-5-6", **more):
+        return {"type": "assistant", "timestamp": stamped(self.clock.now), "message": {"model": model, "content": [{"type": "text", "text": text}]}, **more}
+
+    def comes(self, *rows, status="idle", **more):
+        """The session runs in its pane again, in another process, with these lines more in its transcript (an answer unless said)."""
+        self.gap = json.loads(self.job.read_text()), self.places().get("tmux %7"), self.job.stat().st_mode & 0o777
+        self.fresh = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(lambda own=self.fresh: (own.kill(), own.wait()))
+        self.table(f"4242 1 -zsh\n4343 1 -zsh\n{self.fresh.pid} {(self.tmp / 'shell').read_text().strip() or 1} claude\n")
+        self.front(False)
+        (self.claude / "sessions" / f"{self.fresh.pid}.json").write_text(json.dumps(
+            {"pid": self.fresh.pid, "sessionId": SID, "name": "s4", "kind": "interactive", "status": status, **more}))
+        self.says(*(rows or [self.row()]))
+
+    def says(self, *rows):
+        with next((self.claude / "projects").glob(f"*/{SID}.jsonl")).open("a") as f:
+            f.write("".join(json.dumps(row) + "\n" for row in rows if row))
+
+    def lines(self):
+        """The lines typed into a pane that take the session up again."""
+        return re.findall(r"send-keys -t (%\d) (cd .*) Enter", self.typed())
+
+    def untouched(self, code, text, *flags, **opts):
+        """The same restart is not done, and the session runs on with nothing of flowkit's left on it."""
+        got, said = self.ask(*flags, **opts)
+        self.assertEqual((got, said["text"] if isinstance(said, dict) else said), (code, text))
+        self.assertEqual((self.lines(), self.job.exists(), self.places(), self.notices), ([], False, {}, []))
+        return said
+
+    def lost(self, text, phase="failed", **opts):
+        """The restart ends the session and does not bring it back, or not to work."""
+        code, said = self.ask(**opts)
+        self.assertEqual((code, said["text"], self.notices), (9, text, [text]))
+        self.assertEqual(json.loads(self.job.read_text())["phase"] if self.job.exists() else None, phase)
+        self.assertNotIn("restarted s4", (self.claude / "stories" / "st.md").read_text())
+        self.assertNotIn("by", self.places().get("tmux %7") or {}, "no claim is left")
+
+    def test_a_session_at_rest_is_ended_and_comes_back_in_its_pane(self):
+        self.started("--chrome", "the brief")
+        code, said = self.ask(model="opus")
+        self.assertEqual((code, said["text"], said["model"], said["cuts"], self.said), (0, "restarted on claude-opus-5-6", "claude-opus-5-6", [], ""))
+        self.assertEqual((self.proc.returncode, self.died - T >= 3), (-signal.SIGTERM, True), "three seconds at rest first")
+        job, place, mode = self.gap
+        self.assertEqual((job["phase"], job["model"], job["flags"], mode), ("back", "opus", ["--chrome"], 0o600))
+        self.assertEqual({k: v for k, v in place.items() if k != "born"}, {
+            "story": "st", "adhoc": False, "workspace": "app", "role": "coordinator", "name": "s4", "by": os.getpid(), "restart": SID},
+            "what it is filed under, for its registration")
+        (pane, line), = self.lines()
+        self.assertEqual(pane, "%7")
+        self.assertRegex(line, rf"^cd '{re.escape(str(self.repo))}' && clear; command rm -- '\S+' 2>/dev/null && \S+ \S+/handoff\.py resumed "
+                               rf"{re.escape(str(self.job))}$")
+        self.assertLess(self.typed().index("copy-mode -q -t %7"), self.typed().index(line), "keys in copy mode reach no shell")
+        self.assertEqual((self.job.exists(), self.places(), self.notices), (False, {}, []))
+        self.assertRegex((self.claude / "stories" / "st.md").read_text(),
+                         r"\n> restarted s4 · \d{4}-\d\d-\d\d \d\d:\d\d · claude-opus-5-5 → claude-opus-5-6 · by you\n$")
+        note = json.loads((self.claude / "flowkit" / "told.jsonl").read_text())
+        self.assertEqual((note["session"], note["sha256"]), (SID, hashlib.sha256(job["message"].encode()).hexdigest()))
+
+    def test_it_waits_for_the_turn_s_end(self):
+        self.session("busy")
+        self.clock.after(100, lambda: self.session("shell"))
+        self.assertEqual(self.ask()[0], 0)
+        self.assertEqual((103 <= self.died - T <= 106, self.said),
+                         (True, "waits until it sits at its prompt with nothing in the way, 30 minutes at most\n"))
+
+    def test_what_is_in_the_way_when_the_time_is_over_is_said(self):
+        free = lambda: (self.session(), self.shows(), (self.tmp / "panes").write_text("4242 %7 0\n"))
+        lock = self.claude / "flowkit" / "reach" / f"{SID}.lock"
+        lock.parent.mkdir(parents=True)
+        retry = self.claude / "flowkit" / "retry" / f"{SID}.json"
+        retry.parent.mkdir()
+        for why, comes in (("its turn still ran", lambda: self.session("busy")),
+                           ("it still waited on a question or a permission", lambda: self.session("waiting")),
+                           ("a draft stood in its prompt box", lambda: self.shows("\u276f\u00a0half")),
+                           ("a dialog was open in its pane", lambda: self.shows("\u276f\u00a0", "Enter to confirm · Esc to cancel")),
+                           ("its pane showed no prompt box", lambda: (self.tmp / "screen").write_text("$\n")),
+                           ("its pane was in copy mode", lambda: (self.tmp / "panes").write_text("4242 %7 1\n"))):
+            comes()
+            self.untouched(5, f"not restarted: after 0.2 minutes {why}", within="0.2")
+            free()
+        retry.write_text(json.dumps({"typing": self.clock.now + 50}))
+        self.untouched(5, "not restarted: after 0.2 minutes flowkit was typing into it", within="0.2")
+        retry.unlink()
+        with lock.open("a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            self.untouched(5, "not restarted: after 0.2 minutes a line or a stop of another's was under way", within="0.2")
+        with mock.patch.object(self.r.backend.TMUX, "parked", side_effect=subprocess.TimeoutExpired("tmux", 10)):
+            self.untouched(1, "not restarted: after 1 minute tmux or ps did not answer", within="1")
+        self.assertIsNone(self.proc.poll())
+
+    def test_a_cut_nobody_was_asked_about_stops_it_and_is_named(self):
+        self.session("busy")
+        self.clock.after(20, lambda: (self.shells((60001, 60, "e2e", "b2")), self.session("shell")))
+        said = self.untouched(8, "cuts a command, 1 minute in" + YES)
+        self.assertEqual([x["id"] for x in said["cuts"]], ["b2"])
+        self.assertEqual(self.ask("yes")[0], 0, "named by then: the yes counts for it")
+        self.assertRegex(self.gap[0]["message"], r"background commands stopped \(a command\): look at how things stand first")
+
+    def test_one_that_ends_or_becomes_another_meanwhile_is_left_alone(self):
+        story = self.claude / "stories" / "st.md"
+        closed = f"# st\n\n## s4 · {time.strftime('%Y-%m-%d %H:%M', time.localtime(T))}\n\nNext: none\n"
+        self.session("busy")
+        self.clock.after(9, lambda: (story.write_text(closed), self.session()))
+        self.untouched(5, "not restarted: its close is recorded, it ends by itself")
+        story.write_text("# st\n")
+        self.clock.after(2, lambda: self.session(sessionId=OTHER))
+        self.untouched(5, "not restarted: it is another conversation now")
+        self.session()
+        self.clock.after(2, self.dies)
+        self.untouched(5, "not restarted: it ended by itself")
+
+    def test_what_comes_in_the_way_at_the_last_look_puts_the_end_off(self):
+        seen, claim = [], self.r.claim
+
+        def claiming(job):
+            got = claim(job)
+            seen.append(json.loads(self.job.read_text())["phase"])
+            if len(seen) == 1:
+                self.shows("\u276f\u00a0typed just now")
+                self.clock.after(1, lambda: seen.append((json.loads(self.job.read_text())["phase"], self.places())))
+                self.clock.after(30, self.shows)
+            return got
+        self.r.claim = claiming
+        self.assertEqual(self.ask()[0], 0)
+        self.assertEqual((seen, self.died - T >= 33), (["ending", ("waiting", {}), "ending"], True), "given back, and waited for anew")
+
+    def test_off_calls_off_what_still_waits_and_no_more(self):
+        self.session("busy")
+        got = []
+        self.clock.after(5, lambda: got.append(self.r.under_way(json.loads(self.job.read_text()))))
+        self.clock.after(6, lambda: got.append(self.r.call_off(SID)))
+        self.untouched(5, "not restarted: it was called off")
+        self.assertEqual(got, ["a restart of it waits already: --off calls it off", (0, "called off")])
+        self.session()
+        comes = self.comes
+        self.runs = lambda: (got.append(self.r.call_off(SID)), comes())
+        self.assertEqual((self.ask()[0], got[2]), (0, (5, "it is being restarted")), "its process has ended")
+
+    def test_one_restart_at_a_time_and_one_whose_process_is_gone_is_none(self):
+        self.job.parent.mkdir()
+        put = lambda phase, born: self.job.write_text(json.dumps({"session": SID, "id": "x", "phase": phase, "worker": {"pid": os.getpid(), "born": born}}))
+        for phase, said in (("waiting", "a restart of it waits already: --off calls it off"), ("ending", "it is being restarted"),
+                            ("back", "it is being restarted")):
+            put(phase, f"born {os.getpid()}")
+            self.assertEqual([self.ask(*flags)[1]["text"] for flags in ((), ("dry-run",), ("yes",))], [said] * 3, phase)
+        for phase in ("waiting", "failed"):
+            put(phase, "another's")
+            self.assertEqual(self.ask("off")[1]["text"], "no restart of it waits")
+        self.assertEqual(self.ask()[0], 0, "the session runs: a job left behind is replaced")
+
+    def test_a_process_that_is_slow_to_end_is_waited_for(self):
+        ends, claims, claim = [], [], self.r.claim
+        self.r.os.kill = lambda pid, sig: ends.append((pid, sig))
+        self.r.claim = lambda job: claims.append(self.clock.now) or claim(job)
+        self.clock.after(150, self.dies)
+        self.assertEqual(self.ask()[0], 0)
+        self.assertEqual((ends, len(claims)), ([(self.pid, signal.SIGTERM)], 3), "asked once, never killed; its pane stays claimed")
+        self.assertEqual(self.said, "s4 is still ending after 90 seconds: it is waited for, and brought back once it is gone\n")
+
+    def test_a_line_that_does_not_run_is_taken_back_and_typed_again(self):
+        comes, self.runs = self.comes, None
+        self.clock.after(16, lambda: setattr(self, "runs", comes))
+        self.assertEqual(self.ask()[0], 0)
+        self.assertEqual(len(self.lines()), 3, "every five looks")
+        self.assertEqual(list((self.claude / "flowkit" / "typed").iterdir()), [], "one of them ran, the others never will")
+
+    def test_a_line_that_never_runs_is_9_with_the_way_back(self):
+        self.runs = None
+        self.lost(f"s4 ended and is not back: the line typed into its pane never ran: {self.AGAIN}tries again")
+        self.assertEqual((list((self.claude / "flowkit" / "typed").iterdir()), (self.claude / "flowkit" / "told.jsonl").read_text()), ([], ""),
+                         "it starts nothing later, and nothing was told")
+        self.assertEqual(self.places()["tmux %7"]["story"], "st", "whose pane it is stays known")
+
+    def test_a_pane_that_went_is_9(self):
+        self.clock.each.append(lambda: self.died and (self.tmp / "shell").write_text(""))
+        self.lost(f"s4 ended and is not back: its pane is gone: {self.AGAIN}brings it back in a new tab")
+        self.assertEqual(self.lines(), [])
+
+    def test_something_else_in_the_pane_is_never_typed_into(self):
+        self.clock.each.append(lambda: self.front(False))
+        self.lost(f"s4 ended and is not back: something else runs in its pane: {self.AGAIN}tries again")
+        self.assertEqual(self.lines(), [])
+
+    def test_a_claude_that_exits_at_its_start_is_9_at_once(self):
+        self.runs = lambda: None
+        self.lost(f"s4 ended and is not back: claude exited at its start, and its pane says why: {self.AGAIN}tries again")
+        self.assertLess(self.clock.now - self.died, 8)
+
+    def test_a_start_up_dialog_is_named_and_never_answered(self):
+        asks = ("Resume this conversation?", "❯ 1. Resume", "Enter to confirm · Esc to cancel")
+        self.runs = lambda: (self.front(False), self.shows("x", *asks))
+        self.lost('s4 ended and is not back: it waits at a start-up dialog in its pane, "Resume this conversation?": answer it there, and it goes on by itself')
+        self.assertEqual(len(re.findall("send-keys", self.typed())), 2, "the line alone, a C-u before it")
+
+    def test_one_taken_up_again_by_hand_is_not_started_twice(self):
+        def by_hand():
+            if self.died and not self.fresh:
+                self.comes()
+                self.table(f"4242 1 -zsh\n5555 1 -zsh\n{self.fresh.pid} 5555 claude\n")
+                (self.tmp / "panes").write_text("4242 %7 0\n5555 %8 0\n")
+        self.clock.each.append(by_hand)
+        self.lost("s4 ended and is not back: it was taken up again in another place meanwhile")
+        self.assertEqual(self.lines(), [])
+
+    def test_the_first_answer_says_how_it_went(self):
+        said = "There's an issue with the selected model (opus)."
+        self.runs = lambda: self.comes(self.row("No response requested.", "<synthetic>"), self.row(said, "<synthetic>", isApiErrorMessage=True))
+        self.lost(f's4 is back, and its first answer is an error: "{said}": `flowkit-session restart {SID} --model claude-opus-5-5` '
+                  "puts it back on the model it had", None, model="opus")
+
+    def test_a_synthetic_line_is_no_answer_and_none_yet_while_it_works_is_fine(self):
+        self.runs = lambda: self.comes(self.row("No response requested.", "<synthetic>"), status="busy")
+        self.assertEqual(self.ask(model="opus")[1]["text"], "restarted on opus: its first answer is still to come")
+        self.assertGreater(self.clock.now - self.died, 110)
+
+    def test_one_that_is_back_and_silent_is_9(self):
+        self.runs = lambda: self.comes(None)
+        self.lost("s4 is back and has not answered: look at its pane", None)
+
+    def test_one_that_ends_at_once_is_9_with_the_way_back(self):
+        self.runs = lambda: (self.comes(None, status="busy"), self.clock.after(3, lambda: (self.fresh.kill(), self.fresh.wait())))
+        self.lost(f"s4 came back and ended before its first answer: {self.AGAIN}tries again")
+
+    def test_a_session_that_restarts_itself_is_told_to_end_its_turn(self):
+        self.called_by(SID, own=T)
+        self.session("busy")
+        code, said = self.ask()
+        self.assertEqual((code, said["text"], self.proc.poll()), (0, "restarts once this turn is over: end your turn", None))
+        self.session()
+        self.later()
+        self.assertEqual((self.proc.returncode, "asked for by the session itself." in self.gap[0]["message"]), (-signal.SIGTERM, True))
+        self.assertIn("· by coord-1\n", (self.claude / "stories" / "st.md").read_text())
+
+    def test_a_session_that_is_not_restarted_after_all_is_told_so(self):
+        self.called_by(SID, own=T)
+        told = lambda: re.findall(r"-l -- (flowkit: .*?) ; run-shell", self.typed())
+        for text, before, after in (
+                ("flowkit: this session was not restarted: after 0.2 minutes its turn still ran", lambda: self.session("busy"), None),
+                ("flowkit: this session was not restarted: it cuts a command, 1 minute in" + YES, self.session, lambda: self.shells((60001, 60, "e2e", "b2")))):
+            before()
+            self.assertEqual(self.ask(within="0.2")[0], 0)
+            if after:
+                after()
+            self.later()
+            self.assertEqual((told()[-1:], self.notices), ([text], []))
+            self.shells()
+        count = len(told())
+        self.assertEqual(self.ask(within="0.2")[0], 0)
+        self.shows("\u276f\u00a0half")
+        self.later()
+        self.assertEqual((len(told()), self.notices), (count, ["s4 was not restarted: after 0.2 minutes a draft stood in its prompt box"]),
+                         "no free box: the user hears it")
+        self.shows()
+        self.assertEqual(self.ask()[0], 0)
+        self.r.call_off(SID)
+        self.later()
+        self.assertEqual((len(told()), len(self.notices)), (count, 1), "called off: nobody waits for word")
+
+    def test_a_prompt_that_came_in_as_it_ended_is_named(self):
+        prompt = lambda text, **more: {"type": "user", "timestamp": stamped(self.clock.now), "message": {"content": text}, **more}
+        job = {"path": str(self.transcript()), "ended": T}
+        said = lambda *rows: (self.transcript(*rows), self.r.unanswered(job))[1]
+        self.assertEqual(said(prompt("Look at the\nlogs")), "Look at the logs")
+        self.assertEqual(said(prompt("Look"), prompt("<task-notification>\n<task-id>b1</task-id>")), "Look")
+        for rows in ((), (prompt("Look"), self.row()), (prompt("<task-notification>x"),), (prompt("<local-command-stdout>x"),),
+                     (result(T, "t1"),), ({**prompt("Look"), "timestamp": stamped(T - 60)},)):
+            self.assertEqual(said(*rows), "", rows)
+
+    def test_the_first_message_says_what_stopped_and_who_asked(self):
+        at = time.strftime("%H:%M", time.localtime(time.time()))
+        self.r.capacity.clock = lambda t: at
+        full = {"rearm": [{"what": "monitor", "title": "Watch"}, {"what": "monitor", "title": "a Monitor"}, {"what": "wakeup", "title": "at 14:20"}],
+                "cuts": [{"what": "command", "title": "Metro"}, {"what": "refused", "title": "Push it"}, {"what": "flag", "title": "--x"}],
+                "model": "opus", "own": False, "who": "coord-1"}
+        ends = " With nothing under way, say so in one line and end your turn."
+        self.assertEqual(self.r.first_message(full, "Look at the logs"), (
+            f"flowkit: this session was restarted at {at} on opus, asked for by coord-1. Its Monitors, wakeups and background commands stopped (\"Watch\", a Monitor, "
+            "a wakeup at 14:20, \"Metro\"): look at how things stand first, since events meanwhile were missed, then start again what is still needed and carry on from "
+            "where you were. What auto mode refused (\"Push it\") waits for the user no more: ask for it again where it is still needed. A prompt came in as it ended and "
+            "has no answer yet, so answer it first: \"Look at the logs\"" + ends))
+        self.assertEqual(self.r.first_message({**full, "rearm": [], "cuts": [], "who": ""}), (
+            f"flowkit: this session was restarted at {at} on opus, asked for by the user. Nothing of it ran in the background: carry on from where you were." + ends))
+
+    def test_the_pane_s_process_becomes_that_claude_on_its_own_login(self):
+        self.job.parent.mkdir()
+        job = {"session": SID, "message": "flowkit: x", "program": "/x/claude", "flags": ["--chrome"], "model": "opus", "effort": "high", "name": "s4",
+               "named": True, "remote": True, "login": None, "variables": ["ANTHROPIC_BASE_URL"], "folder": str(self.repo)}
+        own = {"ANTHROPIC_API_KEY": "of the shell alone", "ANTHROPIC_BASE_URL": "its own", "CLAUDE_CODE_EFFORT_LEVEL": "low", "CLAUDE_CONFIG_DIR": "/shell's"}
+
+        def became(**more):
+            self.job.write_text(json.dumps({**job, **more}))
+            seen = []
+            become = lambda line, cwd: seen.append((line, cwd, {k: os.environ.get(k) for k in own}))
+            with mock.patch.dict(os.environ, own), mock.patch.object(self.r.backend, "become", side_effect=become):
+                self.assertEqual(self.r.resumed(str(self.job)), 1)
+            return seen[0]
+        self.assertEqual(became(), (["/x/claude", "--resume", SID, "flowkit: x", "--chrome", "--model", "opus", "--effort", "high", "--name", "s4", "--remote-control"],
+                                    str(self.repo), {**dict.fromkeys(own), "ANTHROPIC_BASE_URL": "its own"}))
+        line, _, env = became(login="~/.other", named=False, remote=False, effort=None, flags=[], variables=[])
+        self.assertEqual((line[4:], env["CLAUDE_CONFIG_DIR"], env["ANTHROPIC_BASE_URL"]), (["--model", "opus"], "~/.other", None))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), mock.patch.object(self.r.backend, "become", side_effect=FileNotFoundError(2, "No such file", "/x/claude")):
+            self.assertEqual((self.r.resumed(str(self.job)), self.r.resumed("/gone.json")), (1, 1))
+        self.assertEqual(err.getvalue(), "flowkit: nothing was started: [Errno 2] No such file: '/x/claude'\n"
+                                         "flowkit: nothing was started, the restart's job is gone: /gone.json\n")
+
+    def test_an_account_that_is_another_one_since_is_said(self):
+        who = {None: {"account": "a", "organization": "o"}, "/other": {"account": "b", "organization": "o"}}
+        own, self.r.handoff.identity = self.r.process, who.get
+        self.r.process = lambda pid: own(pid) or ("/x", ["claude"], {"PATH": "/bin", "CLAUDE_CONFIG_DIR": "/other"})
+        self.assertEqual(self.ask()[1]["text"], "restarted on claude-opus-5-6, on another account than before")
+
+    def again(self, word, *flags, **opts):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = self.r.again(word, {**{f"--{f}": True for f in flags}, **{f"--{k}": v for k, v in opts.items()}})
+        return code, out.getvalue().strip()
+
+    def test_a_session_that_did_not_come_back_is_brought_back_by_the_same_command(self):
+        comes, self.runs = self.comes, lambda: None
+        self.assertEqual(self.ask(model="opus")[0], 9)
+        self.assertEqual((self.again("nobody"), self.again(OTHER)), ((None, ""), (None, "")))
+        self.assertEqual(self.again("s4", "off"), (5, "no restart of it waits"))
+        self.assertEqual(self.again("s4", "dry-run"), (0, "it has ended, so nothing is cut: the same command without --dry-run brings it back"))
+        self.table(f"4242 1 -zsh\n777 4242 claude --resume {SID} flowkit: x\n")
+        self.assertEqual(self.again("s4"), (5, "a claude that takes it up again runs already: answer what it asks in its pane"))
+        self.table("4242 1 -zsh\n")
+        hold = self.claude / "capacity" / "restart-hold"
+        hold.parent.mkdir()
+        hold.write_text(json.dumps({"at": T - 60, "by": "me"}))
+        self.assertEqual(self.again("s4")[0], 5, "this computer is getting ready for a restart")
+        hold.unlink()
+        self.runs, before = comes, len(self.lines())
+        self.assertEqual(self.again("s4", model="claude-opus-5-6"), (0, "restarted on claude-opus-5-6"))
+        self.assertEqual((self.lines()[before][0], self.gap[0]["model"], self.job.exists()), ("%7", "claude-opus-5-6", False), "in its own pane")
+        self.assertEqual(self.again(SID), (None, ""), "no job of it any more")
+
+    def test_one_whose_pane_went_comes_back_in_a_new_tab(self):
+        comes, self.runs = self.comes, None
+        self.assertEqual(self.ask()[0], 9)
+        (self.tmp / "panes").write_text("")
+        (self.tmp / "shell").write_text("")
+        self.runs = comes
+        self.assertEqual(self.again(SID), (0, "restarted on claude-opus-5-6"))
+        self.assertEqual((self.lines()[-1][0], self.gap[0]["pane"], self.gap[0]["shell"]["pid"]), ("%9", "%9", 4343))
+
+    def test_one_that_came_back_by_itself_since_is_no_restart_s_any_more(self):
+        self.runs = lambda: self.front(False)
+        self.assertEqual(self.ask()[0], 9)
+        self.says(self.row())  # its start-up dialog was answered, and it ended later
+        self.assertEqual((self.again("s4"), self.job.exists()), ((None, ""), False))
+        self.job.write_text(json.dumps({"session": SID, "id": "x", "phase": "waiting", "worker": {"pid": 1, "born": "x"}}))
+        self.assertEqual((self.again(SID), self.job.exists()), ((None, ""), False), "it ended by itself while a restart waited")
+
+    def test_a_worker_that_goes_without_a_word_is_told_by_its_job(self):
+        def gone(phase, ended):
+            def serve(args):
+                self.job.write_text(json.dumps({**json.loads(self.job.read_text()), "phase": phase}))
+                if ended:
+                    self.dies()
+                return []
+            self.serve = serve
+            return self.ask()
+        for phase in ("waiting", "ending"):
+            code, said = gone(phase, False)
+            self.assertEqual((code, said["text"], self.job.exists()), (1, "not restarted: the process that does it ended without a word", False), phase)
+        code, said = gone("back", True)
+        self.assertEqual((code, said["text"], self.job.exists()), (9, f"s4 ended and is not back, what restarted it is gone: {self.AGAIN}tries again", True))
+
+    def test_one_called_off_before_its_worker_ran_says_so(self):
+        serve = self.serve
+        self.serve = lambda args: (self.r.call_off(SID), serve(args))[1]
+        self.untouched(5, "not restarted: it was called off")
+
+    def test_a_fault_of_flowkit_s_own_leaves_no_session_without_a_word(self):
+        with mock.patch.object(self.r, "facts", side_effect=[self.r.facts(self.session(), {}, {"id": ""}, T), KeyError("x")]):
+            self.untouched(1, "not restarted: KeyError: 'x'")
+        with mock.patch.object(self.r, "first_message", side_effect=OSError(28, "No space left on device")):
+            self.lost(f"s4 ended and is not back (OSError: [Errno 28] No space left on device): {self.AGAIN}tries again")
+
+
 class Called(World):
     def run_(self, *args):
         out = subprocess.run([sys.executable, str(SESSION_BIN), "restart", *args], capture_output=True, text=True)
@@ -388,6 +874,46 @@ class Called(World):
                                                f"it was started with{YES}\n", ""))
         self.assertEqual(self.run_("nobody")[0], 3)
         self.assertEqual(self.run_("s4", "--off")[:2], (5, "no restart of it waits\n"))
+
+    def test_the_command_restarts_a_real_process(self):
+        """From the call to its outcome with nothing patched: the worker is a process of its own, the pane's shell is a stub of
+        tmux's that runs what is typed, and `claude` a script that is listed, answers and stays."""
+        tmp, shell = self.tmp, subprocess.Popen(["sleep", "60"])
+        self.addCleanup(lambda: (shell.kill(), shell.wait()))
+        (tmp / "claude.py").write_text("import time\ntime.sleep(60)\n")
+        own = subprocess.Popen([sys.executable, str(tmp / "claude.py"), "--chrome", "--model", "opus"], env={"PATH": os.environ["PATH"], "HOME": str(tmp / "home"),
+                                                                                                        "CLAUDE_CONFIG_DIR": str(self.claude)})
+        threading.Thread(target=own.wait, daemon=True).start()  # its parent, as the pane's shell is, waits for it
+        self.addCleanup(own.kill)
+        (self.claude / "sessions" / f"{self.pid}.json").unlink()
+        self.pid = own.pid
+        self.session(startedAt=int((time.time() - 60) * 1000))
+        self.stats(at=time.time())
+        (tmp / "panes").write_text(f"{shell.pid} %7 0\n")
+        (tmp / "shell").write_text(f"{shell.pid}\n")
+        self.table(f"{shell.pid} 1 -zsh\n{self.pid} {shell.pid} claude\n")
+        path = self.transcript()
+        done = '{\\"type\\": \\"assistant\\", \\"timestamp\\": \\"$(date -u +%Y-%m-%dT%H:%M:%S).999Z\\", \\"message\\": {\\"model\\": \\"claude-opus-5-6\\", \\"content\\": []}}'
+        listed = '{\\"pid\\": $$, \\"sessionId\\": \\"' + SID + '\\", \\"name\\": \\"s4\\", \\"kind\\": \\"interactive\\", \\"status\\": \\"idle\\"}'
+        stubs = {"tmux": (tmp / "bin" / "tmux").read_text().replace("*) echo", f'*resumed*) touch {tmp}/back; sh -c "$4" >/dev/null 2>&1 & ;; *) echo').replace('case "$1" in', 'case "$1 $4" in')
+                 .replace("list-panes)", "list-panes*)").replace("display-message)", "display-message*)").replace("capture-pane)", "capture-pane*)")
+                 .replace("new-window)", "new-window*)").replace("set-option|has-session)", "set-option*|has-session*)"),
+                 "ps": f'#!/bin/sh\ncase "$2" in lstart=) exec /bin/ps "$@";; pgid=*) if kill -0 {self.pid} 2>/dev/null || [ -f {tmp}/back ]; then echo 1 2; else echo 1 1; fi;;\n'
+                       f'*) cat {tmp}/ps;; esac\n',
+                 "claude": f'#!/bin/sh\n[ "$1" = --resume ] || {{ echo "[]"; exit; }}\nprintf "%s|" "$@" "$CLAUDE_CONFIG_DIR" "$PWD" > {tmp}/args\n'
+                           f'echo "$$ {shell.pid} claude" >> {tmp}/ps\necho "{listed}" > {self.claude}/sessions/$$.json\nsleep 0.3\necho "{done}" >> {path}\n'
+                           f"echo $$ > {tmp}/fresh\nexec sleep 30\n"}
+        for name, body in stubs.items():
+            (tmp / "bin" / name).write_text(body)
+        os.environ.pop("FLOWKIT_CAPACITY_NOW")
+        os.environ["FLOWKIT_RESTART_LOOK"] = "0.1"
+        code, out, err = self.run_("s4", "--model", "opus", "--effort", "low")
+        self.addCleanup(lambda: (tmp / "fresh").exists() and os.kill(int((tmp / "fresh").read_text()), signal.SIGKILL))
+        self.assertEqual((code, out, err), (0, "restarted on claude-opus-5-6\n", ""))
+        words = (tmp / "args").read_text().split("|")
+        self.assertRegex(words.pop(2), r"^flowkit: this session was restarted at \d\d:\d\d on opus, asked for by the user\. ")
+        self.assertEqual(words[:-1], ["--resume", SID, "--chrome", "--model", "opus", "--effort", "low", "--name", "s4", str(self.claude), str(self.repo)])
+        self.assertEqual([f.name for f in (self.claude / "flowkit" / "restarts").iterdir()], [".lock"], "no job and no note is left")
 
 
 if __name__ == "__main__":
