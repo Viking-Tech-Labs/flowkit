@@ -7754,7 +7754,7 @@ def start(argv):
                               plan={**plan, "would": "start", "waits": None})
             else:
                 stop = start_tmux(wanted, plan["target"], False, False, away, lambda code, word, text, **more: refuse(
-                    code, word, f"{text}: nothing was written"), lambda *_, **__: None)
+                    code, word, f"{text}: nothing was written", driver=more.get("driver")), lambda *_, **__: None)
                 if stop is not None:
                     return stop
                 code, answer = trial()
