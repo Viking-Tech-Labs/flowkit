@@ -1493,6 +1493,7 @@ class Tmux(Case):
         self.assertEqual(self.tmux("display-message", "-p", "-t", "=shop:", "#{session_path}").stdout.strip(), str(self.tmp))
         code, answer, err = self.other()
         self.assertEqual((code, answer["plan"]["would"], answer["plan"]["waits"]), (0, "start", None), err)
+        self.assertEqual(self.start("coord", "shop", "--dry-run")[1]["plan"]["waits"], None, "and into the session it began with")
         self.assertEqual(self.start("tmux", "shop")[1]["result"], "up")
 
     def missing(self):
@@ -1518,6 +1519,10 @@ class Tmux(Case):
         code, answer, err = self.start("tmux", "shop")
         self.assertEqual((code, answer["result"], answer["tmux"]["settled"]), (0, "started", False), err)
         self.assertEqual(self.other()[1]["plan"]["waits"], "restore", "a session is made there once it has settled, as after any start")
+        code, answer, err = self.start("coord", "shop", "--dry-run")
+        self.assertEqual((answer["plan"]["waits"], answer["text"]), ("restore", (
+            f"tmux server '{SERVER}' started under 2 minutes ago and may still be restoring its sessions: a launch goes into "
+            "session 'shop' once it has settled")), "the session the server began with is there, and a launch into it would land in that restore")
 
     def test_fresh_runs_no_line_of_the_user_s_and_is_refused_where_a_server_runs(self):
         ran = self.tmp / "ran"
