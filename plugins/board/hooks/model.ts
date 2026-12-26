@@ -1929,8 +1929,10 @@ export const freeWatchesOf = (running: string | undefined, record: string | unde
 }
 
 // The export's `restore`: the sessions that ran before the machine last booted and are missing (`missing`,
-// capacity.py's missing(), each with the role and story the turn gave it), when the last pass before it ran
-// (`before.at`), whether capacity.conf names a restore_cmd (`command`), the last run of `flowkit-capacity
+// capacity.py's missing(), each with the role and story the turn gave it, and whether it was put aside when tmux started
+// empty, `aside`), when the last pass before it ran
+// (`before.at`) and whether the user had got ready for the restart (`before.prepared`, null while the turn is the board's
+// own or an older handoff's), whether capacity.conf names a restore_cmd (`command`), the last run of `flowkit-capacity
 // restore` (`run`), and until when launches wait for them (`hold`, capacity.py's boot_hold(): `offText` is
 // capacity/restart-hold-off). Null when nothing is missing and no run is known. The board has no boot id: a
 // running.json written before this boot (`booted`) is turned as a pass would turn it (capacity.py's
@@ -1982,7 +1984,7 @@ export const restoreOf = (
     const cwd = typeof s.cwd === 'string' ? s.cwd : ''
     const pane = typeof s.pane === 'string' && s.pane !== '' ? s.pane : null
     const name = (typeof s.name === 'string' && s.name) || cwd.replace(/\/+$/, '').split('/').pop() || id.slice(0, 8)
-    return { id, name, cwd, pane, restorable: pane !== null, tried: tried.has(id), role: isOld ? null : textOf(s.role), story: isOld ? null : textOf(s.story) }
+    return { id, name, cwd, pane, restorable: pane !== null, tried: tried.has(id), aside: s.aside === true, role: isOld ? null : textOf(s.role), story: isOld ? null : textOf(s.story) }
   })
   const pid = secOf(run.pid)
   const isGone = run.state === 'running' && (!isThisBoot || pid === null || !isAlive(pid))
@@ -2028,16 +2030,22 @@ export const restoreOf = (
       ? { until }
       : null
   if (missing.length === 0 && last === null) return null
-  return { before: before === null ? null : { at: msOfSec(before.at) }, missing, command: file.command === true, run: last, hold }
+  const prepared = typeof before?.prepared === 'boolean' ? before.prepared : null
+  return { before: before === null ? null : { at: msOfSec(before.at), prepared }, missing, command: file.command === true, run: last, hold }
 }
 
 // The Pane's line of a restore: who is missing since the boot (by role once every one's is known) and what
-// brings them back, and the last run; after a run since the boot (`booted`) that declined, what its command said
+// brings them back (`--beside` for those put aside), and the last run; after a run since the boot (`booted`) that declined, what its command said
 // in place of both.
 const ROLES = ['coordinator', 'slice', 'reporter', 'one-off']
+const bringsBack = (plain: number, aside: number): string =>
+  plain > 0 && aside > 0
+    ? `\`flowkit-capacity restore\` brings back ${plain}, with \`--beside\` the ${aside} put aside too`
+    : `\`flowkit-capacity restore${aside > 0 ? ' --beside' : ''}\` brings them back`
 export const restoreLine = (r: Restore, booted?: number): string => {
   const panes = r.missing.filter(s => s.restorable)
   const tried = panes.filter(s => s.tried).length
+  const aside = panes.filter(s => s.aside).length
   const run = r.run
   const roles = r.missing.every(s => s.role !== null && ROLES.includes(s.role))
     ? ROLES.flatMap(role => {
@@ -2055,7 +2063,7 @@ export const restoreLine = (r: Restore, booted?: number): string => {
           `${panes.length} in a tmux pane${tried === 0 ? '' : ` (${tried} tried)`}`,
           ...(isDeclined
             ? []
-            : [panes.length === 0 ? 'none to bring back' : r.command ? '`flowkit-capacity restore` brings them back' : 'no restore_cmd in capacity.conf']),
+            : [panes.length === 0 ? 'none to bring back' : r.command ? bringsBack(panes.length - aside, aside) : 'no restore_cmd in capacity.conf']),
         ]),
     ...(run === null
       ? []

@@ -803,7 +803,7 @@ class BoardCommand(unittest.TestCase):
                    "started": now - 60, "ended": None, "sessions": [{"id": old[0], "tried": True}], "ran": None}
         (self.claude / "capacity" / "restore.json").write_text(json.dumps(restore))
         _, _, out = said()
-        self.assertEqual(out["before"], {"at": round((now - 3600) * 1000)})
+        self.assertEqual(out["before"], {"at": round((now - 3600) * 1000), "prepared": None}, "no pass has turned the file: nobody says yet")
         self.assertEqual(out["command"], True)
         self.assertEqual([(s["name"], s["restorable"], s["tried"]) for s in out["missing"]],
                          [("s1", True, True), ("s2", False, False), ("s4", True, False)], "s3's close is recorded")
@@ -818,11 +818,15 @@ class BoardCommand(unittest.TestCase):
         # the boot's first pass wrote the file two minutes ago: launches wait for s1 and s4 a quarter hour from it,
         # a restore at work ends nothing, and `restart-hold off` since the boot lifts the hold
         (self.claude / "capacity" / "running.json").write_text(json.dumps(
-            {**running, "at": now - 15, "before": {"at": now - 3600, "turned": now - 120,
-                                                   "sessions": [{**s, "until": now + 86400} for s in before]}}))
+            {**running, "at": now - 15, "before": {"at": now - 3600, "turned": now - 120, "prepared": False,
+                                                   "sessions": [{**s, "until": now + 86400, **({"aside": True} if s["id"] == old[3] else {})}
+                                                                for s in before]}}))
         restore["bootId"] = "boot-2"
         (self.claude / "capacity" / "restore.json").write_text(json.dumps(restore))
-        self.assertEqual(said()[2]["hold"], {"until": round((now - 120) * 1000) + 15 * 60000})
+        out = said()[2]
+        self.assertEqual(out["hold"], {"until": round((now - 120) * 1000) + 15 * 60000})
+        self.assertEqual((out["before"]["prepared"], [(s["name"], s["aside"]) for s in out["missing"]]),
+                         (False, [("s1", False), ("s2", False), ("s4", True)]), "s4 was put aside when tmux started empty")
         off = self.claude / "capacity" / "restart-hold-off"
         off.write_text(json.dumps({"at": now - 700, "by": "you", "bootId": "boot-1"}))
         self.assertIsNotNone(said()[2]["hold"], "lifted before this boot: it holds")

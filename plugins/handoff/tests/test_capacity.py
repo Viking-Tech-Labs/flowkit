@@ -5305,6 +5305,7 @@ class Capacity(unittest.TestCase):
         capacity.pass_running(rows, T)
         with self.booting(2, T + 600):
             capacity.pass_running(live("coord-1", "idle-1", "deep-1"), T + 700)
+            capacity.put_aside(T + 710)
             data = capacity.pass_running(live("coord-1", "idle-1"), T + 715)  # deep-1 is gone in this boot
         self.assertTrue(data["background"] and data["gone"] and data["before"] and data["back"])
         board = fixture(RUNNING_FIXTURE)
