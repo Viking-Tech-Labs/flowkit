@@ -973,17 +973,17 @@ def gate_wait():
     return min(max(seconds, 1), 600) if math.isfinite(seconds) else GATE_WAIT
 
 
-def launch_mode():
+def launch_mode(unset="default"):
     """The permission mode a session starts in, as far as the settings say: permission_mode= of
     handoff.conf (a spawned session's), else `permissions.defaultMode` of the user's settings,
-    else `default`."""
+    else `unset`."""
     mode = setting("permission_mode", "")
     if not mode:
         try:
             mode = json.loads(settings_text() or "{}")["permissions"]["defaultMode"]
         except (OSError, ValueError, KeyError, TypeError):
             mode = ""
-    return mode if isinstance(mode, str) and mode else "default"
+    return mode if isinstance(mode, str) and mode else unset
 
 
 def ran(data):
@@ -6412,7 +6412,9 @@ START = """flowkit-start: a session started by a program of yours, with no termi
   flowkit-start todo-walk --name <its name> (--at <task> | --end)
 
 workspaces  the list of workspaces.conf, `default` first: {"file": <the list's path>, "driver":
-            <the launch driver>, "workspaces": [{"name", "target" (null without one), "folders"}]}.
+            <the launch driver>, "launchMode": <the permission mode new sessions start in:
+            permission_mode= of handoff.conf, else permissions.defaultMode of your settings; null:
+            neither is set>, "workspaces": [{"name", "target" (null without one), "folders"}]}.
             Exit 0.
 coord       the workspace's coordinator: on planning's rung, with coord_compact and coord_orders
             of handoff.conf, named <workspace>-coord (the name the capacity gate knows a
@@ -7484,7 +7486,7 @@ def start(argv):
     os.environ["PATH"] = os.pathsep.join([os.environ.get("PATH") or os.defpath, str(HOME / ".local/bin"), "/opt/homebrew/bin",
                                           "/usr/local/bin"])  # behind the caller's own: a program the system starts has none of them (an empty PATH would put the current folder first)
     if verb == "workspaces" and not args:
-        print(json.dumps({"file": str(backend.WORKSPACES), "driver": backend.configured(), "workspaces": [
+        print(json.dumps({"file": str(backend.WORKSPACES), "driver": backend.configured(), "launchMode": launch_mode(None), "workspaces": [
             {"name": name, "target": w["target"] or None, "folders": w["folders"]}
             for name, w in backend.workspaces(say).items()]}))
         return 0
