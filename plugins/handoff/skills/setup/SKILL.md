@@ -317,7 +317,8 @@ session then has a message to relay and act on.
 
 Six keys of `handoff.conf` are run as a command: `notify` by the tick ("Reminders" above),
 `rung_cmd` and `account_cmd` by `flowkit-launch` when the user types it and by `flowkit-start`
-when a program of theirs calls it, `tmux_cmd` by `flowkit-start tmux` (the plugin README's
+when a program of theirs calls it, `tmux_cmd` by `flowkit-start tmux` without `--fresh` (only a user with a restore of their
+own needs it: without the line flowkit starts an empty tmux server itself; the plugin README's
 "Starting a session by hand" and "Starting from a program"), and `away_cmd` and `back_cmd` by
 `away` when it sets the away flag and by `back` (its "The flag files and `flowkit-away`: the
 seam"). The last five are the user's own to write: `handoff.py conf` refuses them, and this skill

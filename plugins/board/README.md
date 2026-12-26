@@ -99,7 +99,8 @@ are. It changes no state and no count.
   watches, and, while sessions from before the restart are missing or a restore runs, a RESTORE
   line under CAPACITY: how many are missing (new in 0.19.0, by role once every one's is known:
   `3 sessions from before the restart missing (1 coordinator, 2 slices)`), how many in a tmux pane
-  (and tried), whether `flowkit-capacity restore` can bring them back, and the last restore's run
+  (and tried), whether `flowkit-capacity restore` can bring them back (new in 0.34.0, `--beside` with it for those put
+  aside when tmux was started empty), and the last restore's run
   (new in 0.19.0, after one since the boot that declined, `restore_cmd declined at 10:02: <what it said>`
   in place of the last two). New in 0.19.0, while `handoff`'s hold after a restart holds the queue (0.41.0),
   the CAPACITY line says `restart hold until 10:15: 2 sessions from before the restart not back`,
@@ -456,12 +457,12 @@ session, an idle one with a cron included. The board itself keeps such a session
 cards and lists, and its card's state does not change.
 
 New in 0.14.0, and not yet stable: `restore`, from `capacity/running.json` and
-`capacity/restore.json` (`handoff` 0.37.0, its README's "After a restart"). `before` is `{at}`, when the
-last pass before the boot ran, or `null`; `missing` the sessions that ran before the boot and are
+`capacity/restore.json` (`handoff` 0.37.0, its README's "After a restart"). `before` is `{at, prepared}`, when the
+last pass before the boot ran and, new in 0.34.0, whether that restart was got ready for (below), or `null`; `missing` the sessions that ran before the boot and are
 not back: not seen since, not live now (by id, else the same name and folder), of no recorded
-close (a story file's `Session: <id>` line) and within 24 hours of the boot; each `id`, `name` (else
+close (a story file's `Session: <id>` line) and within 24 hours of the boot (new in 0.34.0, or of an empty start since, below); each `id`, `name` (else
 its folder, else the start of its id), `cwd`, `pane` (`null` for none), `restorable` (a tmux pane
-was recorded), `tried` (the last restore of this boot did not bring it back) and, new in 0.19.0,
+was recorded), `tried` (the last restore of this boot did not bring it back), new in 0.34.0 `aside` (below) and, new in 0.19.0,
 `role` (`coordinator`, `slice`, `reporter` or `one-off`, as `handoff` worked it out when it turned
 the file; `null` before the boot's first pass and in a file of `handoff` 0.37.0) and `story` (a
 slice's story, else `null`). `command` is whether `capacity.conf` names a `restore_cmd`, and `run`
@@ -488,6 +489,13 @@ until somebody types `/login` in it, or in another session of that login) or `nu
 known, in a run of another boot too. They are as the run ended, nobody back while it is at work, but for a
 `login` that was `out`: `handoff`'s tick asks it again once a minute. `missing` is live: count by it who is
 back, since one may come after the run ended.
+
+New in 0.34.0, with `handoff` 0.59.0 and not yet stable, two keys for a program that offers to bring the sessions back or to
+start with none. `before.prepared` is `true` when you had got ready for that restart, so `handoff`'s tick brings them back by
+itself within 15 minutes of its first pass, where `command` is `true` (wait for `run` before you offer anything), `false` when you had not, and `null` while nobody can say: the tick's first
+pass of the boot has not run yet, or a `handoff` before 0.57.0 wrote the file. `aside` on each of `missing` is `true` for a session
+put aside when flowkit started an empty tmux server after the restart: it is looked for until 24 hours after that start,
+and `flowkit-capacity restore --beside` alone brings it back; `false` for every other, which a plain `restore` brings.
 
 New in 0.16.0, and not yet stable: `todoWalk`, the walkthrough of the To Do list that `handoff`'s
 `flowkit-start todo-walk` started last (0.39.0, its README's "Walk Me Through: `flowkit-start
