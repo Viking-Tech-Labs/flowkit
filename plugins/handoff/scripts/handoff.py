@@ -331,7 +331,7 @@ COMMANDS = {  # the keys of handoff.conf whose value is run as a command, and wh
     "notify": "the tick runs it for a reminder nothing else carried",
     "rung_cmd": "flowkit-launch runs it when you type it, flowkit-start when a program calls it",
     "account_cmd": "flowkit-launch runs it when you type it, flowkit-start when a program calls it",
-    "tmux_cmd": "flowkit-start tmux runs it when a program calls it and no tmux server runs",
+    "tmux_cmd": "flowkit-start tmux runs it when a program calls it without --fresh and no tmux server runs",
     "away_cmd": "away runs it when it sets the away flag: /handoff:away, flowkit-away away, an app that calls it",
     "back_cmd": "back runs it: /handoff:back, flowkit-away back, an app that calls it",
 }
