@@ -2487,10 +2487,10 @@ test('the restore lists who ran before the boot and is missing: not back, not li
   const tried = { ...RUN, sessions: [{ id: UUID(1), tried: true }] }
   const said = restoreOf(JSON.stringify(BEFORE), JSON.stringify(tried), live, new Set(closed), NOW, booted, alive)
   expect(said).toEqual({
-    before: { at: NOW - 2 * HOUR },
+    before: { at: NOW - 2 * HOUR, prepared: null },
     missing: [
-      { id: UUID(1), name: 'a-s1', cwd: '/w/app', pane: '%1', restorable: true, tried: true, role: null, story: null },
-      { id: UUID(2), name: 'notes', cwd: '/w/notes/', pane: null, restorable: false, tried: false, role: null, story: null },
+      { id: UUID(1), name: 'a-s1', cwd: '/w/app', pane: '%1', restorable: true, tried: true, aside: false, role: null, story: null },
+      { id: UUID(2), name: 'notes', cwd: '/w/notes/', pane: null, restorable: false, tried: false, aside: false, role: null, story: null },
     ],
     command: true,
     // a restore.json of a handoff before 0.57.0 says neither who asked nor of any login
@@ -2511,6 +2511,8 @@ test('the restore lists who ran before the boot and is missing: not back, not li
   // a run of another boot tried nobody of this one
   const other = restoreOf(JSON.stringify(BEFORE), JSON.stringify({ ...tried, bootId: 'boot-1' }), live, new Set(closed), NOW, booted, alive)
   expect(other?.missing.map(s => s.tried)).toEqual([false, false])
+  const prepared = (v: unknown) => restoreOf(JSON.stringify({ ...BEFORE, before: { ...BEFORE.before, prepared: v } }), undefined, live, new Set(), NOW, booted, alive)?.before?.prepared
+  expect([prepared(true), prepared(false), prepared(undefined)]).toEqual([true, false, null])
   // without restore_cmd
   const bare = restoreOf(JSON.stringify({ ...BEFORE, command: false }), undefined, live, new Set(closed), NOW, booted, alive)
   expect([bare?.run, restoreLine(bare as NonNullable<typeof bare>)]).toEqual([null, '2 sessions from before the restart missing · 1 in a tmux pane · no restore_cmd in capacity.conf'])
@@ -2523,19 +2525,24 @@ test('a running.json written before the boot is turned as the pass would turn it
     at: booted / 1000 - 60,
     running: [{ id: UUID(7), name: 'g-s1', cwd: '/w/app', pid: 17, pane: '%7' }],
     gone: [{ id: UUID(8), name: 'h-s1', cwd: '/w/app', pid: 18, pane: '%8', seen: booted / 1000 - 300 }],
-    before: { ...BEFORE.before, turned: booted / 1000 - 7200, sessions: BEFORE.before.sessions.map(s => ({ ...s, role: 'slice', story: 'w' })) },
+    before: {
+      ...BEFORE.before,
+      turned: booted / 1000 - 7200,
+      prepared: true, // of the boot before this one
+      sessions: BEFORE.before.sessions.map(s => ({ ...s, role: 'slice', story: 'w', ...(s.name === 'a-s1' ? { aside: true } : {}) })),
+    },
   }
   const running = { ...RUN, state: 'running', result: null, ended: null, started: NOW / 1000 - 30 }
   const said = restoreOf(JSON.stringify(written), JSON.stringify({ ...running, started: booted / 1000 - 120, sessions: [{ id: UUID(7), tried: true }] }), AGENTS, new Set(), NOW, booted, () => true)
   // the last pass's running and gone, then the old before not back and still looked for (c-s1 was back, e-s1 is past)
-  expect(said?.before).toEqual({ at: booted - 60_000 })
-  expect(said?.missing.map(s => [s.name, s.tried])).toEqual([
-    ['g-s1', false],
-    ['h-s1', false],
-    ['a-s1', false],
-    ['notes', false],
-    ['d-s1', false],
-    ['f-s1', false],
+  expect(said?.before).toEqual({ at: booted - 60_000, prepared: null })
+  expect(said?.missing.map(s => [s.name, s.tried, s.aside])).toEqual([
+    ['g-s1', false, false],
+    ['h-s1', false, false],
+    ['a-s1', false, true],
+    ['notes', false, false],
+    ['d-s1', false, false],
+    ['f-s1', false, false],
   ])
   // begun before this boot: its worker is gone whatever its pid
   expect({ ...said?.run, sessions: [] }).toEqual({ state: 'done', started: booted - 120_000, ended: null, result: null, said: null, by: null, sessions: [] })
@@ -2560,10 +2567,10 @@ test('running.json and restore.json as handoff writes them (running, restore): o
   const closed = new Set(['00000000-0000-4000-8000-000000000004'])
   const said = restoreOf(running, JSON.stringify(restoreFile), [coord], closed, now, runningFile.boot * 1000, () => false)
   expect(said).toEqual({
-    before: { at: runningFile.before.at * 1000 },
+    before: { at: runningFile.before.at * 1000, prepared: true },
     missing: [
-      { id: '00000000-0000-4000-8000-000000000001', name: 'a-s1', cwd: '/Users/me/repo', pane: 'main:@1.%1', restorable: true, tried: false, role: 'slice', story: 'a' },
-      { id: '00000000-0000-4000-8000-000000000002', name: 'b-s1', cwd: '/Users/me/notes', pane: 'main:@1.%2', restorable: true, tried: true, role: 'slice', story: 'b' },
+      { id: '00000000-0000-4000-8000-000000000001', name: 'a-s1', cwd: '/Users/me/repo', pane: 'main:@1.%1', restorable: true, tried: false, aside: true, role: 'slice', story: 'a' },
+      { id: '00000000-0000-4000-8000-000000000002', name: 'b-s1', cwd: '/Users/me/notes', pane: 'main:@1.%2', restorable: true, tried: true, aside: true, role: 'slice', story: 'b' },
     ],
     command: true,
     run: {
@@ -2580,7 +2587,7 @@ test('running.json and restore.json as handoff writes them (running, restore): o
     },
     hold: null,
   })
-  expect(restoreLine(said as NonNullable<typeof said>)).toMatch(/^2 sessions from before the restart missing \(2 slices\) · 2 in a tmux pane \(1 tried\) · /)
+  expect(restoreLine(said as NonNullable<typeof said>)).toMatch(/^2 sessions from before the restart missing \(2 slices\) · 2 in a tmux pane \(1 tried\) · `flowkit-capacity restore --beside` brings them back · /)
   // one started afresh in its place runs as another id; of a run in another boot nobody asks the login any more
   const [away, back] = restoreFile.sessions
   const afresh = restoreOf(running, JSON.stringify({ ...restoreFile, sessions: [away, { ...back, as: 'n1' }] }), [coord], closed, now, runningFile.boot * 1000, () => false)
@@ -2647,10 +2654,10 @@ test('after a restart launches wait for the sessions from before it until they a
 })
 
 test('the RESTORE line counts the missing by role once every role is known, and says what a restore_cmd that declined said', () => {
-  const session = { cwd: '/w/app', pane: '%1', restorable: true, tried: false, story: null }
+  const session = { cwd: '/w/app', pane: '%1', restorable: true, tried: false, aside: false, story: null }
   const missing = (...roles: (string | null)[]) => roles.map((role, n) => ({ ...session, id: UUID(n), name: `s${n}`, role }))
   const line = (roles: (string | null)[], run: RestoreRun | null = null, booted?: number) =>
-    restoreLine({ before: { at: NOW - HOUR }, missing: missing(...roles), command: true, run, hold: null }, booted)
+    restoreLine({ before: { at: NOW - HOUR, prepared: false }, missing: missing(...roles), command: true, run, hold: null }, booted)
   expect(line(['slice', 'coordinator', 'slice'])).toBe('3 sessions from before the restart missing (1 coordinator, 2 slices) · 3 in a tmux pane · `flowkit-capacity restore` brings them back')
   expect(line(['one-off', 'reporter', 'one-off', 'slice'])).toMatch(/^4 sessions from before the restart missing \(1 slice, 1 reporter, 2 one-offs\) · /)
   expect(line(['slice', null])).toMatch(/^2 sessions from before the restart missing · /)
@@ -2664,6 +2671,19 @@ test('the RESTORE line counts the missing by role once every role is known, and 
   expect(line(['slice'], declined, NOW - MIN)).toBe(
     `1 session from before the restart missing (1 slice) · 1 in a tmux pane · \`flowkit-capacity restore\` brings them back · last restore ${at(NOW / 1000 - 120)} declined`,
   )
+})
+
+test('the RESTORE line names `restore --beside` for the sessions put aside when tmux started empty', () => {
+  const session = (n: number, isAside: boolean, isInPane = true) => ({
+    id: UUID(n), name: `s${n}`, cwd: '/w/app', pane: isInPane ? '%1' : null, restorable: isInPane, tried: false, aside: isAside, role: null, story: null,
+  })
+  const hint = (command: boolean, ...missing: ReturnType<typeof session>[]) =>
+    restoreLine({ before: { at: NOW - HOUR, prepared: false }, missing, command, run: null, hold: null }).split(' · ')[2]
+  expect(hint(true, session(1, true), session(2, true))).toBe('`flowkit-capacity restore --beside` brings them back')
+  expect(hint(true, session(1, true), session(2, false), session(3, false))).toBe('`flowkit-capacity restore` brings back 2, with `--beside` the 1 put aside too')
+  // one that ran in no pane comes back by neither
+  expect(hint(true, session(1, true, false), session(2, false))).toBe('`flowkit-capacity restore` brings them back')
+  expect(hint(false, session(1, true))).toBe('no restore_cmd in capacity.conf')
 })
 
 test("a session's limit is the retry record of its live process, as handoff wrote it (limit-records)", () => {

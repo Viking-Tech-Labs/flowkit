@@ -1568,7 +1568,8 @@
   },
   "restore": {
     "before": {
-      "at": 1786698900000
+      "at": 1786698900000,
+      "prepared": true
     },
     "missing": [
       {
@@ -1578,6 +1579,7 @@
         "pane": "main:@1.%2",
         "restorable": true,
         "tried": true,
+        "aside": true,
         "role": "slice",
         "story": "b"
       }

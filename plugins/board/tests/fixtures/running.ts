@@ -3,8 +3,9 @@
 // and checks its version and shape against a real pass; test_backend.py reads it with backend.watches().
 // coord-1 runs again in this boot, busy with only a Monitor; before the boot a-s1 ran in a tmux pane and is
 // missing, b-s1 was tried by the last restore (restore.ts), and d-s1's close is recorded. The boot's first pass
-// turned the file (`before.turned`) a minute after the boot, and gave each its role: three slices and coord-1. Nobody
-// had got ready for that restart (`before.prepared`).
+// turned the file (`before.turned`) a minute after the boot, and gave each its role: three slices and coord-1. The
+// user had got ready for that restart (`before.prepared`), and tmux was started empty after the restore
+// (`aside`, looked for a day from then).
 export default {
   "version": 1,
   "at": 1786700000.0,
@@ -46,7 +47,7 @@ export default {
   "before": {
     "at": 1786698900.0,
     "turned": 1786699060.0,
-    "prepared": false,
+    "prepared": true,
     "sessions": [
       {
         "id": "00000000-0000-4000-8000-000000000001",
@@ -55,10 +56,11 @@ export default {
         "pid": 701,
         "pane": "main:@1.%1",
         "seen": 1786698900.0,
-        "until": 1786785400.0,
+        "until": 1786786300.0,
         "carried": false,
         "role": "slice",
-        "story": "a"
+        "story": "a",
+        "aside": true
       },
       {
         "id": "00000000-0000-4000-8000-000000000002",
@@ -67,10 +69,11 @@ export default {
         "pid": 702,
         "pane": "main:@1.%2",
         "seen": 1786698900.0,
-        "until": 1786785400.0,
+        "until": 1786786300.0,
         "carried": false,
         "role": "slice",
-        "story": "b"
+        "story": "b",
+        "aside": true
       },
       {
         "id": "00000000-0000-4000-8000-000000000003",
@@ -91,10 +94,11 @@ export default {
         "pid": 704,
         "pane": "main:@1.%4",
         "seen": 1786698900.0,
-        "until": 1786785400.0,
+        "until": 1786786300.0,
         "carried": false,
         "role": "slice",
-        "story": "d"
+        "story": "d",
+        "aside": true
       }
     ]
   },

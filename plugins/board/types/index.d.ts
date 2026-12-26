@@ -156,7 +156,9 @@ export type Parked = { story: string; line: string; pane?: string; since?: numbe
 
 // The sessions from before the machine last booted that are missing, and the last run of `flowkit-capacity
 // restore` (handoff's capacity/running.json and capacity/restore.json), and until when launches wait for them
-// (`hold`, capacity.py's boot_hold, also capacity/restart-hold-off); times in epoch milliseconds.
+// (`hold`, capacity.py's boot_hold, also capacity/restart-hold-off); times in epoch milliseconds. `aside`: put aside when
+// tmux started empty, so only `restore --beside` brings it back. `prepared`: the user had got ready for the restart, null
+// while no pass of handoff's has turned running.json since the boot, or an older one wrote it.
 export type RestoreSession = {
   id: string
   name: string
@@ -164,6 +166,7 @@ export type RestoreSession = {
   pane: string | null
   restorable: boolean
   tried: boolean
+  aside: boolean
   role: string | null
   story: string | null
 }
@@ -179,7 +182,7 @@ export type RestoreRun = {
   sessions: { id: string; name: string; role: string | null; story: string | null; back: boolean; as: string | null; login: string | null }[]
 }
 export type Restore = {
-  before: { at: number | null } | null
+  before: { at: number | null; prepared: boolean | null } | null
   missing: RestoreSession[]
   command: boolean
   run: RestoreRun | null
