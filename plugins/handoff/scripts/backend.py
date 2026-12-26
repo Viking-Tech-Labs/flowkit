@@ -167,6 +167,7 @@ PLANNED = "FLOWKIT_PLANNED_WORKSPACE"  # lines read after workspaces.conf's: the
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]*$")  # a workspace's name
 SETTLING = 120  # seconds from a tmux server's start in which whatever restores its sessions may still be at work
 RESTORED = "@flowkit_restored"  # the tmux server option a restore sets, to anything, once it is over
+FIRST = "@flowkit_first"  # the option of the session a tmux server that flowkit started itself began with (server_line)
 WAITS = ("restore", "server")  # what a launch waits for, nothing made: a server that settles, a server at all
 WAITING = STATE.parent / "waiting"  # <name>.json: a session a close left for the user to start (`handoff.py record` writes it)
 TAGS = ("FLOWKIT_WORKSPACE", "FLOWKIT_ROLE")  # what flowkit-launch hands its own session, and no session it starts inherits
@@ -232,9 +233,10 @@ def server_line(sock, sess):
     the session `sess` alone in it. The same call sets its RESTORED option, since nothing restores
     sessions into it and no launch need wait for that: but not where the user's tmux.conf, read by
     then, has tmux-continuum restore at a server's start, nor where another start was first, so that
-    the server has another session too."""
+    the server has another session too. There a launch into `sess` waits as one into a session still
+    to be made does (Tmux.absent), which the session's FIRST option says."""
     empty = "#{&&:#{==:#{S:x},x},#{!=:#{@continuum-restore},on}}"  # `#{S:x}`: an x for each session
-    return ["tmux", "-L", sock, "new-session", "-d", "-s", sess,
+    return ["tmux", "-L", sock, "new-session", "-d", "-s", sess, ";", "set-option", "-t", only(sess), FIRST, "1",
             ";", "if-shell", "-F", empty, f"set-option -g {RESTORED} {int(time.time())}"]
 
 
@@ -1381,19 +1383,22 @@ class Tmux(Backend):
         """The session a target names, on the server tmux() reaches. One that is not there is made
         by open(), but only on a server that has settled: started SETTLING ago or longer, or with
         its RESTORED option set. Until then whatever restores the server's sessions may still be
-        at work, and a session made under it can end that restore. With no server the launch
-        waits too: flowkit starts none."""
+        at work, and a session made under it can end that restore. So can a launch into the session
+        a server that flowkit started itself began with (FIRST, server_line()): it waits the same
+        way. With no server the launch waits too: a launch starts none."""
         sock, _, sess = target.partition("/")
-        if not tmux("has-session", "-t", only(sess)).returncode:
+        there = not tmux("has-session", "-t", only(sess)).returncode
+        if there and not tmux("show-options", "-qv", "-t", only(sess), FIRST).stdout.strip():
             return "", ""
         born = tmux("display-message", "-p", "#{start_time}")
         if born.returncode:
             return "server", f"no tmux server '{sock}' runs: start tmux, and the launch goes to its session '{sess}'"
         born = born.stdout.strip()
         if born.isdigit() and time.time() - int(born) >= SETTLING or tmux("show-options", "-gqv", RESTORED).stdout.strip():
-            return "session", ""
+            return ("", "") if there else ("session", "")
         return "restore", (f"tmux server '{sock}' started under {SETTLING // 60} minutes ago and may still be restoring its "
-                           f"sessions: session '{sess}' is made once it has settled")
+                           f"sessions: " + (f"a launch goes into session '{sess}'" if there else f"session '{sess}' is made")
+                           + " once it has settled")
 
     def beside(self, target):
         return target.partition("/")[0] + "/"

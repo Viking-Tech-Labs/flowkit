@@ -39,7 +39,7 @@ class Case(unittest.TestCase):
         (d / "bin").mkdir()
         self.stub("tmux", f'echo "tmux $*" >> {d}/calls\n[ "$1" = -L ] && shift 2\n[ "$1" = -N ] && shift\n'
                           f'[ -f {d}/noserver ] && exit 1\ncase "$1" in\n'
-                          f"has-session) [ -f {d}/nosession ] && exit 1;;\nshow-options) cat {d}/marker;;\n"
+                          f"has-session) [ -f {d}/nosession ] && exit 1;;\nshow-options) case \"$*\" in *@flowkit_first) cat {d}/first;; *) cat {d}/marker;; esac;;\n"
                           f"new-session) [ -f {d}/refuse ] && exit 1; rm -f {d}/nosession; echo @9;;\n"
                           f"list-panes) cat {d}/panes;;\ncapture-pane) cat {d}/screen;;\ndisplay-message) cat {d}/story;;\n"
                           f"list-windows) [ -f {d}/nosession ] && exit 1; cat {d}/windows;;\n"
@@ -48,7 +48,7 @@ class Case(unittest.TestCase):
         self.stub("claude", f'case "$1" in\nagents) echo "claude $*" >> {d}/calls; cat {d}/agents.json;;\n'
                             f'stop) echo "claude $*" >> {d}/calls; [ -f {d}/stopped.json ] && mv {d}/stopped.json {d}/agents.json;;\n'
                             f'*) echo "claude $* (in $(pwd -P))" >> {d}/calls; [ -f {d}/refuse ] && exit 1;;\nesac\nexit 0\n')
-        for name in ("panes", "screen", "story", "clients", "ps", "windows", "marker"):
+        for name in ("panes", "screen", "story", "clients", "ps", "windows", "marker", "first"):
             (d / name).write_text("")
         self.agents([])
         self.env = {"PATH": f"{d / 'bin'}:/usr/bin:/bin"}
@@ -823,9 +823,18 @@ class Launching(Case):
         self.assertEqual((self.b.only("my.proj"), self.b.within("stud"), self.b.within("stud", "{end}")),
                          ("=my.proj:", "=stud:", "=stud:{end}"), "with the colon: tmux reads a bare `=my.proj` as a window and a pane")
         launch = self.asked()
-        self.assertEqual((self.t.absent("srv/main"), self.calls()), (("", ""), ["tmux has-session -t =main:"]))
+        self.assertEqual((self.t.absent("srv/main"), self.calls()),
+                         (("", ""), ["tmux has-session -t =main:", "tmux show-options -qv -t =main: @flowkit_first"]))
         self.assertEqual((self.g.absent(""), self.t.beside("srv/main"), self.g.beside("")), (("", ""), "srv/", ""))
         self.assertFalse(self.t.plan(launch, []).make)
+        (self.tmp / "first").write_text("1\n")  # the session a server that flowkit started itself began with
+        (self.tmp / "story").write_text(f"{int(time.time()) - 5}\n")
+        self.assertEqual(self.t.absent("srv/main"), ("restore", "tmux server 'srv' started under 2 minutes ago and may still be "
+                                                     "restoring its sessions: a launch goes into session 'main' once it has settled"))
+        (self.tmp / "marker").write_text("1796000000\n")
+        self.assertEqual(self.t.absent("srv/main"), ("", ""), "nothing restores into a server that says so")
+        for name in ("first", "story", "marker"):
+            (self.tmp / name).write_text("")
         (self.tmp / "nosession").write_text("")
         plan = self.t.plan(launch, [])
         self.assertEqual((plan.make, plan.tab, plan.show(launch)[0]), (True, "st", ("tab", "new tab st in a new tmux session main")))
