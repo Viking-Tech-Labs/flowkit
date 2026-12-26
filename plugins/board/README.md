@@ -492,7 +492,7 @@ back, since one may come after the run ended.
 
 New in 0.34.0, with `handoff` 0.59.0 and not yet stable, two keys for a program that offers to bring the sessions back or to
 start with none. `before.prepared` is `true` when you had got ready for that restart, so `handoff`'s tick brings them back by
-itself within 15 minutes of its first pass, where `command` is `true` (wait for `run` before you offer anything), `false` when you had not, and `null` while nobody can say: the tick's first
+itself within 15 minutes of its first pass, where `command` is `true` (wait for `run` before you offer anything; no run comes where every missing session with a `pane` is `aside`, since that run leaves those alone), `false` when you had not, and `null` while nobody can say: the tick's first
 pass of the boot has not run yet, or a `handoff` before 0.57.0 wrote the file. `aside` on each of `missing` is `true` for a session
 put aside when flowkit started an empty tmux server after the restart: it is looked for until 24 hours after that start,
 and `flowkit-capacity restore --beside` alone brings it back; `false` for every other, which a plain `restore` brings.
