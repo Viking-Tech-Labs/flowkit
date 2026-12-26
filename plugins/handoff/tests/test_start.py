@@ -1612,6 +1612,13 @@ class Tmux(Case):
             self.assertEqual((code, answer["refused"], answer["new"]["written"], listed.exists()), (1, "server", False, False), err)
             self.assertNotEqual(self.tmux("list-sessions").returncode, 0, "none was started")
         self.line("")
+        (self.tmp / ".claude" / "capacity").mkdir()
+        with (self.tmp / ".claude" / "capacity" / "restore.lock").open("w") as held:  # a restore is at work
+            fcntl.flock(held, fcntl.LOCK_EX)
+            code, answer, err = self.start(*call)
+            self.assertEqual((code, answer["refused"], answer["driver"], answer["new"]["written"], listed.exists()),
+                             (1, "lock", "tmux", False, False), err)
+            self.assertTrue(answer["text"].endswith(": nothing was written"), answer["text"])
         code, answer, err = self.start(*call)
         self.assertEqual((code, answer["result"], answer["name"], answer["session"]["backend"], answer["new"]["created"], answer["new"]["written"]),
                          (0, "started", "web-coord", "tmux", True, True), err)
