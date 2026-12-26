@@ -146,7 +146,12 @@ class Workspaces(Case):
         code, answer, err = self.start("workspaces")
         self.assertEqual((code, err), (0, ""))
         self.assertEqual([w["name"] for w in answer["workspaces"]], ["default", "shop", "notes"], "default first, then as listed")
-        self.golden("workspaces.json", answer)
+        self.assertIsNone(answer["launchMode"], "no permission mode is set anywhere")
+        settings = self.tmp / ".claude" / "settings.json"
+        settings.write_text('{"permissions": {"defaultMode": "plan"}}')
+        self.assertEqual(self.start("workspaces")[1]["launchMode"], "plan")
+        self.conf.write_text("driver=background\npermission_mode=acceptEdits\n")
+        self.golden("workspaces.json", self.start("workspaces")[1])
         (self.config / "workspaces.conf").write_text("[Shop]\nfolder = relative\n")
         code, answer, err = self.start("workspaces")
         self.assertEqual((code, answer["workspaces"]), (0, [{"name": "default", "target": None, "folders": []}]))
@@ -160,7 +165,7 @@ class Workspaces(Case):
         code, out, err = self.run_it(START, "--help")
         self.assertEqual((code, err), (0, ""))
         for word in ("flowkit-start workspaces", "flowkit-start coord <workspace>", "flowkit-start session <workspace>", "--confirm",
-                     "flowkit-start waiting", "flowkit-start found", "flowkit-start next <name>", "flowkit-start tmux <workspace> [--fresh]", "tmux_cmd=",
+                     "flowkit-start waiting", "flowkit-start found", "flowkit-start next <name>", "flowkit-start tmux <workspace> [--fresh]", "tmux_cmd=", "launchMode",
                      "flowkit-start new <name> --folder <path>", "--take <session>", "--story <slug>…",
                      "flowkit-start discard (<name> [--story <slug>] | --story <slug>) [--why <text>]",
                      "flowkit-start todo-walk [<workspace>] [--repo <folder>] [--order <task>[,<task>…]]",
