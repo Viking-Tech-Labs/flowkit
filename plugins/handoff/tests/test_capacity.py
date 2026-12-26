@@ -5387,7 +5387,96 @@ class Capacity(unittest.TestCase):
         os.environ.update({"FLOWKIT_CAPACITY_BOOT": str(T + 600), "FLOWKIT_CAPACITY_BOOT_ID": "boot-2"})
         return again, seen
 
-    GIVEN = ("CLAUDECODE", "FLOWKIT_OWN_COMMAND", "FLOWKIT_ROLE", "FLOWKIT_TARGET", "FLOWKIT_CAPACITY_NOW", "XDG_CONFIG_HOME", "LANG")
+    GIVEN = ("CLAUDECODE", "FLOWKIT_OWN_COMMAND", "FLOWKIT_ROLE", "FLOWKIT_TARGET", "FLOWKIT_CAPACITY_NOW", "FLOWKIT_RESTORE_IDS",
+             "XDG_CONFIG_HOME", "LANG")
+
+    def aside_world(self, **more):
+        """restore_world() once flowkit started an empty tmux server in boot-2, at T + 3600: slice-1 and work-1 are put aside."""
+        rows, seen = self.restore_world(**more)
+        capacity.pass_running(rows, T + 700)
+        capacity.put_aside(T + 3600)
+        return rows, seen
+
+    def test_the_sessions_put_aside_are_looked_for_until_a_day_after_the_empty_start(self):
+        rows, _ = self.restore_world()
+        capacity.pass_running(rows, T + 700)
+        self.assertEqual(capacity.boot_hold(rows, T + 800)["names"], ["slice-1", "work-1"])
+        capacity.put_aside(T + 790)
+        self.assertEqual(capacity.boot_hold(rows, T + 800)["names"], ["slice-1", "work-1"], "the hold after the boot stands as it stood")
+        capacity.put_aside(T + 3600)
+
+        def looked(t):
+            return [s["name"] for s in capacity.missing(capacity.running_now(rows, t), rows, t)]
+        self.assertEqual(looked(T + 600 + 24 * 3600 + 60), ["slice-1", "work-1"], "a day after the boot")
+        self.assertEqual((looked(T + 3600 + 23 * 3600), looked(T + 3600 + 25 * 3600)), (["slice-1", "work-1"], []))
+        sessions = capacity.read_running()["before"]["sessions"]
+        self.assertEqual({s["name"]: s.get("aside", False) for s in sessions},
+                         {"coord-1": False, "slice-1": True, "work-1": True, "deep-1": False, "idle-1": False}, "nobody who is back")
+        capacity.put_aside(T + 3600 + 25 * 3600)
+        self.assertEqual(capacity.read_running()["before"]["sessions"], sessions, "a later empty start revives nobody given up")
+
+    def test_an_empty_start_before_the_boot_s_first_pass_turns_the_file_and_one_with_no_file_writes_none(self):
+        self.restore_world()
+        capacity.put_aside(T + 700)
+        data = capacity.read_running()
+        self.assertEqual((data["bootId"], data["before"]["turned"], {s["aside"] for s in data["before"]["sessions"]}), ("boot-2", T + 700, {True}))
+        capacity.running_path().unlink()
+        capacity.put_aside(T + 710)
+        self.assertFalse(capacity.running_path().exists())
+
+    def test_a_plain_restore_leaves_the_sessions_put_aside_alone_and_says_how_they_come_back(self):
+        rows, seen = self.aside_world()
+        out = self.cli("restore", at=T + 4000)
+        self.assertEqual((out.returncode, out.stdout.splitlines()), (0, [
+            "Restore: nothing to bring back", "put aside when tmux started empty, `restore --beside` brings them back: slice-1, work-1"]), out.stderr)
+        self.assertEqual((seen.exists(), capacity.read_restore()), (False, {}), "nothing ran")
+
+    def test_a_restart_in_the_day_after_brings_back_the_day_s_own_sessions_and_tries_nobody_put_aside(self):
+        rows, _ = self.aside_world()
+        new = {**self.world[1], "sessionId": sid("e"), "name": "fresh-1"}
+        self.record(new["pid"], sid("e"), "busy", 53002)
+        capacity.pass_running([new], T + 30000)
+        self.agents([])
+        (self.tmp / "after.json").write_text(json.dumps([new]))
+        with self.booting(3, T + 30600):
+            self.at(T + 30700)
+            capacity.pass_running([], T + 30700)
+            self.assertEqual(capacity.boot_hold([], T + 30710)["names"], ["fresh-1"], "launches wait for nobody put aside")
+            code, done = capacity.restore([], by="prepared")
+            self.assertEqual((code, done["result"], [(s["name"], s["aside"]) for s in done["sessions"]]), (0, "done", [("fresh-1", False)]))
+            looked = capacity.missing(capacity.running_now([new], T + 40000), [new], T + 40000)
+            self.assertEqual([(s["name"], s["aside"], s["tried"]) for s in looked], [("slice-1", True, False), ("work-1", True, False)])
+
+    @unittest.skipUnless(shutil.which("tmux"), "needs tmux")
+    def test_restore_beside_hands_the_command_their_ids_over_a_server_that_runs(self):
+        """A stand-in for a restore_cmd that knows the ids: a window of its own for each, in the server that runs; without
+        them it exits 75, as one that does not know them does there."""
+        rows, _ = self.aside_world(back=("slice-1", "work-1"))
+        os.environ["TMUX_TMPDIR"] = str(self.tmp)
+        self.addCleanup(os.environ.pop, "TMUX_TMPDIR", None)
+        tmux = lambda *a: subprocess.run(["tmux", "-L", "beside", *a], capture_output=True, text=True).stdout
+        self.addCleanup(tmux, "kill-server")
+        tmux("-f", "/dev/null", "new-session", "-d", "-s", "main", "-n", "new")
+        script = self.tmp / "restore.sh"
+        script.write_text("#!/bin/sh\ntmux -L beside has-session && [ -z \"$FLOWKIT_RESTORE_IDS\" ] && echo a server runs already && exit 75\n"
+                          "for id in $FLOWKIT_RESTORE_IDS; do tmux -L beside new-window -d -t main: -n \"$id\"; done\n"
+                          f"cp {self.tmp / 'after.json'} {self.tmp / 'agents.json'}\n")
+        out = self.cli("restore", "--beside", "--json", at=T + 3600 + 23 * 3600)
+        data = json.loads(out.stdout)
+        self.assertEqual((out.returncode, data["result"], data["by"], [(s["name"], s["aside"], bool(s["status"])) for s in data["sessions"]]),
+                         (0, "done", "press", [("slice-1", True, True), ("work-1", True, True)]), out.stderr)
+        self.assertEqual(tmux("list-windows", "-t", "main:", "-F", "#{window_name}").split(), ["new", sid("5"), sid("6")])
+
+    def test_restore_beside_with_a_command_that_does_not_know_the_ids_is_declined_and_tries_nobody(self):
+        rows, _ = self.aside_world()
+        (self.tmp / "restore.sh").write_text("#!/bin/sh\necho a tmux server runs already\nexit 75\n")
+        out = self.cli("restore", "--beside", at=T + 4000)
+        self.assertEqual((out.returncode, out.stdout.splitlines()[:3]), (capacity.RESTORE_DECLINED, [
+            "Restore: declined: a tmux server runs already", "not restored: slice-1, work-1", "restore_cmd: exit 75"]), out.stderr)
+        looked = capacity.missing(capacity.running_now(rows, T + 4100), rows, T + 4100)
+        self.assertEqual([(s["name"], s["aside"], s["tried"]) for s in looked], [("slice-1", True, False), ("work-1", True, False)])
+        out = self.cli("restore", "--beside", at=T + 3600 + 25 * 3600)
+        self.assertEqual((out.returncode, out.stdout), (0, "Restore: nothing to bring back\n"), "the day is over")
 
     def short(self, **times):
         """restore's times, cut short: run, quiet, most, look."""
@@ -5421,15 +5510,15 @@ class Capacity(unittest.TestCase):
             done = capacity.restore_run(capacity.load_config()["restore_cmd"], gone, run)
             took = time.monotonic() - started
         self.assertEqual(seen.read_text().split(), [str(Path.home()), str(Path.home() / ".local" / "bin"), "none", "none", "none",
-                                                    "none", "none", str(self.tmp / "xdg"), "xx_XX.UTF-8"],
+                                                    "none", "none", "none", str(self.tmp / "xdg"), "xx_XX.UTF-8"],
                          "from home, with nothing of the session that asked: a tmux server it starts hands it to every pane")
         self.assertGreaterEqual(took, 0.6, "work-1 never came: the wait went on until 0.6 s passed with none new")
         self.assertLess(took, 8)
         self.assertEqual((done["state"], done["result"], done["started"], done["ended"]), ("done", "partly", T + 700, T + 730))
         self.assertEqual(done["sessions"], [
-            {"id": sid("5"), "name": "slice-1", "cwd": "/w/app", "pane": "main:@1.%2", "restorable": True, "tried": False,
+            {"id": sid("5"), "name": "slice-1", "cwd": "/w/app", "pane": "main:@1.%2", "restorable": True, "aside": False, "tried": False,
              "role": "one-off", "story": None, "as": None, "status": "busy", "login": None},
-            {"id": sid("6"), "name": "work-1", "cwd": "/w/app", "pane": "main:@1.%3", "restorable": True, "tried": True,
+            {"id": sid("6"), "name": "work-1", "cwd": "/w/app", "pane": "main:@1.%3", "restorable": True, "aside": False, "tried": True,
              "role": "one-off", "story": None, "as": None, "status": None, "login": None}])
         self.assertEqual(done["ran"], {"code": 0, "why": "one pane was gone", "lines": ["restored 1 window"], "said": "restored 1 window"})
         board = fixture(RESTORE_FIXTURE)
