@@ -25,7 +25,7 @@ SPAWN = PLUGIN / "bin" / "flowkit-spawn"
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "start"
 SID = "0a1b2c3d-0000-4000-8000-00000000000d"
 LINK = "https://claude.ai/code/session_01AbCdEf"
-SERVER = "flowkit-test-start"  # a tmux server that never runs: nothing here starts one
+SERVER = "flowkit-test-start"  # a tmux server that never runs but where a test starts one, in its own TMUX_TMPDIR
 TABLE = """# My ladder
 
 ## Rung
@@ -82,6 +82,13 @@ elif args[:1] == ["logs"]:
     print("Remote Control: {LINK}")
 elif args[:1] == ["--version"]:
     print("2.1.0 (Claude Code)")
+elif "--name" in args and "--bg" not in args:  # in a pane, for as long as that is there
+    import os, time
+    rows = json.load(open(tmp + "/agents.json"))
+    rows.append({{"name": args[args.index("--name") + 1], "sessionId": {SID!r}, "pid": os.getpid(), "kind": "interactive"}})
+    open(tmp + "/agents.json", "w").write(json.dumps(rows))
+    print("Remote Control: {LINK}", flush=True)
+    time.sleep(60)
 elif args[:1] == ["--bg"]:
     open(tmp + "/calls", "a").write(json.dumps(args) + "\\n")
     rows = json.load(open(tmp + "/agents.json"))
@@ -153,7 +160,7 @@ class Workspaces(Case):
         code, out, err = self.run_it(START, "--help")
         self.assertEqual((code, err), (0, ""))
         for word in ("flowkit-start workspaces", "flowkit-start coord <workspace>", "flowkit-start session <workspace>", "--confirm",
-                     "flowkit-start waiting", "flowkit-start found", "flowkit-start next <name>", "flowkit-start tmux <workspace>", "tmux_cmd=",
+                     "flowkit-start waiting", "flowkit-start found", "flowkit-start next <name>", "flowkit-start tmux <workspace> [--fresh]", "tmux_cmd=",
                      "flowkit-start new <name> --folder <path>", "--take <session>", "--story <slug>…",
                      "flowkit-start discard (<name> [--story <slug>] | --story <slug>) [--why <text>]",
                      "flowkit-start todo-walk [<workspace>] [--repo <folder>] [--order <task>[,<task>…]]",
@@ -164,7 +171,7 @@ class Workspaces(Case):
         self.assertEqual(self.run_it(START)[0], 2)
         for args in (["nope"], ["coord"], ["coord", "shop", "a", "b"], ["coord", "shop", "--kind", "impl"], ["session", "shop"],
                      ["waiting", "st-s2"], ["next"], ["next", "a", "b"], ["next", "st-s2", "--repo", "x"], ["next", "../x"],
-                     ["tmux"], ["tmux", "shop", "--confirm", "opus/max"],
+                     ["tmux"], ["tmux", "shop", "--confirm", "opus/max"], ["coord", "shop", "--fresh"],
                      ["session", "shop", "--kind", "impl"], ["session", "shop", "--kind", "impl", "--single", "--story", "st"],
                      ["session", "shop", "--kind", "coord", "--single"], ["session", "shop", "--kind", "nope", "--single"],
                      ["coord", "shop", "--name", "shop-lead"], ["session", "shop", "--kind", "impl", "--single", "--name", ""],
@@ -661,7 +668,7 @@ class New(Case):
 
     @unittest.skipUnless(shutil.which("tmux"), "needs tmux")
     def test_with_tmux_its_target_is_a_tmux_session_of_its_own_and_no_server_writes_nothing(self):
-        self.conf.write_text("driver=tmux\n")
+        self.conf.write_text("driver=tmux\ntmux_cmd=true\n")  # a restore of the person's own: no server is started beside it
         alone = {"TMUX_TMPDIR": str(self.tmp)}  # `-L default` reaches no server of the machine's
         code, answer, err = self.start("new", "web", "--folder", str(self.web), "--dry-run", **alone)
         self.assertEqual((code, answer["new"]["target"], answer["plan"]["would"], answer["plan"]["waits"]),
@@ -1396,14 +1403,8 @@ class Tmux(Case):
         self.conf.write_text("driver=tmux\n" + (f"tmux_cmd={command}\n" if command else ""))
 
     def test_tmux_is_started_by_the_user_s_own_line_and_a_server_that_runs_is_left_alone(self):
-        self.line("")
-        code, answer, err = self.start("tmux", "shop")
-        self.assertEqual((code, answer["result"], answer["refused"], list(answer), list(answer["tmux"])),
-                         (2, "refused", "conf", KEYS + ["tmux"], TMUX), err)
-        self.assertIn("no `tmux_cmd=` line in ~/.config/flowkit/handoff.conf", answer["text"])
-        self.golden("refused-tmux-conf.json", answer)
-        self.line(self.LINE)
         code, answer, err = self.start("tmux", "shop", "--dry-run")
+        self.assertEqual((list(answer), list(answer["tmux"])), (KEYS + ["tmux"], TMUX))
         self.assertEqual((code, answer["result"], answer["plan"]["would"], answer["plan"]["target"], answer["tmux"]["command"]),
                          (0, "dry-run", "start", f"{SERVER}/shop", self.LINE), err)
         self.golden("tmux-dry-run.json", answer)
@@ -1468,6 +1469,119 @@ class Tmux(Case):
         code, answer, err = self.start("tmux", "shop", FLOWKIT_TARGET="other/one", TMUX="/nowhere/default,1,0")
         self.assertEqual((code, answer["result"]), (0, "started"), err)
         self.assertEqual(seen.read_text(), f"shop|{SERVER}|shop|none|none")
+
+    def test_without_a_line_of_the_user_s_flowkit_starts_an_empty_server_itself(self):
+        """From the home folder and with the environment a restore_cmd gets, marked as restored in the same call,
+        so that a launch goes into it at once."""
+        self.line("")
+        code, answer, err = self.start("tmux", "shop", "--dry-run")
+        self.assertEqual((code, answer["result"], answer["plan"]["would"], answer["plan"]["where"], answer["tmux"]["command"]),
+                         (0, "dry-run", "start", f"tmux -L {SERVER} new-session -d -s shop", None), err)
+        self.golden("tmux-own-dry-run.json", answer)
+        self.assertNotEqual(self.tmux("list-sessions").returncode, 0, "a dry run starts none")
+        code, answer, err = self.start("tmux", "shop", FLOWKIT_TARGET="other/one", TMUX="/nowhere/default,1,0", MINE="1", LANG="C.UTF-8")
+        self.assertEqual((code, answer["result"]), (0, "started"), err)
+        self.golden("tmux-own-started.json", answer)
+        given = dict(line.partition("=")[::2] for line in self.tmux("show-environment", "-g").stdout.splitlines())
+        self.assertEqual(([key for key in given if key == "MINE" or key.startswith("FLOWKIT_")], given["LANG"], given["CLAUDE_CONFIG_DIR"],
+                          given["PATH"].split(os.pathsep)[0]), ([], "C.UTF-8", str(self.tmp / ".claude"), str(self.tmp / ".local" / "bin")))
+        self.assertEqual(self.tmux("display-message", "-p", "-t", "=shop:", "#{session_path}").stdout.strip(), str(self.tmp))
+        code, answer, err = self.other()
+        self.assertEqual((code, answer["plan"]["would"], answer["plan"]["waits"]), (0, "start", None), err)
+        self.assertEqual(self.start("tmux", "shop")[1]["result"], "up")
+
+    def missing(self):
+        """A session that ran before the last boot and is looked for one hour more; a call that reads it as it is kept now."""
+        path, t = self.tmp / ".claude" / "capacity" / "running.json", time.time()
+        path.parent.mkdir()
+        self.env["FLOWKIT_CAPACITY_BOOT_ID"] = "boot-2"
+        path.write_text(json.dumps({
+            "version": 1, "at": t - 600, "bootId": "boot-2", "running": [], "gone": [], "back": {},
+            "before": {"at": t - 7200, "turned": t - 3600, "prepared": False, "sessions": [
+                {"id": SID, "name": "st-s1", "cwd": str(self.shop), "pane": "shop:@1.%1", "until": t + 3600, "carried": False}]}}))
+        return lambda: json.loads(path.read_text())["before"]["sessions"][0]
+
+    def other(self):
+        """The dry run of a coordinator of another workspace on the same server, whose session is still to be made."""
+        with (self.config / "workspaces.conf").open("a") as f:
+            f.write(f"\n[other]\ntarget = {SERVER}/other\nfolder = {self.shop}\n")
+        return self.start("coord", "other", "--dry-run")
+
+    def test_a_server_whose_tmux_conf_restores_by_itself_is_not_marked(self):
+        self.line("")
+        (self.tmp / ".tmux.conf").write_text("set -g @continuum-restore 'on'\n")
+        code, answer, err = self.start("tmux", "shop")
+        self.assertEqual((code, answer["result"], answer["tmux"]["settled"]), (0, "started", False), err)
+        self.assertEqual(self.other()[1]["plan"]["waits"], "restore", "a session is made there once it has settled, as after any start")
+
+    def test_fresh_runs_no_line_of_the_user_s_and_is_refused_where_a_server_runs(self):
+        ran = self.tmp / "ran"
+        self.line(f"touch {ran}")
+        (self.config / "capacity.conf").write_text(f"restore_cmd = touch {ran}\n")
+        missing = self.missing()
+        code, answer, err = self.start("tmux", "shop", "--fresh", CLAUDECODE="1")
+        self.assertEqual((code, answer["refused"]), (17, "inside"), err)
+        code, answer, err = self.start("tmux", "shop", "--fresh", "--dry-run")
+        self.assertEqual((code, answer["plan"]["where"]), (0, f"tmux -L {SERVER} new-session -d -s shop"), err)
+        code, answer, err = self.start("tmux", "shop", "--fresh")
+        self.assertEqual((code, answer["result"], answer["tmux"]["settled"], answer["tmux"]["sessions"], answer["tmux"]["command"]),
+                         (0, "started", True, 1, f"touch {ran}"), err)
+        self.assertFalse(ran.exists(), "neither tmux_cmd nor restore_cmd")
+        kept = missing()
+        self.assertEqual((kept["aside"], round((kept["until"] - time.time()) / 3600)), (True, 24), "put aside, for a day from now")
+        for more in ([], ["--dry-run"]):
+            code, answer, err = self.start("tmux", "shop", "--fresh", *more)
+            self.assertEqual((code, answer["result"], answer["refused"]), (4, "refused", "running"), err)
+            self.golden("refused-tmux-fresh.json", answer)
+        self.assertEqual(self.start("tmux", "shop")[1]["result"], "up", "without it nothing is refused")
+        self.assertEqual(self.tmux("list-sessions", "-F", "#{session_name}").stdout, "shop\n")
+
+    def test_flowkit_starts_no_server_while_a_restore_is_at_work(self):
+        state = self.tmp / ".claude" / "capacity"
+        state.mkdir()
+        self.line("")
+        with (state / "restore.lock").open("w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            for more in ([], ["--fresh"]):
+                code, answer, err = self.start("tmux", "shop", *more)
+                self.assertEqual((code, answer["refused"], answer["tmux"]["runs"]), (1, "lock", False), err)
+                self.assertIn("a restore is at work", answer["text"])
+        self.assertEqual(self.start("tmux", "shop")[1]["result"], "started")
+
+    def test_a_server_flowkit_cannot_start_is_no_start(self):
+        self.line("")
+        missing = self.missing()
+        (self.tmp / "file").write_text("")
+        code, answer, err = self.start("tmux", "shop", TMUX_TMPDIR=str(self.tmp / "file"))
+        self.assertEqual((code, answer["refused"], answer["tmux"]["runs"]), (1, "failed", False), err)
+        self.assertRegex(answer["text"], rf"^tmux -L {SERVER} new-session -d -s shop: exit 1: .+; no tmux server '{SERVER}' runs$")
+        self.assertNotIn("aside", missing(), "nobody is put aside for it")
+
+    def test_new_is_a_new_person_s_first_command(self):
+        """No workspaces.conf, no tmux_cmd and no server: the server of the new workspace's target is started, then its
+        coordinator in it."""
+        self.line("")
+        (self.config / "ladder.md").write_text(TABLE.replace("| opus | max |", "| opus | xhigh |"))
+        listed, web = self.config / "workspaces.conf", self.tmp / "web"
+        listed.unlink()
+        web.mkdir()
+        # a pane is a bare shell with the stand-in for claude first
+        (self.tmp / ".tmux.conf").write_text(f"set -g default-shell /bin/sh\nset -g default-command \"exec env PATH={self.tmp / 'bin'}:"
+                                             "/usr/bin:/bin /bin/bash --noprofile --norc\"\n")
+        call = ("new", "web", "--folder", str(web), "--target", f"{SERVER}/web")
+        code, answer, err = self.start(*call, "--dry-run")
+        self.assertEqual((code, answer["plan"]["would"], answer["plan"]["waits"], answer["text"]),
+                         (0, "start", None, f"no tmux server '{SERVER}' runs: one is started first"), err)
+        for env, line in (({"CLAUDECODE": "1"}, ""), ({}, self.LINE)):  # a session's call; a restore of the person's own
+            self.line(line)
+            code, answer, err = self.start(*call, **env)
+            self.assertEqual((code, answer["refused"], answer["new"]["written"], listed.exists()), (1, "server", False, False), err)
+            self.assertNotEqual(self.tmux("list-sessions").returncode, 0, "none was started")
+        self.line("")
+        code, answer, err = self.start(*call)
+        self.assertEqual((code, answer["result"], answer["name"], answer["session"]["backend"], answer["new"]["created"], answer["new"]["written"]),
+                         (0, "started", "web-coord", "tmux", True, True), err)
+        self.assertEqual(self.tmux("list-windows", "-t", "=web:", "-F", "#{session_name}:#{window_name}").stdout.splitlines()[1:], ["web:coord"])
 
 
 class SpawnJson(Case):

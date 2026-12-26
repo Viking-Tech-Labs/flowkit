@@ -227,6 +227,17 @@ def server(sock, sess):
             "sessions": len(names), "there": sess in names}
 
 
+def server_line(sock, sess):
+    """The command by which flowkit starts a tmux server itself, the one `tmux -L sock` reaches, with
+    the session `sess` alone in it. The same call sets its RESTORED option, since nothing restores
+    sessions into it and no launch need wait for that: but not where the user's tmux.conf, read by
+    then, has tmux-continuum restore at a server's start, nor where another start was first, so that
+    the server has another session too."""
+    empty = "#{&&:#{==:#{S:x},x},#{!=:#{@continuum-restore},on}}"  # `#{S:x}`: an x for each session
+    return ["tmux", "-L", sock, "new-session", "-d", "-s", sess,
+            ";", "if-shell", "-F", empty, f"set-option -g {RESTORED} {int(time.time())}"]
+
+
 def only(sess):
     """The tmux session of exactly this name, where tmux takes a session: a bare name also finds
     the one it is only the start of, and without the colon a `.` in the name is read as the end
