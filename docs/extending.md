@@ -1365,7 +1365,7 @@ runs, in one of two ways:
 
 tmux-continuum brings its last save back by itself when any tmux server starts, where your `tmux.conf` sets
 `@continuum-restore` to `on`. `--fresh` does not stop that. The server is then not marked, so that no launch lands in the
-middle of that restore: launches wait the two minutes.
+middle of that restore: launches wait the two minutes, one into the session the server began with too.
 
 Up to `handoff` 0.58.0 a call without the line was refused (exit 2, `conf`). `--fresh` does not lift the hold after a
 restart: the queue goes on by its own rule, and a coordinator never waits in it. Over a server that runs
@@ -1378,9 +1378,12 @@ and `$3`, from your home folder, with 120 seconds: past them its shell is ended 
 tmux server keeps the environment it is started with for every pane: the command gets no
 `FLOWKIT_` and no `TMUX` variable. A command that starts another server than `$2` is answered as
 failed. `handoff.py conf` refuses the key, as it does `rung_cmd`: the line is yours to write.
-Started means the command ended with exit 0 and the server runs, whoever's the command is; one that failed is exit 1,
+Started means your line ended with exit 0 and the server runs; one that failed is exit 1,
 `"refused": "failed"`, whatever it left behind, since a restore that broke off leaves a server
-too. A server that runs is never touched: exit 0, `"result": "up"`, without `--fresh`. One call at a time holds a
+too. flowkit's own command is told by the server: started is a server that began with the command and has the
+target's session, also where your `tmux.conf` makes that session itself and the command ends on a duplicate. A server
+that ran before the command is `up`, as below, and nobody is put aside for it.
+A server that runs is never touched: exit 0, `"result": "up"`, without `--fresh`. One call at a time holds a
 lock from the look at the server to the command's end (a second call meanwhile is exit 1,
 `"refused": "lock"`); a server you start by hand in that moment is not seen. What the command
 starts is not gated one by one, so the call is: refused while away, under a launch hold (exit
@@ -1396,7 +1399,7 @@ more key, `tmux`:
           "sessions": 1, "there": true, "command": null}}
 ```
 
-`settled` is what a launch into a session that is not there yet waits for
+`settled` is what a launch into a session that is not there yet, or into the one an empty start began with, waits for
 ([Workspaces](#workspaces)): the server is two minutes old, or its restore has set
 `@flowkit_restored`, as an empty start does itself. `command` is `tmux_cmd` as it is set, `null` without it, also where
 `--fresh` passed it over. `there` says whether the target's own session is among the server's
@@ -2134,7 +2137,8 @@ until a release's notes say they stay, and while they do `version` does not coun
   was for, whether it saw each back, and whether that one stands at a login that is `out`. `missing` is live,
   `sessions` as the run ended but for `login`: count who is back by `missing`.
   New in board 0.34.0, with `handoff` 0.59.0: `before.prepared`, whether you had got ready for that restart, so that a run
-  by itself is due (`null` until the tick's first pass of the boot, and of a handoff before 0.57.0), and on each missing
+  by itself is due (`null` until the tick's first pass of the boot, and of a handoff before 0.57.0; none comes where
+  every missing session that ran in a tmux pane is `aside`), and on each missing
   session `aside`: a tmux server was started empty since, and only `flowkit-capacity restore --beside --detach` brings
   that one back.
   `plugins/board/tests/fixtures/running.ts` and `restore.ts` are the two files as handoff writes
