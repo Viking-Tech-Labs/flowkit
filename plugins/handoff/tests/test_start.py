@@ -1567,6 +1567,30 @@ class Tmux(Case):
         self.assertRegex(answer["text"], rf"^tmux -L {SERVER} new-session -d -s shop: exit 1: .+; no tmux server '{SERVER}' runs$")
         self.assertNotIn("aside", missing(), "nobody is put aside for it")
 
+    def test_an_own_start_is_told_by_the_server_and_not_by_the_command_s_exit(self):
+        """A tmux.conf that makes the target's session itself ends flowkit's command on a duplicate: started all the
+        same. A server that ran before the command, which the looks missed, is not this call's: nobody is put aside."""
+        self.line("")
+        missing = self.missing()
+        (self.tmp / ".tmux.conf").write_text("new-session -d -s shop\n")
+        code, answer, err = self.start("tmux", "shop", "--fresh")
+        self.assertEqual((code, answer["result"], answer["tmux"]["there"], answer["tmux"]["settled"], missing().get("aside")),
+                         (0, "started", True, False, True), err)
+        self.tmux("kill-server")
+        (self.tmp / ".tmux.conf").write_text("")
+        shutil.rmtree(self.tmp / ".claude" / "capacity")
+        missing = self.missing()
+        self.tmux("new-session", "-d", "-s", "theirs")
+        time.sleep(1.1)  # a server's start is told in whole seconds
+        looks, real = self.tmp / "looks", shutil.which("tmux")
+        (self.tmp / "bin" / "tmux").write_text(  # the first two looks at the server's start fail: the one before the lock and the one under it
+            f'#!/bin/sh\ncase "$*" in *start_time*) n=$(cat {looks} 2>/dev/null || echo 0); echo $((n + 1)) > {looks}; '
+            f'[ "$n" -lt 2 ] && exit 1;; esac\nexec {real} "$@"\n')
+        (self.tmp / "bin" / "tmux").chmod(0o755)
+        code, answer, err = self.start("tmux", "shop")
+        (self.tmp / "bin" / "tmux").unlink()
+        self.assertEqual((code, answer["result"], answer["tmux"]["sessions"], "aside" in missing()), (0, "up", 2, False), err)
+
     def test_new_is_a_new_person_s_first_command(self):
         """No workspaces.conf, no tmux_cmd and no server: the server of the new workspace's target is started, then its
         coordinator in it."""
