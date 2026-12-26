@@ -1460,12 +1460,12 @@ class Tmux(Case):
         done = subprocess.run([sys.executable, str(HANDOFF), "conf", "tmux_cmd", "tmux new-session -d"], capture_output=True,
                               text=True, env=self.env, cwd=self.tmp)
         self.assertEqual((done.returncode, done.stdout), (1, ""))
-        self.assertIn("tmux_cmd is run as a command (flowkit-start tmux runs it when a program calls it and no tmux server "
-                      "runs): only the user writes that line", done.stderr)
+        self.assertIn("tmux_cmd is run as a command (flowkit-start tmux runs it when a program calls it without --fresh and no tmux "
+                      "server runs): only the user writes that line", done.stderr)
         self.assertEqual(self.conf.read_text(), f"driver=tmux\ntmux_cmd={self.LINE}\n")
         listed = subprocess.run([sys.executable, str(HANDOFF), "conf", "--commands"], capture_output=True, text=True, env=self.env,
                                 cwd=self.tmp)
-        self.assertEqual(listed.stdout, f"runs a command: tmux_cmd={self.LINE} (flowkit-start tmux runs it when a program calls it "
+        self.assertEqual(listed.stdout, f"runs a command: tmux_cmd={self.LINE} (flowkit-start tmux runs it when a program calls it without --fresh "
                          "and no tmux server runs; written by hand, `handoff.py conf` refuses it)\n")
 
     def test_the_command_gets_the_three_names_and_none_of_flowkit_s_variables(self):
