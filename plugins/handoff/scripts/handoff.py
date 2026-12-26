@@ -8036,6 +8036,9 @@ def start_tmux(wanted, target, fresh, dry, away, refuse, out):
     an empty one itself (backend.server_line), with the environment a restore_cmd gets, never while a
     restore is at work, and the sessions from before the boot are put aside (capacity.put_aside). A
     server that runs is never touched: `up`, exit 0, and with `fresh` a refusal, since it is not empty.
+    Its own start is told by the server, not by the command's exit: one that began with the command and
+    has the target's session is started (a tmux.conf that makes that session itself ends the command on
+    a duplicate), and one that ran before it is `up`, whatever the command added to it.
     The command is the user's own line, run through the shell with the workspace, the server and
     the session as $1, $2 and $3 and with no FLOWKIT_ or TMUX variable, since a server keeps the
     environment it is started with for every pane. It may bring back every session a restore
@@ -8113,16 +8116,20 @@ def start_tmux(wanted, target, fresh, dry, away, refuse, out):
             with capacity.empty_start() as env:
                 if env is None:
                     return refuse(1, "lock", "a restore is at work and may start a tmux server of its own: nothing was started", **now)
+                began = int(time.time())
                 ended, said = run(env)
-                if ended == "exit 0":
+                server, now = state()
+                started = server["runs"] and (server["since"] or 0) >= began and (ended == "exit 0" or server["there"])
+                if started:
                     capacity.put_aside(capacity.now())
         else:
             ended, said = run({key: value for key, value in os.environ.items()
                                if key not in ("TMUX", "TMUX_PANE") and not key.startswith("FLOWKIT_")})
-        server, now = state()
-    if ended == "exit 0" and server["runs"]:
+            server, now = state()
+            started = ended == "exit 0" and server["runs"]
+    if started:
         return out(0, result="started", **now)
-    if own and server["runs"]:  # another start was faster, and its server has a session of that name
+    if own and server["runs"]:  # it ran before the command, which a look missed, or began beside it without that session
         return up(server, now)
     return refuse(1, "failed", f"{typed}: {ended}" + (f": {said}" if said else "") + "; "
                   + (f"a tmux server '{sock}' runs now, and what the command left undone is yours to look at"
