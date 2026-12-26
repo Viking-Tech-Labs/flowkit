@@ -4605,7 +4605,8 @@ def restore_lines(data):
     for words, group in (("came back", [s for s in sessions if s["status"]]),
                          ("on a login that is out, type /login there", [s for s in sessions if s.get("login") == "out"]),
                          (waits, [s for s in want if not s["status"]]) if result != "nothing" else
-                         ("put aside when tmux started empty, `restore --beside` brings them back", want),
+                         ("put aside when tmux started empty, " + ("`restore --beside` brings them back" if load_config().get("restore_cmd")
+                                                                   else "and capacity.conf names no restore_cmd to bring them back"), want),
                          ("in no tmux pane", [s for s in sessions if not s["restorable"] and not s["status"]])):
         if group:
             lines.append(f"{words}: {names(group)}")

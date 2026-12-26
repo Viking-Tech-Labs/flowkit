@@ -5431,6 +5431,11 @@ class Capacity(unittest.TestCase):
         self.assertEqual((out.returncode, out.stdout.splitlines()), (0, [
             "Restore: nothing to bring back", "put aside when tmux started empty, `restore --beside` brings them back: slice-1, work-1"]), out.stderr)
         self.assertEqual((seen.exists(), capacity.read_restore()), (False, {}), "nothing ran")
+        self.conf.write_text("")
+        out = self.cli("restore", at=T + 4000)
+        self.assertEqual((out.returncode, out.stdout.splitlines()[1]), (
+            0, "put aside when tmux started empty, and capacity.conf names no restore_cmd to bring them back: slice-1, work-1"), out.stderr)
+        self.assertEqual(self.cli("restore", "--beside", at=T + 4000).stdout.splitlines()[0], "Restore: not run: capacity.conf names no restore_cmd")
 
     def test_a_restart_in_the_day_after_brings_back_the_day_s_own_sessions_and_tries_nobody_put_aside(self):
         rows, _ = self.aside_world()
