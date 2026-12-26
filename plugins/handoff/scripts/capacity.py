@@ -69,6 +69,7 @@ STATUS_VERSION = 3  # status.json's schema; the board reads it, plugins/board/te
 SPAN_MAX = 12 * 3600  # a slice span longer than this is a parked chain, not a slice: left out of the medians
 MIN_SPANS = 3  # a repo with fewer slice spans in the log than this is planned at slice_minutes
 OVERDUE = 10 * 60  # a running slice already past its median is given this long yet
+RESTORE_IDS = "FLOWKIT_RESTORE_IDS"  # `restore --beside`: the ids of the sessions restore_cmd is to bring back, a blank between two
 OWN_MARK = "FLOWKIT_OWN_COMMAND"  # set for a command of the user's that flowkit runs: restart-check under it runs no restore_check
 RESTORE_WAIT = 10  # seconds the restore check has before its process group goes
 RESTORE_KEEP = 60  # seconds its answer is kept: a page that asks restart-check again and again runs it once a minute
@@ -4019,7 +4020,8 @@ def turned(old, ident, boot, live, t):
     """running.json's `gone`, `before` and `back` as a pass at `t` writes them after the file `old`,
     with `live` the rows of the sessions in a terminal now. In the same boot, a session that left
     `running` since joins `gone`, which keeps each, with when it was last seen (`seen`), GONE seconds
-    after that; `before` stays. A new boot id (`ident`) turns the last pass's `running` and `gone`,
+    after that; `before` stays, its sessions `aside` where a tmux server started empty (put_aside()).
+    A new boot id (`ident`) turns the last pass's `running` and `gone`,
     with the old `before` sessions not back yet and still looked for, into `before` ({at: the last
     pass's time, sessions}), each new one looked for until RESTORE_HOURS after this boot (`until`),
     each old one `carried` (it did not run just before this boot); each with its `role` (role_of(), by
@@ -4196,9 +4198,40 @@ def restore_env():
     return env
 
 
-def run_restore(command, own=None, limit=None):
-    """restore_cmd through the shell from the home folder, with no terminal and restore_env() (and
-    save_cmd the same way, named by `own` in OWN_MARK):
+@contextlib.contextmanager
+def empty_start():
+    """While flowkit-start starts an empty tmux server itself: restore_env(), the environment for it, which every pane
+    of it keeps, with restore.lock held so that no restore begins meanwhile; None while one is at work."""
+    state_dir().mkdir(parents=True, exist_ok=True)
+    with open(state_dir() / "restore.lock", "w") as held:
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            yield None
+            return
+        yield restore_env()
+
+
+def put_aside(t):
+    """Once a tmux server started empty at `t`: the sessions from before the boot that are still looked for are `aside`
+    in running.json's `before`, and looked for until RESTORE_HOURS after `t`. tmux's save is soon that of the new
+    sessions, so a plain restore leaves them alone, and `restore --beside` brings them back."""
+    pass_running(None, t)  # the turn of a boot whose first pass has not come yet
+    with open(state_dir() / "running.lock", "w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)  # a pass at work is over in seconds
+        data = read_running()
+        before, back = data.get("before"), data.get("back") or {}
+        if not isinstance(before, dict) or data.get("bootId") != boot_id():
+            return
+        write_json(running_path(), {**data, "before": {**before, "sessions": [
+            {**s, "aside": True, "until": t + RESTORE_HOURS * 3600} if s["id"] not in back and (s.get("until") or 0) > t else s
+            for s in before["sessions"]]}})
+
+
+def run_restore(command, own=None, limit=None, ids=()):
+    """restore_cmd through the shell from the home folder, with no terminal and restore_env(), the `ids` of the
+    sessions it is to bring back beside the ones that run in RESTORE_IDS (and save_cmd the same way, named by
+    `own` in OWN_MARK):
     {code, why, lines, said}. Its output goes to files and its process is waited for, not its output: a
     process it leaves behind (a tmux server) holds nothing of ours open. After `limit` seconds, else RESTORE_RUN,
     its process group goes and code is None; a tmux server it started has a group of its own and
@@ -4209,7 +4242,8 @@ def run_restore(command, own=None, limit=None):
     with tempfile.TemporaryFile("w+", errors="replace") as out, tempfile.TemporaryFile("w+", errors="replace") as err:
         try:
             proc = subprocess.Popen(command, shell=True, start_new_session=True, cwd=str(Path.home()),
-                                    env={**restore_env(), **({OWN_MARK: own} if own else {})},
+                                    env={**restore_env(), **({OWN_MARK: own} if own else {}),
+                                         **({RESTORE_IDS: " ".join(ids)} if ids else {})},
                                     stdin=subprocess.DEVNULL, stdout=out, stderr=err)
             try:
                 ran["code"] = proc.wait(timeout=limit)
@@ -4377,12 +4411,12 @@ def last_line(text):
 
 def restore_view(s, row=None, states=None):
     """A session as `restore` tells of it: id, name (else its folder, else its id's first 8), cwd,
-    pane, restorable, tried, role and story (as its turn gave them; None in a turn of 0.37.0), and
+    pane, restorable, aside (put_aside()), tried, role and story (as its turn gave them; None in a turn of 0.37.0), and
     once back (`row`, the live one) `as`, the id it runs as when that is another, `status`, its
     row's (busy, idle, waiting), and `login`, `ok` or `out` where `states` (login_states()) has it; null while it is not."""
     return {"id": s["id"], "name": s.get("name") or os.path.basename((s.get("cwd") or "").rstrip("/")) or s["id"][:8],
             "cwd": s.get("cwd") or "", "pane": s.get("pane"), "restorable": bool(s.get("restorable")),
-            "tried": bool(s.get("tried")), "role": s.get("role"), "story": s.get("story"),
+            "aside": bool(s.get("aside")), "tried": bool(s.get("tried")), "role": s.get("role"), "story": s.get("story"),
             "as": row["sessionId"] if row and row["sessionId"] != s["id"] else None, "status": row.get("status") if row else None,
             "login": (states or {}).get(row["sessionId"]) if row else None}
 
@@ -4414,8 +4448,9 @@ def failed_run(run, e):
             "ran": {"code": None, "why": f"the restore failed: {e}"[:RESTORE_WIDTH], "lines": [], "said": None}}
 
 
-def restore(rows, detach=False, t=None, by="press"):
-    """`restore`: brings back the sessions that ran before the boot and are missing (missing()), by
+def restore(rows, detach=False, t=None, by="press", beside=False):
+    """`restore`: brings back the sessions that ran before the boot and are missing (missing()), but those
+    put aside (put_aside()), whom only `beside` brings back, with the rest, each named to the command; by
     capacity.conf's restore_cmd, which a detached worker runs (restore --worker, restore_run()) so
     that its caller may go at any time: the worker holds capacity/restore.lock, handed over, for its
     whole life, and a run is refused while it lives. It runs only for a restorable one. With
@@ -4436,8 +4471,10 @@ def restore(rows, detach=False, t=None, by="press"):
         data = running_now(rows, t)
         gone = missing(data, rows, t)
         said.update(bootId=data.get("bootId"), sessions=[restore_view(s) for s in gone])
+        gone = [s for s in gone if beside or not s.get("aside")]
         if not any(s["restorable"] for s in gone) or by == "prepared" and read_restore().get("bootId") == said["bootId"]:
-            return 0, {**said, "result": "nothing"}
+            return 0, {**said, "result": "nothing"}  # `sessions` still has everybody: those aside among them
+        said.update(sessions=[restore_view(s) for s in gone])
         command = load_config().get("restore_cmd")
         if not command:
             return RESTORE_REFUSED, {**said, "why": "no-command"}
@@ -4447,7 +4484,7 @@ def restore(rows, detach=False, t=None, by="press"):
         run = {**said, "result": None, "by": by, "state": "running", "pid": proc.pid, "started": t}
         write_json(restore_path(), run)  # before the worker has its job, so before anything it writes
         with contextlib.suppress(OSError):
-            proc.stdin.write(json.dumps({"command": command, "sessions": gone, "run": run}))
+            proc.stdin.write(json.dumps({"command": command, "sessions": gone, "run": run, "beside": beside}))
         with contextlib.suppress(OSError):
             proc.stdin.close()
     if detach:
@@ -4462,23 +4499,24 @@ def restore(rows, detach=False, t=None, by="press"):
 
 def restore_worker():
     """`restore --worker`, the run restore() starts: its job on stdin (the command, the missing
-    sessions, the run as restore.json has it), restore.lock held for its whole life. Writes
+    sessions, the run as restore.json has it, whether it is `--beside`), restore.lock held for its whole life. Writes
     restore.json done, with restore_run()'s result, or unknown when the run failed."""
     try:
         job = json.loads(sys.stdin.read())
-        command, gone, run = job["command"], job["sessions"], job["run"]
+        command, gone, run, beside = job["command"], job["sessions"], job["run"], job.get("beside", False)
     except (ValueError, KeyError, TypeError):
         return 1  # its caller went before it handed the job over: restore.json names a pid that is gone
     try:
-        done = restore_run(command, gone, run)
+        done = restore_run(command, gone, run, beside)
     except Exception as e:  # nobody reads this process's output: restore.json says it
         done = failed_run(run, e)
     write_json(restore_path(), done)
     return 0
 
 
-def restore_run(command, gone, run):
-    """The worker's run: restore_cmd (run_restore()), then a look every RESTORE_LOOK seconds until
+def restore_run(command, gone, run, beside=False):
+    """The worker's run: restore_cmd (run_restore()), handed the ids of the restorable of `gone` where it is to bring them
+    back `beside` the sessions that run, then a look every RESTORE_LOOK seconds until
     every restorable session of `gone` (missing()'s) is back, listed at two looks in a row (its own
     id, else its name and folder: returned()), or RESTORE_QUIET seconds pass with none new, or
     RESTORE_MOST seconds. Returns `run` done: its result (done; partly, the rest now `tried`; unknown
@@ -4489,7 +4527,7 @@ def restore_run(command, gone, run):
     tried, so that launches wait on (boot_hold())."""
     alone = run.get("by") == "prepared"
     limit, quiet, most = (PREPARED_RUN, PREPARED_QUIET, PREPARED_MOST) if alone else (RESTORE_RUN, RESTORE_QUIET, RESTORE_MOST)
-    ran = run_restore(command, limit=limit)
+    ran = run_restore(command, limit=limit, ids=[s["id"] for s in gone if s["restorable"]] if beside else ())
     declined = ran["code"] == NOTHING_RESTORED
     if declined and not alone:
         log("restore", now(), result="declined", code=ran["code"], by=run.get("by"))
@@ -4566,7 +4604,8 @@ def restore_lines(data):
              "refused": "waits for" if why == "running" else "not running"}.get(result, "")
     for words, group in (("came back", [s for s in sessions if s["status"]]),
                          ("on a login that is out, type /login there", [s for s in sessions if s.get("login") == "out"]),
-                         (waits, [s for s in want if not s["status"]]),
+                         (waits, [s for s in want if not s["status"]]) if result != "nothing" else
+                         ("put aside when tmux started empty, `restore --beside` brings them back", want),
                          ("in no tmux pane", [s for s in sessions if not s["restorable"] and not s["status"]])):
         if group:
             lines.append(f"{words}: {names(group)}")
@@ -5663,6 +5702,8 @@ def main(argv=None):
     p = sub.add_parser("restore", help="bring back the sessions that ran before the last restart, by capacity.conf's "
                        "restore_cmd: exit 0 all back, nothing to bring back or started, 22 not all, 23 not run, 24 unknown, "
                        "25 declined")
+    p.add_argument("--beside", action="store_true", help=f"those put aside when tmux started empty too, beside the sessions that run: "
+                   f"restore_cmd gets the ids in {RESTORE_IDS}")
     p.add_argument("--json", action="store_true", help="print it as one JSON object (new, not yet stable)")
     p.add_argument("--detach", action="store_true", help="return once it runs; capacity/restore.json has how it went")
     p.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)  # the detached run itself
@@ -5746,7 +5787,7 @@ def main(argv=None):
         pass_reasons()
         return 0
     if args.cmd == "restore":
-        code, data = restore(rows, args.detach)
+        code, data = restore(rows, args.detach, beside=args.beside)
         print(json.dumps(data, indent=2) if args.json else "\n".join(restore_lines(data)))
         return code
     if args.cmd == "restart-check":
