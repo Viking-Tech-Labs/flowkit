@@ -6402,7 +6402,7 @@ START = """flowkit-start: a session started by a program of yours, with no termi
   flowkit-start found
   flowkit-start next <name> [--confirm <model>/<effort>] [--dry-run]
   flowkit-start done <step>... [--answer <one line>] [--confirm <model>/<effort>] [--dry-run]
-  flowkit-start tmux <workspace> [--dry-run]
+  flowkit-start tmux <workspace> [--fresh] [--dry-run]
   flowkit-start new <name> --folder <path> [--folder <path>…] [--target <server>/<session>]
                     [--story <slug>…] (--take <session> | [<prompt file>] [--confirm <model>/<effort>])
                     [--dry-run]
@@ -6465,19 +6465,29 @@ done        a to-do marked done, and the session it holds started, or the runnin
             a tick that did not is exit 0 (11 queued) with `ticked` false and why in `tickError`. The
             session's system prompt names the to-do, says who marked it done (you, or the session
             this is called from) and that this allows no command, and how old its brief is.
-tmux        the tmux server of the workspace's `target = <server>/<session>`, when none runs:
-            started by tmux_cmd= of handoff.conf and by nothing else, since flowkit knows no
-            restore of yours and a server started beside one would keep it from running. The
-            line is yours to write (`handoff.py conf` refuses the key), your restore where you
-            have one; it is run through the shell with the workspace, the server and the session
-            as $1, $2 and $3, has 120 seconds (then its shell is ended, and what it started is
-            not) and gets no FLOWKIT_ or TMUX variable, since a server keeps the environment
-            it starts with for every pane. Started means it ended well and the server runs. A server that runs is never touched: the answer is `up`,
-            exit 0. One call at a time.
+tmux        the tmux server of the workspace's `target = <server>/<session>`, when none runs.
+            With a tmux_cmd= line in handoff.conf that line starts it and nothing else does, since
+            flowkit knows no restore of yours and a server started beside one would keep it from
+            running. The line is yours to write (`handoff.py conf` refuses the key), and only a
+            restore of yours needs one; it is run through the shell with the workspace, the server
+            and the session as $1, $2 and $3, has 120 seconds (then its shell is ended, and what it
+            started is not) and gets no FLOWKIT_ or TMUX variable, since a server keeps the
+            environment it starts with for every pane.
+            Without the line, and with --fresh whatever it says, flowkit starts an empty server
+            itself, with the target's session, from your home folder and in the environment a
+            restore_cmd gets. Launches go into it at once, unless your tmux.conf has tmux-continuum
+            restore at a server's start, which --fresh does not stop. The sessions from before a
+            restart that are still missing are put aside: for 24 hours `flowkit-capacity restore
+            --beside` brings them back beside the new ones. None is started while a restore is at
+            work (exit 1, lock).
+            Started means it ended well and the server runs. A server that runs is never touched:
+            the answer is `up`, exit 0, and with --fresh a refusal (exit 4, running). One call at a
+            time.
 new         a workspace made in one act with its coordinator. Its lines are appended to
             workspaces.conf: a comment that says so, `[<name>]`, `target = <word>` (--target, else
             under the tmux driver default/<name>, a tmux session of its own that its first launch
-            makes), a `folder = <path>` for each folder; nothing in the file is changed, and the
+            makes; with no tmux server running and no tmux_cmd= line the server is started first, as
+            tmux does it, but never from inside a Claude Code session), a `folder = <path>` for each folder; nothing in the file is changed, and the
             file is made where it is missing. Then its coordinator is started as coord starts one
             (in its first folder), or with --take a session that runs is made its coordinator, as
             `flowkit-session tag <session> --workspace <name> --role coordinator` does: nothing
@@ -6534,7 +6544,8 @@ turn comes, as every queued launch does, the away flag set by then or not.
 --dry-run starts nothing and answers what a start would: the rung, `confirm` (what --confirm must
 carry, null when the rung needs none), and in `plan` whether it would start, be queued or be
 refused for want of a tmux server. For tmux: the refusal a start would get, else `would: start`
-with the line that would run in `tmux.command`.
+with the line that would run in `tmux.command`, or in `plan.where` where flowkit starts the server
+itself.
 
 The answer is one JSON object on stdout, every key there whatever the answer (null where it has
 nothing to say); what flowkit-spawn prints goes to stderr with the lines about the rung.
@@ -6588,12 +6599,11 @@ Exit codes are flowkit-spawn's, and seven of its own (12, 13, 14, 16, 17, 18 and
       or was queued already, or one the running session that waits for it was told of
   1   not started, and not queued
   2   called wrongly, a workspace that is not listed (new: one that is), no folder, a value of
-      handoff.conf that cannot be used (tmux: no tmux_cmd= line), or (new, discard, done) no such
-      story
+      handoff.conf that cannot be used, or (new, discard, done) no such story
   3   no place to launch in: not inside tmux and the workspace has no `target`
   4   a session of that name runs, or the workspace has a coordinator (new --take: the session is
       another workspace's; discard: a session of that name runs, so it waits for no start;
-      todo-walk: a walkthrough runs)
+      tmux --fresh: a server runs; todo-walk: a walkthrough runs)
   5 to 10  flowkit-spawn's: a busy place, uncommitted changes, no driver, a folder not trusted,
       a start that failed, a session that exited twice
   11  queued
@@ -7497,7 +7507,7 @@ def start(argv):
     if verb == "todo-walk":
         return start_todo_walk(args, say, refuse, out, known)
     takes = {"--dry-run": 0, **({} if verb in ("tmux", "discard") else {"--confirm": 1}),
-             **({"--repo": 1} if verb in ("coord", "session") else {}),
+             **({"--repo": 1} if verb in ("coord", "session") else {}), **({"--fresh": 0} if verb == "tmux" else {}),
              **({"--kind": 1, "--story": 1, "--single": 0, "--name": 1, "--about": 1} if verb == "session" else {}),
              **({"--folder": 1, "--target": 1, "--take": 1, "--story": 1} if verb == "new" else {}),
              **({"--story": 1, "--why": 1} if verb == "discard" else {}), **({"--answer": 1} if verb == "done" else {})}
@@ -7529,7 +7539,7 @@ def start(argv):
         return refuse(2, "usage", "called wrongly: flowkit-start workspaces | waiting | found | coord <workspace> [<prompt file>] | session "
                       "<workspace> --kind <kind> (--story <slug> | --single) [--name <name>] [--about <line>] [<prompt file>] | next "
                       "<name> | done <step>… [--answer <one line>] | tmux "
-                      "<workspace> | new <name> --folder <path>… [--target <server>/<session>] [--story <slug>…] (--take <session> "
+                      "<workspace> [--fresh] | new <name> --folder <path>… [--target <server>/<session>] [--story <slug>…] (--take <session> "
                       "| [<prompt file>]) | discard (<name> [--story <slug>] | --story <slug>) [--why <text>] | todo-walk [<workspace>] "
                       "[--order <task>,…] | todo-walk --name <name> (--at <task> | --end), with [--repo "
                       "<folder>] for coord and session, [--confirm <model>/<effort>] for all that start a session and [--dry-run] "
@@ -7654,7 +7664,7 @@ def start(argv):
             return refuse(2, "workspace", f"no workspace named {wanted!r} in {home_short(backend.WORKSPACES)}, which lists: "
                           f"{', '.join(sorted(listed))}; a workspace is a `[<name>]` line of that file")
         if verb == "tmux":
-            return start_tmux(wanted, listed[wanted]["target"], dry, away, refuse, out)
+            return start_tmux(wanted, listed[wanted]["target"], "--fresh" in opts, dry, away, refuse, out)
         repo = opts.get("--repo") or (listed[wanted]["folders"] or [""])[0]
         if not repo:
             return refuse(2, "folder", f"workspace {wanted} lists no folder in {home_short(backend.WORKSPACES)}: pass --repo <folder>, "
@@ -7732,7 +7742,20 @@ def start(argv):
                                  and (value is not None or key not in known)}
 
     if verb == "new":  # the coordinator's own dry run on the workspace as it would be: what it refuses, nothing is written for
-        code, answer = spawn(True, {**os.environ, backend.PLANNED: "\n".join(known["new"]["lines"])})
+        trial = lambda: spawn(True, {**os.environ, backend.PLANNED: "\n".join(known["new"]["lines"])})
+        code, answer = trial()
+        plan = (code is not None and answer.get("plan")) or {}
+        # no tmux server runs: flowkit starts an empty one first, as `tmux` does, but for a session's call, and never beside a tmux_cmd
+        if plan.get("would") == "refuse" and plan.get("waits") == "server" and not setting("tmux_cmd", "") and not in_session():
+            if dry:
+                answer.update(text=f"no tmux server '{plan['target'].partition('/')[0]}' runs: one is started first",
+                              plan={**plan, "would": "start", "waits": None})
+            else:
+                stop = start_tmux(wanted, plan["target"], False, False, away, lambda code, word, text, **more: refuse(
+                    code, word, f"{text}: nothing was written"), lambda *_, **__: None)
+                if stop is not None:
+                    return stop
+                code, answer = trial()
         if code is None:
             return refuse(1, "failed", answer)
         would = (answer.get("plan") or {}).get("would")
@@ -8004,10 +8027,13 @@ def start_todo_walk(args, say, refuse, out, known):
         return code
 
 
-def start_tmux(wanted, target, dry, away, refuse, out):
+def start_tmux(wanted, target, fresh, dry, away, refuse, out):
     """`flowkit-start tmux <workspace>`: the tmux server of the workspace's `target`, started by
-    tmux_cmd= of handoff.conf and by nothing else: flowkit knows no restore, and a server started
-    beside one would keep it from running. A server that runs is never touched (`up`, exit 0).
+    tmux_cmd= of handoff.conf: flowkit knows no restore, and a server started beside one would keep
+    it from running. Without that line, and with `fresh` (--fresh) whatever it says, flowkit starts
+    an empty one itself (backend.server_line), with the environment a restore_cmd gets, never while a
+    restore is at work, and the sessions from before the boot are put aside (capacity.put_aside). A
+    server that runs is never touched: `up`, exit 0, and with `fresh` a refusal, since it is not empty.
     The command is the user's own line, run through the shell with the workspace, the server and
     the session as $1, $2 and $3 and with no FLOWKIT_ or TMUX variable, since a server keeps the
     environment it is started with for every pane. It may bring back every session a restore
@@ -8020,8 +8046,12 @@ def start_tmux(wanted, target, dry, away, refuse, out):
                       "tmux server" if driver != backend.TMUX.name else "no tmux on the PATH", driver=driver)
     if not sock or not sess:
         return refuse(3, "outside", f"workspace {wanted} has no `target = <server>/<session>` line in "
-                      f"{home_short(backend.WORKSPACES)}: no tmux server is named for it", driver=driver)
+                      f"{home_short(backend.WORKSPACES)}: no tmux server is named for it (`flowkit-start new <name> --folder <path>` "
+                      "makes a workspace that has one, and starts its server)", driver=driver)
     command = setting("tmux_cmd", "")
+    own = fresh or not command
+    line = backend.server_line(sock, sess) if own else [command, "flowkit-start", wanted, sock, sess]
+    typed = shlex.join(line[:line.index(";")]) if own else f"tmux_cmd ({command})"
 
     def state():
         server = backend.server(sock, sess)
@@ -8029,8 +8059,26 @@ def start_tmux(wanted, target, dry, away, refuse, out):
 
     def up(server, now):
         since = server["since"]
-        return out(0, result="up", text=f"tmux server '{sock}' runs" + (f" since {time.strftime('%H:%M', time.localtime(since))}"
-                                                                         if since else "") + ": nothing was started", **now)
+        text = f"tmux server '{sock}' runs" + (f" since {time.strftime('%H:%M', time.localtime(since))}" if since else "") + \
+            ": nothing was started"
+        return refuse(4, "running", text, **now) if fresh else out(0, result="up", text=text, **now)
+
+    def run(env):
+        """The start itself: (how it ended, the last line of its errors)."""
+        with tempfile.TemporaryFile("w+", errors="replace") as err:
+            try:
+                proc = subprocess.Popen(line, shell=not own, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err, env=env,
+                                        cwd=str(HOME))
+            except OSError as e:
+                return "it could not be run", str(e)
+            try:
+                ended = f"exit {proc.wait(timeout=TMUX_ASK)}"
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+                ended = f"it took more than {TMUX_ASK} seconds"
+            err.seek(0)
+            return ended, (err.read().strip().splitlines() or [""])[-1]
 
     server, now = state()
     if server["runs"]:
@@ -8038,21 +8086,18 @@ def start_tmux(wanted, target, dry, away, refuse, out):
     if away(**now):
         return 12
     if in_session():
-        return refuse(17, "inside", "a tmux server is not started from inside a Claude Code session: what starts it may bring "
-                      "back every session a restore saved, and those are the person's to start", **now)
+        return refuse(17, "inside", "a tmux server is not started from inside a Claude Code session: "
+                      + ("every pane of it would keep the limits of that session's shell" if own else
+                         "what starts it may bring back every session a restore saved, and those are the person's to start"), **now)
     hold = backend.hold_info(CLAUDE / "load-hold")
     if hold and hold[0] < 7200 and not os.environ.get("FLOWKIT_IGNORE_HOLD"):
         return refuse(15, "held", f"launch held: {hold[1]}; nothing is started until {CLAUDE / 'load-hold'} is gone", **now)
-    if not command:
-        return refuse(2, "conf", f"no `tmux_cmd=` line in {home_short(SETTINGS_FILE)}, and flowkit starts no tmux server by "
-                      "itself: write the command that brings your tmux up into that file by hand, your restore where you "
-                      "have one, else `tmux_cmd=tmux -L \"$2\" new-session -d -s \"$3\"` (it is handed the workspace, the "
-                      "server and the session as $1, $2 and $3)", **now)
     if dry:
-        return out(0, result="dry-run", plan={"would": "start", "gate": None, "waits": None, "target": target, "where": None}, **now)
+        return out(0, result="dry-run", plan={"would": "start", "gate": None, "waits": None, "target": target,
+                                              "where": typed if own else None}, **now)
     lock = backend.STATE.parent / "tmux-start.lock"
     lock.parent.mkdir(parents=True, exist_ok=True)
-    with lock.open("w") as held, tempfile.TemporaryFile("w+", errors="replace") as err:
+    with lock.open("w") as held:
         try:
             fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
@@ -8060,24 +8105,24 @@ def start_tmux(wanted, target, dry, away, refuse, out):
         server, now = state()
         if server["runs"]:
             return up(server, now)
-        env = {key: value for key, value in os.environ.items() if key not in ("TMUX", "TMUX_PANE") and not key.startswith("FLOWKIT_")}
-        try:
-            proc = subprocess.Popen([command, "flowkit-start", wanted, sock, sess], shell=True, stdin=subprocess.DEVNULL,
-                                    stdout=subprocess.DEVNULL, stderr=err, env=env, cwd=str(HOME))
-        except OSError as e:
-            return refuse(1, "failed", f"tmux_cmd could not be run: {e}", **now)
-        try:
-            ended = f"exit {proc.wait(timeout=TMUX_ASK)}"
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
-            ended = f"it took more than {TMUX_ASK} seconds"
-        err.seek(0)
-        said = (err.read().strip().splitlines() or [""])[-1]
+        if own:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import capacity  # a restore's environment and lock, and the list of the sessions from before the boot
+            with capacity.empty_start() as env:
+                if env is None:
+                    return refuse(1, "lock", "a restore is at work and may start a tmux server of its own: nothing was started", **now)
+                ended, said = run(env)
+                if ended == "exit 0":
+                    capacity.put_aside(capacity.now())
+        else:
+            ended, said = run({key: value for key, value in os.environ.items()
+                               if key not in ("TMUX", "TMUX_PANE") and not key.startswith("FLOWKIT_")})
         server, now = state()
     if ended == "exit 0" and server["runs"]:
         return out(0, result="started", **now)
-    return refuse(1, "failed", f"tmux_cmd ({command}): {ended}" + (f": {said}" if said else "") + "; "
+    if own and server["runs"]:  # another start was faster, and its server has a session of that name
+        return up(server, now)
+    return refuse(1, "failed", f"{typed}: {ended}" + (f": {said}" if said else "") + "; "
                   + (f"a tmux server '{sock}' runs now, and what the command left undone is yours to look at"
                      if server["runs"] else f"no tmux server '{sock}' runs"), **now)
 
