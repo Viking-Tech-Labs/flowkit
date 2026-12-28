@@ -6157,8 +6157,9 @@ def drain(text):
 
 
 def chain_end_conf():
-    """The chain_end= of handoff.conf, as `state` prints it: the value and what it means."""
-    value = setting("chain_end", CHAIN_END)
+    """The chain_end= of handoff.conf, as `state` prints it: the value and what it means. `branch`, whatever it says, while
+    git_push= is off: no slice could push."""
+    value = "branch" if backend.off("git_push") else setting("chain_end", CHAIN_END)
     return f"{value} ({CHAIN_ENDS.get(value) or 'not one of ' + ', '.join(CHAIN_ENDS)})"
 
 
@@ -6398,7 +6399,11 @@ def launch(argv):
     if compact or orders:
         say(" and ".join(filter(None, [compact and f"compacts itself at {compact}% of the window",
                                         orders and f"its orders are {home_short(orders)}"])))
-    line = backend.by_hand(model, effort, compact, orders, args)
+    try:
+        line = backend.by_hand(model, effort, compact, orders, args)
+    except ValueError as e:
+        say(f"not started: {e}")
+        return 2
     if dry:
         print(shlex.join(line))
         return 0
@@ -8192,6 +8197,11 @@ def conf(key, value):
     if key == ask.LISTENER:
         fail(f"{key} names who may answer a session's questions, so no command sets it: write the line into "
              f"{SETTINGS_FILE} yourself")
+    if key in backend.TAKEN and text not in ("on", "off"):
+        fail(f"{key} takes on or off: {value!r}")
+    if key in backend.TAKEN and text == "on" and backend.off(key) and in_session():
+        fail(f"{key} is off in {SETTINGS_FILE}, and no session switches it on again: that is the user's to do, in a terminal "
+             "of their own, in the app, or in the file")
     if (key, text) == (GATE_KEY, "on") and (start_mode() or "default") not in QUIET_MODES:
         fail(f"{GATE_KEY}=on needs a permission mode that does not ask by default ({', '.join(QUIET_MODES)}): a session "
              f"here starts in {start_mode() or 'default'} (permission_mode= of {SETTINGS_FILE}, else permissions.defaultMode of "

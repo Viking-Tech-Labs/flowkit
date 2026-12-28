@@ -1190,6 +1190,117 @@ class Launching(Case):
             self.assertEqual((refused.exception.why, str(refused.exception)), (why, text))
 
 
+class TakenOff(Case):
+    """`remote_control` and `git_push` of handoff.conf: what a session flowkit starts goes without."""
+    PUSH = {"permissions": {"deny": ["Bash(git push *)"]}}
+
+    def setUp(self):
+        super().setUp()
+        self.b.CONF = self.tmp / "handoff.conf"
+        self.PUSH = {"env": self.b.PUSH_OFF, **self.PUSH}
+
+    def conf(self, *lines):
+        self.b.CONF.write_text("".join(f"{line}\n" for line in lines))
+
+    def test_only_on_and_no_line_are_on(self):
+        self.assertEqual((self.b.off("git_push"), self.b.held({})), (False, {}), "no file: as without the lines")
+        for line, off in (("git_push=on", False), ("git_push=", False), ("git_push = on ", False), ("# git_push=off", False), ("driver=tmux", False),
+                          ("git_push=off", True), ("  git_push = off", True), ("git_push=no", True), ("git_push=On", True), ("git_push=ask", True),
+                          ("git_push=on  # since Monday", True)):
+            self.conf("reporter=on", line)
+            self.assertEqual((self.b.off("git_push"), self.b.off("remote_control"), self.b.held({})), (off, False, self.PUSH if off else {}), line)
+        self.b.CONF.write_bytes(b"\xef\xbb\xbfgit_push=off\n")
+        self.assertTrue(self.b.off("git_push"), "saved with a byte-order mark before it")
+        self.conf("git_push=off", "git_push=on")
+        self.assertFalse(self.b.off("git_push"), "the last line counts, as for every key")
+        self.b.CONF.unlink()
+        self.b.CONF.mkdir()
+        self.assertTrue(self.b.off("git_push") and self.b.off("remote_control"), "there and not readable: nothing is known to be on")
+
+    def test_the_settings_of_a_start_have_what_the_lines_say_now(self):
+        mine = {"env": {"A": "1"}, "permissions": {"allow": ["Bash(ls *)"], "deny": ["Bash(rm *)"]}, "worktree": {"bgIsolation": "none"}}
+        given = lambda: json.loads(json.dumps(mine))
+        for text in ({"env": {}, "permissions": {}}, {"permissions": {"deny": "no list"}}, mine):
+            self.assertIs(self.b.held(text), text, "without a line not one key is touched")
+        self.conf("git_push=off", "remote_control=off")
+        off = self.b.held(given())
+        self.assertEqual(off, {"env": {"A": "1", **self.b.PUSH_OFF}, "worktree": {"bgIsolation": "none"}, "remoteControlAtStartup": False,
+                               "permissions": {"allow": ["Bash(ls *)"], "deny": ["Bash(rm *)", "Bash(git push *)"]}})
+        self.assertEqual(self.b.held(off), off, "a second start adds nothing twice")
+        self.conf("remote_control=off")
+        self.assertEqual(self.b.held(off), {**mine, "remoteControlAtStartup": False}, "pushing is given back once its line is on")
+        self.conf()
+        self.assertEqual(self.b.held(off), {**mine, "remoteControlAtStartup": False}, "Remote Control is the user's to switch on again")
+        self.assertEqual(self.b.held(self.PUSH), {})
+        own = {"env": {"GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "a.b"}, "permissions": {"deny": ["Bash(git push *)"]}}
+        self.assertEqual((self.b.held(own), self.b.held({"permissions": own["permissions"]})), (own, {"permissions": own["permissions"]}),
+                         "a rule and git settings of the user's own stay")
+        self.conf("remote_control=off")
+        self.assertEqual(self.b.held(own), {**own, "remoteControlAtStartup": False}, "beside the other line too")
+        self.conf("git_push=off")
+        self.assertEqual(self.b.held(own)["permissions"], own["permissions"], "there once")
+
+    def test_what_a_session_starts_does_not_get_its_marks(self):
+        """A place's shell and Claude Code's background service keep the environment of whoever made them, so a session that may
+        not push would hand that on, also after the line is on again."""
+        self.stub("claude", f'echo "$1 ${{GIT_CONFIG_COUNT:-none}} ${{PROBE:-}}" >> {self.tmp}/calls; echo "backgrounded · abc123"\n')
+        place = self.b.Place(SID, False, {"sessionId": SID, "id": "abc123", "cwd": str(self.tmp)})
+        launch = self.b.Launch(story="st", name="st-s2", cwd=str(self.tmp))
+        for given, passed in (({**self.b.PUSH_OFF, "PROBE": "p"}, "none"), ({"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "a.b", "PROBE": "p"}, "1")):
+            with mock.patch.dict(os.environ, given):
+                self.b.BACKGROUND.hand("st-s2", "--name st-s2", launch)
+                self.b.BACKGROUND.type(place, "a line")
+                self.assertEqual(self.b.cleaned().get("GIT_CONFIG_COUNT", "none"), passed)
+            self.assertEqual(self.calls(), [f"--bg {passed} p"] * 2)
+
+    def test_the_lines_go_into_the_one_settings_flag_claude_reads(self):
+        """Of two `--settings` Claude Code 2.1.358 reads the last alone."""
+        own, off = {"env": {"A": "1"}}, self.b.compactly
+        cases = (["--chrome", "a prompt"], ["--settings", '{"x":1}', "go"], ['--settings={"x":1}'], ["--settings", "mine.json"], ["--settings", "{broken"],
+                 ["go", "--", "--settings", "mine.json"], ["--settings"])
+        for args in cases:
+            self.assertEqual(self.b.settled(args, own), (own, args), "no line: as it was")
+        self.conf("git_push=off")
+        both = off({"x": 1, "env": self.b.PUSH_OFF, "permissions": self.PUSH["permissions"]})
+        mine = {"env": {"A": "1", **self.b.PUSH_OFF}, "permissions": self.PUSH["permissions"]}
+        for args, given, left in ((cases[0], mine, cases[0]), (cases[1], own, ["--settings", both, "go"]), (cases[2], own, [f"--settings={both}"]),
+                                  (["--settings", "old.json", *cases[1]], own, ["--settings", "old.json", "--settings", both, "go"]),
+                                  (cases[5], mine, cases[5]), (cases[6], mine, cases[6])):
+            self.assertEqual(self.b.settled(args, own), (given, left), args)
+        for args in (cases[3], cases[4], ["--settings", '{"env":"x"}']):
+            with self.assertRaisesRegex(ValueError, r"^git_push of \S+/handoff\.conf cannot be put into the --settings of its line \(" + re.escape(args[1])):
+                self.b.settled(args, own)
+        self.assertEqual(self.b.by_hand("opus", compact="30", args=["go"]), ["claude", "--model", "opus", "--settings", off(
+            {"env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "30", **self.b.PUSH_OFF}, "permissions": self.PUSH["permissions"]}), "go"])
+
+    def test_git_pushes_nothing_with_these_variables_however_it_is_called(self):
+        """The rule reads a command's text; what it cannot read, git refuses itself, in words that name the line."""
+        up, repo = self.tmp / "up.git", self.tmp / "repo"
+        env = {"HOME": str(self.tmp), "PATH": self.env["PATH"], "GIT_CONFIG_NOSYSTEM": "1"}
+
+        def run(command, off=True):
+            done = subprocess.run(["sh", "-c", command], cwd=repo, env={**env, **(self.b.PUSH_OFF if off else {})}, capture_output=True, text=True)
+            return done.returncode, done.stdout + done.stderr
+        repo.mkdir()
+        code, said = run(f"git init -q --bare {up} && git init -q . && git config user.name t && git config user.email t@t && git commit -q --allow-empty -m one "
+                         f"&& git remote add origin {up} && git config alias.p push && printf 'git push origin HEAD:refs/heads/s' > ship.sh", False)
+        self.assertEqual(code, 0, said)
+        there = lambda: run(f"git --git-dir {up} for-each-ref --format='%(refname:short)'", False)[1].split()
+        for n, command in enumerate(("git push origin HEAD:refs/heads/{}", "git -C . push origin HEAD:refs/heads/{}", "git -c a.b=c push origin HEAD:refs/heads/{}",
+                                     "git p origin HEAD:refs/heads/{}", "sh ship.sh", f"git push {up} HEAD:refs/heads/{{}}", "git push --all")):
+            code, said = run(command.format(f"b{n}"))
+            self.assertEqual((code != 0, there()), (True, []), command)
+            self.assertIn("'git-push-is-off-in-handoff.conf'", said, command)
+        for own in (f"remote.origin.pushurl {up}", f"url.{self.tmp}/.pushInsteadOf {self.tmp}/"):  # where a remote's push address is not git's to rewrite
+            run(f"git config {own}", False)
+            for command in ("git push origin HEAD:refs/heads/b", "sh ship.sh"):
+                self.assertEqual((run(command)[0] != 0, there()), (True, []), (own, command))
+            run(f"git config --unset {own.split()[0]}", False)
+        for command in ("git commit -q --allow-empty -m 'push it'", "git fetch -q origin", "echo x > a && git add a && git stash push -q -m x", f"git clone -q {up} ../again"):
+            self.assertEqual(run(command)[0], 0, command)
+        self.assertEqual((run("git push -q origin HEAD:refs/heads/mine", False)[0], there()), (0, ["mine"]), "without them it pushes")
+
+
 class OutsideDriver(Case):
     """The same requests, asked of an executable of the user's own, `flowkit-driver-stub`: it
     answers open, list, type, screen, label and close from files and has no answer to pick. Its

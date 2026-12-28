@@ -85,6 +85,34 @@ class Case(unittest.TestCase):
 
 
 class Launch(Case):
+    def test_conf_writes_on_or_off_and_no_session_switches_on_what_is_off(self):
+        def conf(key, value, **more):
+            done = subprocess.run([sys.executable, str(HANDOFF), "conf", key, value], capture_output=True, text=True, env={**self.env, **more})
+            return done.returncode, done.stderr
+        for key in ("git_push", "remote_control"):
+            self.conf.write_text("reporter=on\n")
+            for value in ("", "true", "On", "off # for now"):
+                code, said = conf(key, value)
+                self.assertEqual((code, self.conf.read_text()), (1, "reporter=on\n"), value)
+                self.assertIn(f"{key} takes on or off", said)
+            self.assertEqual((conf(key, "on", CLAUDECODE="1")[0], conf(key, "off", CLAUDECODE="1")[0]), (0, 0), "a session may switch it off")
+            code, said = conf(key, "on", CLAUDECODE="1")
+            self.assertEqual((code, self.conf.read_text()), (1, f"reporter=on\n{key}=off\n"))
+            self.assertIn(f"{key} is off in {self.conf}, and no session switches it on again", said)
+
+    def test_a_session_typed_by_hand_goes_without_what_handoff_conf_takes(self):
+        self.ladder.write_text(TABLE)
+        self.conf.write_text("remote_control=off\ngit_push=off\n")
+        code, out, _ = self.dry("impl")
+        words = shlex.split(out)
+        settings = json.loads(words[words.index("--settings") + 1])
+        self.assertEqual((code, words[:5], settings["remoteControlAtStartup"], settings["permissions"]), (
+            0, ["claude", "--model", "sonnet", "--effort", "high"], False, {"deny": ["Bash(git push *)"]}))
+        code, out, err = self.dry("impl", str(self.repo), "--settings", "mine.json")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("flowkit-launch: not started: remote_control and git_push of ", err)
+        self.assertIn("write its keys as JSON on the line, or into your own settings", err)
+
     def test_each_kind_gets_its_row_of_the_ladder_table(self):
         self.ladder.write_text(TABLE)
         for word, kind, rung in (("planning", "planning", "opus/xhigh"), ("plan", "planning", "opus/xhigh"),

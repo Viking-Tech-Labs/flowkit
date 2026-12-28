@@ -36,7 +36,7 @@
 #   --effort <level>       passed as --effort, as given (default: none)
 #   --subagent-model <id>  the model for this session's subagents that name none
 #   --permission <mode>    --permission-mode (default: permission_mode= in the conf, else none)
-#   --no-rc                do not turn Remote Control on
+#   --no-rc                do not turn Remote Control on (remote_control=off in the conf: for every launch)
 #   --single               a one-off outside any story, in the shared adhoc tab: no reporter,
 #                          no dirty-tree refusal, a taken name gets -2, the prompt is optional
 #   --pane <%id>           use this pane (an idle shell) instead of the story's tab (tmux); a tab
@@ -508,7 +508,8 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
     ANSWER.update(name=name, repo=repo)
 
     base = ""  # what the reporter shares with the session: Remote Control and the permission mode
-    if rc:
+    remote = rc and not b.off("remote_control")  # read at this start: a queued launch carries its own --no-rc alone
+    if remote:
         base += "--remote-control "
     if perm:
         base += f"--permission-mode {perm} "
@@ -517,24 +518,23 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         flags += f"--model {model} "
     if effort:
         flags += f"--effort {effort} "
-    env_json = f'"CLAUDE_CODE_SUBAGENT_MODEL":"{submodel}",' if submodel else ""
+    variables = {"CLAUDE_CODE_SUBAGENT_MODEL": submodel} if submodel else {}
     if compact:  # through --settings, as a session started by hand gets it: an `env` of the user's settings would win over a variable
-        env_json += f'"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"{int(compact)}",'
+        variables["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"] = str(int(compact))
     # `claude --bg` drops the caller's environment: carry the flowkit config dir, so the next session
     # reads the same handoff.conf and ladder.md.
     # It also works in place: with Claude's default worktree.bgIsolation a background session must
     # move into a worktree branch of its own before its first edit, and pushes and opens a draft PR
     # from there.
-    iso = ""
+    iso = {}
     if driver == "background":
         xdg = os.environ.get("XDG_CONFIG_HOME", "")
         if xdg.startswith("/") and not re.search(r"[^A-Za-z0-9._/-]", xdg):
-            env_json += f'"XDG_CONFIG_HOME":"{xdg}",'
-        iso = '"worktree":{"bgIsolation":"none"}'
-    settings = f'"env":{{{env_json[:-1]}}}' if env_json else ""
-    settings += ("," if settings and iso else "") + iso
-    if settings:
-        flags += f"--settings '{{{settings}}}' "
+            variables["XDG_CONFIG_HOME"] = xdg
+        iso = {"worktree": {"bgIsolation": "none"}}
+    settings = {who: b.held(what) for who, what in (("session", {**({"env": variables} if variables else {}), **iso}), ("reporter", iso))}
+    set_by = {who: f"--settings '{b.compactly(what)}' " if what else "" for who, what in settings.items()}
+    taken = [what for key, what in (("remote_control", "Remote Control"), ("git_push", "git push")) if b.off(key)]
 
     here = at.here()
 
@@ -594,7 +594,7 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
             if e.why == "outside":
                 by_hand = f' "$(cat {prompt})"' if prompt else ""
                 fail(3, f"{e}; start the session by hand: cd '{repo}' && "
-                     + b.command(b.Launch(), f"{flags}--name '{name}'{by_hand}"), e.why)
+                     + b.command(b.Launch(), f"{flags}{set_by['session']}--name '{name}'{by_hand}"), e.why)
             fail(EXITS.get(e.why, 1), str(e), e.why)
     own = "" if pane else known[filed]["target"]
     if own and from_watch and not from_queue:
@@ -733,7 +733,7 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
     wait = wait if wait[0] in b.WAITS else None
 
     # The place: the driver's pick, nothing made yet. The reporter: whenever the story has none.
-    asked = b.Launch(story=slug, name=name, cwd=repo, adhoc=single, rc=rc, reporter=reporter, place=pane, fresh=force_new,
+    asked = b.Launch(story=slug, name=name, cwd=repo, adhoc=single, rc=remote, reporter=reporter, place=pane, fresh=force_new,
                      target=target, workspace=filed if named else "", role="coordinator" if coord else "")
     try:
         plan = at.plan(asked, listed[0])
@@ -857,8 +857,16 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
                         "--include='*.md' .). Read it before the command's first step and follow it alongside the command.\n")
     shared_arg = f' --append-system-prompt "$(cat {shared_file})"' if shared_file else ""
 
+    # What handoff.conf's lines take makes the settings long, and a terminal whose shell is still starting drops a line of a
+    # thousand characters, so the shell reads them from a file, as it does the prompt. With an empty --settings Claude Code
+    # would start and go without nothing: one that names no file, which the `echo` gives it, ends it at once.
+    kept = {who: os.path.join(store, f"{name}-{stamp}-{who}-settings.json") for who in set_by if taken and (who == "session" or plan.reporter)}
+    for who, path in kept.items():
+        with open(path, "w") as f:
+            f.write(b.compactly(settings[who]) + "\n")
+        set_by[who] = f'--settings "$(cat {shlex.quote(path)} || echo unreadable)" '
     chrome = no_chrome(b)
-    base, flags = chrome + base, chrome + flags
+    base, flags = chrome + base, chrome + flags + set_by["session"]
     asked.args = f"{flags}--name '{name}'{shared_arg}{prompt_arg}"
 
     if dry:
@@ -868,12 +876,13 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
                     " (the installed release, in place of the copy called)" if os.environ.get("FLOWKIT_SPAWN_REEXEC") else ""),
                 "story": slug + (f" (starts {reporter} {plan.reporter})" if plan.reporter else ""),
                 **({"workspace": f"{filed} ({SOURCES[named]})"} if named else {}),
-                "repo": repo, "prompt": prompt_copy or "none", **({"shared": others} if others else {})}
+                "repo": repo, "prompt": prompt_copy or "none", **({"shared": others} if others else {}),
+                **({"off": f"{', '.join(taken)} (handoff.conf)"} if taken else {})}
         try:
             told.update(plan.show(asked))
         except b.Refused as e:
             fail(EXITS.get(e.why, 1), str(e), e.why)
-        for label in ("copy", "driver", "story", "workspace", "tab", "pane", "repo", "prompt", "shared", "send", "run"):
+        for label in ("copy", "driver", "story", "workspace", "tab", "pane", "repo", "prompt", "shared", "off", "send", "run"):
             if label in told:
                 tell(f"{label}: ".ljust(8) + told[label])
         gate_said = (ANSWER.get("plan") or {}).get("gate")
@@ -882,7 +891,7 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
             "would": "start" if not waiting else "queue" if gate or from_queue else "refuse", "gate": gate_said,
             "waits": (wait[0] if wait else None),
             "target": target or None, "where": told.get("tab") or told.get("run") or None})
-        for path in (copied, shared_file):
+        for path in (copied, shared_file, *kept.values()):
             if path and os.path.exists(path):
                 os.remove(path)
         return 0
@@ -964,7 +973,7 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         brief = os.path.join(store, f"{reporter}-{stamp}.md")
         with open(os.path.join(ME, "scripts", "reporter.md")) as f, open(brief, "w") as out:  # its record is this plugin's
             out.write(f.read().replace("<slug>", slug).replace("<handoff.py>", shlex.quote(os.path.join(ME, "scripts", "handoff.py"))))
-        asked.reporter_args = base + (f"--settings '{{{iso}}}' " if iso else "") + f"--model sonnet --name '{reporter}' \"$(cat {brief})\""
+        asked.reporter_args = base + set_by["reporter"] + f"--model sonnet --name '{reporter}' \"$(cat {brief})\""
 
     def again_ok(who):
         """Refusals 1 and 2, before a launch is typed a second time."""

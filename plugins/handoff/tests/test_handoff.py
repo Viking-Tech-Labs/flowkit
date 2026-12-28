@@ -1131,6 +1131,92 @@ class Handoff(unittest.TestCase):
         entry = kept["sessions"][sid]
         self.assertEqual((entry["backend"], entry["place"], entry["story"], kept["places"]), ("stub", "place-1", "st", {}))
 
+    @unittest.skipUnless(shutil.which("tmux"), "needs tmux")
+    def test_tmux_says_which_config_folder_a_pane_s_shell_starts_with(self):
+        """What a launch from ~/.claude asks it before it types: the server's environment, and before that the tmux session's."""
+        spec = importlib.util.spec_from_file_location("flowkit_backend", PLUGIN / "scripts" / "backend.py")
+        backend = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(backend)
+        sock = f"flowkit-folder-{os.getpid()}"
+
+        def tmux(*args):
+            subprocess.run(["tmux", "-L", sock, "-f", "/dev/null", *args], check=True, env={**self.env, "PATH": os.environ["PATH"], "CLAUDE_CONFIG_DIR": "/x/server's"})
+        tmux("new-session", "-d", "-s", "one", "sleep 60")
+        self.addCleanup(tmux, "kill-server")
+        with mock.patch.dict(os.environ, {"FLOWKIT_TMUX_SOCKET": sock}):
+            self.assertEqual(backend.TMUX.folder("=one:"), "/x/server's")
+            tmux("set-environment", "-t", "one", "CLAUDE_CONFIG_DIR", "/x/session")
+            self.assertEqual(backend.TMUX.folder("=one:"), "/x/session")
+            tmux("set-environment", "-t", "one", "-r", "CLAUDE_CONFIG_DIR")
+            self.assertEqual((backend.TMUX.folder("=one:"), backend.TMUX.folder("=new:")), ("", "/x/server's"),
+                             "taken off there; and one still to be made starts with the server's")
+
+    def test_handoff_conf_leaves_remote_control_and_pushing_off_at_every_launch(self):
+        """The session's and its reporter's; a launch that waited in the queue reads the lines as they are when it starts."""
+        repo, conf, prompt = self.spawn_repo(), self.tmp / "flowkit" / "handoff.conf", self.tmp / "p.md"
+        prompt.write_text("hi\n")
+        stub = self.tmp / "bin" / "claude"
+        stub.write_text(f"""#!{sys.executable}
+import json, os, sys
+args, started = sys.argv[1:], {str(self.tmp / 'started')!r}
+if args[:1] == ["agents"]:
+    print('[{{"id": "abc123"}}]' if os.path.exists(started) else "[]")
+elif args[:1] == ["--bg"]:
+    print(json.dumps(args), file=open(started, "a"))
+    print("backgrounded · abc123")
+""")
+        stub.chmod(0o755)
+        slow = {"FLOWKIT_IGNORE_HOLD": "1"}
+
+        def started(lines, *args):
+            conf.write_text("driver=background\nreporter=on\n" + lines)
+            (self.tmp / "started").unlink(missing_ok=True)
+            out = subprocess.run([str(SPAWN_BIN), "--repo", str(repo), "--name", "s2", "--story", f"st{len(lines)}{len(args)}", "--force", *args, str(prompt)],
+                                 capture_output=True, text=True, env={**self.env, **slow})
+            self.assertEqual(out.returncode, 0, out.stderr)
+            rows = [json.loads(line) for line in (self.tmp / "started").read_text().splitlines()]
+            return out.stdout, [("--remote-control" in row, json.loads(row[row.index("--settings") + 1])) for row in rows]
+        iso = {"worktree": {"bgIsolation": "none"}}
+        xdg = {"XDG_CONFIG_HOME": str(self.tmp)}
+        said, both = started("", "--no-rc")
+        self.assertEqual(both, [(False, iso), (False, {"env": xdg, **iso})], "no line: as it was")
+        off = {**iso, "permissions": {"deny": ["Bash(git push *)"]}, "remoteControlAtStartup": False}
+        said, both = started("git_push=off\nremote_control=off\n")
+        (reporter_rc, reporter), (rc, mine) = both
+        self.assertEqual((reporter_rc, rc, said.count(" rc=off ")), (False, False, 2), "the reporter's too")
+        variables = reporter.pop("env")
+        self.assertEqual((reporter, mine), (off, {**off, "env": {**xdg, **variables}}))
+        self.assertEqual((variables["GIT_CONFIG_COUNT"], variables["GIT_CONFIG_KEY_1"]), ("2", "push.gpgSign"))
+        kept = sorted(path.name.rpartition("-")[0].rpartition("-")[2] for path in (self.tmp / "claude" / "spawned").glob("*-settings.json"))
+        self.assertEqual(kept, ["reporter", "session"], "read by the shell from a file: a line this long is lost on a shell that is still starting")
+        # a dry run says it and leaves nothing behind
+        out = self.spawn("--repo", str(repo), "--name", "s9", str(prompt))
+        self.assertRegex(out.stdout, r"(?m)^off:    Remote Control, git push \(handoff\.conf\)$")
+        self.assertRegex(out.stdout, r"(?m)^run:    .* claude --bg --settings \"\$\(cat \S+/s9-\S+-session-settings\.json \|\| echo unreadable\)\" --name 's9' ",
+                         "never an empty one, with which Claude Code 2.1.358 starts as if nothing were off")
+        self.assertEqual([path.name for path in (self.tmp / "claude" / "spawned").iterdir() if path.name.startswith("s9-")], [])
+        conf.write_text("driver=background\n")
+        self.assertNotIn("off: ", self.spawn("--repo", str(repo), "--name", "s9", str(prompt)).stdout)
+
+    def test_a_chain_is_not_told_to_push_where_no_slice_can(self):
+        self.spawn_repo()
+        for lines, end in (("", "mr-ready"), ("chain_end=merge\n", "merge"), ("chain_end=merge\ngit_push=off\n", "branch"), ("git_push=off\n", "branch")):
+            (self.tmp / "flowkit" / "handoff.conf").write_text(lines)
+            self.assertRegex(self.handoff("state", str(self.tmp / "data"), str(self.tmp / "repo")).stdout, rf"(?m)^chain-end: {end} \(", lines)
+
+    def test_a_queued_launch_carries_its_own_no_rc_and_not_the_line_s(self):
+        repo, conf, prompt = self.spawn_repo(), self.tmp / "flowkit" / "handoff.conf", self.tmp / "p.md"
+        prompt.write_text("hi\n")
+        (self.tmp / "bin" / "claude").write_text("#!/bin/sh\nexit 1\n")  # `claude agents` does not answer: the gate queues
+        for lines, args, carried in (("remote_control=off\ngit_push=off\n", (), False), ("", ("--no-rc",), True)):
+            conf.write_text("driver=background\n" + lines)
+            out = subprocess.run([str(SPAWN_BIN), "--repo", str(repo), "--name", f"q{len(args)}", "--story", f"q{len(args)}", *args, str(prompt)],
+                                 capture_output=True, text=True, env={**self.env, "FLOWKIT_IGNORE_HOLD": "1"})
+            self.assertEqual(out.returncode, 11, out.stderr)
+            queued = max((self.tmp / "claude" / "capacity" / "queue").glob("*.json"), key=lambda path: int(path.stem))
+            argv = json.loads(queued.read_text())["argv"]
+            self.assertEqual(("--no-rc" in argv, any("settings" in word for word in argv)), (carried, False), argv)
+
     def test_spawn_copies_only_a_prompt_from_outside_the_store(self):
         repo = self.spawn_repo()
         store = self.tmp / "claude" / "spawned"

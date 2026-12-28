@@ -270,6 +270,10 @@ def facts(row, opts, by, t=None):
     gone = files_gone(flags, folder)
     if gone:
         raise Refused(f"a file its command line names is gone: {gone}")
+    try:
+        backend.settled(flags, {})  # what handoff.conf takes from it is put in when it starts again: said now where it cannot be
+    except ValueError as e:
+        raise Refused(str(e))
     program = shutil.which("claude", path=env.get("PATH", ""))
     if not program:
         raise Refused("there is no `claude` on its own PATH")
@@ -872,10 +876,16 @@ def resumed(path):
     os.environ.pop("CLAUDE_CONFIG_DIR", None)
     if job["login"]:
         os.environ["CLAUDE_CONFIG_DIR"] = job["login"]
-    line = [job["program"], "--resume", job["session"], job["message"], *job["flags"], "--model", job["model"]]
+    try:
+        own, flags = backend.settled(job["flags"], {})
+    except ValueError as e:
+        print(f"flowkit: nothing was started: {e}", file=sys.stderr)
+        return 1
+    line = [job["program"], "--resume", job["session"], job["message"], *flags, *(["--settings", backend.compactly(own)] if own else []),
+            "--model", job["model"]]
     line += ["--effort", job["effort"]] if job["effort"] else []
     line += ["--name", job["name"]] if job["name"] and job["named"] else []
-    line += ["--remote-control"] if job["remote"] else []  # last: a word behind it would be its name
+    line += ["--remote-control"] if job["remote"] and not backend.off("remote_control") else []  # last: a word behind it would be its name
     try:
         backend.become(line, job["folder"])
     except OSError as e:

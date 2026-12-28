@@ -170,6 +170,14 @@ RESTORED = "@flowkit_restored"  # the tmux server option a restore sets, to anyt
 FIRST = "@flowkit_first"  # the option of the session a tmux server that flowkit started itself began with (server_line)
 WAITS = ("restore", "server")  # what a launch waits for, nothing made: a server that settles, a server at all
 WAITING = STATE.parent / "waiting"  # <name>.json: a session a close left for the user to start (`handoff.py record` writes it)
+TAKEN = ("remote_control", "git_push")  # the lines of handoff.conf that switch something off for the sessions flowkit starts
+# What `git_push=off` gives a session: the rule, which refuses the call before it runs, reads a command's text and knows neither
+# `git -C x push` nor a script nor an alias, so git itself is told too, by its settings in the environment. Every remote's push
+# address becomes one of a scheme git has no program for, whose name is the reason git then prints; and where that is not
+# taken (a remote with a pushurl, a longer pushInsteadOf of the user's own) a push has to be signed, which no code host takes.
+PUSH_RULE = "Bash(git push *)"
+PUSH_OFF = {"GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "url.git-push-is-off-in-handoff.conf://.pushInsteadOf", "GIT_CONFIG_VALUE_0": "",
+            "GIT_CONFIG_KEY_1": "push.gpgSign", "GIT_CONFIG_VALUE_1": "true"}
 TAGS = ("FLOWKIT_WORKSPACE", "FLOWKIT_ROLE")  # what flowkit-launch hands its own session, and no session it starts inherits
 
 PROMPT_LINE = re.compile(r"^[│|\s]*[>❯]\s?(.*?)[\s│|]*$")
@@ -284,11 +292,76 @@ def by_hand(model="", effort="", compact="", orders="", args=()):
         line += ["--model", model]
     if effort:
         line += ["--effort", effort]
-    if compact:
-        line += ["--settings", json.dumps({"env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": str(compact)}}, separators=(",", ":"))]
+    own, args = settled(args, {"env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": str(compact)}} if compact else {})
+    if own:
+        line += ["--settings", compactly(own)]
     if orders:
         line += ["--append-system-prompt-file", str(orders)]
-    return line + list(args)
+    return line + args
+
+
+def off(key):
+    """Whether handoff.conf switches off what the sessions flowkit starts have without the line: `remote_control` or
+    `git_push`. Every word but `on` does, so that a slip of the pen, or a word only a later release knows, never leaves on
+    what was to be off; and so does a file that is there and cannot be read."""
+    return setting(key) not in ("", "on")
+
+
+def unmarked(variables):
+    """These variables without what `git_push=off` gave a session, for what that session starts: the next one gets its own,
+    as the line then says."""
+    ours = variables.get("GIT_CONFIG_KEY_0") == PUSH_OFF["GIT_CONFIG_KEY_0"]
+    return {key: value for key, value in variables.items() if not (ours and key in PUSH_OFF)}
+
+
+def compactly(settings):
+    return json.dumps(settings, separators=(",", ":"))
+
+
+def held(settings):
+    """The settings a session is started with (Claude Code's `--settings`) as handoff.conf's two lines want them at this
+    start: what a line switches off is put in, and pushing that was off at an earlier start of the session is given back once
+    its line is on. Remote Control is only kept from connecting by itself, which Claude Code can do where nobody passed the
+    flag: the user may still switch it on in one session."""
+    given, rules = settings.get("env") or {}, {**(settings.get("permissions") or {})}
+    variables = unmarked(given)  # where flowkit's own are among them, so is its rule: alone, that is one of the user's
+    if variables == given and not any(map(off, TAKEN)):
+        return settings
+    rules["deny"] = [rule for rule in rules.get("deny") or [] if rule != PUSH_RULE or variables == given]
+    if off("git_push"):
+        variables.update(PUSH_OFF)
+        rules["deny"] += [PUSH_RULE] if PUSH_RULE not in rules["deny"] else []
+    if not rules["deny"]:
+        del rules["deny"]
+    new = {**settings, "env": variables, "permissions": rules}
+    if off("remote_control"):
+        new["remoteControlAtStartup"] = False
+    return {key: value for key, value in new.items() if value or key not in ("env", "permissions")}
+
+
+def settled(args, own):
+    """(the settings flowkit gives a session it starts by its arguments, the arguments), handoff.conf's two lines in them.
+    Claude Code reads the last `--settings` alone, so where the arguments bring one the lines go into that one, and `own` is
+    given as it is, to be passed over. ValueError where theirs is a file, whose text would then stand on a command line for
+    every program on the computer to read, or no JSON object."""
+    args = list(args)
+    flags = args[:args.index("--")] if "--" in args else args  # behind it stands the prompt
+    at = max((n for n, word in enumerate(flags) if word.startswith("--settings=") or word == "--settings" and flags[n + 1:]), default=None)
+    if at is None:
+        return held(own), args
+    flag, joined, text = args[at].partition("=")
+    text = text if joined else args[at + 1]
+    try:
+        theirs = json.loads(text) if text.lstrip().startswith("{") else None
+        mine = held(theirs or {})
+    except (ValueError, AttributeError, TypeError):
+        theirs, mine = None, held({})
+    if theirs is None and mine:
+        raise ValueError(f"{' and '.join(filter(off, TAKEN))} of {CONF} cannot be put into the --settings of its line ({text}), a file or no "
+                         "JSON object: write its keys as JSON on the line, or into your own settings")
+    if theirs is not None and mine != theirs:
+        args[at:at + (1 if joined else 2)] = [f"{flag}={compactly(mine)}"] if joined else [flag, compactly(mine)]
+    return own, args
 
 
 def become(line, cwd):
@@ -476,11 +549,11 @@ def cleaned():
     """The environment a launch's place is made with. A place gets the PATH of the process that
     makes it: called from a session, that PATH holds the session's plugin bin/ directories,
     which the session started in the place would keep ahead of its own, so an older release's
-    commands would answer there. A launch goes without them, and without the workspace and the
-    role the calling session was itself started with (TAGS)."""
+    commands would answer there. A launch goes without them, without the workspace and the
+    role the calling session was itself started with (TAGS), and without its unmarked()."""
     path = os.environ.get("PATH", "")
     clean = os.pathsep.join(p for p in path.split(os.pathsep) if not re.search(r"/plugins/cache/.*/bin/*$", p))
-    return {**{k: v for k, v in os.environ.items() if k not in TAGS}, "PATH": clean or path}
+    return {**{k: v for k, v in unmarked(os.environ).items() if k not in TAGS}, "PATH": clean or path}
 
 
 def elsewhere(folder):
@@ -1721,7 +1794,7 @@ class Background(Backend):
             if how == ESCAPE:
                 time.sleep(GRACE)
         sent = subprocess.run(["claude", "--bg", "--resume", row["sessionId"], text], cwd=row.get("cwd") or None,
-                              capture_output=True, text=True, timeout=60)
+                              capture_output=True, text=True, timeout=60, env=unmarked(os.environ))
         answer = Typed("" if sent.returncode == 0 else "not typed")
         answer.said = (sent.stdout or "") + (sent.stderr or "")
         return answer
@@ -1749,9 +1822,10 @@ class Background(Backend):
     def hand(self, name, args, launch):
         """`claude --bg` hands the session to Claude's background service and prints its id, which
         is a launch: the id is this launch's claim until Claude Code lists the session. It refuses
-        at once in a folder never trusted; it never waits at the prompt."""
+        at once in a folder never trusted; it never waits at the prompt. The service hands every session the
+        environment of the caller that started it, so this one's marks stay out of it."""
         done = subprocess.run(["bash", "-c", f"claude --bg {args}"], cwd=launch.cwd, stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT, text=True)
+                              stderr=subprocess.STDOUT, text=True, env=unmarked(os.environ))
         said = done.stdout.rstrip("\n")
         if done.returncode:
             raise Refused(*(("untrusted", said) if "not trusted" in said else ("start", f"claude --bg failed:\n{said}")))
@@ -2104,17 +2178,24 @@ BACKENDS = {TMUX.name: TMUX, BACKGROUND.name: BACKGROUND}  # the ones built in, 
 OUTSIDE = {}  # the outside drivers asked for so far, by their executable
 
 
-def configured():
-    """The name on handoff.conf's last `driver=` line, tmux without one."""
+def setting(key):
+    """What handoff.conf's last `key=` line says, "" without one; None where the file is there and cannot be read."""
     found = ""
     try:
-        for line in CONF.read_text(errors="replace").splitlines():
-            m = re.match(r"\s*driver\s*=\s*(.*)", line)
+        for line in CONF.read_text(encoding="utf-8-sig", errors="replace").splitlines():
+            m = re.match(rf"\s*{re.escape(key)}\s*=\s*(.*)", line)
             if m:
                 found = m.group(1).rstrip()
-    except OSError:
+    except FileNotFoundError:
         pass
-    return found or "tmux"
+    except OSError:
+        return None
+    return found
+
+
+def configured():
+    """The name on handoff.conf's last `driver=` line, tmux without one."""
+    return setting("driver") or "tmux"
 
 
 def driver(name=None):

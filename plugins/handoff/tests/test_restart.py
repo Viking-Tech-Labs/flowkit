@@ -782,6 +782,33 @@ class Restarts(World):
         self.assertEqual(err.getvalue(), "flowkit: nothing was started: [Errno 2] No such file: '/x/claude'\n"
                                          "flowkit: nothing was started, the restart's job is gone: /gone.json\n")
 
+    def test_what_handoff_conf_takes_holds_for_a_session_started_again(self):
+        """Read as it starts: pushing off since the session began is off from here on, and on again is given back."""
+        self.job.parent.mkdir()
+        job = {"session": SID, "message": "flowkit: x", "program": "/x/claude", "flags": [], "model": "opus", "effort": None, "name": "s4", "named": False,
+               "remote": True, "login": None, "variables": [], "folder": str(self.repo)}
+        b, seen = self.r.backend, []
+        push = {"env": b.PUSH_OFF, "permissions": {"deny": [b.PUSH_RULE]}}
+
+        def became(conf, *flags):
+            b.CONF.parent.mkdir(parents=True, exist_ok=True)
+            b.CONF.write_text(conf)
+            self.job.write_text(json.dumps({**job, "flags": list(flags)}))
+            with mock.patch.object(b, "become", side_effect=lambda line, cwd: seen.append(line)):
+                self.assertEqual(self.r.resumed(str(self.job)), 1)
+            return seen.pop()[4:] if seen else None
+        self.addCleanup(b.CONF.unlink)
+        text = b.compactly
+        self.assertEqual(became(""), ["--model", "opus", "--remote-control"])
+        self.assertEqual(became("git_push=off\nremote_control=off\n", "--chrome"),
+                         ["--chrome", "--settings", text({**push, "remoteControlAtStartup": False}), "--model", "opus"])
+        self.assertEqual(became("git_push=off\n", "--settings", '{"x":1}'), ["--settings", text({"x": 1, **push}), "--model", "opus", "--remote-control"])
+        self.assertEqual(became("git_push=on\n", "--settings", text({**push, "x": 1})), ["--settings", '{"x":1}', "--model", "opus", "--remote-control"])
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertIsNone(became("git_push=off\n", "--settings", "mine.json"))
+        self.assertRegex(err.getvalue(), r"^flowkit: nothing was started: git_push of \S+ cannot be put into the --settings of its line \(mine\.json\)")
+
     def test_an_account_that_is_another_one_since_is_said(self):
         who = {None: {"account": "a", "organization": "o"}, "/other": {"account": "b", "organization": "o"}}
         own, self.r.handoff.identity = self.r.process, who.get
