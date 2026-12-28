@@ -786,6 +786,7 @@ class Remove(Home):
         self.ask("apply")
         proc = self.runs("sleep", "60")
         self.agents([{"pid": proc.pid, "sessionId": SID + "2", "name": "billing-s2", "cwd": str(self.shop), "kind": "interactive", "status": "busy"}])
+        (self.config / "coordinator-default.md").write_text("flowkit's orders\n")  # their coordinator runs on them, and is restarted with them
         mine = {path: data for path, data in self.everything().items() if ".claude/plugins" not in path}
         self.golden("setup-remove-dry-run-yours.json", self.ask("remove", "--dry-run"))
         self.golden("setup-removed-yours.json", self.ask("remove"))

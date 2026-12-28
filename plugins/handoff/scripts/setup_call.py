@@ -1022,7 +1022,8 @@ def remove(say):
             out(last, lambda: "it stays as long as something else of flowkit's does")
         else:
             out(last, drop_lines, {item["name"] for item in last}, True)
-            tried(handoff.OWN_ORDERS.unlink, True)  # flowkit's orders for a coordinator: its own file, written anew at each start
+            if look["state"] != "yours":  # flowkit's orders for a coordinator: its own file, which a coordinator of a flowkit that stays runs on
+                tried(handoff.OWN_ORDERS.unlink, True)
             if record["person"] == "new":  # what no line of the list names: its script, and its note over lines that are the person's by now
                 tried(drop_script)
                 tried(drop_lines, (), True)
