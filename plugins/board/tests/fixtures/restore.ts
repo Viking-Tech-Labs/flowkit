@@ -7,6 +7,7 @@ export default {
   "result": "partly",
   "why": null,
   "by": "prepared",
+  "way": "command",
   "state": "done",
   "pid": 48211,
   "bootId": "boot-2",

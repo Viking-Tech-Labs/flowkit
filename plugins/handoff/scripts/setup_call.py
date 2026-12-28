@@ -752,7 +752,7 @@ def starts(state):
     entries = backend.kept()
     for place in entries["places"].values():
         again = place.get("restart")  # its session is ended and comes back: closed then, where flowkit had started it
-        if coming(place) and (not again or (entries["sessions"].get(again) or {}).get("launched")):
+        if coming(place) and (not again or place.get("launched") or (entries["sessions"].get(again) or {}).get("launched")):
             add(place["name"], place["name"], None, "starting", "starting")
     for entry in [*capacity.entries(), *(e for e in capacity.entries(True) if not backend.alive(e["flight"].get("pid")))]:
         prompt = f" Its prompt stays: {entry['prompt']}" if entry.get("prompt") else ""
@@ -1000,8 +1000,11 @@ def remove(say):
     if goes:
         out([item for item in look["timer"] if item["change"]], handoff.timer_out)
         if look["state"] != "yours":
+            import capacity
+            capacity.end_run()  # flowkit's own way back after a restart of the computer: nobody more is taken up
             wind_down(look, say)
             backend.RUNNING.unlink(missing_ok=True)  # else the sessions this has closed are the ones a setup offers to bring back
+            capacity.lines_path().unlink(missing_ok=True)
         out(of("away"), lambda: (handoff.clear_away("flowkit-start setup remove"), handoff.AWAKE.unlink(missing_ok=True)) and "")
         lines = [item for item in rest if item["change"] and item["path"] == str(handoff.SETTINGS_FILE)]
         last = [item for item in lines if item["name"] in LAST]

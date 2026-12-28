@@ -12,6 +12,7 @@ export default {
   "bootId": "boot-2",
   "boot": 1786699000.0,
   "command": true,
+  "way": "command",
   "running": [
     {
       "id": "00000000-0000-4000-8000-000000000003",

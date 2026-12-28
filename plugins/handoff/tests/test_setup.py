@@ -837,6 +837,7 @@ class Remove(Home):
         self.away()
         for name in ("running.json", "status.json"):
             fake_claude.write(self.claude / "capacity" / name, {"version": 1, "queue": []})
+        fake_claude.write(self.claude / "flowkit" / "lines.json", {"version": 1, "sessions": {}})
         before = self.everything()
         self.golden("setup-remove-dry-run-sessions.json", self.ask("remove", "--dry-run"))
         self.assertEqual((self.everything(), [name for name, proc in self.procs.items() if proc.poll() is not None]), (before, []))
@@ -848,6 +849,7 @@ class Remove(Home):
         self.assertRegex(story.read_text(), r"\n> discarded billing-s4 · \d{4}-\d\d-\d\d \d\d:\d\d · by you: its watch billing-pr-12 dropped\n")
         self.assertEqual((self.left(), list(self.bin.iterdir()), (self.tmp / ".tmux.conf").read_text()), (["workspaces.conf"], [], "set -g mouse on\n"))
         self.assertFalse((self.claude / "away").exists() or (self.claude / "capacity" / "running.json").exists())
+        self.assertFalse((self.claude / "flowkit" / "lines.json").exists(), "it holds their sessions' command lines")
         self.assertEqual(self.ask("remove")["result"], "unchanged")
 
     def test_what_could_not_be_taken_out_keeps_the_lines_that_hold_pushing_off(self):
@@ -949,6 +951,20 @@ time.sleep(60)
         """A restart's session has its entry already, with the process that ended: as much the launch's until it files itself."""
         self.noted("sessions", SID + "4", {"backend": "tmux", "place": "%5", "pid": 999999, "launched": True})
         self.listed_before_it_noted_itself(restart=SID + "4")
+
+    def test_one_taken_up_after_a_reboot_is_waited_for_and_closed_though_its_entry_went(self):
+        self.listed_before_it_noted_itself(restart=SID + "4", launched=True)
+
+    def test_a_removal_first_ends_flowkits_own_restore(self):
+        """Else it would go on taking sessions up that the removal has not seen."""
+        self.set_up()
+        self.env["FLOWKIT_CAPACITY_BOOT_ID"] = "b"
+        worker = self.runs("sleep", "60")
+        fake_claude.write(self.claude / "capacity" / "restore.json", {"version": 1, "way": "flowkit", "state": "running", "pid": worker.pid, "bootId": "b"})
+        self.ask("remove", "--dry-run")
+        self.assertIsNone(worker.poll())
+        self.ask("remove")
+        self.assertEqual(worker.wait(5), -signal.SIGTERM)
 
     def test_a_session_of_the_person_s_own_stays_listed_beside_a_claim(self):
         """One that is filed counts as its entry says, whatever claim stands: by the same name, or for its own restart."""

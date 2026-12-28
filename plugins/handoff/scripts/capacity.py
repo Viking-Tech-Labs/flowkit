@@ -88,6 +88,7 @@ RESTORE_QUIET = 30  # seconds the wait for the sessions goes on with none new on
 RESTORE_MOST = 120  # seconds that wait takes at most
 RESTORE_LOOK = 3  # seconds between two looks; a session counts as back when listed at two in a row
 PREPARED_RUN, PREPARED_QUIET, PREPARED_MOST = 300, 60, 300  # the three times of a run nobody pressed (restore_prepared()): at the login all is slower
+LINES_VERSION = 1  # lines.json's schema: flowkit's own, no program of yours reads it
 RESTORE_VERSION = 1  # restore.json's schema, and restore --json's; the board reads it, its tests/fixtures/restore.ts shows it
 RESTORE_PARTLY = 22  # `restore`'s exit code when a session did not come back
 RESTORE_REFUSED = 23  # `restore`'s exit code when it ran nothing: no command, one at work already, `claude agents` unknown
@@ -829,10 +830,11 @@ def lock(wait=None):
             notice(_LOST.pop(0))
 
 
-def write_json(path, data):
+def write_json(path, data, mode=0o666):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}")
-    tmp.write_text(json.dumps(data, indent=2) + "\n")
+    with open(tmp, "w", opener=lambda name, flags: os.open(name, flags, mode)) as f:
+        f.write(json.dumps(data, indent=2) + "\n")
     os.replace(tmp, path)
 
 
@@ -3158,6 +3160,15 @@ def session_file(pid):
 
 
 @functools.lru_cache(None)
+def beside(name):
+    """A module of flowkit's beside this file, loaded once."""
+    spec = importlib.util.spec_from_file_location(f"flowkit_{name}", Path(__file__).resolve().parent / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@functools.lru_cache(None)
 def transcript_reader():
     """scripts/transcripts.py beside this file: the background work a session started and has not
     ended, read from its transcript."""
@@ -3312,7 +3323,11 @@ def restart_look(rows, me, t):
     beside.join()
     notes += checked
     asked = "claude agents" if rows is None else "ps" if table is None else ""  # what did not answer
-    cost, said = restart_cost(live, launches, leased, table or {}, bool(cfg.get("restore_cmd")), me.get("sessionId"), asked, t)
+    way = restore_way(cfg)
+    lines = read_lines() if way == "flowkit" else {}
+    stays = {s["sessionId"]: "" if way == "command" else "capacity.conf names no restore_cmd" if not way else
+             "" if (lines.get(s["sessionId"]) or {}).get("flags") is not None else "how it was started is not known" for s in live}
+    cost, said = restart_cost(live, launches, leased, table or {}, stays, me.get("sessionId"), asked, t)
     for sid, why, more in said:
         add(holders_of.get(sid), "note", why, **more)
     if live and sys.platform == "darwin":
@@ -3329,10 +3344,10 @@ def restart_look(rows, me, t):
         [{k: x[k] for k in ("name", "sessionId", "what", "since")} for x in waits]
 
 
-def restart_cost(live, launches, held, table, restores, asker, unknown, t):
+def restart_cost(live, launches, held, table, stays, asker, unknown, t):
     """What a restart now would cost, read from what restart_check() found: `live`, the sessions with
     their open work and calls; `launches`, the flowkit-spawns in no queue ((name, since)); `held`, the
-    leases that count; `table`, processes(); whether a restore_cmd brings sessions back (`restores`);
+    leases that count; `table`, processes(); why no restore brings each session back, "" where one does (`stays`);
     `asker`, the session asking, whose own turn is not counted; and what did not answer (`unknown`).
     Returns (cost, notes): cost is {level, text, cut, lost, byHand}. `cut`: the sessions in the middle
     of a turn or at an open question that come back by themselves. `lost`: what would have to start
@@ -3382,8 +3397,7 @@ def restart_cost(live, launches, held, table, restores, asker, unknown, t):
     out, said = logins(live, t)
     cut, by_hand = [], []
     for s in sorted(live, key=lambda s: s["name"]):
-        where = "it runs in the background" if s["background"] else "it runs in no tmux pane" if s["nowhere"] else \
-            "" if restores else "capacity.conf names no restore_cmd"
+        where = "it runs in the background" if s["background"] else "it runs in no tmux pane" if s["nowhere"] else stays[s["sessionId"]]
         why = "; ".join(filter(None, ["" if s["kind"] == "reporter" else where, out.get(s["sessionId"])]))
         who = {k: s[k] for k in ("name", "sessionId", "kind")}
         if why:
@@ -3853,6 +3867,56 @@ def read_restore():
     return data if isinstance(data, dict) and data.get("version") == RESTORE_VERSION else {}
 
 
+def restore_way(config):
+    """By what `restore` brings sessions back: `command`, capacity.conf's restore_cmd; without one `flowkit`, its own way
+    (restore.py); None where handoff.conf has a tmux_cmd: what starts tmux then is a restore of the user's too, and two
+    at once could run one session twice."""
+    return "command" if config.get("restore_cmd") else "flowkit" if beside("backend").setting("tmux_cmd") == "" else None
+
+
+def lines_path():
+    return claude_dir() / "flowkit" / "lines.json"
+
+
+def read_lines():
+    """flowkit/lines.json, {session id: how it was started}, which keep_lines() writes; {} without one of this version."""
+    try:
+        data = json.loads(lines_path().read_text())
+    except (OSError, ValueError):
+        return {}
+    return data["sessions"] if isinstance(data, dict) and data.get("version") == LINES_VERSION and isinstance(data.get("sessions"), dict) else {}
+
+
+def keep_lines(data, live):
+    """What flowkit's own way back needs of each session in a tmux pane and nobody can say once its process is gone: how it was
+    started (restore.py's line(), asked once for a process), whose it is by flowkit/sessions.json (`claim`), whether its name
+    was given to it (`named`) and Remote Control was on (`remote`). Kept while running.json (`data`, as a pass is about to
+    write it) has the session running, just gone, or missing after a boot. No file where nothing needs it: a command
+    line can hold a key, so its owner alone can read it."""
+    if data["way"] != "flowkit":
+        lines_path().unlink(missing_ok=True)
+        return
+    old, entries, lines = read_lines(), beside("backend").kept()["sessions"], {}
+    for r in live:
+        sid, info, entry = r["sessionId"], session_file(r["pid"]), entries.get(r["sessionId"]) or {}
+        if not info.get("tmux"):
+            continue
+        entry = entry if entry.get("pid") == r["pid"] else {}  # not filed yet, or of the process before this one: the next pass knows
+        process, kept = [r["pid"], r.get("startedAt") or 0], old.get(sid) or {}
+        kept = kept if kept.get("process") == process else {"process": process, **beside("restore").line(r)}
+        lines[sid] = {**kept, "claim": {"story": entry.get("story") or "", "adhoc": bool(entry.get("adhoc")),
+                                        "workspace": entry.get("workspace") or "", "role": entry.get("role") or "",
+                                        "launched": bool(entry.get("launched"))},
+                      "named": bool(kept.get("called")) or info.get("nameSource") == "user",
+                      "remote": bool(kept.get("connected")) or bool(info.get("bridgeSessionId"))}
+    before, t = data["before"] or {"sessions": []}, data["at"]
+    for s in [*data["gone"], *(s for s in before["sessions"] if s["id"] not in data["back"] and (s.get("until") or 0) > t)]:
+        if s["id"] in old:
+            lines.setdefault(s["id"], old[s["id"]])
+    if lines != old:
+        write_json(lines_path(), {"version": LINES_VERSION, "sessions": lines}, 0o600)
+
+
 def in_terminal(row):
     """A live session in a terminal: a process, and not one of Claude Code's background sessions."""
     return bool(row.get("pid")) and row.get("kind") != "background"
@@ -3949,7 +4013,8 @@ def pass_running(rows, t):
     """`running`, the tick's pass, apart from anything that polls the board: capacity/running.json
     with this boot's id (`bootId`) and time (`boot`), the live sessions in a terminal (`running`),
     the entry of each that `claude agents` calls busy while its turn is over (`background`, by its
-    process's pid, turn_over()), and turned()'s `gone`, `before` and `back`. One pass at a time
+    process's pid, turn_over()), and turned()'s `gone`, `before` and `back`; and how each was started, for flowkit's
+    own way back (keep_lines()). One pass at a time
     (running.lock): one that finds another at work writes nothing, as does one that cannot read the
     boot id; with `claude agents` unknown (rows None) only a new boot's turn is written, with nobody
     known live, so that the boot's first pass is the tick's first. Returns what it wrote, None when it
@@ -3976,9 +4041,14 @@ def pass_running(rows, t):
                 background[str(r["pid"])] = entry
         sessions = [{"id": r["sessionId"], "name": r.get("name") or "", "cwd": r.get("cwd") or "", "pid": r["pid"],
                      "pane": session_file(r["pid"]).get("tmux") or None} for r in live]
+        config = load_config()
         data = {"version": RUNNING_VERSION, "at": t, "bootId": ident, "boot": boot,
-                "command": bool(load_config().get("restore_cmd")), "running": sessions, "background": background,
+                "command": bool(config.get("restore_cmd")), "way": restore_way(config), "running": sessions, "background": background,
                 **turned(old, ident, boot, live, t)}
+        try:
+            keep_lines(data, live)
+        except Exception as e:  # nobody reads this process's output, and the rest of the pass counts for more
+            log("lines", t, why=f"{type(e).__name__}: {e}"[:RESTORE_WIDTH])
         write_json(running_path(), data)
     return data
 
@@ -4022,7 +4092,7 @@ def login_ended(boot):
 def turned(old, ident, boot, live, t):
     """running.json's `gone`, `before` and `back` as a pass at `t` writes them after the file `old`,
     with `live` the rows of the sessions in a terminal now. In the same boot, a session that left
-    `running` since joins `gone`, which keeps each, with when it was last seen (`seen`), GONE seconds
+    `running` since, with its process, joins `gone`, which keeps each, with when it was last seen (`seen`), GONE seconds
     after that; `before` stays, its sessions `aside` where a tmux server started empty (put_aside()).
     A new boot id (`ident`) turns the last pass's `running` and `gone`,
     with the old `before` sessions not back yet and still looked for, into `before` ({at: the last
@@ -4052,8 +4122,8 @@ def turned(old, ident, boot, live, t):
                 s["story"] = members.get(s.get("name")) if s["role"] == "slice" else None
         prior, back, gone = {"at": old.get("at"), "turned": t, "prepared": prepared(old, boot), "sessions": list(sessions.values())}, {}, []
     else:
-        ids = {r["sessionId"] for r in live}
-        gone = [s for s in last if s["id"] not in ids and t - (s.get("seen") or 0) <= GONE]
+        ids, pids = {r["sessionId"] for r in live}, {r["pid"] for r in live}  # after a /clear its process runs on as another
+        gone = [s for s in last if s["id"] not in ids and s.get("pid") not in pids and t - (s.get("seen") or 0) <= GONE]
     if prior:
         back.update({k: r["sessionId"] for k, r in returned([s for s in prior["sessions"] if s["id"] not in back], live).items()})
     return {"gone": gone, "before": prior, "back": back}
@@ -4120,23 +4190,41 @@ def boot_hold(rows, t):
     that says done, but declined, or running with its pid gone), BOOT_HOLD seconds after the boot's
     first pass (running.json's before.turned, the boot's time in a reader's own turn before that pass;
     a turn of 0.37.0 has none and holds nothing), or
-    `restart-hold off` lifted it in this boot (hold_lifted). Read only (running_read); with `claude
+    `restart-hold off` lifted it in this boot (hold_lifted). Where flowkit brings them back itself (restore_way()), whom
+    nobody may ever ask for, they wait only while such a run is at work. Read only (running_read); with `claude
     agents` unknown (rows None) the pass's `back` alone says who is back. {until, names} while it
     holds, else None."""
-    if not load_config().get("restore_cmd"):
+    way, run = restore_way(load_config()), read_restore()
+    if way != "command" and not own_run(run):
         return None
     data = running_read(rows, t)
     prior = data.get("before") if isinstance(data.get("before"), dict) else {}
-    first = prior.get("turned")
+    first = prior.get("turned") if way == "command" else run["started"]
     if not isinstance(first, (int, float)) or t >= first + BOOT_HOLD or hold_lifted(data.get("bootId")):
         return None
-    run = read_restore()
     if run.get("bootId") and run["bootId"] == data.get("bootId") and (
             run.get("state") == "done" and run.get("result") != "declined"
             or run.get("state") == "running" and not pid_alive(run.get("pid"))):
         return None
     names = [restore_view(s)["name"] for s in missing(data, rows or [], t) if s["restorable"] and not s.get("carried")]
     return {"until": first + BOOT_HOLD, "names": names} if names else None
+
+
+def own_run(run):
+    """Whether `run`, restore.json's, is flowkit's own way at work now."""
+    return run.get("way") == "flowkit" and run.get("state") == "running" and run.get("bootId") == boot_id() and pid_alive(run.get("pid"))
+
+
+def end_run():
+    """Ends flowkit's own run where one is at work, for a removal, which then finds whom it took up as it finds any launch's."""
+    run = read_restore()
+    if own_run(run):
+        with contextlib.suppress(OSError):
+            os.kill(run["pid"], signal.SIGTERM)
+        for _ in range(50):
+            if not pid_alive(run["pid"]):
+                break
+            time.sleep(0.1)
 
 
 def missing(data, rows, t):
@@ -4339,7 +4427,7 @@ def move_hold(at, rows):
             rows = snapshot() if done and command else rows
         owed = [f"tmux waits to be saved: {why}"] if why else \
             [f"tmux was not saved: {saved['said']}"] if command and saved["code"] not in (0, NOTHING_RESTORED) else []
-        if config.get("restore_cmd") and timer_lags():
+        if timer_lags() and restore_way(config):
             owed.append(OLD_TIMER)
         new, quiet = look_hold(rows, hold.get("waits") or [], owed)
         quiet = quiet and not why
@@ -4424,7 +4512,7 @@ def restore_view(s, row=None, states=None):
             "login": (states or {}).get(row["sessionId"]) if row else None}
 
 
-NO_RUN = {"version": RESTORE_VERSION, "result": "refused", "why": None, "by": None, "state": None, "pid": None, "bootId": None,
+NO_RUN = {"version": RESTORE_VERSION, "result": "refused", "why": None, "by": None, "way": None, "state": None, "pid": None, "bootId": None,
           "started": None, "ended": None, "sessions": [], "ran": None}  # restore.json's fields, as `restore` tells of no run
 
 
@@ -4436,7 +4524,7 @@ def restore_prepared(data, rows):
     None while the timer's class would stay with what it starts (timer_lags())."""
     t, before = now(), (data or {}).get("before") or {}
     if rows is None or not before.get("prepared") or t >= before["turned"] + BOOT_HOLD or \
-            read_restore().get("bootId") == data["bootId"] or not data["command"] or timer_lags():
+            read_restore().get("bootId") == data["bootId"] or not data["way"] or timer_lags():
         return
     try:
         restore(rows, detach=True, t=t, by="prepared")
@@ -4454,7 +4542,7 @@ def failed_run(run, e):
 def restore(rows, detach=False, t=None, by="press", beside=False):
     """`restore`: brings back the sessions that ran before the boot and are missing (missing()), but those
     put aside (put_aside()), whom only `beside` brings back, with the rest, each named to the command; by
-    capacity.conf's restore_cmd, which a detached worker runs (restore --worker, restore_run()) so
+    capacity.conf's restore_cmd, else flowkit's own way (`way`, restore_way()), which a detached worker runs (restore --worker, restore_run()) so
     that its caller may go at any time: the worker holds capacity/restore.lock, handed over, for its
     whole life, and a run is refused while it lives. It runs only for a restorable one. With
     `detach` it returns as soon as the worker has its job (`started`), else once the worker ends.
@@ -4478,13 +4566,14 @@ def restore(rows, detach=False, t=None, by="press", beside=False):
         if not any(s["restorable"] for s in gone) or by == "prepared" and read_restore().get("bootId") == said["bootId"]:
             return 0, {**said, "result": "nothing"}  # `sessions` still has everybody: those aside among them
         said.update(sessions=[restore_view(s) for s in gone])
-        command = load_config().get("restore_cmd")
-        if not command:
+        config = load_config()
+        command, way = config.get("restore_cmd"), restore_way(config)
+        if not way:
             return RESTORE_REFUSED, {**said, "why": "no-command"}
         proc = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "restore", "--worker"],
                                 pass_fds=(held.fileno(),), start_new_session=True, stdin=subprocess.PIPE,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True)
-        run = {**said, "result": None, "by": by, "state": "running", "pid": proc.pid, "started": t}
+        run = {**said, "result": None, "by": by, "way": way, "state": "running", "pid": proc.pid, "started": t}
         write_json(restore_path(), run)  # before the worker has its job, so before anything it writes
         with contextlib.suppress(OSError):
             proc.stdin.write(json.dumps({"command": command, "sessions": gone, "run": run, "beside": beside}))
@@ -4498,6 +4587,12 @@ def restore(rows, detach=False, t=None, by="press", beside=False):
         return RESTORE_UNKNOWN, {**run, "result": "unknown"}
     return {"done": 0, "partly": RESTORE_PARTLY, "declined": RESTORE_DECLINED}.get(done.get("result"), RESTORE_UNKNOWN), \
         {**done, "why": None}
+
+
+def own_restore(gone):
+    """flowkit's own way back (restore.py), as run_restore() answers for a restore_cmd."""
+    ran = beside("restore").bring_back(gone, read_lines(), restore_env(), now())
+    return {**ran, "lines": [" ".join(line.split())[:RESTORE_WIDTH] for line in ran["lines"]][:RESTORE_LINES], "said": last_line(ran["said"])}
 
 
 def restore_worker():
@@ -4519,7 +4614,7 @@ def restore_worker():
 
 def restore_run(command, gone, run, beside=False):
     """The worker's run: restore_cmd (run_restore()), handed the ids of the restorable of `gone` where it is to bring them
-    back `beside` the sessions that run, then a look every RESTORE_LOOK seconds until
+    back `beside` the sessions that run, or without a command flowkit's own way (restore.py's bring_back()), then a look every RESTORE_LOOK seconds until
     every restorable session of `gone` (missing()'s) is back, listed at two looks in a row (its own
     id, else its name and folder: returned()), or RESTORE_QUIET seconds pass with none new, or
     RESTORE_MOST seconds. Returns `run` done: its result (done; partly, the rest now `tried`; unknown
@@ -4530,7 +4625,8 @@ def restore_run(command, gone, run, beside=False):
     tried, so that launches wait on (boot_hold())."""
     alone = run.get("by") == "prepared"
     limit, quiet, most = (PREPARED_RUN, PREPARED_QUIET, PREPARED_MOST) if alone else (RESTORE_RUN, RESTORE_QUIET, RESTORE_MOST)
-    ran = run_restore(command, limit=limit, ids=[s["id"] for s in gone if s["restorable"]] if beside else ())
+    ran = run_restore(command, limit=limit, ids=[s["id"] for s in gone if s["restorable"]] if beside else ()) if command else \
+        own_restore([s for s in gone if s["restorable"]])
     declined = ran["code"] == NOTHING_RESTORED
     if declined and not alone:
         log("restore", now(), result="declined", code=ran["code"], by=run.get("by"))
@@ -4608,13 +4704,15 @@ def restore_lines(data):
     for words, group in (("came back", [s for s in sessions if s["status"]]),
                          ("on a login that is out, type /login there", [s for s in sessions if s.get("login") == "out"]),
                          (waits, [s for s in want if not s["status"]]) if result != "nothing" else
-                         ("put aside when tmux started empty, " + ("`restore --beside` brings them back" if load_config().get("restore_cmd")
+                         ("put aside when tmux started empty, " + ("`restore --beside` brings them back" if restore_way(load_config())
                                                                    else "and capacity.conf names no restore_cmd to bring them back"), want),
                          ("in no tmux pane", [s for s in sessions if not s["restorable"] and not s["status"]])):
         if group:
             lines.append(f"{words}: {names(group)}")
     ran = data.get("ran")
-    if ran:
+    if ran and data.get("way") == "flowkit":
+        lines += [f"note · {line}" for line in ran["lines"][:-1]]  # its last says how many came, as the first line here does
+    elif ran:
         lines.append("restore_cmd: " + ("exit 0" if ran["code"] == 0 else
                                         f"failed ({ran['why'] or ('exit ' + str(ran['code']))})" if ran["code"] is None
                                         else f"exit {ran['code']}" + (f": {ran['why']}" if ran["why"] and result != "declined" else "")))
