@@ -1305,9 +1305,8 @@ def usage(*args):
 def state(data, repo):
     root = repo_root(repo)
     docs = load_docs(data)
-    doc = docs.get(root) or docs.get(docs_root(root))
-    if doc and doc != BESIDE and not (Path(root) / doc).is_file():
-        doc = None
+    # the first that still holds: a worktree's own from before, whose doc may be gone, then the one remembered for every copy
+    doc = next((doc for doc in (docs.get(root), docs.get(docs_root(root))) if doc and (doc == BESIDE or (Path(root) / doc).is_file())), None)
     print(f"repo: {root}")
     found = [] if doc else candidates(root, not set_up())
     if doc or not found:
@@ -8336,7 +8335,9 @@ def in_one_step(path, data):
     real.parent.mkdir(parents=True, exist_ok=True)
     fresh = real.with_name(f".{real.name}.{os.getpid()}")
     try:
-        fresh.write_bytes(data)
+        # a file that is there may be private: its new one is nobody else's to read until it has that one's mode
+        with open(os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600 if real.is_file() else 0o666), "wb") as f:
+            f.write(data)
         if real.is_file():
             shutil.copymode(real, fresh)
         os.replace(fresh, real)

@@ -1253,6 +1253,9 @@ elif args[:1] == ["--bg"]:
         record.unlink()
         self.assertEqual(self.handoff("pickup-doc", data, str(repo), "-").stdout, f"pickup-doc: beside the story (remembered for {repo.resolve()})\n")
         self.assertEqual(where(self.tmp / "copy"), ["beside the story"])
+        docs = Path(data) / "pickup-docs.json"
+        docs.write_text(json.dumps({**json.loads(docs.read_text()), str((self.tmp / "copy").resolve()): "gone.md"}))
+        self.assertEqual(where(self.tmp / "copy"), ["beside the story"], "a worktree's own doc from before is gone: the one for every copy")
         self.assertEqual(self.handoff("pickup-doc", data, str(repo), "../else.md").returncode, 1)
 
     def test_a_pick_up_block_is_kept_beside_its_story(self):

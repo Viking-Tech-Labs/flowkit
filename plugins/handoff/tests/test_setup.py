@@ -1248,6 +1248,23 @@ class Conf(test_start.Case):
         self.assertNotIn("autoretry", (self.tmp / "as-it-was").read_text(), "the file was replaced, not emptied and filled")
         self.assertEqual(self.conf.read_text().splitlines()[-1], "autoretry=off")
 
+    def test_the_new_file_of_a_private_one_is_nobody_else_s_to_read_meanwhile(self):
+        spec = importlib.util.spec_from_file_location("flowkit_handoff", test_start.HANDOFF)
+        with mock.patch.dict(os.environ, self.env):
+            handoff = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(handoff)
+        mine, new, modes, as_it_is = self.tmp / "settings.json", self.tmp / "new.conf", [], shutil.copymode
+        mine.write_text("{}\n")
+        mine.chmod(0o600)
+        with mock.patch.object(handoff.shutil, "copymode", side_effect=lambda old, fresh: (modes.append(os.stat(fresh).st_mode & 0o777),
+                                                                                         as_it_is(old, fresh))):
+            handoff.in_one_step(mine, b'{"env": {}}\n')
+            handoff.in_one_step(new, b"x\n")
+        self.assertEqual((modes, mine.stat().st_mode & 0o777, mine.read_text()), ([0o600], 0o600, '{"env": {}}\n'))
+        mask = os.umask(0)
+        os.umask(mask)
+        self.assertEqual(new.stat().st_mode & 0o777, 0o666 & ~mask, "a file that was not there is made as any other")
+
 
 if __name__ == "__main__":
     unittest.main()
