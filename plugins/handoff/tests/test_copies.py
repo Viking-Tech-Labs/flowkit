@@ -346,6 +346,13 @@ class Launched(Case):
         self.started()
         self.coordinator()
         self.assertEqual(self.launch("--in-place", story="other")[:1], (6,), "the user wants it in the folder itself")
+        begun = self.story.with_name("begun.md")
+        begun.write_text(CLOSED.format("begun"))
+        self.assertEqual(self.launch(story="begun")[1]["refused"], "dirty", "a story that was begun in the folder itself goes on there")
+        begun.write_text(CLOSED.format("begun") + f"> copy begun-1 · 2026-12-28 10:00 · {self.tmp / 'shop-begun'} · flowkit/begun\n")
+        self.assertEqual(self.launch(story="begun", n=2)[1]["repo"], str(self.tmp / "shop-begun"), "and one that had a copy gets it again")
+        self.started()
+        self.coordinator()
         for why, change in (("one with orders of the user's", lambda: (self.config / "coordinator.md").write_text("Mine.\n")),
                             ("named in handoff.conf", lambda: self.conf.write_text("driver=background\ncoord_orders=mine.md\n")),
                             ("a session that is none", lambda: self.coordinator(role=""))):

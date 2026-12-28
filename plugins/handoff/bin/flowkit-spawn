@@ -50,7 +50,8 @@
 #                          that has a copy goes on in it. Its session is told, and its file tools are kept out of
 #                          the project's folder. The copy of a finished task goes at a later task's start, once
 #                          its work is in the project. Without the option: for a launch into the story's copy, and
-#                          for a story started by a coordinator of a user who has no orders of their own for one
+#                          for a story started by a coordinator of a user who has no orders of their own for one,
+#                          unless the story was launched before and has no copy: that one goes on in the folder
 #   --in-place             no copy: the task in the folder itself
 #   --over-cap             start a new chain even when the machine's slots are all used (the gate)
 #   --priority on|off      the queue's group for this launch should the gate queue it: on among the
@@ -708,8 +709,17 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         entry = sid and b.kept()["sessions"].get(sid.group(1))
         return bool(entry) and entry.get("role") == "coordinator" and not setting("coord_orders") \
             and not os.path.isfile(os.path.join(os.path.dirname(CONF), "coordinator.md"))
+
+    def begun_in_place():
+        """Whether the story was launched before and has no copy: its work is in the folder itself, and goes on there."""
+        try:
+            with open(os.path.join(CLAUDE, "stories", f"{slug}.md"), encoding="utf-8", errors="replace") as f:
+                text = f.read()
+        except OSError:
+            return False
+        return bool(re.search(r"^> launched ", text, re.M)) and not re.search(r"^> copy ", text, re.M)
     if in_copy is None and not single:
-        in_copy = copies.story_of(repo) == slug or coordinated() or None
+        in_copy = copies.story_of(repo) == slug or coordinated() and not begun_in_place() or None
     if not in_copy and not from_watch:
         clean_tree()
 

@@ -217,8 +217,9 @@ is unsaved in it stops nothing:
   session is in it and nobody started there within the hour. Else you do: `git worktree remove <folder>`, `git
   branch -D <branch>`. A launch that is refused takes back the copy it made.
 - **Without the option** a launch into a story's own copy is one, and so is a story that a coordinator starts
-  while you have no orders of your own for one (flowkit's tell it that each task has a copy). `--in-place`
-  says no. A one-off has none: it looks at your folder as it is.
+  while you have no orders of your own for one (flowkit's tell it that each task has a copy), unless the story
+  was launched before and has no copy: that one goes on in the folder itself. `--in-place` says no. A one-off
+  has none: it looks at your folder as it is.
 - **None can be made** outside a git repository, before its first commit, or where git refuses: exit 1, `no
   copy for the task: <why>`, and nothing is started.
 
