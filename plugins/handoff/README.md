@@ -29,7 +29,7 @@ session should do, passed into its prompt as written.
 
 `/handoff:close spawn` saves the next prompt and starts that session through `flowkit-spawn`
 (`bin/`, on the PATH of Claude's Bash tool), with Remote Control on so you can follow it from
-your phone. Two drivers are built in and set once with `/handoff:setup`; a third kind is an
+your phone (`remote_control=off` leaves it off). Two drivers are built in and set once with `/handoff:setup`; a third kind is an
 executable of your own (see "An outside driver" below). The tmux driver:
 
 - each story gets its own tab, named after the story; its sessions are tiled in launch order, up
@@ -154,6 +154,8 @@ file is UTF-8: `handoff.py conf` writes it so and reads it so, whatever the loca
 | `driver` | `tmux` | How the next session starts: `tmux` (a tab per story), `background` (`claude --bg`), or the name of an outside driver, an executable `flowkit-driver-<name>` (`screen` ships with the plugin; [`docs/drivers.md`](../../docs/drivers.md)). |
 | `reporter` | `off` | `on` starts a `<story>-report` session whenever a story's launch finds none running (in the background with that driver): it collects the story's closes and writes one final report when the story is done, through `handoff.py record`, its FOR ME the steps still open, each copied whole from the section that wrote it (new in 0.39.0, "A Final report goes through `record` too"); the story's `Chain end:` line is the yardstick of its LEFT and of the report's first line. Each close rings it: `handoff.py record` types `closed <session>` into its pane, or wakes the background one with it. |
 | `permission_mode` | empty | The `--permission-mode` of spawned sessions; empty keeps your default. A chain that runs while you are away needs a mode that does not stop to ask. |
+| `remote_control` | `on` | `off` starts every session without Remote Control: none of it reaches the phone app or claude.ai (see "The phone app and pushing: `remote_control` and `git_push`"). New in 0.60.0. |
+| `git_push` | `on` | `off` refuses `git push` in every session flowkit starts, and a chain ends with a committed branch (the same section). New in 0.60.0. |
 | `autoclose` | `off` | `on` lets the tick close a finished story's tab on its own (see "The tmux kit"). `/handoff:setup` offers it. |
 | `autoclose_reply` | empty | A Python regular expression for the last line of a session's last reply: with `autoclose=on`, a story's or the adhoc tab's session whose reply ends on a line it matches whole closes once idle (see "The tmux kit"). Empty closes nothing that way. New and not yet stable. |
 | `autoclose_idle` | `30` | The minutes such a session must sit idle, and its terminal unused, before `autoclose_reply` closes it. New and not yet stable. |
@@ -187,6 +189,58 @@ list, and the first line of every launch, are where a line you did not write sho
 
 The model and effort of the next session come from its prompt (see "Your own ladder"), passed as
 they are.
+
+### The phone app and pushing: `remote_control` and `git_push`
+
+New in 0.60.0. Two lines of `handoff.conf` take something away from the sessions flowkit starts.
+Without a line, or with `on`, everything is as it was. Every other word switches off, so that a slip
+leaves nothing on that you meant to be off.
+
+```text
+remote_control=off
+git_push=off
+```
+
+Both are read whenever flowkit starts a session: the next one of a chain and its reporter, one that
+waited in the queue, one a watch starts, one you restart, one you type with `flowkit-launch`. A
+session that runs keeps what it was started with. A session you start or resume with `claude`
+yourself is not flowkit's and gets neither. `flowkit-spawn --dry-run` says what is off (`off:`): look
+there once after writing a line by hand, since a misspelt key is no line at all.
+
+**`remote_control=off`.** While Remote Control is connected, Claude Code keeps the conversation on
+Anthropic's servers, so that the phone app and claude.ai can show it
+([its page](https://code.claude.com/docs/en/remote-control)). With the line no session is started
+with it, and none connects by itself where your own settings or a default of Claude Code's would; an
+organisation's managed settings still can. To follow one session from the phone after all, type
+`/remote-control` in it. The computer is no longer kept awake between turns for the phone's sake (see
+"Keeping the computer awake").
+
+**`git_push=off`.** A finished task stays on this computer, committed on its branch, until you push
+it: a chain's end is `branch`, whatever `chain_end` says. A session that tries is refused, by Claude
+Code before anything runs (`Permission to use Bash with command git push … has been denied`) or,
+where the push stands in a script, an alias or `git -C <folder> push`, by git itself:
+
+```text
+git: 'remote-git-push-is-off-in-handoff.conf' is not a git command. See 'git --help'.
+```
+
+A remote with a push address of its own answers `the receiving end does not support --signed push`
+instead. Commits, fetches, pulls, clones and `git stash push` work as always. It is a guard against
+a push you did not ask for, not a lock:
+
+- what changes your code host without `git push` is not stopped: `gh pr merge`, `gh api`, a
+  connector, `git lfs push`. Nor is a script that clears git's own variables; and git before 2.31
+  does not know them, so there only Claude Code's refusal counts;
+- your own `! git push` typed into such a session is refused as well: push from a terminal;
+- `git remote -v` shows the changed push address, a test that pushes to a repository on this
+  computer fails, and so does `git push . <branch>:<branch>`. Git settings of your own in
+  `GIT_CONFIG_COUNT` do not reach the session.
+
+**Switching on again** is yours alone: in the file, in a terminal with `handoff.py conf git_push on`,
+which a session is refused, or in the app that wrote the line. It counts from the next start on.
+`flowkit-session restart <session>` gives a running session pushing back; Remote Control you switch on
+there with `/remote-control`. Beside a settings file of your own (`flowkit-launch impl . --settings <file>`)
+neither line can be kept, so that start is refused: write its keys as JSON on the line instead.
 
 ## The tmux kit
 
@@ -793,9 +847,17 @@ link back yourself.
   session`. A session whose link stands, one that never had Remote Control and one you
   disconnected yourself get nothing, and no session is restarted for it.
 
-Moving a session from one login to the other is not flowkit's: which account a session starts
-on, and whether a stopped one may carry on under the other, are yours to decide and to script (a
-wrapper that sets `CLAUDE_CONFIG_DIR` by folder, say). What such a script needs of flowkit is in
+**Two accounts in two folders** are another matter (`CLAUDE_CONFIG_DIR=~/.claude-work claude`, the way
+Claude Code documents it). New in 0.60.0: a session starts on the folder of the session that starts
+it, and so does its reporter. Before, one started in tmux went to the folder the tmux server happened
+to have, mostly the first account's, and its launch did not find it. flowkit has to be installed in
+both folders, and each keeps its own stories, slots, queue and away flag. A launch from `~/.claude`
+stays there too, also where the tmux server was started from the other folder.
+
+Moving a session from one login to the other is not flowkit's: which of two logins on one folder a
+session starts on, and whether a stopped one may carry on under the other, are yours to decide and to
+script (a wrapper that sets `CLAUDE_CONFIG_DIR` by folder, say): a launch names only a folder other
+than `~/.claude`, never that one. What such a script needs of flowkit is in
 the next section: where the session runs, a line typed into its pane, and the waiter out of its
 way. `driver=background` is single-account:
 `claude --bg` has one daemon per config folder, which keeps the environment of whoever started

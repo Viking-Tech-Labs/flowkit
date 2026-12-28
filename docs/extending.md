@@ -22,6 +22,7 @@ the words of its warnings.
 | [`flowkit-session`](#flowkit-session-a-session-from-outside) | find a session, read its screen, watch it as frames, type a line into it, press a key, turn the terminal to it, read its last text | stable; `watch`, `key`, `pick`, `last`, `restart`, `read --above` and a text of several lines not yet |
 | [The hand-off at a usage limit](#the-hand-off-at-a-usage-limit) | take a session over that a usage limit stopped | stable |
 | [`flowkit-launch`](#flowkit-launch-a-session-at-its-kinds-rung) | start a session by hand at the rung your own ladder gives its kind | stable |
+| [`remote_control` and `git_push`](#remote_control-and-git_push-what-sessions-go-without) | keep the phone app and pushing off for every session flowkit starts | stable |
 | [`flowkit-start`](#flowkit-start-a-start-by-a-program) | start a coordinator, a session, a session that waits for your start or tmux from a program with no terminal, read the workspace list, what waits and the coordinators that run outside a workspace, make a workspace and end a start that waits, as JSON | new, not yet stable |
 | [Workspaces](#workspaces) | group stories and sessions by line of work, and say which group a launch joins | new, not yet stable |
 | [The board's JSON](#the-boards-json) | get the stories, their states and what waits for you as data, tick a FOR ME step, and have its open steps checked by one session | stable, versioned; its newest keys and verbs not yet |
@@ -1099,6 +1100,32 @@ part of the promise. It is no wall: a session that may write any file can write 
 shows you such a line is `/handoff:setup`, which lists every key that is run as a command
 (`handoff.py conf --commands`), and the first line of every launch, which prints each of the two
 commands it ran.
+
+## `remote_control` and `git_push`: what sessions go without
+
+New in `handoff` 0.60.0, and stable: both names and both values stay as they are, and every later
+release reads them. They are two lines of `~/.config/flowkit/handoff.conf`, for a program that sets
+flowkit up for somebody and for a switch in its settings:
+
+| Line | A session flowkit starts |
+|---|---|
+| `remote_control=off` | is started without Remote Control, and does not connect it by itself |
+| `git_push=off` | is refused `git push`, and its chain ends as `chain_end=branch` says |
+
+- **Values**: `on` and `off`. No line, and an empty one, is `on`. Every other word is `off`, so that
+  neither a typo nor a value of a later release leaves something on in this one. The last line of a key
+  counts.
+- **When**: at every start flowkit makes, a queued launch as it starts, a watch's, a reporter's, a
+  restart and `flowkit-launch` among them. A change reaches no session that runs.
+- **Writing them**: `handoff.py conf git_push off`, with `handoff.py` at
+  `<installPath>/scripts/handoff.py` ([Where the commands are](#where-the-commands-are)). It leaves
+  every other line as it is and takes `on` and `off` alone. From inside a Claude Code session it writes
+  `off`, but never `on` where the line says `off`: that switch is the person's, and this refusal is
+  part of the promise (exit 1, the reason on standard error). It is no wall: a session that may write
+  any file can write this one.
+- **What `git_push=off` does not stop** is in the `handoff` README ("The phone app and pushing"): a push
+  by other means than `git push`, a script that clears git's variables. How it refuses, a deny rule of
+  Claude Code's and git settings in the session's environment, is not part of the promise and may change.
 
 ## `flowkit-start`: a start by a program
 
