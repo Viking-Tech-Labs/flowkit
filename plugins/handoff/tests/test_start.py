@@ -2025,7 +2025,19 @@ class FirstTask(Case):
             code, answer, calls = first_task(says=(5, "it asks something now, nothing was typed"))
             self.assertEqual((code, answer["refused"], answer["text"]),
                              (20, "untold", "shop-coord was not handed the task: it asks something now, nothing was typed"))
-        self.assertFalse((self.spawned / "shop-improvements.md").exists(), "neither a dry run nor a refusal leaves its brief")
+            self.assertFalse((self.spawned / "shop-improvements.md").exists(), "neither a dry run nor a refusal leaves its brief")
+            first_task()
+            code, answer, calls = first_task(says=(5, "it asks something now, nothing was typed"))
+            self.assertEqual((code, answer["story"]), (20, None))
+        self.assertTrue((self.spawned / "shop-improvements.md").exists(), "a second press that is refused leaves the brief of the first")
+
+    def test_a_second_press_that_is_refused_leaves_what_the_first_one_wrote(self):
+        self.assertEqual(self.start("first-task", "shop")[0], 0)
+        self.started()
+        self.agents([])  # the coordinator is not listed yet: it sits at a question of Claude Code's own
+        code, answer, err = self.start("first-task", "shop")
+        self.assertEqual((code, answer["result"], answer["story"]), (4, "refused", None), err)
+        self.assertEqual(sorted(p.name for p in self.spawned.glob("shop-improvements*")), ["shop-improvements-coord.md", "shop-improvements.md"])
 
     def test_what_refuses_a_coordinator_refuses_it(self):
         self.away()

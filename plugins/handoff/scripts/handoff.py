@@ -8092,6 +8092,7 @@ def start_first_task(args, say, refuse, out, known):
     while (STORIES / f"{story}.md").exists():
         story, n = f"{first}-{n}", n + 1
     brief, prompt = SPAWNED / f"{story}.md", SPAWNED / f"{story}-coord.md"
+    made = [path for path in (brief, prompt) if not path.exists()]  # one that is there is an earlier press's, whose coordinator reads it yet
     text = (f"Suggest three small improvements to the project in {repo}.\n\nThis is flowkit's ready first task, and its brief is written: start "
             f"one session for it in that folder with /handoff:spawn, in the story `{story}`, its prompt the file {brief} as it is. That session looks "
             "through the project and asks which of the three it shall make.")
@@ -8109,15 +8110,16 @@ def start_first_task(args, say, refuse, out, known):
     if runs:
         code, said = hand_over(sid, text)
         if code:
-            brief.unlink(missing_ok=True)
+            for path in made:
+                path.unlink(missing_ok=True)
             return refuse(NEED_REFUSED, "untold", f"{runs.get('name')} was not handed the task: {said}")
         return out(0, result="told", story=story, session=taken(runs), text=f"{runs.get('name')} was handed the task")
     with contextlib.redirect_stdout(io.StringIO()) as said:
         code = start(["coord", wanted, *([] if dry else [str(prompt)]), *(["--repo", opts["--repo"]] if "--repo" in opts else []),
                       *(["--confirm", opts["--confirm"]] if "--confirm" in opts else []), *(["--dry-run"] if dry else [])])
-    if code and not dry:  # refused: nobody reads them
-        brief.unlink(missing_ok=True)
-        prompt.unlink(missing_ok=True)
+    if code and not dry:  # refused: nobody reads the ones this press made
+        for path in made:
+            path.unlink(missing_ok=True)
     return out(code, **{**json.loads(said.getvalue()), "story": None if code else story})
 
 
