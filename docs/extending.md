@@ -1892,7 +1892,7 @@ there, and what flowkit runs or is about to start. In this order, which is the l
 4. the settings, among them the table of models, the number of tasks and the status line, which go
    back to nothing: `apply` wrote none where there was a value;
 5. the commands in `~/.local/bin`, and with them the tmux kit where somebody installed it, since
-   it runs them;
+   it runs them. They stay where a timer does that you set up anew for another config folder;
 6. the plugins that `apply` installed;
 7. `git_push`, `chain_end` and `remote_control`, last of all: without its line each of them is on. They
    stay while anything above is not done.
@@ -1939,7 +1939,7 @@ same call is needed again, and it is part of `handoff`):
 | `tmux-kit` | `part` | the kit of `/handoff:setup-tmux`, where it is installed: its files, and its line in your tmux.conf (a copy is kept beside that) |
 | `away` | `part` | you are marked away or awake: that ends |
 | `marketplace` | `part` | where flowkit's plugins come from, in that config folder |
-| `sessions` | `session` | Claude Code does not say which sessions run: it stands in for all of them, and is never done |
+| `sessions` | `session` | Claude Code does not say which sessions run: it stands in for all of them, its `today` is `unknown`, and it is never done |
 | `stories`, `prompts`, `workspaces`, `notes` | `data` | your tasks' files, the prompts your sessions were started with, the list of your projects, what flowkit noted for itself |
 
 `result` is `dry-run`, `removed`, `unchanged` (there was nothing to take out), `partly` or `refused`.

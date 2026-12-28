@@ -2529,21 +2529,26 @@ def start():
                      cwd=str(Path.home()))
 
 
-def ensure():
-    """Every `handoff.py record`, every flowkit-spawn end and every add call this: a watch that
-    is open with no poller gets one (the tick's own check does only that). A poller of an older
-    flowkit than this script's (still running after an update), or one that cannot ask an open
-    arm's kind, is ended first: the one that starts takes over whatever it was in the middle of,
-    as it would a dead poller's."""
-    found, pid = arms(), poller()
-    if pid and (version(pid) < version() or not {arm["kind"] for arm in found} <= asks(pid)) \
-            and re.search(r"watch\.py run\s*$", sh(["ps", "-o", "command=", "-p", str(pid)], None)[1]):
+def end_poller(pid):
+    """The poller of that pid ended: the one that starts next takes over whatever it was in the middle of, as it would a dead
+    poller's. A pid that is another process by now is left alone."""
+    if re.search(r"watch\.py run\s*$", sh(["ps", "-o", "command=", "-p", str(pid)], None)[1]):
         with contextlib.suppress(OSError):
             os.kill(pid, signal.SIGTERM)
         for _ in range(100):
             if not cap.pid_alive(pid):
                 break
             time.sleep(0.1)
+
+
+def ensure():
+    """Every `handoff.py record`, every flowkit-spawn end and every add call this: a watch that
+    is open with no poller gets one (the tick's own check does only that). A poller of an older
+    flowkit than this script's (still running after an update), or one that cannot ask an open
+    arm's kind, is ended first."""
+    found, pid = arms(), poller()
+    if pid and (version(pid) < version() or not {arm["kind"] for arm in found} <= asks(pid)):
+        end_poller(pid)
         pid = poller()
     if found and pid is None:
         start()

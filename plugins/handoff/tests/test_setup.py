@@ -10,6 +10,8 @@ import importlib.util
 import json
 import os
 import plistlib
+import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -632,6 +634,468 @@ class Setup(Home):
             ours, ladder = load(test_start.PLUGIN / "scripts" / "setup_call.py"), load(fake_claude.REPO / "ladder" / "scripts" / "ladder.py")
         self.assertEqual(set(ours.FULL), ladder.FULL_PLANS)
         self.assertEqual(set(ladder.DEFAULTS), {"full", "light"})
+
+
+SID = "0a1b2c3d-0000-4000-8000-00000000000"  # and a digit: a session's id, as the golden files have them
+
+
+class Remove(Home):
+    """flowkit taken out again. A session is a process of the test's own, which a thread waits for: one that has ended and that nobody
+    asks about still counts as running. No tmux server is there but one a test starts, in a folder of its own."""
+
+    def setUp(self):
+        super().setUp()
+        self.env["FLOWKIT_REMOVE_PACE"] = "0.1"  # a second of the two waits lasts a tenth of one
+        self.rows, self.procs = [], {}
+
+    def runs(self, *line):
+        """A process that is waited for, so that it is gone once it ended."""
+        proc = subprocess.Popen(line, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, start_new_session=True)
+        self.addCleanup(proc.stdout.close)
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        threading.Thread(target=proc.wait, daemon=True).start()
+        return proc
+
+    def session(self, n, name, status, folder="shop", launched=True, line=("sleep", "60"), **row):
+        """A session Claude Code lists, with its entry in the sessions file."""
+        proc = self.procs[name] = self.runs(*line)
+        self.rows.append({"pid": proc.pid, "sessionId": SID + str(n), "name": name, "cwd": str(self.tmp / folder), "kind": "interactive",
+                          "status": status, **row})
+        self.agents(self.rows)
+        self.noted("sessions", SID + str(n), {"backend": "tmux", "place": f"%{n}", "story": "billing", "adhoc": False, "pid": proc.pid,
+                                              "at": int(time.time()), **({"launched": True} if launched else {})})
+        return proc
+
+    def noted(self, part, key, entry):
+        path = self.claude / "flowkit" / "sessions.json"
+        doc = fake_claude.read(path) or {"sessions": {}, "places": {}}
+        doc[part][key] = entry
+        fake_claude.write(path, doc)
+
+    def story(self, name="billing"):
+        path = self.claude / "stories" / f"{name}.md"
+        path.parent.mkdir(exist_ok=True)
+        if not path.exists():
+            path.write_text(f"# {name}\n")
+        return path
+
+    def prompt(self, name):
+        path = self.claude / "spawned" / f"{name}.md"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(f"Session: {name}   Story: billing\n\nToday: the next slice.\n")
+        return path
+
+    def queued(self, n, name):
+        """A launch that waits for its turn."""
+        argv = ["--repo", str(self.shop), "--name", name, "--story", "billing", str(self.prompt(name))]
+        fake_claude.write(self.claude / "capacity" / "queue" / f"{n}.json", {
+            "tree": str(self.shop), "name": name, "story": "billing", "prompt": argv[-1], "argv": argv, "queued": time.time(), "needs": []})
+
+    def watched(self, name, start=None, **more):
+        """A watch on a pull request, which starts a session once its checks are green."""
+        prompt = str(self.prompt(start)) if start else ""
+        fake_claude.write(self.claude / "flowkit" / "watches" / f"{name}.json", {
+            "name": name, "base": name, "story": "billing", "kind": "github-pr", "url": "https://github.com/me/shop/pull/12", "iid": 12,
+            "project": "me/shop", "host": "github.com", "tree": str(self.shop), "repo": str(self.shop), "sha": "0" * 40, "branch": "billing",
+            "state": "pending", "phase": "pipeline", "until": "merged", "ready": False, "rev": 1, "did": [], "worktree": "", "armed": time.time(),
+            "added": time.time(), "by": {"session": SID + "2", "name": "billing-s2", "left": "nothing left"}, "gh": "gh", "glab": "glab",
+            "model": "", "effort": "", "on_green": {"prompt": prompt, "name": start or "", "repo": str(self.shop), "run": ""}, **more})
+
+    def launching(self, name, *line):
+        """A launch at work, as its marker says."""
+        proc = self.runs(*(line or ("sleep", "60")))
+        fake_claude.write(self.claude / "capacity" / "launching" / f"{proc.pid}.json", {
+            "tree": str(self.shop), "story": "billing", "name": name, "work": ""})
+        return proc
+
+    def set_up(self, *args):
+        self.assertEqual(self.ask("apply", *args)["result"], "applied")
+        self.called()
+        self.called("launchctl.calls")
+
+    def left(self):
+        """What a removal leaves of a setup's: the files of the config folder that are neither its record nor its lock."""
+        return sorted(p.name for p in self.config.iterdir() if p.name not in ("setup.json", "setup.lock"))
+
+    # all of it, as it was written
+
+    def test_all_of_a_setup_goes_and_a_second_call_changes_nothing(self):
+        self.set_up()
+        before = self.everything()
+        self.golden("setup-remove-dry-run.json", self.ask("remove", "--dry-run"))
+        self.assertEqual(self.everything(), before, "a dry run changes nothing")
+        self.assertEqual([c[1:] for c in self.called()], [["agents", "--json"]])
+        self.golden("setup-removed.json", self.ask("remove"))
+        self.assertEqual((self.left(), self.record()), ([], {"version": 1, "person": "new", "changes": []}))
+        self.assertEqual((list(self.bin.iterdir()), self.plist.exists(), self.loaded.exists()), ([], False, False))
+        self.assertNotIn("statusLine", json.loads((self.claude / "settings.json").read_text()))
+        self.assertEqual(list(json.loads((self.claude / "plugins" / "installed_plugins.json").read_text())["plugins"]), ["handoff@flowkit"])
+        self.assertEqual([c[1:] for c in self.called() if c[1] == "plugin"],
+                         [["plugin", "uninstall", f"{name}@flowkit", "--scope", "user", "--json"] for name in ("board", "ladder", "coordinate")])
+        self.assertFalse((self.claude / "flowkit").exists() or (self.claude / "capacity").exists(), "it leaves no folder that it made")
+        before = self.everything()
+        self.golden("setup-remove-unchanged.json", self.ask("remove"))
+        self.assertEqual(self.everything(), before)
+
+    def test_what_the_person_changed_stays(self):
+        self.set_up()
+        self.conf.write_text(self.conf.read_text().replace("git_push=off", "git_push=on").replace("autoclose=on\n", "") + "remind=on\n")
+        (self.config / "ladder.md").write_text((self.config / "ladder.md").read_text() + "# mine now\n")
+        (self.config / "capacity.conf").write_text("slots = 2\n")
+        settings = json.loads((self.claude / "settings.json").read_text())
+        line = f"my-line | {settings['statusLine']['command']}"
+        fake_claude.write(self.claude / "settings.json", {**settings, "statusLine": {"type": "command", "command": line}})
+        self.golden("setup-remove-dry-run-changed.json", self.ask("remove", "--dry-run"))
+        self.golden("setup-removed-changed.json", self.ask("remove"))
+        self.assertEqual(self.conf.read_text(), "git_push=on\nremind=on\n")
+        self.assertEqual(self.left(), ["capacity.conf", "handoff.conf", "ladder.md", "statusline.py"])
+        self.assertEqual(json.loads((self.claude / "settings.json").read_text())["statusLine"]["command"], line)
+        self.assertEqual(self.record()["changes"], [], "what stays is the person's own from now on")
+
+    def test_somebody_who_had_a_flowkit_of_their_own_loses_only_what_was_added(self):
+        self.by_hand()
+        fake_claude.put(self.claude, "board", "0.31.0")
+        fake_claude.put(self.claude, "brain", "0.1.0")
+        self.ask("apply")
+        proc = self.runs("sleep", "60")
+        self.agents([{"pid": proc.pid, "sessionId": SID + "2", "name": "billing-s2", "cwd": str(self.shop), "kind": "interactive", "status": "busy"}])
+        mine = {path: data for path, data in self.everything().items() if ".claude/plugins" not in path}
+        self.golden("setup-remove-dry-run-yours.json", self.ask("remove", "--dry-run"))
+        self.golden("setup-removed-yours.json", self.ask("remove"))
+        self.assertIsNone(proc.poll(), "their sessions go on")
+        self.assertEqual({path for path, data in mine.items() if self.everything().get(path) != data},
+                         {".config/flowkit/setup.json", ".claude/settings.json"}, "which plugins are on stands in Claude Code's own")
+        self.assertEqual(self.record(), {"version": 1, "person": "yours", "changes": []})
+        self.assertEqual(self.ask("remove")["result"], "unchanged")
+
+
+    def test_a_flowkit_of_their_own_goes_on_with_what_it_is_to_start(self):
+        """Set Up added the timer alone: the commands were theirs, and older."""
+        self.by_hand()
+        self.plist.unlink()
+        self.loaded.unlink()
+        self.assertEqual(self.item(self.ask("apply"), "timer")["change"], "install")
+        self.queued(3, "billing-s3")
+        self.watched("billing-pr-12", "billing-s4")
+        fake_claude.write(self.claude / "flowkit" / "retry" / f"{SID}4.json", {"kind": "server_error", "pid": 1})
+        fake_claude.write(self.claude / "capacity" / "running.json", {"version": 1})
+        self.away()
+        work = lambda: {p: d for p, d in self.everything().items() if p.startswith((".claude/capacity", ".claude/flowkit", ".claude/away", ".local"))}
+        before = work()
+        answer = self.ask("remove")
+        self.assertEqual((answer["result"], self.changed(answer)), ("removed", dict.fromkeys(("timer", "board", "ladder", "coordinate"), "remove")))
+        self.assertEqual({i["name"]: (i["today"], i["why"]) for i in answer["items"] if i["kind"] == "start" or i["name"] in ("away", "commands")},
+                         {"billing-s3": ("queued", "yours"), "billing-pr-12": ("watching", "yours"), "away": ("on", "yours"), "commands": ("0.60.0", "yours")})
+        self.assertEqual(work(), before)
+
+    # what runs, and what would start later
+
+    DEAF = (sys.executable, "-c", "import signal, sys, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print(flush=True); time.sleep(60)")
+
+    def test_what_flowkit_started_ends_and_what_it_was_to_start_never_does(self):
+        self.plan("pro")
+        self.set_up("--chain-end", "draft-mr")
+        plugin = self.claude / "plugins" / "cache" / "flowkit" / "handoff" / "0.60.0"
+        self.assertEqual(self.run_it(test_start.HANDOFF, "tmux", "install", str(plugin))[0], 0)
+        (self.tmp / ".tmux.conf").write_text("set -g mouse on\n" + (self.tmp / ".tmux.conf").read_text())
+        (self.config / "workspaces.conf").write_text(f"[shop]\ntarget = {test_start.SERVER}/shop\nfolder = {self.shop}\n")
+        story = self.story()
+        self.queued(3, "billing-s3")
+        self.watched("billing-pr-12", "billing-s4")
+        self.session(1, "shop-coord", "idle")
+        self.session(2, "billing-s2", "busy", "shop-api")
+        self.session(3, "search-s1", "waiting")
+        self.session(4, "my-own", "busy", launched=False)
+        self.away()
+        for name in ("running.json", "status.json"):
+            fake_claude.write(self.claude / "capacity" / name, {"version": 1, "queue": []})
+        before = self.everything()
+        self.golden("setup-remove-dry-run-sessions.json", self.ask("remove", "--dry-run"))
+        self.assertEqual((self.everything(), [name for name, proc in self.procs.items() if proc.poll() is not None]), (before, []))
+        self.golden("setup-removed-sessions.json", self.ask("remove"))
+        self.assertEqual({name: proc.poll() for name, proc in self.procs.items()},
+                         {"shop-coord": -signal.SIGTERM, "billing-s2": -signal.SIGTERM, "search-s1": -signal.SIGTERM, "my-own": None})
+        self.assertEqual((list((self.claude / "capacity" / "queue").iterdir()), list((self.claude / "flowkit" / "watches").glob("*.json"))), ([], []))
+        self.assertRegex(story.read_text(), r"\n> dropped billing-s3 · \d{4}-\d\d-\d\d \d\d:\d\d · by you\n")
+        self.assertRegex(story.read_text(), r"\n> discarded billing-s4 · \d{4}-\d\d-\d\d \d\d:\d\d · by you: its watch billing-pr-12 dropped\n")
+        self.assertEqual((self.left(), list(self.bin.iterdir()), (self.tmp / ".tmux.conf").read_text()), (["workspaces.conf"], [], "set -g mouse on\n"))
+        self.assertFalse((self.claude / "away").exists() or (self.claude / "capacity" / "running.json").exists())
+        self.assertEqual(self.ask("remove")["result"], "unchanged")
+
+    def test_what_could_not_be_taken_out_keeps_the_lines_that_hold_pushing_off(self):
+        self.set_up()
+        starting = self.launching("search-s1")
+        deaf = self.session(2, "billing-s2", "busy", line=self.DEAF)
+        deaf.stdout.readline()
+        self.breaks(ladder='Plugin "ladder" is in use')
+        self.golden("setup-remove-partly.json", self.ask("remove"))
+        self.assertEqual(self.conf.read_text(), f"{NOTE}\ngit_push=off\nremote_control=off\n", "a missing line would mean on")
+        self.assertEqual([c["name"] for c in self.record()["changes"]], ["ladder", "git_push", "remote_control"])
+        self.assertNotIn("removing", self.record())
+        for proc in (starting, deaf):
+            proc.kill()
+            proc.wait()
+        self.breaks()
+        answer = self.ask("remove")
+        self.assertEqual((answer["result"], self.changed(answer)), ("removed", dict.fromkeys(("ladder", "git_push", "remote_control"), "remove")))
+        self.assertEqual(self.left(), [])
+
+    def test_a_setup_after_a_removal_that_was_not_whole_sets_up_what_is_gone(self):
+        self.set_up("--chain-end", "merge")
+        self.breaks(ladder="in use")
+        self.assertEqual(self.ask("remove")["result"], "partly")
+        self.breaks()
+        self.assertEqual(self.ask("apply", "--chain-end", "branch")["refused"], "settled", "what holds pushing is there still")
+        answer = self.ask("apply")
+        self.assertEqual((answer["result"], answer["chainEnd"], self.item(answer, "autoclose")["change"], self.item(answer, "chain_end")["change"]),
+                         ("applied", "merge", "write", None))
+        self.assertEqual(sorted(self.conf.read_text().split()), sorted(f"{NOTE}\nchain_end=merge\nremote_control=off\n{OURS}".split()))
+
+    def test_one_that_comes_up_meanwhile_is_closed_and_one_a_session_queued_as_it_ended_is_dropped(self):
+        """The list has both: each was found by a later look."""
+        self.set_up()
+        self.story()
+        at_end = (f"import json, signal, sys, time\ndef over(*_):\n    open({str(self.tmp / 'late')!r}, 'w').close()\n    sys.exit()\n"
+                  "signal.signal(signal.SIGTERM, over)\nprint(flush=True)\ntime.sleep(60)")
+        late = self.runs(sys.executable, "-c", f"""
+import json, os, sys, time
+sys.path.insert(0, {str(Path(__file__).parent)!r})
+import fake_claude
+from pathlib import Path
+tmp, up = Path({str(self.tmp)!r}), {self.runs("sleep", "60").pid}
+while not (tmp / "late").exists():
+    time.sleep(0.02)
+fake_claude.write(tmp / ".claude" / "capacity" / "queue" / "7.json", {{"tree": "{self.shop}", "name": "billing-s3", "story": "billing", "argv": []}})
+time.sleep(0.3)
+rows, doc = fake_claude.read(tmp / "agents.json"), fake_claude.read(tmp / ".claude" / "flowkit" / "sessions.json")
+rows.append({{"pid": up, "sessionId": "late", "name": "search-s1", "cwd": "{self.shop}", "kind": "interactive", "status": "idle"}})
+doc["sessions"]["late"] = {{"backend": "tmux", "place": "%9", "pid": up, "launched": True}}
+fake_claude.write(tmp / "agents.json", rows)
+fake_claude.write(tmp / ".claude" / "flowkit" / "sessions.json", doc)
+""")
+        fake_claude.write(self.claude / "capacity" / "launching" / f"{late.pid}.json", {"tree": str(self.shop), "name": "search-s1", "story": "billing"})
+        self.session(2, "billing-s2", "busy", line=(sys.executable, "-c", at_end)).stdout.readline()
+        answer = self.ask("remove")
+        self.assertEqual((answer["result"], [(i["name"], i["kind"], i["before"], i["done"]) for i in answer["items"] if i["kind"] in ("start", "session")]),
+                         ("removed", [("search-s1", "start", "starting", True), ("billing-s3", "start", "queued", True),
+                                      ("billing-s2", "session", "busy", True), ("search-s1", "session", "idle", True)]))
+        self.assertEqual(list((self.claude / "capacity" / "queue").iterdir()), [])
+
+    def test_whose_a_session_is(self):
+        """The process counts: one the person took up again is theirs, and a background one flowkit itself wakes under another."""
+        self.set_up()
+        again, woken = self.session(1, "taken-up", "idle"), self.session(2, "night", "busy", kind="background", id="abc123")
+        for n in (1, 2):
+            entry = fake_claude.read(self.claude / "flowkit" / "sessions.json")["sessions"][SID + str(n)]
+            self.noted("sessions", SID + str(n), {**entry, "pid": 999999})
+        answer = self.ask("remove")
+        self.assertEqual([(i["name"], i["change"], i["why"]) for i in answer["items"] if i["kind"] == "session"],
+                         [("taken-up", None, "yours"), ("night", "close", None)])
+        self.assertEqual((again.poll(), woken.poll()), (None, -signal.SIGKILL), "a background one is stopped by Claude Code")
+        self.assertIn([None, "stop", "abc123"], self.called())
+
+    def test_a_launch_is_known_by_its_claim_on_a_place_too(self):
+        self.set_up()
+        claim = lambda **more: {"story": "billing", "adhoc": False, "born": time.time() - 60, "name": "billing-s2", "by": self.runs("sleep", "60").pid, **more}
+        for n, (record, found) in enumerate((
+                (claim(), [("billing-s2", "starting")]), (claim(by=999999), []), (claim(by=999999, born=time.time()), [("billing-s2", "starting")]),
+                (claim(restart=SID + "9"), []), (claim(name="", by=None, born=time.time()), []))):
+            self.noted("places", "tmux %5", record)
+            answer = self.ask("remove", "--dry-run")
+            self.assertEqual([(i["name"], i["today"]) for i in answer["items"] if i["kind"] == "start"], found, n)
+        self.noted("sessions", SID + "9", {"launched": True, "pid": 999999})
+        self.noted("places", "tmux %5", claim(restart=SID + "9"))
+        answer = self.ask("remove", "--dry-run")
+        self.assertEqual([i["today"] for i in answer["items"] if i["kind"] == "start"], ["starting"], "flowkit restarts one it had started")
+
+    def test_where_claude_does_not_say_what_runs_the_rest_goes_all_the_same(self):
+        self.set_up()
+        proc = self.session(2, "billing-s2", "busy")
+        self.queued(3, "billing-s3")
+        self.breaks(agents="Error: out of order")
+        answer = self.ask("remove")
+        item = self.item(answer, "sessions")
+        self.assertEqual((answer["result"], item["today"], item["done"], item["path"], proc.poll()), ("partly", "unknown", False, None, None))
+        self.assertEqual([i["name"] for i in answer["items"] if i["done"] is False], ["sessions", "git_push", "remote_control"])
+        self.assertTrue(self.item(answer, "billing-s3")["done"])
+        (self.tmp / "bin" / "claude").unlink()
+        answer = self.ask("remove", "--dry-run", PATH=f"{self.tmp / 'bin'}:/usr/bin:/bin")
+        self.assertNotIn("sessions", [i["name"] for i in answer["items"]], "no Claude Code: no session runs")
+
+    def test_flowkit_s_waiters_go_with_it(self):
+        self.set_up()
+        retry, jobs = self.claude / "flowkit" / "retry", self.claude / "flowkit" / "restarts"
+        fake_claude.write(retry / f"{SID}4.json", {"kind": "server_error", "pid": 1})
+        fake_claude.write(jobs / f"{SID}4.json", {"session": SID + "4", "phase": "waiting", "id": "x", "worker": {"pid": 1, "born": "?"}})
+        fake_claude.write(jobs / f"{SID}5.json", {"session": SID + "5", "phase": "failed", "id": "y"})
+        self.ask("remove", "--dry-run")
+        self.assertEqual(len([*retry.glob("*.json"), *jobs.glob("*.json")]), 3)
+        self.assertEqual(self.ask("remove")["result"], "removed")
+        self.assertEqual([p.name for p in [*retry.glob("*.json"), *jobs.glob("*.json")]], [f"{SID}5.json"], "one that failed starts nothing")
+
+    @unittest.skipUnless(shutil.which("tmux") and shutil.which("cc"), "needs tmux and a C compiler")
+    def test_the_tabs_flowkit_opened_go_with_their_sessions(self):
+        """On a server of the test's own, the one a workspace's target names: the call's is another, which does not run."""
+        def tmux(*args):
+            return subprocess.run(["tmux", "-L", test_start.SERVER, *args], capture_output=True, text=True, env=self.env).stdout.strip()
+
+        self.addCleanup(tmux, "kill-server")
+        self.set_up()
+        (self.config / "workspaces.conf").write_text(f"[shop]\ntarget = {test_start.SERVER}/shop\nfolder = {self.shop}\n")
+        asks = self.tmp / "2.1.304"  # a pane shows a program's own name, which Claude Code's is its version
+        subprocess.run(["cc", "-x", "c", "-", "-o", str(asks)], input="#include <unistd.h>\nint main(void){sleep(60);return 0;}", text=True, check=True)
+        tmux("-f", "/dev/null", "new-session", "-d", "-s", "shop", "-n", "first", "-c", str(self.shop), "sh")
+        for n, (name, mark, launched, line) in enumerate((
+                ("billing", "@flowkit_story", True, "sleep 60; exec sleep 60"), ("mine", "", True, "sleep 60; exec sleep 60"),
+                ("review", "@flowkit_adhoc", False, "sleep 60; exec sleep 60"), ("trust", "@flowkit_story", None, f"exec {asks}")), 1):
+            pane, pid = tmux("new-window", "-d", "-P", "-F", "#{pane_id} #{pane_pid}", "-t", "=shop:", "-n", name, "-c", str(self.shop),
+                             f"sh -c '{line}'").split()
+            if mark:
+                tmux("set-option", "-w", "-t", pane, mark, "billing")
+            until = time.time() + 10
+            if launched is None:
+                self.noted("places", f"tmux {pane}", {"story": "billing", "adhoc": False, "born": time.time() - 60, "name": "billing-s5", "by": 999999})
+                while tmux("display-message", "-p", "-t", pane, "#{pane_current_command}") != asks.name and time.time() < until:
+                    time.sleep(0.05)
+                continue
+            while not (kids := subprocess.run(["pgrep", "-P", pid], capture_output=True, text=True).stdout.split()) and time.time() < until:
+                time.sleep(0.05)
+            self.rows.append({"pid": int(kids[0]), "sessionId": SID + str(n), "name": name, "cwd": str(self.shop), "kind": "interactive", "status": "idle"})
+            self.noted("sessions", SID + str(n), {"backend": "tmux", "place": pane, "pid": int(kids[0]), **({"launched": True} if launched else {})})
+        self.agents(self.rows)
+        answer = self.ask("remove", "--dry-run")
+        self.assertEqual([(i["name"], i["path"], i["today"], i["session"], i["change"]) for i in answer["items"] if i["kind"] == "session"],
+                         [("billing", str(self.shop), "idle", SID + "1", "close"), ("mine", str(self.shop), "idle", SID + "2", "close"),
+                          ("review", str(self.shop), "idle", SID + "3", None), ("billing-s5", str(self.shop), "waiting", None, "close")])
+        self.assertEqual(self.ask("remove")["result"], "removed")
+        self.assertEqual(tmux("list-windows", "-t", "=shop:", "-F", "#{window_name}").split(), ["first", "mine", "review"],
+                         "a tab of the person's own stays, and so does a session of theirs in one of flowkit's")
+        self.assertTrue(subprocess.run(["kill", "-0", str(self.rows[2]["pid"])]).returncode == 0)
+
+    def test_an_outside_driver_s_place_is_closed(self):
+        self.set_up()
+        self.conf.write_text(self.conf.read_text() + "driver=stub\n")
+        proc = self.session(1, "billing-s2", "idle")
+        self.stub("flowkit-driver-stub", f"#!/bin/sh\necho \"$@\" >> {self.tmp / 'driver.calls'}\n[ \"$1\" = list ] && printf 'p7\\t%s\\n' {proc.pid}\nexit 0\n")
+        self.assertEqual(self.ask("remove")["result"], "removed")
+        self.assertIn("close p7", self.called("driver.calls"))
+        self.assertEqual(self.conf.read_text(), "driver=stub\n")
+
+
+    # the files, the plugins, and who may call
+
+    def test_the_settings_file_goes_once_nothing_is_left_in_it_and_a_link_to_one_stays(self):
+        for mine, left in (("", None), ('# the app\nask_listener=identifier "x"\n', '# the app\nask_listener=identifier "x"\n')):
+            self.conf.write_text(mine) if mine else self.conf.unlink(missing_ok=True)
+            self.set_up()
+            answer = self.ask("remove")
+            self.assertEqual((answer["result"], self.conf.read_text() if self.conf.exists() else None), ("removed", left))
+            self.assertNotIn("ask_listener", [i["name"] for i in answer["items"]], "the program's own line")
+        real = self.tmp / "dotfiles" / "handoff.conf"
+        real.parent.mkdir()
+        real.write_text("")
+        self.conf.unlink()
+        self.conf.symlink_to(real)
+        self.set_up()
+        self.assertEqual(self.ask("remove")["result"], "removed")
+        self.assertEqual((self.conf.is_symlink(), real.read_text()), (True, ""))
+
+    def test_a_status_line_is_taken_out_alone_and_its_script_only_where_nobody_names_it(self):
+        self.set_up()
+        script = self.config / "statusline.py"
+        fake_claude.write(self.work / "settings.json", {"statusLine": {"type": "command", "command": f"python3 {script}"}})
+        settings = json.loads((self.claude / "settings.json").read_text())
+        fake_claude.write(self.claude / "settings.json", {**settings, "model": "opus"})
+        self.assertEqual(self.ask("remove")["result"], "removed")
+        settings = json.loads((self.claude / "settings.json").read_text())
+        self.assertEqual((settings["model"], "statusLine" in settings, script.exists()), ("opus", False, True))
+
+    def test_the_commands_stay_where_the_timer_that_runs_them_does(self):
+        self.set_up()
+        job = plistlib.loads(self.plist.read_bytes())
+        job["EnvironmentVariables"]["CLAUDE_CONFIG_DIR"] = str(self.work)  # /handoff:setup in a session of the other login
+        self.plist.write_bytes(plistlib.dumps(job))
+        answer = self.ask("remove")
+        self.assertEqual((answer["result"], [(self.item(answer, name)["today"], self.item(answer, name)["why"]) for name in ("timer", "commands")]),
+                         ("removed", [("elsewhere", "yours"), ("0.60.0", "yours")]))
+        self.assertIn("The timer that stays runs these", self.item(answer, "commands")["text"])
+        self.assertTrue((self.bin / "flowkit-tick").is_file() and self.loaded.exists())
+
+    def test_a_timer_that_was_changed_goes_and_one_that_only_runs_does_too(self):
+        self.set_up()
+        self.plist.write_bytes(self.plist.read_bytes().replace(b"<integer>15</integer>", b"<integer>60</integer>"))
+        self.assertTrue(self.item(self.ask("remove"), "timer")["done"])
+        self.set_up()
+        self.plist.unlink()
+        self.assertEqual((self.item(self.ask("remove"), "timer")["done"], self.loaded.exists()), (True, False), "it ran until the next login")
+
+    def test_a_plugin_that_is_gone_is_gone_and_one_that_is_not_says_so(self):
+        self.set_up()
+        self.breaks(board=None)
+        answer = self.ask("remove")
+        self.assertEqual((answer["result"], self.item(answer, "board")["error"], self.item(answer, "ladder")["done"]),
+                         ("partly", "it is still there afterwards", True), "Claude Code said that it went well")
+        listed = fake_claude.read(self.claude / "plugins" / "installed_plugins.json")
+        del listed["plugins"]["board@flowkit"]  # taken out in Claude Code meanwhile
+        fake_claude.write(self.claude / "plugins" / "installed_plugins.json", listed)
+        self.breaks()
+        self.assertEqual((self.ask("remove")["result"], self.record()["changes"]), ("removed", []))
+
+    def test_the_marketplace_stays_as_long_as_another_plugin_came_from_it(self):
+        self.set_up()
+        fake_claude.put(self.claude, "brain", "0.1.0", scope="project")
+        item = self.item(self.ask("remove", "--dry-run"), "marketplace")
+        self.assertEqual((item["why"], "take out the ones that stay" in item["text"]), ("yours", True), "Claude Code would take it out with it")
+
+    def test_what_a_setup_wrote_for_another_config_folder_goes_too(self):
+        self.set_up()
+        fake_claude.put(self.work, "handoff", "0.60.0")
+        fake_claude.catalog(self.work, NEWEST)
+        fake_claude.write(self.work / ".claude.json", {})
+        self.assertEqual(self.ask("apply", CLAUDE_CONFIG_DIR=str(self.work))["result"], "applied")
+        answer = self.ask("remove", CLAUDE_CONFIG_DIR=str(self.work))
+        self.assertEqual((answer["result"], answer["folder"]), ("removed", str(self.work)))
+        for folder in (self.claude, self.work):
+            self.assertTrue(self.item(answer, "ladder", str(folder))["done"])
+            self.assertEqual(list(fake_claude.read(folder / "plugins" / "installed_plugins.json")["plugins"]), ["handoff@flowkit"])
+            self.assertEqual(self.item(answer, "handoff", str(folder))["why"], "last")
+
+    def test_a_removal_that_was_cut_off_goes_on_where_it_stopped(self):
+        self.set_up()
+        record = self.record()
+        self.assertEqual(self.ask("remove")["result"], "removed")
+        fake_claude.write(self.config / "setup.json", {**record, "removing": True})
+        self.conf.write_text(f"{NOTE}\ngit_push=off\nremote_control=off\n")
+        answer = self.ask("remove")
+        self.assertEqual((answer["result"], self.changed(answer)), ("removed", {"git_push": "remove", "remote_control": "remove"}))
+        self.assertEqual((self.record(), self.left()), ({"version": 1, "person": "new", "changes": []}, []))
+
+    def test_somebody_who_never_set_it_up_has_nothing_taken_out(self):
+        before = self.everything()
+        answer = self.ask("remove")
+        self.assertEqual((answer["result"], answer["state"], [(i["name"], i["why"]) for i in answer["items"]]),
+                         ("unchanged", "new", [("handoff", "last"), ("marketplace", "last")]))
+        self.assertEqual({p: d for p, d in self.everything().items() if not p.endswith("setup.lock")}, before)
+
+    def test_who_comes_back_is_new_and_pushes_nothing_until_asked(self):
+        self.set_up("--chain-end", "merge")
+        self.story()
+        self.assertEqual(self.ask("remove")["result"], "removed")
+        answer = self.ask("apply")
+        self.assertEqual((answer["state"], answer["result"], answer["lines"], answer["chainEnd"]),
+                         ("new", "applied", {"git_push": "off", "remote_control": "off"}, "branch"))
+
+    def test_what_refuses_a_removal(self):
+        self.set_up()
+        before = self.everything()
+        self.golden("refused-setup-remove-inside.json", self.ask("remove", CLAUDECODE="1"))
+        self.assertEqual(self.ask("remove", "--dry-run", CLAUDECODE="1")["result"], "dry-run", "a session may look")
+        with (self.config / "setup.lock").open("w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            self.golden("refused-setup-lock.json", self.ask("remove"))
+            self.assertEqual(self.ask("remove", "--dry-run")["result"], "dry-run")
+        self.assertEqual({p: d[1] for p, d in self.everything().items()}, {p: d[1] for p, d in before.items()})
 
 
 class Conf(test_start.Case):

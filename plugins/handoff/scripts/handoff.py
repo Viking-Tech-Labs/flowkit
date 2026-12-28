@@ -8452,6 +8452,12 @@ def timer_load(job):
     return str(said or code) if code else ""
 
 
+def timer_out():
+    """The timer unloaded, and its file gone."""
+    launchctl("bootout", f"gui/{os.getuid()}/{TIMER}")
+    TIMER_PLIST.unlink(missing_ok=True)
+
+
 def timer(action, root):
     """Show, or install, the timer: the commands copied to ~/.local/bin (the tmux kit or not) and a
     LaunchAgent that runs `flowkit-tick --timer` every TIMER_EVERY seconds, loaded at once and at
@@ -8488,6 +8494,12 @@ def timer(action, root):
           f"(`{home_short(SHIMS['bin/flowkit-tick'])} status` says when it last ran)")
 
 
+def without_kit(text):
+    """A tmux.conf's text without the line that sources the kit, as tmux_kit() wrote it."""
+    return re.sub(r"(?:^\n)?(?:^%s\n)?^source-file (?:%s|%s)[ \t]*\n?" % tuple(
+        re.escape(s) for s in (KIT_NOTE, home_short(KIT_CONF), str(KIT_CONF))), "", text, flags=re.M)
+
+
 def setup_remove(dry):
     """Take away what the setups put on this computer outside the plugin: the timer, the commands in
     ~/.local/bin, the tmux kit's files and the line that sources them (a backup beside it). What the
@@ -8496,8 +8508,7 @@ def setup_remove(dry):
     gone = 0
     if TIMER_PLIST.is_file():
         if not dry:
-            launchctl("bootout", f"gui/{os.getuid()}/{TIMER}")
-            TIMER_PLIST.unlink()
+            timer_out()
         print(f"{did}: {TIMER_PLIST} (the timer, unloaded)")
         gone += 1
     files = list(KIT.values()) + [KIT_STAMP]
@@ -8515,8 +8526,7 @@ def setup_remove(dry):
             gone += 1
     conf = user_tmux_conf()
     text = conf.read_text() if conf.is_file() else ""
-    new = re.sub(r"(?:^\n)?(?:^%s\n)?^source-file (?:%s|%s)[ \t]*\n?" % tuple(
-        re.escape(s) for s in (KIT_NOTE, home_short(KIT_CONF), str(KIT_CONF))), "", text, flags=re.M)
+    new = without_kit(text)
     if new != text:
         if not dry:
             backup = conf.with_name(conf.name + ".flowkit-bak")
