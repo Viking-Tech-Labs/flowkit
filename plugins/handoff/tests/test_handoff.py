@@ -2668,6 +2668,9 @@ esac
         self.assertEqual(self.handoff("setup", "remove").stdout, f"setup: nothing to remove\nkept, yours: {conf / 'handoff.conf'}\n")
         self.assertEqual(self.handoff("tmux", "install", str(PLUGIN)).returncode, 0)
         self.assertEqual(self.handoff("timer", "install", str(PLUGIN)).returncode, 0)
+        lines = self.tmp / "claude" / "flowkit" / "lines.json"  # how each session was started, as the tick's pass keeps it
+        lines.parent.mkdir(parents=True, exist_ok=True)
+        lines.write_text("{}")
         self.assertEqual((home / ".tmux.conf").read_text(), mine + "\n# flowkit tmux kit (handoff plugin); your own settings "
                          "go below this line\nsource-file ~/.config/flowkit/tmux.conf\n".replace(
                              "~/.config/flowkit", str(conf)), "the config folder is not under this HOME: its full path")
@@ -2681,7 +2684,7 @@ esac
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual(out.stdout.replace("removed: ", "would remove: ").replace(f"backup: {home / '.tmux.conf.flowkit-bak'}\n", ""),
                          dry.stdout, "the dry run named what went")
-        gone = [plist, conf / "tmux.conf", conf / "tmux-cheatsheet.md", conf / "kit-version", home / ".local" / "scripts" / "capacity.py",
+        gone = [plist, lines, conf / "tmux.conf", conf / "tmux-cheatsheet.md", conf / "kit-version", home / ".local" / "scripts" / "capacity.py",
                 *(home / ".local" / "bin" / n for n in ("flowkit-tick", "flowkit-tmux", "flowkit-away", "flowkit-usage",
                                                            "flowkit-session", "flowkit-launch", "flowkit-start", "flowkit-ask", "flowkit-board"))]
         self.assertEqual([str(p) for p in gone if p.exists()], [])

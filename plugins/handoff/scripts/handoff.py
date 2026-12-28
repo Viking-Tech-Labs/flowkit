@@ -8652,8 +8652,9 @@ def without_kit(text):
 
 def setup_remove(dry):
     """Take away what the setups put on this computer outside the plugin: the timer, the commands in
-    ~/.local/bin, the tmux kit's files and the line that sources them (a backup beside it). What the
-    user set stays: handoff.conf, capacity.conf, a ladder, the status line."""
+    ~/.local/bin, the tmux kit's files and the line that sources them (a backup beside it); and what the
+    tick noted of how each session was started (capacity.lines_path()), a command line can hold a key.
+    What the user set stays: handoff.conf, capacity.conf, a ladder, the status line."""
     did = "would remove" if dry else "removed"
     gone = 0
     if TIMER_PLIST.is_file():
@@ -8661,7 +8662,7 @@ def setup_remove(dry):
             timer_out()
         print(f"{did}: {TIMER_PLIST} (the timer, unloaded)")
         gone += 1
-    files = list(KIT.values()) + [KIT_STAMP]
+    files = list(KIT.values()) + [KIT_STAMP, _beside("capacity").lines_path()]
     resolver = KIT["tmux/capacity-shim.py"]
     try:
         if "handoff@flowkit" not in resolver.read_text(errors="replace"):
