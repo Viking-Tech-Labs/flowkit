@@ -511,7 +511,10 @@ class Restarts(World):
         self.assertEqual((code, said["text"], self.notices), (9, text, [text]))
         self.assertEqual(json.loads(self.job.read_text())["phase"] if self.job.exists() else None, phase)
         self.assertNotIn("restarted s4", (self.claude / "stories" / "st.md").read_text())
-        self.assertNotIn("by", self.places().get("tmux %7") or {}, "no claim is left")
+        place = self.places().get("tmux %7") or {}
+        self.assertNotIn("by", place, "no claim is left")
+        if place:
+            self.assertEqual(place["restart"], SID, "what registers there is no session a launch of flowkit's started")
 
     def test_a_session_at_rest_is_ended_and_comes_back_in_its_pane(self):
         self.started("--chrome", "the brief")

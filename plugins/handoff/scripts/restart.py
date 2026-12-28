@@ -775,7 +775,8 @@ def failed(job, text, back=False):
     else:
         put(job, phase="failed", why=text)
         own = job["claim"]  # no claim any more, and still whose pane it is: an answer to a start-up dialog brings it back later
-        backend.launched(backend.TMUX.name, job["pane"], own["story"], own["adhoc"], workspace=own["workspace"], role=own["role"])
+        backend.launched(backend.TMUX.name, job["pane"], own["story"], own["adhoc"], workspace=own["workspace"], role=own["role"],
+                         restart=job["session"])
     capacity.notice(text)
     return 9, text
 

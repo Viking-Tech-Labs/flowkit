@@ -728,6 +728,27 @@ class State(Case):
                          "registered again from outside it: what it said itself stays")
         self.assertIsNone(self.b.register(SID, "tmux", "%7", pid=os.getpid(), config=None)["config"], "no variable: the default login")
 
+    def test_a_session_flowkit_started_is_marked_so_for_as_long_as_that_process_has_it(self):
+        """`launched`: taking flowkit out ends these sessions alone (setup_call.py). `born` is no such mark: a restart of
+        flowkit's gives it to a session started by hand, and a /clear takes it away."""
+        me, other, mark = os.getpid(), os.getppid(), lambda entry: entry.get("launched")
+        self.b.launched("tmux", "%7", "st", name="st-s2")
+        self.assertIs(mark(self.b.register(SID, "tmux", "%7", pid=me)), True)
+        self.assertIs(mark(self.b.register(SID, "tmux", "%7", pid=me)), True, "a compaction")
+        self.assertIs(mark(self.b.register("cleared", "tmux", "%7", pid=me)), True, "a /clear: the same process")
+        self.b.launched("tmux", "%7", "st", name="st-s2", restart="cleared")
+        self.assertIs(mark(self.b.register("cleared", "tmux", "%7", pid=other)), True, "flowkit restarted what it had started")
+        self.assertNotIn("launched", self.b.register("cleared", "tmux", "%9", pid=me), "taken up again by hand, in another process")
+        self.b.launched("tmux", "%9", "st", name="st-s2", restart="cleared")
+        self.assertNotIn("launched", self.b.register("cleared", "tmux", "%9", pid=other), "a restart makes it none of flowkit's")
+        self.assertNotIn("launched", self.b.register("by-hand", "tmux", "%1", pid=me))
+        self.b.note("ended", launched=True, pid=self.gone())
+        self.assertNotIn("launched", self.b.register("ended", "tmux", "%1", pid=me), "a /resume in a session started by hand")
+        self.b.launched("tmux", "%2", "st", name="st-s3")
+        self.b.register("s-3", "tmux", "%2", pid=me)
+        self.b.note("ended", pid=self.gone())
+        self.assertIs(mark(self.b.register("ended", "tmux", "%2", pid=me)), True, "a /resume in one flowkit started: its process still")
+
     def test_a_thread_registers_under_remote_at_its_own_id_and_takes_no_one_s_place(self):
         self.b.register("in-the-pane", "tmux", "%7", "st", pid=os.getpid())
         entry = self.b.register("thread-1", "remote", "thread-1", pid=os.getpid(), workspace="notes")
@@ -1659,6 +1680,7 @@ class Workspaces(Case):
         list(self.b.BACKGROUND.open(asked, self.b.BACKGROUND.plan(asked, []), [].append))
         self.assertEqual(self.b.kept()["sessions"][SID]["workspace"], "studio")
         self.assertNotIn("role", self.b.kept()["sessions"][SID])
+        self.assertIs(self.b.kept()["sessions"][SID]["launched"], True, "its launcher registers it, over no record of a place")
         chief = self.b.Launch(story="coord", adhoc=True, name="studio-coord", cwd=str(d), args="--name 'studio-coord'", rc=False,
                               workspace="studio", role="coordinator", reporter="st-report", reporter_args="--name 'st-report'")
         self.agents([{"id": "abc123", "sessionId": "s-chief", "pid": os.getpid(), "kind": "background", "name": "studio-coord"}])

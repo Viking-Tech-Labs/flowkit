@@ -647,7 +647,7 @@ def kept():
     entry}}, both empty without a file. A session's entry: `backend` and `place` (where it runs),
     `story` (the one it was started for), `adhoc` (a one-off outside any story), `pid`, `at` (its
     last write), `config` (its CLAUDE_CONFIG_DIR, register()), `workspace` and `role` where it has them,
-    and what was noted for it. A place's
+    `launched` where flowkit started it, and what was noted for it. A place's
     entry is what is known of a place that has no session yet: `story`, `adhoc`, `born` (when the
     launch was typed) and `workspace` (where one was named) from the launch into it, `parked`
     (when a start-up dialog was first seen there), and the launch's claim: `name` (the session it
@@ -688,7 +688,7 @@ def alive(pid):
     return True
 
 
-def register(sid, backend, place, story="", adhoc=False, pid=None, inside=(), workspace="", role="", asked=False, config=False):
+def register(sid, backend, place, story="", adhoc=False, pid=None, inside=(), workspace="", role="", asked=False, config=False, launch=False):
     """A session's own entry, written at its start (a resume is one), or None: the place is the
     session's whose process is one of `inside`, the processes this one was started from (a
     `claude -p` a session runs), and it registers nothing. What was noted for the session stays.
@@ -705,11 +705,14 @@ def register(sid, backend, place, story="", adhoc=False, pid=None, inside=(), wo
     workspace's coordinator is its only one (sole()). `config` is the session's CLAUDE_CONFIG_DIR as
     it is spelled, None when it has none: which login it runs on, on a folder two logins share. Only
     the session's own start knows it: registered from outside it (a background session), the entry
-    says nothing of its login, and keeps what it said itself."""
+    says nothing of its login, and keeps what it said itself. `launched` says that flowkit started
+    the process the session runs in: a launch wrote its place, or it is the caller's own (`launch`,
+    a background one). It stays for as long as the process does, over a /clear, and over a restart
+    of flowkit's; once another process takes the session up it is its user's."""
     now = time.time()
 
     def change(doc):
-        entries, was = doc["sessions"], {}
+        entries, was, ours = doc["sessions"], {}, launch
         for other, entry in list(entries.items()):
             if other == sid:
                 continue
@@ -718,6 +721,7 @@ def register(sid, backend, place, story="", adhoc=False, pid=None, inside=(), wo
                     return
                 if pid and entry.get("pid") == pid:
                     was = {key: entry[key] for key in ("workspace", "role") if key in entry}
+                    ours = ours or bool(entry.get("launched"))
                 elif awaits(other, entry, left=True):
                     continue
                 del entries[other]
@@ -731,11 +735,15 @@ def register(sid, backend, place, story="", adhoc=False, pid=None, inside=(), wo
         if "story" in record:
             entry.update(story=record["story"] or "", adhoc=bool(record.get("adhoc")), born=record.get("born"))
             tags = {"workspace": record.get("workspace"), "role": record.get("role")}
-        stays = bool(was) or bool(pid) and before.get("pid") == pid
+        same = bool(pid) and before.get("pid") == pid
+        stays = bool(was) or same
         told = {"workspace": asked or "story" in record, "role": True}
         for key, value in tags.items():
             if value and (key not in entry or not stays and told[key]):
                 entry[key] = value
+        ours = ours or (bool(before.get("launched")) if same or record.get("restart") else "story" in record)
+        entry.pop("launched", None)
+        entry.update({"launched": True} if ours else {})
         sole(entries, sid, {**was, **before})
     return keep(change)["sessions"].get(sid)
 
@@ -1854,7 +1862,7 @@ class Background(Backend):
         if row and row.get("sessionId"):
             try:
                 register(row["sessionId"], self.name, row["sessionId"], "" if launch.adhoc else launch.story, launch.adhoc,
-                         row.get("pid"), workspace=launch.workspace, role=launch.role if name == launch.name else "")
+                         row.get("pid"), workspace=launch.workspace, role=launch.role if name == launch.name else "", launch=True)
             except OSError:
                 pass
         elif not row and say:
