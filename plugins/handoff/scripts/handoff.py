@@ -8520,6 +8520,13 @@ def copy_kit(root, files=KIT):
         KIT_STAMP.write_text(version + "\n")
 
 
+def copy_statusline(root):
+    """The status line's script, where one is installed, at the plugin's version."""
+    source = Path(root) / "scripts" / "statusline.py"
+    if STATUSLINE.is_file() and STATUSLINE.read_bytes() != source.read_bytes():
+        shutil.copyfile(source, STATUSLINE)
+
+
 def tmux_kit(action, root):
     conf = user_tmux_conf()
     line = f"source-file {home_short(KIT_CONF)}"
@@ -8801,16 +8808,12 @@ def refresh(root):
     prune_spawned()
     prune_marks()
     prune_refused()
-    source = Path(root) / "scripts" / "statusline.py"
-    try:
-        if STATUSLINE.is_file() and STATUSLINE.read_bytes() != source.read_bytes():
-            shutil.copyfile(source, STATUSLINE)
-    except OSError:
-        pass
     try:
         installed = kit_version(KIT_STAMP.read_text()) if KIT_STAMP.is_file() else None
         own = kit_version(plugin_version(root))
         if not (installed and own and installed > own):
+            with contextlib.suppress(OSError):
+                copy_statusline(root)
             if KIT_CONF.is_file():
                 copy_kit(root)
             elif TIMER_PLIST.is_file():

@@ -1856,7 +1856,7 @@ key is there whatever the answer, `null` where it has nothing to say.
 
 | `name` | `kind` | `wanted` |
 |---|---|---|
-| `handoff`, `board`, `ladder`, `coordinate` | `plugin` | the version the marketplace names, as Claude Code knew it when it last looked, in whichever config folder that was. `apply` looks anew, so it may bring a newer one |
+| `handoff`, `board`, `ladder`, `coordinate` | `plugin` | the version the marketplace names, as Claude Code knew it when it last looked, in whichever config folder that was. `apply` looks anew where that was over ten minutes ago or another of your config folders knows a newer one, so it may bring a newer one |
 | another flowkit plugin that is installed | `plugin` | the same; none is added |
 | `git_push` or `chain_end`, `remote_control`, `autoclose`, `autoretry`, `idle_release`, `report_to` | `setting` | that line of `handoff.conf`. `idle_release` on macOS alone |
 | `models` | `setting` | the `ladder` plugin's table: `full` for a Max, Team or Enterprise plan, else `light`; `null` while nobody is signed in, and then `apply` fails here and says so. `today` is `yours` for a table that differs, `null` without one: every session runs on your own default |

@@ -496,6 +496,7 @@ def do(item):
             handoff.statusline("install", root)
     elif name == "commands":
         handoff.copy_kit(root, handoff.KIT if handoff.KIT_CONF.is_file() else handoff.SHIMS)
+        handoff.copy_statusline(root)
     elif name == "timer":
         job, old = timer_job()
         failed = handoff.timer_load(handoff.TIMER_PLIST.read_bytes() if old == job else plistlib.dumps(job))
@@ -515,7 +516,8 @@ def apply(asked, who, say):
     """Does what survey() says, and answers with the same list as it is afterwards: (result, exit code, text, the survey)."""
     silent = {}
     for folder in folders():  # what a version is measured by comes first
-        if installed(folder) and catalog(folder)[2] >= LOOKED:
+        # asked a while ago, or behind what another folder knows: a folder's plugins come from its own copy of the marketplace
+        if installed(folder) and (catalog(folder)[2] >= LOOKED or catalog(folder)[1] != newest(folders())[folder]):
             code, out, err = claude(folder, "plugin", "marketplace", "update", "flowkit")
             if code != 0:
                 silent[str(folder)] = f"flowkit's marketplace could not be asked for newer versions: {said(code, out, err)}"

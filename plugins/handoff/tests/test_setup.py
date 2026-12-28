@@ -460,6 +460,19 @@ class Setup(Home):
                          [("0.60.0", "0.61.0"), ("0.35.0", "0.35.1"), ("0.60.0", "0.61.0")])
         self.assertEqual((self.config / "kit-version").read_text(), "0.61.0\n", "copied from the one that is new")
 
+    def test_a_folder_whose_marketplace_is_behind_another_s_is_asked_though_it_was_a_moment_ago(self):
+        self.by_hand()
+        old = {**NEWEST, "handoff": "0.57.0"}
+        fake_claude.put(self.work, "handoff", "0.57.0")
+        fake_claude.catalog(self.work, old, asked=60)
+        fake_claude.write(self.work / ".claude.json", {})
+        answer = self.ask("apply")
+        self.assertEqual((answer["result"], self.item(answer, "handoff", str(self.work))["today"]), ("applied", NEWEST["handoff"]))
+        asked = lambda: [c[0] for c in self.called() if c[1:4] == ["plugin", "marketplace", "update"]]
+        self.assertEqual(asked(), [str(self.work)], "the one the program updated is not asked again")
+        self.ask("apply")
+        self.assertEqual(asked(), [])
+
     def test_a_marketplace_that_does_not_answer_is_said_once(self):
         self.ask("apply")
         fake_claude.catalog(self.claude, NEWEST, asked=3600)
@@ -521,6 +534,16 @@ class Setup(Home):
         answer = self.ask("apply", FLOWKIT_LAUNCHCTL=str(self.tmp / "no-launchctl"))
         self.assertEqual((answer["result"], [i["name"] for i in answer["items"] if i["kind"] == "part"]), ("applied", ["commands"]))
         self.assertEqual(len(list(self.bin.iterdir())), 9)
+
+    def test_the_status_line_s_script_moves_with_the_commands(self):
+        self.by_hand()
+        script = self.config / "statusline.py"
+        self.ask("apply")
+        self.assertFalse(script.exists(), "the status line is somebody's own")
+        script.write_text("an older one\n")
+        (self.config / "kit-version").write_text("0.57.0\n")
+        self.ask("apply")
+        self.assertEqual(script.read_bytes(), (test_start.PLUGIN / "scripts" / "statusline.py").read_bytes())
 
     def test_the_tmux_kit_s_own_files_move_with_the_commands(self):
         self.by_hand()

@@ -2438,18 +2438,21 @@ elif args[:1] == ["--bg"]:
         root = self.tmp / f"root-{version}"
         for rel in ("tmux/tmux.conf", "tmux/cheatsheet.md", "tmux/capacity-shim.py", "bin/flowkit-tick",
                     "bin/flowkit-tmux", "bin/flowkit-away", "bin/flowkit-usage", "bin/flowkit-session", "bin/flowkit-launch", "bin/flowkit-start", "bin/flowkit-ask",
-                    "shims/flowkit-board"):
+                    "shims/flowkit-board", "scripts/statusline.py"):
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
             (root / rel).write_text(f"{rel} {version}\n")
         (root / ".claude-plugin").mkdir(exist_ok=True)
         (root / ".claude-plugin" / "plugin.json").write_text(json.dumps({"version": version}))
         return str(root)
 
-    def test_refresh_copies_the_kit_forward_only(self):
+    def test_refresh_copies_the_kit_and_the_status_line_forward_only(self):
         tick, stamp = self.installed_kit()
+        line = stamp.parent / "statusline.py"
+        line.write_text("an older one\n")
         def refresh(version):
             out = self.handoff("refresh", self.plugin_root(version))
             self.assertEqual((out.returncode, out.stdout, out.stderr), (0, "", ""))
+            self.assertEqual(line.read_text().split()[1], tick.read_text().split()[1], "the two move together")
             return tick.read_text(), stamp.read_text()
         self.assertEqual(refresh("0.8.1"), ("bin/flowkit-tmux 0.8.1\n", "0.8.1\n"), "no stamp: the first copy")
         self.assertEqual(refresh("0.8.0"), ("bin/flowkit-tmux 0.8.1\n", "0.8.1\n"), "an older root leaves it alone")

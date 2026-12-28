@@ -1355,7 +1355,8 @@ them unless one records them. `/handoff:setup` offers one that does: on every re
 the numbers (the files below) and shows `Opus high · ctx 34% · $1.23`. If you already have a
 status line, yours keeps showing: the new command records the numbers, then runs yours. The script
 is copied to `~/.config/flowkit/statusline.py` and kept at the plugin's version by a session-start
-hook, which does nothing when you have not installed it. Your previous settings are kept as
+hook and by `flowkit-start setup apply`, which do nothing when you have not installed it; a session on an
+older plugin leaves a newer copy alone. Your previous settings are kept as
 `settings.json.flowkit-bak`.
 
 What it writes, all under `~/.claude` (your `CLAUDE_CONFIG_DIR`), as one line of JSON each; a
