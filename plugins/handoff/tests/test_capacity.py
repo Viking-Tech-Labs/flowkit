@@ -5412,13 +5412,16 @@ class Capacity(unittest.TestCase):
         def bring_back(gone, lines, env, t):
             given.append(([s["name"] for s in gone], lines, "FLOWKIT_CAPACITY_NOW" in env))
             shutil.copy(self.tmp / "after.json", self.tmp / "agents.json")
-            return {"code": 0, "why": "", "lines": ["work-1:  its folder\nis gone", "1 of 2 taken up again"], "said": "1 of 2 taken up again"}
+            return {"code": 0, "why": "", "lines": ["work-1:  its folder\nis gone", "1 of 2 taken up again"], "said": "1 of 2 taken up again",
+                    "stayed": {sid("6"): "its folder\nis gone"}}
         beside, own = capacity.beside, types.SimpleNamespace(bring_back=bring_back)
         with mock.patch.object(capacity, "beside", lambda name: own if name == "restore" else beside(name)), \
                 mock.patch.object(capacity, "RESTORE_QUIET", 0.2), mock.patch.object(capacity, "RESTORE_LOOK", 0.01):
             done = capacity.restore_run(None, capacity.missing(capacity.read_running(), rows, T + 700), run)
         self.assertEqual([(names, lines[sid("5")], known) for names, lines, known in given], [(["slice-1", "work-1"], {"flags": []}, False)])
         self.assertEqual((done["result"], done["way"], done["ran"]["lines"][0]), ("partly", "flowkit", "work-1: its folder is gone"))
+        self.assertEqual(([s["why"] for s in done["sessions"]], sorted(done["ran"])),
+                         ([None, "its folder is gone"], ["code", "lines", "said", "why"]))
         self.assertEqual(capacity.restore_lines({**done, "why": None}), [
             "Restore: 1 of 2 came back", "came back: slice-1", "did not come back: work-1", "note · work-1: its folder is gone"])
         self.assertFalse(seen.exists())
@@ -5653,9 +5656,9 @@ class Capacity(unittest.TestCase):
         self.assertEqual((done["state"], done["result"], done["started"], done["ended"]), ("done", "partly", T + 700, T + 730))
         self.assertEqual(done["sessions"], [
             {"id": sid("5"), "name": "slice-1", "cwd": "/w/app", "pane": "main:@1.%2", "restorable": True, "aside": False, "tried": False,
-             "role": "one-off", "story": None, "as": None, "status": "busy", "login": None},
+             "why": None, "role": "one-off", "story": None, "as": None, "status": "busy", "login": None},
             {"id": sid("6"), "name": "work-1", "cwd": "/w/app", "pane": "main:@1.%3", "restorable": True, "aside": False, "tried": True,
-             "role": "one-off", "story": None, "as": None, "status": None, "login": None}])
+             "why": None, "role": "one-off", "story": None, "as": None, "status": None, "login": None}])
         self.assertEqual(done["ran"], {"code": 0, "why": "one pane was gone", "lines": ["restored 1 window"], "said": "restored 1 window"})
         board = fixture(RESTORE_FIXTURE)
         self.assertEqual(board["version"], capacity.RESTORE_VERSION)

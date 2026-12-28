@@ -2502,7 +2502,7 @@ test('the restore lists who ran before the boot and is missing: not back, not li
       result: 'partly',
       said: null,
       by: null,
-      sessions: [{ id: UUID(1), name: '', role: null, story: null, back: false, as: null, login: null }],
+      sessions: [{ id: UUID(1), name: '', role: null, story: null, back: false, why: null, as: null, login: null }],
     },
     hold: null,
   })
@@ -2590,8 +2590,8 @@ test('running.json and restore.json as handoff writes them (running, restore): o
       said: 'restored 1 window',
       by: 'prepared',
       sessions: [
-        { id: '00000000-0000-4000-8000-000000000002', name: 'b-s1', role: 'slice', story: 'b', back: false, as: null, login: null },
-        { id: '00000000-0000-4000-8000-000000000003', name: 'coord-1', role: 'coordinator', story: null, back: true, as: null, login: 'out' },
+        { id: '00000000-0000-4000-8000-000000000002', name: 'b-s1', role: 'slice', story: 'b', back: false, why: null, as: null, login: null },
+        { id: '00000000-0000-4000-8000-000000000003', name: 'coord-1', role: 'coordinator', story: null, back: true, why: null, as: null, login: 'out' },
       ],
     },
     hold: null,
@@ -2600,7 +2600,7 @@ test('running.json and restore.json as handoff writes them (running, restore): o
   // one started afresh in its place runs as another id; of a run in another boot nobody asks the login any more
   const [away, back] = restoreFile.sessions
   const afresh = restoreOf(running, JSON.stringify({ ...restoreFile, sessions: [away, { ...back, as: 'n1' }] }), [coord], closed, now, runningFile.boot * 1000, () => false)
-  expect(afresh?.run?.sessions[1]).toEqual({ id: back?.id, name: 'coord-1', role: 'coordinator', story: null, back: true, as: 'n1', login: 'out' })
+  expect(afresh?.run?.sessions[1]).toEqual({ id: back?.id, name: 'coord-1', role: 'coordinator', story: null, back: true, why: null, as: 'n1', login: 'out' })
   const older = restoreOf(running, JSON.stringify({ ...restoreFile, bootId: 'boot-1' }), [coord], closed, now, runningFile.boot * 1000, () => false)
   expect([older?.run?.by, older?.run?.sessions.map(s => [s.back, s.login])]).toEqual(['prepared', [[false, null], [true, null]]])
 })

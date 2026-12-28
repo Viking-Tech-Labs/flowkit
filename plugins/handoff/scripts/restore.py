@@ -176,13 +176,15 @@ def forget_places():
 def bring_back(sessions, lines, env, t):
     """Takes these sessions of running.json's `before` up again, those of one tmux server after the other, each as soon as the one
     before it runs. `lines` is lines.json's, `env` what a tmux server is started with. Returns what a restore_cmd's run gives
-    (capacity.run_restore()): a line for each that did not come back, with why, then how many did."""
-    said, jobs, back, before = [], [], 0, {s["id"] for s in (capacity.read_running().get("before") or {}).get("sessions") or sessions}
+    (capacity.run_restore()): a line for each that did not come back, with why, then how many did; and `stayed`, those
+    reasons alone by the session's id."""
+    said, stayed, jobs, back, before = [], {}, [], 0, {s["id"] for s in (capacity.read_running().get("before") or {}).get("sessions") or sessions}
     forget_places()
     for s in sorted(sessions, key=spot):
         try:
             jobs.append(job(s, lines.get(s["id"]), t))
         except restart.Refused as e:
+            stayed[s["id"]] = str(e)
             said.append(f"{s.get('name') or s['id'][:8]}: {e}")
     for server in dict.fromkeys(each["server"] for each in jobs):
         its = [each for each in jobs if each["server"] == server]
@@ -199,9 +201,11 @@ def bring_back(sessions, lines, env, t):
                 except (OSError, subprocess.SubprocessError, backend.Refused) as e:
                     no = str(e) or type(e).__name__
                 back += not no
+                if no:
+                    stayed[each["session"]] = no
                 no = no or (each.get("quiet") and "a session started since the restart works in its folder: it waits for your word")
                 said += [f"{each['name'] or each['session'][:8]}: {no}"] if no else []
             if not why:
                 backend.TMUX.restored()
     said.append(f"{back} of {len(sessions)} taken up again")
-    return {"code": 0, "why": "", "lines": said, "said": said[-1]}
+    return {"code": 0, "why": "", "lines": said, "said": said[-1], "stayed": stayed}

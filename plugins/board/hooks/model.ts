@@ -2004,6 +2004,7 @@ export const restoreOf = (
             role: textOf(s.role),
             story: textOf(s.story),
             back: textOf(s.status) !== null,
+            why: textOf(s.why),
             as: textOf(s.as),
             login: isThisBoot ? textOf(s.login) : null,
           })),

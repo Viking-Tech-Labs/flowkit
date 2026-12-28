@@ -171,7 +171,8 @@ export type RestoreSession = {
   story: string | null
 }
 // `by` who asked for the run (`press`, or `prepared` for one that began by itself; null of a handoff before
-// 0.57.0), and whom it was for: whether it saw each back, the id it runs as when that is another, and its login (`ok`, `out`)
+// 0.57.0), and whom it was for: whether it saw each back, why flowkit's own way did not bring one back (null for the
+// others and for a restore_cmd's run), the id it runs as when that is another, and its login (`ok`, `out`)
 export type RestoreRun = {
   state: 'running' | 'done'
   started: number | null
@@ -179,7 +180,7 @@ export type RestoreRun = {
   result: string | null
   said: string | null
   by: string | null
-  sessions: { id: string; name: string; role: string | null; story: string | null; back: boolean; as: string | null; login: string | null }[]
+  sessions: { id: string; name: string; role: string | null; story: string | null; back: boolean; why: string | null; as: string | null; login: string | null }[]
 }
 export type Restore = {
   before: { at: number | null; prepared: boolean | null } | null

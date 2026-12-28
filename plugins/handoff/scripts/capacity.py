@@ -4500,15 +4500,17 @@ def last_line(text):
     return None
 
 
-def restore_view(s, row=None, states=None):
+def restore_view(s, row=None, states=None, why=None):
     """A session as `restore` tells of it: id, name (else its folder, else its id's first 8), cwd,
     pane, restorable, aside (put_aside()), tried, role and story (as its turn gave them; None in a turn of 0.37.0), and
     once back (`row`, the live one) `as`, the id it runs as when that is another, `status`, its
-    row's (busy, idle, waiting), and `login`, `ok` or `out` where `states` (login_states()) has it; null while it is not."""
+    row's (busy, idle, waiting), and `login`, `ok` or `out` where `states` (login_states()) has it; null while it is not.
+    `why`: flowkit's own way's sentence for one it did not bring back, else null."""
     return {"id": s["id"], "name": s.get("name") or os.path.basename((s.get("cwd") or "").rstrip("/")) or s["id"][:8],
             "cwd": s.get("cwd") or "", "pane": s.get("pane"), "restorable": bool(s.get("restorable")),
-            "aside": bool(s.get("aside")), "tried": bool(s.get("tried")), "role": s.get("role"), "story": s.get("story"),
-            "as": row["sessionId"] if row and row["sessionId"] != s["id"] else None, "status": row.get("status") if row else None,
+            "aside": bool(s.get("aside")), "tried": bool(s.get("tried")), "why": why, "role": s.get("role"),
+            "story": s.get("story"), "as": row["sessionId"] if row and row["sessionId"] != s["id"] else None,
+            "status": row.get("status") if row else None,
             "login": (states or {}).get(row["sessionId"]) if row else None}
 
 
@@ -4590,9 +4592,11 @@ def restore(rows, detach=False, t=None, by="press", beside=False):
 
 
 def own_restore(gone):
-    """flowkit's own way back (restore.py), as run_restore() answers for a restore_cmd."""
+    """flowkit's own way back (restore.py), as run_restore() answers for a restore_cmd, with `stayed`: why each that did not
+    come back did not, by id, whole, since it can name the command to type."""
     ran = beside("restore").bring_back(gone, read_lines(), restore_env(), now())
-    return {**ran, "lines": [" ".join(line.split())[:RESTORE_WIDTH] for line in ran["lines"]][:RESTORE_LINES], "said": last_line(ran["said"])}
+    return {**ran, "lines": [" ".join(line.split())[:RESTORE_WIDTH] for line in ran["lines"]][:RESTORE_LINES], "said": last_line(ran["said"]),
+            "stayed": {sid: " ".join(why.split()) for sid, why in ran["stayed"].items()}}
 
 
 def restore_worker():
@@ -4627,6 +4631,7 @@ def restore_run(command, gone, run, beside=False):
     limit, quiet, most = (PREPARED_RUN, PREPARED_QUIET, PREPARED_MOST) if alone else (RESTORE_RUN, RESTORE_QUIET, RESTORE_MOST)
     ran = run_restore(command, limit=limit, ids=[s["id"] for s in gone if s["restorable"]] if beside else ()) if command else \
         own_restore([s for s in gone if s["restorable"]])
+    stayed = ran.pop("stayed", {})  # a session's own, not the run's: `ran` is a restore_cmd's shape
     declined = ran["code"] == NOTHING_RESTORED
     if declined and not alone:
         log("restore", now(), result="declined", code=ran["code"], by=run.get("by"))
@@ -4649,7 +4654,7 @@ def restore_run(command, gone, run, beside=False):
     result = "done" if want <= back.keys() else "declined" if declined else "partly" if rows is not None else "unknown"
     states = login_states([r["sessionId"] for r in back.values()], now())
     sessions = [restore_view({**s, "tried": s["id"] in want - back.keys() and (result == "partly" or s["tried"])},
-                             back.get(s["id"]), states) for s in gone]
+                             back.get(s["id"]), states, None if s["id"] in back else stayed.get(s["id"])) for s in gone]
     log("restore", now(), result=result, code=ran["code"], back=len(want & back.keys()), missing=len(want - back.keys()), by=run.get("by"))
     return {**run, "state": "done", "ended": now(), "result": result, "sessions": sessions, "ran": ran}
 

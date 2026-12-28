@@ -800,16 +800,20 @@ class BoardCommand(unittest.TestCase):
             {**running, "at": now - 3600, "background": {}, "running": before[:3], "gone": [{**before[3], "seen": now - 3700}]}))
         self.env["FLOWKIT_CAPACITY_BOOT"] = str(int(now - 600))
         restore = {"version": 1, "result": None, "why": None, "state": "running", "pid": gone(), "bootId": "boot-3",
-                   "started": now - 60, "ended": None, "sessions": [{"id": old[0], "tried": True}], "ran": None}
+                   "started": now - 60, "ended": None, "ran": None,
+                   "sessions": [{"id": old[0], "tried": True, "why": "its folder is gone: /w/app"}, {"id": old[1], "status": "idle", "why": None},
+                                {"id": old[3], "status": "busy"}]}
         (self.claude / "capacity" / "restore.json").write_text(json.dumps(restore))
         _, _, out = said()
         self.assertEqual(out["before"], {"at": round((now - 3600) * 1000), "prepared": None}, "no pass has turned the file: nobody says yet")
         self.assertEqual(out["command"], True)
         self.assertEqual([(s["name"], s["restorable"], s["tried"]) for s in out["missing"]],
                          [("s1", True, True), ("s2", False, False), ("s4", True, False)], "s3's close is recorded")
+        of_run = lambda i, back, why: {"id": old[i], "name": "", "role": None, "story": None, "back": back, "why": why, "as": None, "login": None}
         self.assertEqual(out["run"], {"state": "done", "started": round((now - 60) * 1000), "ended": None, "result": None, "said": None,
-                                      "by": None, "sessions": [{"id": old[0], "name": "", "role": None, "story": None, "back": False, "as": None,
-                                                                "login": None}]}, "its worker is gone: ended with no result")
+                                      "by": None, "sessions": [of_run(0, False, "its folder is gone: /w/app"), of_run(1, True, None),
+                                                               of_run(3, True, None)]},
+                         "its worker is gone: ended with no result; one of three stayed, and says why")
         self.assertIsNone(out["hold"], "the board turned the file itself: nothing holds")
         restore["pid"] = os.getpid()
         (self.claude / "capacity" / "restore.json").write_text(json.dumps(restore))

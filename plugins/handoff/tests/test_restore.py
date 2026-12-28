@@ -160,6 +160,7 @@ class Opens(Back):
         sessions = list(sessions) or [self.was()]
         ran = self.o.bring_back(sessions, {s["id"]: self.line() for s in sessions} if lines is None else lines, {"HOME": "/h"}, T)
         self.assertEqual((ran["code"], ran["said"]), (0, ran["lines"][-1]))
+        self.stayed = ran["stayed"]
         return ran["lines"]
 
     def opens(self):
@@ -225,6 +226,7 @@ class Opens(Back):
             (self.claude / "sessions" / "4242.json").write_text(json.dumps({"sessionId": OTHER, "cwd": cwd}))
             with mock.patch.object(self.r.handoff, "alive", lambda pid: True):
                 self.assertEqual(self.back(), [*said, "1 of 1 taken up again"])
+            self.assertEqual(self.stayed, {}, "it came back, whatever it waits for")
             self.assertEqual(self.jobs[-1][0]["message"] == "", bool(said))
 
     def test_what_a_launch_noted_of_a_pane_before_the_boot_goes(self):
@@ -240,6 +242,25 @@ class Opens(Back):
         self.comes = lambda job: (self.clock.sleep(self.o.MOST + 1), ({"pid": 1}, ""))[1]
         self.assertEqual(self.back(self.was(), self.was(OTHER, name="s5", pane="shop:@2.%3")),
                          ["s5: no time was left for it: `flowkit-capacity restore` tries again", "1 of 2 taken up again"])
+
+
+    def test_one_of_three_stays_and_restore_json_says_why_of_it_alone(self):
+        third = OTHER[:-1] + "9"
+        self.another(OTHER), self.another(third)
+        kept, capacity = self.line(), self.r.capacity
+        capacity.write_json(capacity.lines_path(), {"version": capacity.LINES_VERSION, "sessions": {SID: kept, third: kept}})
+        gone = [{**self.was(sid, name=name), "restorable": True, "tried": False} for sid, name in ((SID, "s4"), (OTHER, "s5"), (third, "s6"))]
+        rows = [{"sessionId": sid, "name": name, "cwd": str(self.repo), "kind": "interactive", "pid": 1, "status": "idle"}
+                for sid, name in ((SID, "s4"), (third, "s6"))]
+        beside = capacity.beside
+        with mock.patch.object(capacity, "beside", lambda name: self.o if name == "restore" else beside(name)), \
+                mock.patch.object(capacity, "snapshot", lambda: rows), mock.patch.object(capacity, "login_states", lambda sids, t: {}), \
+                mock.patch.object(capacity, "RESTORE_QUIET", 0.2), mock.patch.object(capacity, "RESTORE_LOOK", 0.01):
+            done = capacity.restore_run(None, gone, {"version": 1, "by": "press", "way": "flowkit"})
+        why = f"how it was started is not known, so what it had would be lost: `claude --resume {OTHER}` in {self.repo} takes it up again"
+        self.assertEqual((done["result"], [(s["name"], s["tried"], s["why"]) for s in done["sessions"]]),
+                         ("partly", [("s4", False, None), ("s5", True, why), ("s6", False, None)]))
+        self.assertNotIn("stayed", done["ran"])
 
 
 class Becomes(Back):
