@@ -89,7 +89,9 @@ other session still uses them, and ends with what is ready for the user to try i
    next session `<repo or story>-<slice>`, for example `billing-s3`.
    **The chain's end.** With a `Story:`, the prompt carries the story's `Chain end:` line: what
    the chain's last slice leaves behind (the branch committed, a Draft MR, the MR ready, merged),
-   which `handoff.py chain-end <slug>` prints, or `none`. With `none` (the story's first prompt:
+   which `handoff.py chain-end <slug>` prints, or `none`. With `none` and a `chain-end-answered:`
+   line from `state`, ask nothing: write the value of `state`'s `chain-end:` line. With `none`
+   otherwise (the story's first prompt:
    the close that follows plan approval), ask once with AskUserQuestion: the conf value `state`
    printed as `chain-end:` recommended, the other values `/handoff:setup` offers as the
    alternatives, the user's own words taken as they are; unattended, take the conf value

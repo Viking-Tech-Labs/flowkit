@@ -1307,6 +1307,9 @@ def state(data, repo):
     print(away_status())
     print(f"spawn-driver: {setting('driver', 'tmux')}")
     print(f"chain-end: {chain_end_conf()}")
+    answered = chain_end_answered()
+    if answered:
+        print(f"chain-end-answered: {answered}")
     print(f"report-to: {setting('report_to', 'off')}")
     print(f"spawned-dir: {SPAWNED}")
     print(f"stories-dir: {STORIES}")
@@ -6162,6 +6165,16 @@ def chain_end_conf():
     git_push= is off: no slice could push."""
     value = "branch" if backend.off("git_push") else setting("chain_end", CHAIN_END)
     return f"{value} ({CHAIN_ENDS.get(value) or 'not one of ' + ', '.join(CHAIN_ENDS)})"
+
+
+def chain_end_answered():
+    """Why a close asks nobody where a story's chain ends, "" where it does: `pushing is off`, so only `branch` can be, or
+    `flowkit's Set Up`, where the line it wrote the person's answer in still stands."""
+    if backend.off("git_push"):
+        return "pushing is off"
+    wrote = any(c.get("done") and (c.get("name"), c.get("path")) == ("chain_end", str(SETTINGS_FILE))
+                for c in _beside("setup_call").recorded()["changes"])
+    return "flowkit's Set Up" if wrote and setting("chain_end", "") else ""
 
 
 def chain_end(story, text=None):

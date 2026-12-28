@@ -268,7 +268,8 @@ prompt: what the chain's last slice leaves behind. The close asks once per story
 words are taken as they are), writes the answer as a `Chain end:` line into the story file's
 header, and every brief of the chain repeats it next to `Stop when:`, the last slice told it is
 the last; unattended, the close takes this value "(auto)". Until it is set, `mr-ready` is
-proposed.
+proposed. A close asks nobody where flowkit's Set Up (`flowkit-start setup apply`) wrote the
+value, or where `git_push=off` leaves only `branch`: it takes it as it is.
 
 | Value | Every slice | The last slice |
 |---|---|---|

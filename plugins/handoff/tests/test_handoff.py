@@ -1204,6 +1204,29 @@ elif args[:1] == ["--bg"]:
             (self.tmp / "flowkit" / "handoff.conf").write_text(lines)
             self.assertRegex(self.handoff("state", str(self.tmp / "data"), str(self.tmp / "repo")).stdout, rf"(?m)^chain-end: {end} \(", lines)
 
+    def test_state_says_when_nobody_is_to_be_asked_where_a_chain_ends(self):
+        self.spawn_repo()
+        conf, record = self.tmp / "flowkit" / "handoff.conf", self.tmp / "flowkit" / "setup.json"
+        def answered():
+            out = self.handoff("state", str(self.tmp / "data"), str(self.tmp / "repo")).stdout
+            return [line.partition(": ")[2] for line in out.splitlines() if line.startswith("chain-end-answered:")]
+        change = lambda name, done=True: record.write_text(json.dumps({"version": 1, "person": "new", "changes": [
+            {"name": name, "path": str(conf), "before": None, "after": "draft-mr", "done": done}]}))
+        conf.write_text("chain_end=merge\n")
+        self.assertEqual(answered(), [], "a line alone is what a close proposes")
+        change("chain_end")
+        self.assertEqual(answered(), ["flowkit's Set Up"])
+        change("chain_end", done=False)
+        self.assertEqual(answered(), [], "never written")
+        change("autoclose")
+        self.assertEqual(answered(), [], "another line of the setup's")
+        change("chain_end")
+        conf.write_text("driver=background\n")
+        self.assertEqual(answered(), [], "the line was taken out: asked again")
+        conf.write_text("chain_end=merge\ngit_push=off\n")
+        record.unlink()
+        self.assertEqual(answered(), ["pushing is off"])
+
     def test_a_queued_launch_carries_its_own_no_rc_and_not_the_line_s(self):
         repo, conf, prompt = self.spawn_repo(), self.tmp / "flowkit" / "handoff.conf", self.tmp / "p.md"
         prompt.write_text("hi\n")

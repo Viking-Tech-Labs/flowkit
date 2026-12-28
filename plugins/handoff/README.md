@@ -1695,7 +1695,10 @@ said "never push", so the last slice landed its commits and waited for your word
 MR and the merge, which no one was there to give. Now the story carries one line, `Chain end:`,
 saying what the chain's last slice leaves behind, and every brief repeats it next to `Stop when:`,
 the last slice told that it is the last. The close that drafts a story's first prompt asks once,
-proposing `chain_end=` from `handoff.conf` (`/handoff:setup` offers it; `mr-ready` until it is set):
+proposing `chain_end=` from `handoff.conf` (`/handoff:setup` offers it; `mr-ready` until it is set).
+New in 0.60.0: it asks nobody where the answer is there already, because flowkit's Set Up wrote it
+("Setting flowkit up in one call") or `git_push=off` leaves only `branch`; `handoff.py state` then
+prints a `chain-end-answered:` line. The values:
 `branch` (no slice pushes, no watch), `draft-mr` (each slice pushes its green commits, the first
 push opens a Draft MR; the last slice pushes, registers the watch and closes, and the MR stays in
 Draft), `mr-ready` (as `draft-mr`, and the watch takes the MR out of Draft on green; no merge) or
