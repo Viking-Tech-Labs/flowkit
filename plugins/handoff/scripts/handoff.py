@@ -179,6 +179,7 @@ import difflib
 import fcntl
 import hashlib
 import importlib.util
+import io
 import json
 import math
 import mmap
@@ -318,8 +319,8 @@ REMIND_RING = ("reminder: from flowkit's tick, not the user. Claude Code skips a
 PARKED = CLAUDE / "flowkit" / "parked.json"  # flowkit-tmux's: the panes parked at a start-up prompt
 PARKED_FRESH = 300  # seconds after which that file says nothing: the tick that writes it has stopped
 HEADING = "WHERE TO PICK UP"
-NAMES = ("PLAN.md", "BUILD-PLAN.md", "HANDOFF.md", "ROADMAP.md", "docs/PLAN.md", "docs/plan.md", "docs/HANDOFF.md")
 BESIDE = "beside the story"  # where a pick-up block goes that no doc of the repo is for: pickup()
+NAMES = ("PLAN.md", "BUILD-PLAN.md", "HANDOFF.md", "ROADMAP.md", "docs/PLAN.md", "docs/plan.md", "docs/HANDOFF.md")
 SAFE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 CHAIN_END = "mr-ready"  # chain_end= of handoff.conf when the key is absent
 CHAIN_ENDS = {  # a chain's end: what its slices do about pushing, the MR and the merge; the last slice ends it
@@ -1340,7 +1341,6 @@ def to_dos_open():
     return [f"open to-dos in {slug}: not known ({why})"] if brief is None else open_lines(slug, brief["steps"]) or [f"open to-dos in {slug}: none"]
 
 
-def pickup_doc(data, repo, doc):
 def set_up():
     """Whether flowkit's Set Up set flowkit up for the user, who had none before: their docs are not flowkit's to write in."""
     setup = _beside("setup_call")
@@ -1357,6 +1357,7 @@ def pickup(story):
     print(path)
 
 
+def pickup_doc(data, repo, doc):
     root = repo_root(repo)
     rel = BESIDE if doc == "-" else os.path.relpath(Path(root, doc).resolve(), root)
     if rel.startswith(".."):
@@ -6499,6 +6500,7 @@ START = """flowkit-start: a session started by a program of yours, with no termi
   flowkit-start todo-walk [<workspace>] [--repo <folder>] [--order <task>[,<task>…]]
                           [--confirm <model>/<effort>] [--dry-run]
   flowkit-start todo-walk --name <its name> (--at <task> | --end)
+  flowkit-start first-task [<workspace>] [--repo <folder>] [--confirm <model>/<effort>] [--dry-run]
   flowkit-start setup report|apply [--chain-end branch|draft-mr|mr-ready|merge]
   flowkit-start setup remove [--dry-run]
 
@@ -6613,6 +6615,13 @@ todo-walk   the walkthrough of the To Do list (an app's Walk Me Through): a one-
             exit 16 (`gone`) unless the name is the one started last and it has not ended. Each
             line, a start's once it started or was queued, goes into ~/.claude/flowkit/todo-walk.jsonl,
             which the board reads (its `todoWalk`).
+first-task  the ready first task of somebody new, one press: flowkit looks through their project, suggests
+            three small improvements and makes the one they pick. It is given to the workspace's
+            coordinator as if they had typed it: the coordinator starts with it (`started`; refused as
+            coord is), or is handed it where it runs (`told`; it takes no line now: exit 20, `untold`).
+            `story` in the answer is the task's, <project>-improvements, whose session the coordinator
+            starts with the plugin's scripts/first-task.md. <workspace> is, without one, the first
+            workspaces.conf lists with a folder, else default.
 setup       flowkit set up by a program, for the person who pressed its button, and taken out
             again; new, not yet stable. report changes nothing: every plugin, setting and part the
             setup looks at, with its file, today's value, the recommended one and what apply would
@@ -7621,6 +7630,8 @@ def start(argv):
         return _beside("setup_call").command(args, say)
     if verb == "todo-walk":
         return start_todo_walk(args, say, refuse, out, known)
+    if verb == "first-task":
+        return start_first_task(args, say, refuse, out, known)
     takes = {"--dry-run": 0, **({} if verb in ("tmux", "discard") else {"--confirm": 1}),
              **({"--repo": 1} if verb in ("coord", "session") else {}), **({"--fresh": 0} if verb == "tmux" else {}),
              **({"--kind": 1, "--story": 1, "--single": 0, "--name": 1, "--about": 1, "--copy": 0} if verb == "session" else {}),
@@ -8042,6 +8053,72 @@ def todo_walk_held(lock):
             if time.time() > until:
                 return False
             time.sleep(0.2)
+
+
+FIRST_TASK = Path(__file__).resolve().parent / "first-task.md"  # the brief of the ready first task
+
+
+def hand_over(sid, text):
+    """`flowkit-session hand` on a session: (its exit code, what it said)."""
+    done = subprocess.run([sys.executable, str(Path(__file__).resolve()), "session", "hand", sid, "--", text], stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True, errors="replace")
+    return done.returncode, (done.stdout.strip() or done.stderr.strip() or f"exit {done.returncode}")
+
+
+def start_first_task(args, say, refuse, out, known):
+    """`flowkit-start first-task`: somebody new presses one button, and flowkit looks through their project and suggests three small
+    improvements. It is a task for the workspace's coordinator, given to it as if they had typed it: the coordinator starts with it,
+    or is handed it where it runs. The brief of the task's own session is scripts/first-task.md, saved under the story's name."""
+    takes, opts, words, wrong = {"--repo": 1, "--confirm": 1, "--dry-run": 0}, {}, [], False
+    while args:
+        word = args.pop(0)
+        if word in takes and word not in opts and (not takes[word] or args and args[0].strip() and not args[0].startswith("-")):
+            opts[word] = args.pop(0) if takes[word] else True
+        elif word.startswith("-"):
+            wrong = True
+        else:
+            words.append(word)
+    if wrong or len(words) > 1:
+        return refuse(2, "usage", "called wrongly: flowkit-start first-task [<workspace>] [--repo <folder>] [--confirm <model>/<effort>] "
+                      "[--dry-run] (flowkit-start --help)")
+    dry, listed = "--dry-run" in opts, backend.workspaces(say)
+    wanted = words[0] if words else next((w for w, place in listed.items() if place["folders"]), backend.DEFAULT)
+    sid = (backend.coordinator(wanted) or ("",))[0]
+    runs = (session_named(sid) or [None])[0] if sid else None
+    repo = opts.get("--repo") or ((listed.get(wanted) or {}).get("folders") or [(runs or {}).get("cwd") or ""])[0]
+    repo = os.path.abspath(os.path.expanduser(repo)) if repo else ""
+    story = first = f"{slugify(os.path.basename(repo))[:16].rstrip('-') or 'project'}-improvements"
+    n = 2
+    while (STORIES / f"{story}.md").exists():
+        story, n = f"{first}-{n}", n + 1
+    brief, prompt = SPAWNED / f"{story}.md", SPAWNED / f"{story}-coord.md"
+    text = (f"Suggest three small improvements to the project in {repo}.\n\nThis is flowkit's ready first task, and its brief is written: start "
+            f"one session for it with /handoff:spawn, in the story `{story}`, its prompt the file {brief} as it is. That session looks "
+            "through the project and asks which of the three it shall make.")
+    if runs:
+        known.update(kind="coord", name=runs.get("name"), workspace=wanted, role="coordinator", repo=repo or None)
+        if dry:
+            return out(0, result="dry-run", story=story, text=f"{runs.get('name')} runs: it would be handed the task")
+    try:
+        if not dry:
+            in_one_step(brief, FIRST_TASK.read_bytes().replace(b"<story>", story.encode()))
+            if not runs:
+                in_one_step(prompt, f"{text}\n".encode())
+    except OSError as e:
+        return refuse(1, "failed", f"the first task's brief was not written: {e}")
+    if runs:
+        code, said = hand_over(sid, text)
+        if code:
+            brief.unlink(missing_ok=True)
+            return refuse(NEED_REFUSED, "untold", f"{runs.get('name')} was not handed the task: {said}")
+        return out(0, result="told", story=story, session=taken(runs), text=f"{runs.get('name')} was handed the task")
+    with contextlib.redirect_stdout(io.StringIO()) as said:
+        code = start(["coord", wanted, *([] if dry else [str(prompt)]), *(["--repo", opts["--repo"]] if "--repo" in opts else []),
+                      *(["--confirm", opts["--confirm"]] if "--confirm" in opts else []), *(["--dry-run"] if dry else [])])
+    if code and not dry:  # refused: nobody reads them
+        brief.unlink(missing_ok=True)
+        prompt.unlink(missing_ok=True)
+    return out(code, **{**json.loads(said.getvalue()), "story": None if code else story})
 
 
 def start_todo_walk(args, say, refuse, out, known):
@@ -8744,6 +8821,8 @@ def main(argv):
         state(*args)
     elif cmd == "pickup-doc" and len(args) == 3:
         pickup_doc(*args)
+    elif cmd == "pickup" and len(args) == 1:
+        pickup(*args)
     elif cmd == "save-prompt" and (len(args) == 1 or (len(args) == 3 and args[1] == "--report-to")):
         save_prompt(args[0], *args[2:])
     elif cmd == "save-text" and len(args) == 2:
@@ -8821,8 +8900,6 @@ def main(argv):
             refused_hook()
         except Exception:
             pass
-    elif cmd == "pickup" and len(args) == 1:
-        pickup(*args)
     elif cmd in ("api-error", "api-ok", "retry-wait") and len(args) == (cmd == "retry-wait"):
         try:
             {"api-error": api_error_hook, "api-ok": api_ok_hook, "retry-wait": retry_wait}[cmd](*args)

@@ -3387,6 +3387,8 @@ flowkit-start done <step>…                        the to-do that holds one of 
                                                   session waits for: that session is told (new in 0.55.0)
 flowkit-start todo-walk [<workspace>]             a walkthrough of the To Do list, one at a time
                                                   (new in 0.39.0, "Walk Me Through" below)
+flowkit-start first-task [<workspace>]            somebody new's ready first task, one press
+                                                  (new in 0.60.0, "The ready first task" below)
 flowkit-start tmux <workspace>                    the workspace's tmux server, by your own tmux_cmd, else an
                                                   empty one; --fresh: an empty one (both new in 0.59.0)
 flowkit-start new <name> --folder <path>…         a workspace, made with its coordinator
@@ -3590,6 +3592,23 @@ lock, two minutes at most): flowkit-spawn answers only once the session shows it
 walkthrough's first `--at` may come before its own start's line. The
 board's export gives it as `todoWalk` (its README), for a page's head line: its session, its state
 and the task it is at.
+
+## The ready first task: `flowkit-start first-task`
+
+New in 0.60.0, not yet stable. An app's one press for somebody who has just set flowkit up: "Suggest three
+small improvements".
+
+```text
+flowkit-start first-task [<workspace>] [--repo <folder>] [--confirm <model>/<effort>] [--dry-run]
+```
+
+The task goes to the workspace's coordinator as if they had typed it. With none running the coordinator is
+started with it (`result` `started`; whatever refuses a coordinator's start refuses it); one that runs is handed
+it, as `flowkit-session hand` does (`told`, or exit 20, `untold`, where it takes no line now). The answer is that
+of `coord`, but `story` is the task's: `<project>-improvements`, `-2` for a second one. The coordinator starts one
+session in that story, in a copy of the project, with a brief of flowkit's own (`scripts/first-task.md`, saved as
+`~/.claude/spawned/<story>.md`): it looks through the project, asks on one question card which of three small
+improvements to make, makes that one on its branch and closes.
 
 ## Workspaces
 

@@ -4,8 +4,10 @@ Each answer a program builds on has a golden file under fixtures/start/, which t
 the commands to: the folder this test works in reads there as /Users/me, a time of day as 09:30,
 a stamp as 20261201-093000 and the test's tmux server as `default`.
 """
+import contextlib
 import fcntl
 import importlib.util
+import io
 import json
 import os
 import re
@@ -1962,6 +1964,80 @@ class Found(Case):
                               ("cat <<EOF > b.md\nflowkit-spawn --story no\nEOF\nflowkit-spawn --story yes", [("story", "yes")]),
                               ("true\nflowkit-watch add --story st --mr u#7 --on-green b.md # done", [("story", "st")])):
             self.assertEqual(calls(command), made, command)
+
+
+class FirstTask(Case):
+    """flowkit-start first-task (handoff README, "The ready first task"): a new person's one press."""
+
+    def setUp(self):
+        super().setUp()
+        (self.config / "ladder.md").write_text(TABLE.replace("| opus | max |", "| opus | xhigh |"))
+        self.spawned = self.tmp / ".claude" / "spawned"
+
+    def test_the_coordinator_is_started_with_it(self):
+        code, answer, err = self.start("first-task", "shop")
+        self.assertEqual((code, answer["result"], answer["name"], answer["role"], answer["story"], answer["repo"]),
+                         (0, "started", "shop-coord", "coordinator", "shop-improvements", str(self.shop)), err)
+        self.assertEqual(list(answer), KEYS)
+        (line,) = self.started()
+        brief = self.spawned / "shop-improvements.md"
+        self.assertEqual(line[-1], f"Suggest three small improvements to the project in {self.shop}.\n\nThis is flowkit's ready first task, and "
+                         "its brief is written: start one session for it with /handoff:spawn, in the story `shop-improvements`, its prompt the "
+                         f"file {brief} as it is. That session looks through the project and asks which of the three it shall make.")
+        text = (PLUGIN / "scripts" / "first-task.md").read_text()
+        self.assertEqual(brief.read_text(), text.replace("<story>", "shop-improvements"))
+        self.assertTrue(brief.read_text().startswith("Session: shop-improvements   Story: shop-improvements\nKind: implementation\n\n"))
+
+    def test_without_a_workspace_it_is_the_first_with_a_folder_and_each_has_a_story_of_its_own(self):
+        stories = self.tmp / ".claude" / "stories"
+        stories.mkdir(parents=True, exist_ok=True)
+        (stories / "shop-improvements.md").write_text("# shop-improvements\n")
+        code, answer, err = self.start("first-task")
+        self.assertEqual((code, answer["workspace"], answer["story"]), (0, "shop", "shop-improvements-2"), err)
+        other = self.tmp / "A Project With A Very Long Name"
+        subprocess.run(["git", "init", "-q", str(other)], check=True)
+        self.agents([])
+        code, answer, err = self.start("first-task", "notes", "--repo", str(other))
+        self.assertEqual((code, answer["workspace"], answer["repo"], answer["story"]), (0, "notes", str(other), "a-project-with-a-improvements"), err)
+
+    def test_a_coordinator_that_runs_is_handed_it(self):
+        self.start("coord", "shop")
+        self.started()
+        spec = importlib.util.spec_from_file_location("flowkit_handoff", PLUGIN / "scripts" / "handoff.py")
+        with mock.patch.dict(os.environ, self.env):
+            handoff = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(handoff)
+
+            def first_task(*args, says=(0, "1a2b3c4d")):
+                with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()), \
+                        mock.patch.object(handoff, "hand_over", return_value=says) as hand:
+                    code = handoff.start(["first-task", "shop", *args])
+                return code, json.loads(out.getvalue()), hand.call_args_list
+            code, answer, calls = first_task()
+            self.assertEqual((code, answer["result"], answer["name"], answer["story"], answer["session"]["id"]),
+                             (0, "told", "shop-coord", "shop-improvements", SID))
+            ((sid, text),) = [call.args for call in calls]
+            self.assertEqual((sid, text.split("\n")[0]), (SID, f"Suggest three small improvements to the project in {self.shop}."))
+            self.assertTrue((self.spawned / "shop-improvements.md").exists())
+            (self.spawned / "shop-improvements.md").unlink()
+            code, answer, calls = first_task("--dry-run")
+            self.assertEqual((code, answer["result"], answer["text"], calls), (0, "dry-run", "shop-coord runs: it would be handed the task", []))
+            code, answer, calls = first_task(says=(5, "it asks something now, nothing was typed"))
+            self.assertEqual((code, answer["refused"], answer["text"]),
+                             (20, "untold", "shop-coord was not handed the task: it asks something now, nothing was typed"))
+        self.assertFalse((self.spawned / "shop-improvements.md").exists(), "neither a dry run nor a refusal leaves its brief")
+
+    def test_what_refuses_a_coordinator_refuses_it(self):
+        self.away()
+        for args, code, why in (((), 12, "away"), (("nowhere",), 2, "workspace"), (("notes",), 2, "folder"), (("shop", "--story", "x"), 2, "usage"),
+                                (("shop", "notes"), 2, "usage"), (("shop", "--repo"), 2, "usage")):
+            got, answer, err = self.start("first-task", *args)
+            self.assertEqual((got, answer["refused"], answer["story"]), (code, why, None), args)
+        self.assertEqual(self.start("first-task", "shop", "--dry-run")[1]["refused"], "away")
+        (self.tmp / ".claude" / "away").unlink()
+        code, answer, err = self.start("first-task", "shop", "--dry-run")
+        self.assertEqual((code, answer["result"], answer["story"]), (0, "dry-run", "shop-improvements"), err)
+        self.assertEqual((self.started(), sorted(p.name for p in self.spawned.glob("*improvements*"))), ([], []))
 
 
 class TodoWalk(Case):

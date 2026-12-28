@@ -1077,9 +1077,9 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
                 made = f" created={opened.created}" if opened.tried else ""
                 tell(f"SPAWNED {opened.where} story={slug} name={name} rc={opened.rc} prompt={prompt_copy or '-'}{made}{tail}")
                 ANSWER.update(result="started", session=seen)
+                copy_note()
             else:
                 tell(f"REPORTER {opened.where} name={opened.name} rc={opened.rc}{tail}")
-                copy_note()
                 ANSWER.update(reporter=seen)
     except b.Refused as e:
         if e.why == "unstarted" or e.why in b.WAITS:

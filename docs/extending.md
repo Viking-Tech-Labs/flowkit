@@ -1158,6 +1158,7 @@ flowkit-start discard (<name> [--story <slug>] | --story <slug>) [--why <text>] 
 flowkit-start todo-walk [<workspace>] [--repo <folder>] [--order <task>[,<task>…]]
                         [--confirm <model>/<effort>] [--dry-run]
 flowkit-start todo-walk --name <its name> (--at <task> | --end)
+flowkit-start first-task [<workspace>] [--repo <folder>] [--confirm <model>/<effort>] [--dry-run]
 ```
 
 It needs no terminal and no `$TMUX`, and it answers with one JSON object on standard output and
@@ -1575,6 +1576,20 @@ the board files its row:
 A launch that waits in the capacity queue for a tmux server (the board's `launch` item) is no
 start a close left, and `discard` does not end it: it starts by itself once tmux runs.
 
+**`session --copy`** (new in `handoff` 0.60.0, and not yet stable) starts the task in a copy of the project, a git
+worktree beside it on the branch `flowkit/<story>` (the handoff README's "A copy of the project for each task"), so
+uncommitted changes in the project refuse nothing. `repo` in the answer is the copy's folder. A project of which no copy
+can be made is refused, exit 1, `copy`. A one-off takes none (exit 2).
+
+**`first-task`** (new in `handoff` 0.60.0, and not yet stable) is the one press of an app for somebody who has just set
+flowkit up: "Suggest three small improvements". It gives the task to the workspace's coordinator as if the person had
+typed it, and the coordinator starts a session for it in a copy of the project, which asks them on one question card which
+of the three to make. Without a workspace it takes the first that lists a folder, else `default`. With no coordinator
+running the answer is `coord`'s, `started` or its refusal; one that runs is handed the task as `flowkit-session hand`
+does it: `told`, or, where it takes no line now, exit 20, `untold`, with nothing left behind. In both, `name` and
+`session` are the coordinator's and `story` is the task's own, `<project>-improvements` (`-2` for a second one): the
+board lists that story once the coordinator has started its session.
+
 **`todo-walk`** (new in `handoff` 0.39.0, and not yet stable) starts the walkthrough of the To Do
 list, an app's Walk Me Through (the `handoff` README's "Walk Me Through"): `session <workspace>
 --kind investigation --single`, named `todo-walk-<MMDD>-<HHMMSS>` (the start's local time), whose
@@ -1684,6 +1699,7 @@ server itself, with its command in `plan.where`; else the refusal a start would 
 |---|---|---|
 | 0 | | started, a dry run answered, a list printed, a tmux server that runs already (`up`), a session taken (`taken`), a start discarded (`discarded`), a to-do ticked whose session ran or was queued already or hears of it from the minute tick (`ticked`), the running session that waits for a to-do told (`told`), or a walkthrough's line written (`noted`) |
 | 1 | `server`, `restore`, `lock`, `unstarted`, `failed` | not started and not queued: a coordinator or a one-off whose tmux server does not run (`server`) or may still be restoring its sessions (`restore`), one that stood behind another launch for a minute, a typed line that never ran, anything else. For `tmux`: the command failed, took too long or left no server (`failed`), or another call is starting it, or a restore is at work where flowkit would start an empty one (`lock`) |
+| 1 | `copy` | with `--copy`: no copy of the project can be made (no git repository, no commit yet, git's own refusal); nothing was started (new in 0.60.0) |
 | 2 | `usage`, `workspace`, `folder`, `conf`, `exists`, `story` | called wrongly; a workspace that is not listed; no folder (the workspace lists none and `--repo` gave none, or it is no folder); a value of `handoff.conf` that cannot be used; for `new` a name that is listed already; for `new`, `discard` and `done` a story with no file |
 | 3 | `outside`, `nowhere` | no place to launch in: the tmux driver, run outside tmux, for a workspace with no `target`; a target with nothing to launch in |
 | 4 | `running`, `coordinator` | a session of that name runs or is being started; the workspace has a coordinator; for `new --take`, the session is another workspace's coordinator; for `discard`, a session of that name runs; for `tmux --fresh`, the server runs already (new in 0.59.0); for `todo-walk`, the walkthrough started last has not ended |
@@ -1699,11 +1715,10 @@ server itself, with its command in `plan.where`; else the refusal a start would 
 | 14 | `rung` | `rung_cmd` is set and gave no rung |
 | 15 | `held` | a launch hold is set: start again once it is gone |
 | 16 | `gone` | `next`, `discard`: no session of that name waits; `done`: none waits behind that to-do; `todo-walk --at`, `--end`: the name is not the walkthrough started last, or it ended |
-| 1 | `copy` | with `--copy`: no copy of the project can be made (no git repository, no commit yet, git's own refusal); nothing was started (new in 0.60.0) |
 | 17 | `inside` | `tmux`: not from inside a Claude Code session |
 | 18 | `session` | `new --take`: no running session answers to the word, or more than one does |
 | 19 | `queued` | the launch waits in the capacity queue already (an entry with its story and name, or its prompt file), so no second one is made; `text` is `already queued as id=<n> (#<position>, ~HH:MM): flowkit-capacity start <n> launches it now`, and for a launch given `--priority` (new in `handoff` 0.34.0) `; flowkit-capacity priority <n> on\|off sets its group` after it. New, and not yet stable |
-| 20 | `untold` | `done`: the running session that waits for the to-do takes no line now, and the to-do stays open. New in 0.55.0, and not yet stable |
+| 20 | `untold` | `first-task`: the coordinator that runs takes no line now. `done`: the running session that waits for the to-do takes no line now, and the to-do stays open. New in 0.55.0, and not yet stable |
 
 A reader should take a word it does not know as a refusal with its `text`, and a key it does not
 know as nothing: later versions may add both.
