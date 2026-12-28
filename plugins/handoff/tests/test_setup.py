@@ -10,6 +10,7 @@ import importlib.util
 import json
 import os
 import plistlib
+import shlex
 import shutil
 import signal
 import subprocess
@@ -912,6 +913,26 @@ time.sleep(60)
         self.assertEqual((answer["result"], mine(answer)), ("removed", [("billing-s4", "start", "remove"), ("billing-s2", "session", "close"),
                                                                         ("billing-s4", "session", "close")]))
         self.assertIsNotNone(up.poll())
+
+    def test_the_removal_by_hand_says_how_what_a_setup_added_goes_too(self):
+        """/handoff:setup remove takes the timer and the commands away and no setting: where Set Up added some, it names the call."""
+        def by_hand(*more):
+            run = subprocess.run([sys.executable, str(test_start.PLUGIN / "scripts" / "handoff.py"), "setup", "remove", *more],
+                                 env=self.env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            return run.stdout
+
+        how = f"{shlex.quote(str(test_start.PLUGIN.resolve() / 'bin' / 'flowkit-start'))} setup remove"
+        self.assertNotIn(how, by_hand("--dry-run"), "nothing was set up by a program")
+        self.set_up()
+        before = self.everything()
+        self.assertIn(how, by_hand("--dry-run"))
+        self.assertEqual(self.everything(), before)
+        settings = self.conf.read_text()
+        self.assertIn(how, by_hand())
+        self.assertEqual((self.conf.read_text(), self.bin.joinpath("flowkit-tick").exists()), (settings, False))
+        self.assertEqual(self.ask("remove")["result"], "removed")
+        self.assertNotIn(how, by_hand("--dry-run"), "the record is a mark by now")
 
     def test_whose_a_session_is(self):
         """The process counts: one the person took up again is theirs, and a background one flowkit itself wakes under another."""

@@ -8546,6 +8546,14 @@ def setup_remove(dry):
         print(f"kept: the status line ({STATUSLINE}); to undo it, take `statusLine` out of {SETTINGS}")
 
 
+def say_how_setup_goes():
+    """After the removal by hand: what a program's Set Up added stays, and the one call that takes it out."""
+    if any(change.get("name") not in ("timer", "commands") for change in _beside("setup_call").recorded()["changes"]):
+        start = Path(__file__).resolve().parent.parent / "bin" / "flowkit-start"
+        print("flowkit's Set Up added settings or plugins here, which stay. To take them out too, type this in a terminal outside "
+              f"Claude Code: {shlex.quote(str(start))} setup remove (with --dry-run it only lists what would go and what would stay)")
+
+
 def prune_marks():
     """A session's hook state (`mark_file`) goes PRUNE_DAYS after its last prompt, what it said last
     (STOPPED) as long after its last turn, what a restart of it was said to cut (RESTARTS) as long after that."""
@@ -8764,6 +8772,7 @@ def main(argv):
         timer(*args)
     elif cmd == "setup" and args in (["remove"], ["remove", "--dry-run"]):
         setup_remove(len(args) == 2)
+        say_how_setup_goes()
     elif cmd == "refresh" and len(args) == 1:
         register(sys.stdin.read())
         refresh(*args)

@@ -1958,7 +1958,7 @@ same call is needed again, and it is part of `handoff`):
 - **A session that stays open** keeps the plugins it began with until it is started again. Their
   files stay for it: Claude Code deletes those of an uninstalled plugin some days later.
 - **Set up by hand.** `/handoff:setup remove` takes away the timer, the commands and the tmux kit, and
-  no setting.
+  no setting. Where a program's `apply` added settings or plugins, its last line names this call.
 
 | Exit | |
 |---|---|

@@ -426,7 +426,9 @@ or the kit is installed, and finding the plugin's scripts through the newest han
 first) unloads and deletes the timer and deletes the commands in `~/.local/bin`, the kit's
 files in `~/.config/flowkit/` and the `source-file` line in your tmux.conf (a backup beside it).
 Your settings stay: `handoff.conf`, `capacity.conf`, a ladder, the status line. Do it before you
-uninstall the plugin: a timer left behind runs a tick that finds no plugin. The timer alone, by
+uninstall the plugin: a timer left behind runs a tick that finds no plugin. Set up by an app's Set
+Up button? Its settings and plugins stay too: the last line of `/handoff:setup remove` names the
+command that takes them out ("Set up by a program"). The timer alone, by
 hand: `launchctl bootout gui/$(id -u)/flowkit.tick; rm ~/Library/LaunchAgents/flowkit.tick.plist`.
 
 ## Being away
