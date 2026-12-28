@@ -506,7 +506,8 @@ effect is denied instead, and the session is told what to do. Nothing is ever ap
   `auto`, `dontAsk` or `bypassPermissions`. In `default`, `acceptEdits` and `plan` nearly every
   step asks, so the gate leaves a session in one of those alone, and `handoff.py conf
   permission_gate on` refuses while sessions start in one: the mode it reads is `permission_mode=`
-  of `handoff.conf`, else `permissions.defaultMode` of your settings, else `default`. A prompt that
+  of `handoff.conf`, else `permissions.defaultMode` of your settings, else the one Claude Code starts
+  in by itself (`auto` since 2.1.283; new in 0.60.0, before it was read as `default`). A prompt that
   was already open when the flag took effect stays open: the last call's five minutes are for it.
 - **What the session hears.** That you are away and nobody can approve the step, that it is in the
   away log, and to leave the step, carry on with what does not depend on it and name it in its

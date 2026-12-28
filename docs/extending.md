@@ -1141,10 +1141,17 @@ free text, a `-` at its start too.
 only. `target` is `null` for a workspace that names none, and `driver` is the launch driver of
 `handoff.conf`: under `tmux` a start from outside tmux needs the workspace's `target`. New in `handoff` 0.59.0:
 `launchMode`, the permission mode new sessions start in, `permission_mode=` of `handoff.conf`, else
-`permissions.defaultMode` of your Claude Code settings, and `null` where neither is set.
+`permissions.defaultMode` of your Claude Code settings, and `null` where neither is set. New in
+`handoff` 0.60.0, and not yet stable: `effectiveMode`, the mode they really start in. Where neither is set
+that is Claude Code's own start, `auto` since 2.1.283; an `auto` that your settings switch off
+(`disableAutoMode`), or your organisation's settings file on this computer does, is `default`, and so is
+`manual`, Claude Code's other word for it. `null` means that flowkit cannot tell: no `claude` answers, or
+it is an older one, whose own start hangs on the plan. What it does not see either: a mode that a
+project's own settings name, an organisation that switches auto mode off from its admin page, and a model
+that has none.
 
 ```json
-{"file": "/Users/me/.config/flowkit/workspaces.conf", "driver": "tmux", "launchMode": "acceptEdits",
+{"file": "/Users/me/.config/flowkit/workspaces.conf", "driver": "tmux", "launchMode": null, "effectiveMode": "auto",
  "workspaces": [{"name": "default", "target": null, "folders": []},
                 {"name": "shop", "target": "default/shop", "folders": ["/Users/me/shop", "/Users/me/shop-api"]}]}
 ```

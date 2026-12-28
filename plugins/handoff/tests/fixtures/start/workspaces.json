@@ -2,6 +2,7 @@
   "file": "/Users/me/.config/flowkit/workspaces.conf",
   "driver": "background",
   "launchMode": "acceptEdits",
+  "effectiveMode": "acceptEdits",
   "workspaces": [
     {
       "name": "default",

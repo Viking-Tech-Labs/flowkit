@@ -222,6 +222,9 @@ LADDER = CONFIG / "ladder.md"
 SETTINGS_FILE = CONFIG / "handoff.conf"
 STATUSLINE = CONFIG / "statusline.py"
 SETTINGS = CLAUDE / "settings.json"
+# an organisation's own, on macOS and on Linux: they come before the user's
+MANAGED = tuple(Path(folder) / "managed-settings.json" for folder in ("/Library/Application Support/ClaudeCode", "/etc/claude-code"))
+AUTO_SINCE = (2, 1, 283)  # the Claude Code from which a session in a terminal starts in auto mode where no setting names another
 SHIMS = {  # the commands a tmux.conf, the timer or a program outside a session calls: copies with no version in their path, the tick first
     "bin/flowkit-tick": HOME / ".local" / "bin" / "flowkit-tick",
     "bin/flowkit-tmux": HOME / ".local" / "bin" / "flowkit-tmux",
@@ -984,6 +987,26 @@ def launch_mode(unset="default"):
         except (OSError, ValueError, KeyError, TypeError):
             mode = ""
     return mode if isinstance(mode, str) and mode else unset
+
+
+def start_mode():
+    """The permission mode a new session in a terminal really starts in: permission_mode= of handoff.conf, else
+    `permissions.defaultMode` of an organisation's settings on this computer, else of the user's, else Claude Code's own start,
+    `auto` since AUTO_SINCE. An `auto` that one of those files switches off (disableAutoMode) starts as `default`. None where
+    nothing is set and this cannot tell: no claude answers, or one from before, whose own start hangs on the plan."""
+    found = []
+    for path in (*MANAGED, SETTINGS):
+        try:
+            settings = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        found += [each for each in (settings, isinstance(settings, dict) and settings.get("permissions")) if isinstance(each, dict)]
+    mode = setting("permission_mode", "") or next((s["defaultMode"] for s in found if s.get("defaultMode") and isinstance(s["defaultMode"], str)), "")
+    if not mode:
+        version = re.match(r"(\d+)\.(\d+)\.(\d+)", backend.claude("--version"))
+        mode = "auto" if version and tuple(map(int, version.groups())) >= AUTO_SINCE else None
+    off = mode == "auto" and any(s.get("disableAutoMode") == "disable" for s in found)
+    return "default" if off or mode == "manual" else mode
 
 
 def ran(data):
@@ -6414,7 +6437,8 @@ START = """flowkit-start: a session started by a program of yours, with no termi
 workspaces  the list of workspaces.conf, `default` first: {"file": <the list's path>, "driver":
             <the launch driver>, "launchMode": <the permission mode new sessions start in:
             permission_mode= of handoff.conf, else permissions.defaultMode of your settings; null:
-            neither is set>, "workspaces": [{"name", "target" (null without one), "folders"}]}.
+            neither is set>, "effectiveMode": <the one they really start in, Claude Code's own start
+            where neither is set; null: this cannot tell>, "workspaces": [{"name", "target" (null without one), "folders"}]}.
             Exit 0.
 coord       the workspace's coordinator: on planning's rung, with coord_compact and coord_orders
             of handoff.conf, named <workspace>-coord (the name the capacity gate knows a
@@ -7486,7 +7510,7 @@ def start(argv):
     os.environ["PATH"] = os.pathsep.join([os.environ.get("PATH") or os.defpath, str(HOME / ".local/bin"), "/opt/homebrew/bin",
                                           "/usr/local/bin"])  # behind the caller's own: a program the system starts has none of them (an empty PATH would put the current folder first)
     if verb == "workspaces" and not args:
-        print(json.dumps({"file": str(backend.WORKSPACES), "driver": backend.configured(), "launchMode": launch_mode(None), "workspaces": [
+        print(json.dumps({"file": str(backend.WORKSPACES), "driver": backend.configured(), "launchMode": launch_mode(None), "effectiveMode": start_mode(), "workspaces": [
             {"name": name, "target": w["target"] or None, "folders": w["folders"]}
             for name, w in backend.workspaces(say).items()]}))
         return 0
@@ -8168,10 +8192,10 @@ def conf(key, value):
     if key == ask.LISTENER:
         fail(f"{key} names who may answer a session's questions, so no command sets it: write the line into "
              f"{SETTINGS_FILE} yourself")
-    if (key, text) == (GATE_KEY, "on") and launch_mode() not in QUIET_MODES:
+    if (key, text) == (GATE_KEY, "on") and (start_mode() or "default") not in QUIET_MODES:
         fail(f"{GATE_KEY}=on needs a permission mode that does not ask by default ({', '.join(QUIET_MODES)}): a session "
-             f"here starts in {launch_mode()} (permission_mode= of {SETTINGS_FILE}, else permissions.defaultMode of "
-             f"{SETTINGS}). In a mode that asks, nearly every step opens a prompt, so the gate stands aside "
+             f"here starts in {start_mode() or 'default'} (permission_mode= of {SETTINGS_FILE}, else permissions.defaultMode of "
+             f"{SETTINGS}, else Claude Code's own start). In a mode that asks, nearly every step opens a prompt, so the gate stands aside "
              "there: it would deny nothing")
     if (key, text) == ("idle_release", "on") and not shutil.which("ioreg"):
         fail("idle_release=on needs macOS: it tells a prompt typed at the computer from one sent from a phone by "

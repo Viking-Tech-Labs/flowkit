@@ -147,6 +147,7 @@ class Workspaces(Case):
         self.assertEqual((code, err), (0, ""))
         self.assertEqual([w["name"] for w in answer["workspaces"]], ["default", "shop", "notes"], "default first, then as listed")
         self.assertIsNone(answer["launchMode"], "no permission mode is set anywhere")
+        self.assertEqual(list(answer), ["file", "driver", "launchMode", "effectiveMode", "workspaces"])
         settings = self.tmp / ".claude" / "settings.json"
         settings.write_text('{"permissions": {"defaultMode": "plan"}}')
         self.assertEqual(self.start("workspaces")[1]["launchMode"], "plan")
@@ -161,11 +162,47 @@ class Workspaces(Case):
         code, out, err = self.run_it(START, "workspaces", "--json")
         self.assertEqual((code, json.loads(out)["refused"]), (2, "usage"))
 
+    def test_the_mode_a_new_session_really_starts_in(self):
+        """Nothing set is no `Claude Code asks`: since 2.1.283 it starts a session in a terminal in auto mode by itself."""
+        settings, stub = self.tmp / ".claude" / "settings.json", self.tmp / "bin" / "claude"
+        off, inside = {"disableAutoMode": "disable"}, {"permissions": {"disableAutoMode": "disable"}}
+        for says, mine, conf, modes, why in (
+                ("2.1.283 (Claude Code)", None, "", (None, "auto"), "the first that does"),
+                ("2.2.0 (Claude Code)", {}, "", (None, "auto"), "a later one"),
+                ("2.1.282 (Claude Code)", None, "", (None, None), "one from before: it hangs on the plan"),
+                ("", None, "", (None, None), "no claude that answers"),
+                ("2.1.358", off, "", (None, "default"), "auto mode switched off"), ("2.1.358", inside, "", (None, "default"), "the same key's other place"),
+                ("2.1.358", {**off, "permissions": {"defaultMode": "auto"}}, "", ("auto", "default"), "set, and switched off"),
+                ("2.1.358", {"permissions": {"defaultMode": "plan"}}, "", ("plan", "plan"), "set"),
+                ("2.1.358", {"permissions": {"defaultMode": "manual"}}, "", ("manual", "default"), "another word for it"),
+                ("2.1.358", off, "permission_mode=acceptEdits\n", ("acceptEdits", "acceptEdits"), "handoff.conf's comes first"),
+                ("2.1.358", None, "permission_mode=auto\n", ("auto", "auto"), "auto is there"),
+                ("2.1.358", [], "", (None, "auto"), "settings that are no object")):
+            with self.subTest(why):
+                stub.write_text(f"#!/bin/sh\n[ -n '{says}' ] && echo '{says}'\n")
+                settings.unlink(missing_ok=True)
+                if mine is not None:
+                    settings.write_text(json.dumps(mine))
+                self.conf.write_text("driver=background\n" + conf)
+                answer = self.start("workspaces")[1]
+                self.assertEqual((answer["launchMode"], answer["effectiveMode"]), modes)
+
+    def test_an_organisation_s_settings_on_the_computer_come_before_the_user_s(self):
+        spec = importlib.util.spec_from_file_location("flowkit_handoff", PLUGIN / "scripts" / "handoff.py")
+        handoff = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(handoff)
+        theirs, mine = self.tmp / "managed-settings.json", self.tmp / "settings.json"
+        mine.write_text('{"permissions": {"defaultMode": "auto"}}')
+        with mock.patch.multiple(handoff, MANAGED=(self.tmp / "none.json", theirs), SETTINGS=mine, SETTINGS_FILE=self.tmp / "handoff.conf"):
+            for text, mode in (('{"permissions": {"defaultMode": "plan"}}', "plan"), ('{"disableAutoMode": "disable"}', "default"), ("not json", "auto")):
+                theirs.write_text(text)
+                self.assertEqual((handoff.start_mode(), handoff.launch_mode()), (mode, "auto"), text)
+
     def test_help_and_a_wrong_call(self):
         code, out, err = self.run_it(START, "--help")
         self.assertEqual((code, err), (0, ""))
         for word in ("flowkit-start workspaces", "flowkit-start coord <workspace>", "flowkit-start session <workspace>", "--confirm",
-                     "flowkit-start waiting", "flowkit-start found", "flowkit-start next <name>", "flowkit-start tmux <workspace> [--fresh]", "tmux_cmd=", "launchMode",
+                     "flowkit-start waiting", "flowkit-start found", "flowkit-start next <name>", "flowkit-start tmux <workspace> [--fresh]", "tmux_cmd=", "launchMode", "effectiveMode",
                      "flowkit-start new <name> --folder <path>", "--take <session>", "--story <slug>…",
                      "flowkit-start discard (<name> [--story <slug>] | --story <slug>) [--why <text>]",
                      "flowkit-start todo-walk [<workspace>] [--repo <folder>] [--order <task>[,<task>…]]",

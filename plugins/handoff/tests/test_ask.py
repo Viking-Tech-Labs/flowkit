@@ -439,9 +439,15 @@ class Hook(unittest.TestCase):
         self.assertEqual(json.loads(log.read_text().splitlines()[-1])["count"], 1)
 
     def test_conf_refuses_the_gate_in_a_permission_mode_that_asks_by_default(self):
-        settings = self.claude / "settings.json"
-        out = self.handoff("conf", "permission_gate", "on")  # no settings at all: Claude Code's own default asks
-        self.assertEqual((out.returncode, self.conf.exists()), (1, False))
+        settings, stub = self.claude / "settings.json", self.tmp / "own" / "claude"
+        stub.parent.mkdir()
+        self.env["PATH"] = f"{stub.parent}{os.pathsep}{self.env['PATH']}"
+        for version, taken in (("2.1.283 (Claude Code)", True), ("2.1.282 (Claude Code)", False)):  # no settings at all: Claude Code's own start
+            stub.write_text(f"#!/bin/sh\necho '{version}'\n")
+            stub.chmod(0o755)
+            self.conf.unlink(missing_ok=True)
+            out = self.handoff("conf", "permission_gate", "on")
+            self.assertEqual((out.returncode, self.conf.exists()), (0, True) if taken else (1, False), version)
         self.assertIn("a session here starts in default", out.stderr)
         for mode in ("default", "acceptEdits", "plan", "a-mode-of-next-year"):
             settings.write_text(json.dumps({"permissions": {"defaultMode": mode}}))
