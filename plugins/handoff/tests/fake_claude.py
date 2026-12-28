@@ -1,6 +1,7 @@
 """Claude Code as the setup's tests need it (test_setup.py): who is signed in, and its plugins, kept in the files the real one
 keeps them in. Run as the test's `claude`, it writes a line per call to claude.calls: the config folder it was named, then the
-words. `fail.json` names what goes wrong: {"<plugin>" or "marketplace": <what it says>}."""
+words. `fail.json` names what goes wrong: {"<plugin>" or "marketplace": <what it says>}, null for one that says it went well and
+did nothing."""
 import json
 import os
 import sys
@@ -63,6 +64,9 @@ def main(tmp, args):
         return 0
     if args[:1] == ["plugin"] and args[1] in ("install", "update") and args[3:] == ["--scope", "user", "--json"]:
         name = args[2].partition("@")[0]
+        if name in fail and fail[name] is None:
+            print(json.dumps({"command": args[1], "outcome": "ok", "plugin": args[2]}))
+            return 0
         if name in fail:
             print(json.dumps({"command": args[1], "outcome": "failed", "plugin": args[2], "message": fail[name]}))
             print(f"✘ Failed to {args[1]} plugin: {fail[name]}", file=sys.stderr)

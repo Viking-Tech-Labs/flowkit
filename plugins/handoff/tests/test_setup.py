@@ -187,6 +187,13 @@ esac
             item = self.item(self.ask("report", "--chain-end", end), "chain_end")
             self.assertEqual((item["wanted"], item["today"], item["text"] is None), (end, "mr-ready", False))
 
+    def test_an_answer_that_is_flowkit_s_default_is_written_down_all_the_same(self):
+        """Else the next call, made without it, would take pushing for a question nobody answered, and switch it off."""
+        answer = self.ask("apply", "--chain-end", "mr-ready")
+        self.assertEqual((self.item(answer, "chain_end")["done"], self.conf.read_text().splitlines()[1]), (True, "chain_end=mr-ready"))
+        answer = self.ask("apply")
+        self.assertEqual((answer["result"], answer["chainEnd"], answer["lines"]["git_push"]), ("unchanged", "mr-ready", "on"))
+
     def test_an_answer_that_came_too_late_is_refused_and_never_dropped_without_a_word(self):
         self.ask("apply")
         before = self.everything()
@@ -226,6 +233,15 @@ esac
         answer = self.ask("apply")
         self.assertEqual((answer["result"], self.changed(answer)), ("applied", self.changed(report)))
         self.assertEqual(self.ask("apply")["result"], "unchanged")
+
+    def test_done_is_what_stands_there_afterwards_not_what_was_said(self):
+        fake_claude.put(self.claude, "board", "0.31.0")
+        self.breaks(board=None, coordinate=None)
+        answer = self.ask("apply")
+        for name, today in (("board", "0.31.0"), ("coordinate", None)):
+            item = self.item(answer, name)
+            self.assertEqual((item["done"], item["today"], item["error"]), (False, today, f"it reads {today or 'nothing'} afterwards"))
+        self.assertEqual([c["name"] for c in self.record()["changes"] if not c["done"]], ["board", "coordinate"])
 
     def test_without_claude_the_settings_are_written_and_the_rest_is_named(self):
         (self.tmp / "bin" / "claude").unlink()
@@ -396,6 +412,12 @@ esac
         self.assertEqual([(self.item(answer, name)["wanted"], self.item(answer, name)["change"]) for name in ("handoff", "board", "commands")],
                          [("0.61.0", "update"), ("0.36.0", "install"), ("0.61.0", "install")])
 
+    def test_a_plugin_whose_newest_version_nobody_names_is_installed_all_the_same(self):
+        at = self.claude / "plugins" / "marketplaces" / "flowkit" / ".claude-plugin" / "marketplace.json"
+        fake_claude.write(at, {"name": "flowkit", "plugins": [{"name": "board", "source": {"source": "npm", "package": "x"}}]})
+        item = self.item(self.ask("apply"), "board")
+        self.assertEqual((item["wanted"], item["today"], item["done"]), (None, "0.35.0", True))
+
     def test_two_folders_that_share_their_plugins_are_one(self):
         self.work.mkdir()
         (self.work / "plugins").symlink_to(self.claude / "plugins")
@@ -522,6 +544,7 @@ esac
             self.assertEqual((answer["exit"], answer["refused"]), (1, "lock"))
             self.assertEqual(self.ask("report")["result"], "report")
 
+    @unittest.skipIf(os.geteuid() == 0, "root writes anywhere")
     def test_an_answer_comes_whatever_happens(self):
         self.config.chmod(0o500)
         self.addCleanup(self.config.chmod, 0o700)

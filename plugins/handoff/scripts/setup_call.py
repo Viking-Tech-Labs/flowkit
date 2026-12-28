@@ -169,6 +169,7 @@ def plan():
     known = {}
     with contextlib.suppress(ValueError):
         known = json.loads(claude(handoff.CLAUDE, "auth", "status", "--json")[1])
+    known = known if isinstance(known, dict) else {}
     return {"name": known.get("subscriptionType") or None, "signedIn": bool(known["loggedIn"]) if "loggedIn" in known else None}
 
 
@@ -312,10 +313,12 @@ def survey(asked, who=None):
 
     def setting(name, path, there, today, wanted, text=None):
         """Written where nothing is there and nobody took it out, and anew where the file is as it was written and the plan is
-        another one now. `wanted` None: it cannot be told yet, which is no reason to be content."""
-        same = today == wanted is not None
+        another one now. `wanted` None: it cannot be told yet, which is no reason to be content. The person's answer is written
+        also where it is what holds without a line: a later call has to find it."""
         written = noted(record, name, path)
-        ours = state != "yours" and (there is None and not (written and written.get("done")) or as_written(record, name, path))
+        open_ = there is None and not (written and written.get("done"))
+        same = today == wanted is not None and not (name == "chain_end" and open_)
+        ours = state != "yours" and (open_ or as_written(record, name, path))
         add(name, "setting", path, there, today, wanted, "write" if ours and not same else None, None if same else "yours", text)
 
     for folder in places:
@@ -449,7 +452,7 @@ def apply(asked, who, say):
     after, failed = {(item["name"], item["path"]): item["today"] for item in survey(asked, who)["items"]}, []
     for item, key in zip(todo, keys):
         item.update(before=item["today"], today=after.get(key))
-        item["done"] = not errors[key] and item["today"] == item["wanted"]
+        item["done"] = not errors[key] and item["today"] is not None and item["today"] == (item["wanted"] or item["today"])
         if item["done"]:
             note(record, item, None, done=True, after=item["today"], at=int(time.time()),
                  **({"sha256": digest(item["path"])} if item["name"] in MADE else {}))
