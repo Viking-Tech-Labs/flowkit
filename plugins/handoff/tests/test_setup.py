@@ -882,6 +882,37 @@ fake_claude.write(tmp / ".claude" / "flowkit" / "sessions.json", doc)
                                       ("billing-s2", "session", "busy", True), ("search-s1", "session", "idle", True)]))
         self.assertEqual(list((self.claude / "capacity" / "queue").iterdir()), [])
 
+    def test_a_launch_s_session_listed_before_it_noted_itself_is_not_the_person_s(self):
+        """Claude Code lists a session a moment before its start hook has filed it: until then it is the launch's."""
+        self.set_up()
+        launcher, up = self.runs("sleep", "60"), self.runs("sleep", "60")
+        self.noted("places", "tmux %5", {"story": "billing", "adhoc": False, "born": time.time(), "name": "billing-s4", "by": launcher.pid})
+        self.rows.append({"pid": up.pid, "sessionId": SID + "4", "name": "billing-s4", "cwd": str(self.shop), "kind": "interactive", "status": "idle"})
+        sessions = self.claude / "flowkit" / "sessions.json"
+        at_end = f"""
+import signal, sys, time
+sys.path.insert(0, {str(Path(__file__).parent)!r})
+import fake_claude
+from pathlib import Path
+sessions = Path({str(sessions)!r})
+def over(*_):
+    doc = fake_claude.read(sessions)
+    del doc["places"]["tmux %5"]
+    doc["sessions"]["{SID}4"] = {{"backend": "tmux", "place": "%5", "pid": {up.pid}, "launched": True}}
+    fake_claude.write(sessions, doc)
+    sys.exit()
+signal.signal(signal.SIGTERM, over)
+print(flush=True)
+time.sleep(60)
+"""
+        self.session(2, "billing-s2", "busy", line=(sys.executable, "-c", at_end)).stdout.readline()
+        mine = lambda answer: [(i["name"], i["kind"], i["change"]) for i in answer["items"] if i["kind"] in ("start", "session")]
+        self.assertEqual(mine(self.ask("remove", "--dry-run")), [("billing-s4", "start", "remove"), ("billing-s2", "session", "close")])
+        answer = self.ask("remove")
+        self.assertEqual((answer["result"], mine(answer)), ("removed", [("billing-s4", "start", "remove"), ("billing-s2", "session", "close"),
+                                                                        ("billing-s4", "session", "close")]))
+        self.assertIsNotNone(up.poll())
+
     def test_whose_a_session_is(self):
         """The process counts: one the person took up again is theirs, and a background one flowkit itself wakes under another."""
         self.set_up()

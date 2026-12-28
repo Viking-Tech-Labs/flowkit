@@ -773,8 +773,11 @@ def sessions(state):
             return {}
         return {"sessions": (leaving("sessions", "session", None, "unknown", why="yours" if state == "yours" else None, change="close"), None)}
     entries, found = backend.kept(), {}
+    launching = {place.get("name") for place in entries["places"].values() if coming(place)}
     for row in rows:
         entry, today = entries["sessions"].get(row["sessionId"]) or {}, backend.mode(row)
+        if not entry and row.get("name") in launching:  # listed before its start hook filed it: the launch's, among the starts
+            continue
         # a background session is taken up again under another process by flowkit itself, one in a terminal by its user
         ours = state != "yours" and entry.get("launched") and (row.get("kind") == "background" or entry.get("pid") == row["pid"])
         text = "theirs" if state == "yours" else today if ours else "hand"
