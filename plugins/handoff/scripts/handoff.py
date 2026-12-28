@@ -8093,7 +8093,7 @@ def start_first_task(args, say, refuse, out, known):
         story, n = f"{first}-{n}", n + 1
     brief, prompt = SPAWNED / f"{story}.md", SPAWNED / f"{story}-coord.md"
     text = (f"Suggest three small improvements to the project in {repo}.\n\nThis is flowkit's ready first task, and its brief is written: start "
-            f"one session for it with /handoff:spawn, in the story `{story}`, its prompt the file {brief} as it is. That session looks "
+            f"one session for it in that folder with /handoff:spawn, in the story `{story}`, its prompt the file {brief} as it is. That session looks "
             "through the project and asks which of the three it shall make.")
     if runs:
         known.update(kind="coord", name=runs.get("name"), workspace=wanted, role="coordinator", repo=repo or None)

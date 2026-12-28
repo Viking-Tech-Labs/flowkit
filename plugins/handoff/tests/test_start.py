@@ -1982,7 +1982,7 @@ class FirstTask(Case):
         (line,) = self.started()
         brief = self.spawned / "shop-improvements.md"
         self.assertEqual(line[-1], f"Suggest three small improvements to the project in {self.shop}.\n\nThis is flowkit's ready first task, and "
-                         "its brief is written: start one session for it with /handoff:spawn, in the story `shop-improvements`, its prompt the "
+                         "its brief is written: start one session for it in that folder with /handoff:spawn, in the story `shop-improvements`, its prompt the "
                          f"file {brief} as it is. That session looks through the project and asks which of the three it shall make.")
         text = (PLUGIN / "scripts" / "first-task.md").read_text()
         self.assertEqual(brief.read_text(), text.replace("<story>", "shop-improvements"))
