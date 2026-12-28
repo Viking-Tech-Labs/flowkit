@@ -44,6 +44,14 @@
 #                          starts takes a pane split after the last one (slot 2 of a one-pane tab)
 #   --new                  always split a new pane instead of reusing an idle shell (tmux)
 #   --force                spawn even when a session of that name runs or the tree is dirty
+#   --copy                 the task in a copy of the project (scripts/copies.py): a git worktree beside it, on the
+#                          branch `flowkit/<story>`, from the commit the project is at. The project's folder is
+#                          never touched, and what is unsaved there stops nothing and is not in the copy. A story
+#                          that has a copy goes on in it. Its session is told, and its file tools are kept out of
+#                          the project's folder. The copy of a finished task goes at a later task's start, once
+#                          its work is in the project. Without the option: for a launch into the story's copy, and
+#                          for a story started by a coordinator of a user who has no orders of their own for one
+#   --in-place             no copy: the task in the folder itself
 #   --over-cap             start a new chain even when the machine's slots are all used (the gate)
 #   --priority on|off      the queue's group for this launch should the gate queue it: on among the
 #                          priority ones, off among the rest, over capacity.conf's `priority` folders
@@ -146,7 +154,7 @@
 #   exit      this command's exit code
 #   refused   why not, one word, when refused: usage, workspace (not listed), driver, outside or
 #             nowhere (no place to launch in), running, coordinator (the workspace has one: `session`
-#             says which), busy, dirty, untrusted, start, exited, lock, unstarted, server, restore,
+#             says which), busy, dirty, copy (none can be made: exit 1), untrusted, start, exited, lock, unstarted, server, restore,
 #             held, queued (exit 19: it waits in the queue already), failed, interrupted
 #   text      the sentence that goes with a refusal or a queued launch, for a person
 #   model, effort (as they were passed), name, story (null for a one-off), workspace, role, repo, driver
@@ -248,6 +256,14 @@ def newer():
 def backend():
     """The plugin's scripts/backend.py: the one file that reaches a session, wherever it runs."""
     spec = importlib.util.spec_from_file_location("flowkit_backend", os.path.join(ME, "scripts", "backend.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def copying():
+    """The plugin's scripts/copies.py: a copy of the project for a task."""
+    spec = importlib.util.spec_from_file_location("flowkit_copies", os.path.join(ME, "scripts", "copies.py"))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -365,6 +381,7 @@ def main(argv):
     repo, name, story, model, effort, submodel = os.getcwd(), "", "", "", "", ""
     rc, single, pane, force_new, force, dry, prompt, over_cap, from_queue, from_watch = True, False, "", False, False, False, "", False, "", ""
     workspace, coord, compact, orders, nowait, about, handover, priority, asked_by = None, False, "", "", False, None, "", "", None
+    in_copy, made = None, []
     valued = {"--repo", "--name", "--story", "--model", "--effort", "--subagent-model", "--permission", "--pane",
               "--from-queue", "--from-watch", "--tmux-socket", "--tmux-session", "--target", "--workspace", "--compact",
               "--orders", "--about", "--handover", "--priority", "--asked-by"}
@@ -406,6 +423,10 @@ def main(argv):
         elif arg == "--json": pass
         elif arg == "--coord": coord = single = True
         elif arg == "--no-wait": nowait = True
+        elif arg in ("--copy", "--in-place"):
+            if in_copy not in (None, arg == "--copy"):
+                fail(2, "--copy or --in-place, not both")
+            in_copy = arg == "--copy"
         elif arg in ("-h", "--help"):
             with open(os.path.abspath(__file__)) as f:
                 for line in f.read().splitlines()[1:]:
@@ -451,17 +472,19 @@ def main(argv):
     try:
         return launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submodel, rc, single, pane, force_new,
                       force, dry, prompt, over_cap, from_queue, from_watch, capacity, owed, lock, workspace, coord, compact,
-                      orders, nowait, about, handover, priority, asked_by)
+                      orders, nowait, about, handover, priority, asked_by, in_copy, made)
     finally:
         if lock:
             b.unlock(lock.pop())
+        if made and ANSWER.get("result") == "refused":  # not on a signal: the session may be starting in it
+            copying().unmake(made[0])
         if owed[0]:
             give_back()
 
 
 def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submodel, rc, single, pane, force_new, force, dry,
            prompt, over_cap, from_queue, from_watch, capacity, owed, lock, workspace, coord, compact, orders, nowait, about,
-           handover, priority, asked_by):
+           handover, priority, asked_by, in_copy, made):
     ANSWER.update(driver=driver, model=model or None, effort=effort or None, role="coordinator" if coord else None)
     at = b.driver(driver)
     if at is None:
@@ -503,6 +526,8 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         fail(2, f"session name must start with a letter or digit: '{name}'")
     if re.search(r"[^A-Za-z0-9._-]", name):
         fail(2, f"session name takes letters, digits, '.', '_', '-': '{name}'")
+    if in_copy and single:
+        fail(2, "--copy is for a story's launch: a one-off leaves no branch")
     if coord and not COORD_NAME.search(name):
         fail(2, f"a coordinator's name has `coord` at its start or after a `-` (shop-coord, coord-2): '{name}'")
     ANSWER.update(name=name, repo=repo)
@@ -642,7 +667,8 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
     # spawning it has not landed its work. An untracked `.claude/` is not work: EnterWorktree keeps a
     # session's worktrees under `.claude/worktrees/`, and nothing ignores them. Run again before a
     # launch is typed a second time. A watch's launch is checked once the gate let it through:
-    # into a repository's one checkout it is queued behind the slice whose changes these are.
+    # into a repository's one checkout it is queued behind the slice whose changes these are. In a
+    # task's own copy they are what a session that is gone left there: the next one is told of them.
     def clean_tree():
         if force or single:
             return
@@ -651,22 +677,41 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
             return
         status = subprocess.run([*git, "status", "--porcelain"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         dirty = [line for line in status.stdout.splitlines() if not line.startswith("?? .claude/")][:5]
-        if dirty:
+        if dirty and not (copy and alone(copy.folder)):
             fail(6, "repo has uncommitted changes; commit them first (or --force):\n" + "\n".join(dirty))
-    if not from_watch:
-        clean_tree()
-
     # Refusal 2: a live session of that name, as `claude agents` lists it or as its place shows it
     # (Claude shows its --name in a pane's title behind a status glyph, e.g. "✳ billing-s3").
-    def sessions():
+    def everyone():
+        """Claude Code's list of sessions, None where it gives none."""
         try:
             return [row for row in b.agents() if isinstance(row, dict)]
         except (OSError, ValueError, subprocess.SubprocessError):
-            return []
+            return None
+
+    def sessions():
+        return everyone() or []
     listed = [sessions()]
     # Who launches, for the story file's line: a queued launch's was found when it was queued, and
     # a watch's launch says so its own way.
     by = os.environ.get(LAUNCHED_BY, "") if from_queue else "" if single or from_watch else creator(b, listed[0])
+
+    # The task's own copy of the project, where it has or gets one: `copy`, and `repo` is in it from here on.
+    copies, copy = copying(), None
+
+    def alone(folder):
+        rows = everyone()
+        return rows is not None and not copies.occupied(folder, rows)
+
+    def coordinated():
+        """Whether a coordinator starts this whose user has no orders of their own for one: flowkit's say that each task has a copy."""
+        sid = re.search(r"\(([0-9A-Za-z-]+)\)$", by)
+        entry = sid and b.kept()["sessions"].get(sid.group(1))
+        return bool(entry) and entry.get("role") == "coordinator" and not setting("coord_orders") \
+            and not os.path.isfile(os.path.join(os.path.dirname(CONF), "coordinator.md"))
+    if in_copy is None and not single:
+        in_copy = copies.story_of(repo) == slug or coordinated() or None
+    if not in_copy and not from_watch:
+        clean_tree()
 
     handed = []
 
@@ -716,6 +761,24 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         ANSWER.update(name=name)
     else:
         no_namesake(name)
+
+    if in_copy:
+        try:
+            copy = copies.make(repo, slug, everyone, dry)
+        except copies.NoCopy as e:
+            fail(1, f"no copy for the task: {e}. In the folder itself it starts with --in-place, once the user agrees to that", "copy")
+        made.append(copy)
+        repo = copy.cwd
+        ANSWER.update(repo=repo)
+        if not dry:
+            if copy.left and not from_watch:
+                clean_tree()
+            for finished in copies.sweep(copy.project, slug, os.path.join(CLAUDE, "stories"), everyone):
+                say(f"copy of {finished} removed: the task is finished and its work is in the project")
+
+    def copy_note():
+        if copy and copy.added:
+            story_note(f"> copy {name} · {now()} · {copy.folder} · {copy.branch}")
 
     # What the target names may not be there. One that the queue or a watch hands back, its place
     # gone for good, is resolved again as a new launch's is: the workspace's own, else where this
@@ -780,6 +843,7 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         workspace_note()
         handover_note()
         story_note(f"> queued {name} · {now()} · {why}")
+        copy_note()
         b.waited(name)  # it starts by itself now: no longer the user's to start
         watch_poller()
         return 11
@@ -793,11 +857,12 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         again += [] if rc else ["--no-rc"]
         again += ["--new"] if force_new else []
         again += ["--force"] if force else []
+        again += ["--copy"] if copy else ["--in-place"] if in_copy is False else []
         again += ["--orders", os.path.abspath(orders)] if orders else []
         again += ["--target", target] if target else []
         again += ["--from-watch", from_watch] if from_watch else []
         again += [prompt_copy] if prompt_copy else []
-        gate = ["gate", "--pid", str(os.getpid()), "--tree", repo, "--story", slug, "--name", name, "--prompt", prompt_copy]
+        gate = ["gate", "--pid", str(os.getpid()), "--tree", repo if os.path.isdir(repo) else copy.project, "--story", slug, "--name", name, "--prompt", prompt_copy]
         gate += ["--over-cap"] if over_cap else []
         if priority and not dry:  # your word on the task, whatever becomes of this launch
             story_note(f"> priority {priority} · {now()}" + (f" · by {by}" if by else ""))
@@ -832,6 +897,12 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         shared_file = os.path.join(store, f"{name}-{stamp}-shared.md")
         with open(orders, errors="replace") as f, open(shared_file, "w") as out:
             out.write(f.read().rstrip("\n") + "\n")
+    if copy:
+        shared_file = shared_file or os.path.join(store, f"{name}-{stamp}-shared.md")
+        with open(shared_file, "a") as f:
+            f.write(copies.words(copy))
+        rules = settings["session"].setdefault("permissions", {})
+        rules["deny"] = [f"Edit(/{folder}/**)" for folder in copies.closed_to(copy)] + rules.get("deny", [])
     if single:
         others = ", ".join(row.get("name") or "-" for row in listed[0]
                            if (row.get("cwd") or "-") == repo or (row.get("cwd") or "-").startswith(repo + "/"))
@@ -857,10 +928,11 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
                         "--include='*.md' .). Read it before the command's first step and follow it alongside the command.\n")
     shared_arg = f' --append-system-prompt "$(cat {shared_file})"' if shared_file else ""
 
-    # What handoff.conf's lines take makes the settings long, and a terminal whose shell is still starting drops a line of a
-    # thousand characters, so the shell reads them from a file, as it does the prompt. With an empty --settings Claude Code
+    # What handoff.conf's lines take makes the settings long, and so do a copy's folders, and a terminal whose shell is still starting
+    # drops a line of a thousand characters, so the shell reads them from a file, as it does the prompt. With an empty --settings Claude Code
     # would start and go without nothing: one that names no file, which the `echo` gives it, ends it at once.
-    kept = {who: os.path.join(store, f"{name}-{stamp}-{who}-settings.json") for who in set_by if taken and (who == "session" or plan.reporter)}
+    kept = {who: os.path.join(store, f"{name}-{stamp}-{who}-settings.json") for who in set_by
+            if (taken or copy and who == "session") and (who == "session" or plan.reporter)}
     for who, path in kept.items():
         with open(path, "w") as f:
             f.write(b.compactly(settings[who]) + "\n")
@@ -876,7 +948,7 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
                     " (the installed release, in place of the copy called)" if os.environ.get("FLOWKIT_SPAWN_REEXEC") else ""),
                 "story": slug + (f" (starts {reporter} {plan.reporter})" if plan.reporter else ""),
                 **({"workspace": f"{filed} ({SOURCES[named]})"} if named else {}),
-                "repo": repo, "prompt": prompt_copy or "none", **({"shared": others} if others else {}),
+                "repo": repo + (f" (a copy of {copy.project}, on {copy.branch})" if copy else ""), "prompt": prompt_copy or "none", **({"shared": others} if others else {}),
                 **({"off": f"{', '.join(taken)} (handoff.conf)"} if taken else {})}
         try:
             told.update(plan.show(asked))
@@ -1005,6 +1077,7 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
                 ANSWER.update(result="started", session=seen)
             else:
                 tell(f"REPORTER {opened.where} name={opened.name} rc={opened.rc}{tail}")
+                copy_note()
                 ANSWER.update(reporter=seen)
     except b.Refused as e:
         if e.why == "unstarted" or e.why in b.WAITS:

@@ -1,7 +1,7 @@
 ---
 name: spawn
 description: Start a Claude Code session with a prompt through flowkit-spawn - in its story's tmux tab (or in the background with driver=background), or with `single` as a one-off in the shared adhoc tab - with Remote Control on. Use when the user types /handoff:spawn, or says "spawn it", "spawn a new session for X", "open a fresh session in <repo>", "a new session with Remote Control on named X". A close with `spawn` launches its own next session; this skill is for any other launch.
-argument-hint: [single] [name=<x>] [story=<x>] [repo=<path>] [model=<x>] [effort=<x>] [report_to=<name|none>] <prompt file or text>
+argument-hint: [single | copy | in-place] [name=<x>] [story=<x>] [repo=<path>] [model=<x>] [effort=<x>] [report_to=<name|none>] <prompt file or text>
 ---
 
 # /handoff:spawn
@@ -18,6 +18,10 @@ file:
   else the repo folder's name; a saved prompt from `~/.claude/spawned/` is named after its file.
 - `story=<x>`: the story whose tab it joins. Default: the story tab this session runs in.
 - `repo=<absolute path>`: its working directory. Default: this session's repo.
+- `copy`: a story's task in a copy of the project (`--copy`): a git worktree beside it, on the branch
+  `flowkit/<story>`, so the folder the user has open is never touched and what is unsaved in it stops
+  nothing. A story that a coordinator starts for a user with no orders of their own has one without
+  the word. `in-place` (`--in-place`): no copy, in the folder itself; only when the user wants that.
 - `model=<x>`, `effort=<x>`: passed as given; without them the session runs at the user's defaults
   (or the `Model:` and `Effort:` lines of the prompt, when it carries them).
 - `report_to=<name|none>`: the session the new one sends its verdict to when it is done (the plugin
@@ -47,7 +51,7 @@ file:
    one-line rule above does not apply.
 2. **Launch**, absolute paths, no `cd`:
    ```sh
-   "${CLAUDE_PLUGIN_ROOT}/bin/flowkit-spawn" --repo <repo> --name <name> [--single] \
+   "${CLAUDE_PLUGIN_ROOT}/bin/flowkit-spawn" --repo <repo> --name <name> [--single | --copy | --in-place] \
      [--story <slug>] [--about '<what the task is for>'] [--model <model>] [--effort <effort>] [<saved path>]
    ```
    A story launch carries `--about`: one line of what the task is for, the user's own words where
@@ -89,8 +93,10 @@ file:
    now`: that launch waits in the queue already, so none was added; say so, and run
    `flowkit-capacity start <id>` only when the user wants it now.
    Exit 8 (background, a folder never trusted): the user runs `claude` there once and
-   accepts the prompt, then you launch again. Exit 4 (that name runs, or another launch is
-   starting it) or 6 (uncommitted changes):
+   accepts the prompt, then you launch again. Exit 1 with `no copy for the task: <why>`: nothing
+   was started; say why, and ask whether the task may work in the folder itself (`in-place`). Exit 4
+   (that name runs, or another launch is starting it) or 6 (uncommitted changes; with `copy` the
+   task starts all the same and leaves them where they are, but does not have them):
    say so and stop; never add `--force`
    on your own, since two sessions on one working tree overwrite each other's work.
 

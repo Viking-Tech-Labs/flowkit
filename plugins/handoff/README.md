@@ -36,7 +36,8 @@ executable of your own (see "An outside driver" below). The tmux driver:
   to 9, then a second tab `<story>-2`;
 - it refuses when a session of that name already runs or the repo has uncommitted changes, since
   two sessions on one working tree overwrite each other's work (an untracked `.claude/`, where
-  EnterWorktree keeps a session's worktrees, does not count);
+  EnterWorktree keeps a session's worktrees, does not count); `--copy` starts the task in a copy of
+  the project instead ("A copy of the project for each task" below);
 - one launch into a story at a time finds or makes its tab, its reporter and its panes and types
   its lines; a second launch into the story waits for that (seconds: the wait for a session to
   come up is each launch's own), then sees the tab and the reporter the first one made. A pane a
@@ -189,6 +190,37 @@ list, and the first line of every launch, are where a line you did not write sho
 
 The model and effort of the next session come from its prompt (see "Your own ladder"), passed as
 they are.
+
+### A copy of the project for each task: `--copy`
+
+New in 0.60.0. `flowkit-spawn --copy` (`copy` for `/handoff:spawn`, `--copy` for `flowkit-start session`)
+starts a story's task in a git worktree of its own, so the folder you have open is never touched and what
+is unsaved in it stops nothing:
+
+- **Where.** Beside the project, named after both, `shop-fix-login` beside `shop`, on the branch
+  `flowkit/fix-login`, from the commit the project is at. Not inside it, where Claude Code keeps its own
+  worktrees (`.claude/worktrees`): the project's test runner and dev server would read it there too. A folder
+  inside a repository gets a copy of the repository and starts in the same folder of that. A worktree of a
+  project you trust brings no trust question.
+- **What is not in it.** Changes nobody committed, and what git ignores (installed packages, `.env`). The
+  session is told so at the end of its system prompt, with the names of the unsaved files, and that a path in
+  its prompt means the same path in the copy. Its file tools are kept out of your folder by a rule it is
+  started with (`Edit(//<project>/**)`, which holds for a `sed -i` too): a guard against a slip, no lock.
+- **More work on the task** goes on in the same copy, whoever starts it: a close's next session, a launch with
+  `--copy` from the project. Once its work is in the project it is brought up to the project's commit first.
+  What a session that died left uncommitted there stops no launch; the next one is told of it.
+- **What comes of it.** The close's DONE names the branch, the folder and the command that takes the work into
+  your own folder, `git merge flowkit/fix-login`. The story file has `> copy <session> · <time> · <folder> ·
+  <branch>`.
+- **What takes it away.** The next start with a copy in that project, with the branch: once the task is
+  finished (`Next: none`), its work is in the commit your folder is on, nothing in the copy is uncommitted, no
+  session is in it and nobody started there within the hour. Else you do: `git worktree remove <folder>`, `git
+  branch -D <branch>`. A launch that is refused takes back the copy it made.
+- **Without the option** a launch into a story's own copy is one, and so is a story that a coordinator starts
+  while you have no orders of your own for one (flowkit's tell it that each task has a copy). `--in-place`
+  says no. A one-off has none: it looks at your folder as it is.
+- **None can be made** outside a git repository, before its first commit, or where git refuses: exit 1, `no
+  copy for the task: <why>`, and nothing is started.
 
 ### The phone app and pushing: `remote_control` and `git_push`
 

@@ -414,7 +414,7 @@ def candidates(root):
                 found.append(rel)
         except OSError:
             pass
-    for rel in NAMES:
+    for rel in NAMES if named else ():
         if (Path(root) / rel).is_file() and rel not in found:
             found.append(rel)
     return found
@@ -6457,7 +6457,7 @@ START = """flowkit-start: a session started by a program of yours, with no termi
   flowkit-start workspaces
   flowkit-start coord <workspace> [<prompt file>] [--repo <folder>]
                       [--confirm <model>/<effort>] [--dry-run]
-  flowkit-start session <workspace> --kind <kind> (--story <slug> | --single) [<prompt file>]
+  flowkit-start session <workspace> --kind <kind> (--story <slug> [--copy] | --single) [<prompt file>]
                       [--repo <folder>] [--name <name>] [--about <line>] [--confirm <model>/<effort>]
                       [--dry-run]
   flowkit-start waiting
@@ -6490,7 +6490,9 @@ session     a session of a story (--story, which the capacity gate may queue) or
             (--single), at the rung of <kind>: planning, investigation, implementation, review,
             docs or config (plan, invest and impl for short). --about <line>: what the
             task is for, the story's `> about` line, written at the launch while the
-            story has none of a launch yet (flowkit-spawn --about; a one-off writes none).
+            story has none of a launch yet (flowkit-spawn --about; a one-off writes none). --copy: the
+            task in a copy of the project on a branch of its own (flowkit-spawn --copy), `repo` in the
+            answer then its folder; none can be made: exit 1, `copy`.
 waiting     the sessions that wait for your start: a close drafted the prompt and nothing launched
             it (`Next: pending <name>` in the story file). {"folder": <where the entries are>,
             "waiting": [{"name", "story", "workspace", "repo", "prompt" (the saved prompt's file),
@@ -6639,7 +6641,7 @@ nothing to say); what flowkit-spawn prints goes to stderr with the lines about t
             session ran or was queued already, or hears of it from the minute tick) and told (the
             running session that waits for it was), from todo-walk --at and --end also noted
   exit      the exit code
-  refused   why not, one word: usage, workspace (not listed), folder, away, rung, conf, effort,
+  refused   why not, one word: usage, workspace (not listed), folder, copy, away, rung, conf, effort,
             gone (next, discard: no session of that name waits; done: the to-do holds none that
             does; todo-walk: not the walkthrough started last), inside, exists (new: the name is
             listed), story (new, discard, done: no such story), session (new --take: no running
@@ -7594,7 +7596,7 @@ def start(argv):
         return start_todo_walk(args, say, refuse, out, known)
     takes = {"--dry-run": 0, **({} if verb in ("tmux", "discard") else {"--confirm": 1}),
              **({"--repo": 1} if verb in ("coord", "session") else {}), **({"--fresh": 0} if verb == "tmux" else {}),
-             **({"--kind": 1, "--story": 1, "--single": 0, "--name": 1, "--about": 1} if verb == "session" else {}),
+             **({"--kind": 1, "--story": 1, "--single": 0, "--name": 1, "--about": 1, "--copy": 0} if verb == "session" else {}),
              **({"--folder": 1, "--target": 1, "--take": 1, "--story": 1} if verb == "new" else {}),
              **({"--story": 1, "--why": 1} if verb == "discard" else {}), **({"--answer": 1} if verb == "done" else {})}
     many = ("--folder", "--story") if verb == "new" else ()  # given once for each value
@@ -7615,7 +7617,7 @@ def start(argv):
     kind = "coord" if coord else KINDS.get(opts.get("--kind") or "") if verb == "session" else None
     if wrong or not (0 if verb == "discard" else 1) <= len(words) <= (
             2 if verb in ("coord", "session", "new") else len(words) if verb == "done" else 1) \
-            or (verb == "session" and (kind in (None, "coord") or ("--story" in opts) == ("--single" in opts))) \
+            or (verb == "session" and (kind in (None, "coord") or ("--story" in opts) == ("--single" in opts) or "--copy" in opts and "--single" in opts)) \
             or (verb in ("next", "discard") and words and not SAFE.match(words[0])) \
             or (verb == "discard" and not words and "--story" not in opts) \
             or (verb == "new" and ("--folder" not in opts or take and (len(words) > 1 or "--confirm" in opts))) \
@@ -7623,7 +7625,7 @@ def start(argv):
                    if key in opts) \
             or not opts.get("--answer", "x").strip() or re.search(r"[\x00-\x1f\x7f\x85\u2028\u2029]", opts.get("--answer", "")):
         return refuse(2, "usage", "called wrongly: flowkit-start workspaces | waiting | found | coord <workspace> [<prompt file>] | session "
-                      "<workspace> --kind <kind> (--story <slug> | --single) [--name <name>] [--about <line>] [<prompt file>] | next "
+                      "<workspace> --kind <kind> (--story <slug> [--copy] | --single) [--name <name>] [--about <line>] [<prompt file>] | next "
                       "<name> | done <step>… [--answer <one line>] | tmux "
                       "<workspace> [--fresh] | new <name> --folder <path>… [--target <server>/<session>] [--story <slug>…] (--take <session> "
                       "| [<prompt file>]) | discard (<name> [--story <slug>] | --story <slug>) [--why <text>] | todo-walk [<workspace>] "
@@ -7808,7 +7810,8 @@ def start(argv):
             *(["--name", name] if name else []), *(["--about", opts["--about"]] if "--about" in opts else []),
             *(["--model", model] if model else []), *(["--effort", effort] if effort else []),
             *(["--coord", *(["--compact", compact] if compact else []), *(["--orders", str(orders)] if orders else [])] if coord
-              else ["--story", story] if story else ["--single"]), *(["--orders", str(facts)] if facts else [])]
+              else ["--story", story] if story else ["--single"]), *(["--orders", str(facts)] if facts else []),
+            *(["--copy"] if "--copy" in opts else [])]
 
     def spawn(trial, env=None):
         """flowkit-spawn's answer to the launch, a dry run where `trial`: (its exit code, the keys to

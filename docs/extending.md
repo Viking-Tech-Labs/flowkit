@@ -379,6 +379,7 @@ per event, each starting with `> `:
 | Line | Written when |
 |---|---|
 | `> launched <name> · <time> · by <who>` | `flowkit-spawn` started a session for the story. `<who>` (new in 0.25.0, not yet stable) launched it: `<name> (<session id>)` of the nearest session `claude agents` lists among the launch's parent processes, `a session (<session id>)` where its name is not one word, `you` from outside any session (an app, a terminal, a script of yours); a queued launch keeps who queued it. A watch's launch ends `· launched-by: watch <arm>` instead, and a line from before has neither. The story's first such line, with no section above it, is who made it: the board's export gives it as the story's `creator` ([The board's JSON](#the-boards-json)). New in board 0.20.0 and handoff 0.43.0, and not yet stable: the session the file's newest such line of its name started is the story's while it runs, until a close of its name at or after that line's minute, a `> discarded` line of its name below it, a close of it in another story since, or a newer such line of its name in another story; meanwhile the story reads by that session, whatever its last section says, a final report too. One that ended or is gone changes nothing |
+| `> copy <name> · <time> · <folder> · <branch>` | the launch of `<name>` made the task a copy of the project (`flowkit-spawn --copy`, new in 0.60.0, not yet stable): its folder and its branch, once for each copy. Every later session of the task runs there |
 | `> queued <name> · …`, `> launch failed <name> · …` | the capacity gate held a launch, a launch could not start (its story's turn did not come, its typed line never ran, the tmux session it goes to may not be made yet), or a queued one failed. New in handoff 0.49.0, and not yet stable: a queued launch that failed six times also gets a section of its own, `## queue-<id> · <time>`, its first line `Watch: <name> not started after <n> tries <HH:MM>`: no session's close, and its FOR ME step holds the start |
 | `> launch lost <name> · <time> · <why>` | a queued launch failed and its entry was gone from the queue: nothing starts it again |
 | `> held <name> · <time> · <reason>` | a launch waited in the launch hold |
@@ -1142,7 +1143,7 @@ the list of [workspaces](#workspaces) and adds to it:
 flowkit-start workspaces
 flowkit-start coord <workspace> [<prompt file>] [--repo <folder>]
                     [--confirm <model>/<effort>] [--dry-run]
-flowkit-start session <workspace> --kind <kind> (--story <slug> | --single) [<prompt file>]
+flowkit-start session <workspace> --kind <kind> (--story <slug> [--copy] | --single) [<prompt file>]
                     [--repo <folder>] [--name <name>] [--about <line>] [--confirm <model>/<effort>]
                     [--dry-run]
 flowkit-start waiting
@@ -1698,6 +1699,7 @@ server itself, with its command in `plan.where`; else the refusal a start would 
 | 14 | `rung` | `rung_cmd` is set and gave no rung |
 | 15 | `held` | a launch hold is set: start again once it is gone |
 | 16 | `gone` | `next`, `discard`: no session of that name waits; `done`: none waits behind that to-do; `todo-walk --at`, `--end`: the name is not the walkthrough started last, or it ended |
+| 1 | `copy` | with `--copy`: no copy of the project can be made (no git repository, no commit yet, git's own refusal); nothing was started (new in 0.60.0) |
 | 17 | `inside` | `tmux`: not from inside a Claude Code session |
 | 18 | `session` | `new --take`: no running session answers to the word, or more than one does |
 | 19 | `queued` | the launch waits in the capacity queue already (an entry with its story and name, or its prompt file), so no second one is made; `text` is `already queued as id=<n> (#<position>, ~HH:MM): flowkit-capacity start <n> launches it now`, and for a launch given `--priority` (new in `handoff` 0.34.0) `; flowkit-capacity priority <n> on\|off sets its group` after it. New, and not yet stable |
