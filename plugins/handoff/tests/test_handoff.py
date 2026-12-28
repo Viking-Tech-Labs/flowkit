@@ -1227,6 +1227,46 @@ elif args[:1] == ["--bg"]:
         record.unlink()
         self.assertEqual(answered(), ["pushing is off"])
 
+    def test_a_pick_up_block_goes_into_no_doc_that_nobody_named(self):
+        """It goes beside the story where the repo has no doc for it, and for somebody flowkit's Set Up set up whatever docs they
+        have; a doc that holds a block, or was named once, is the one still."""
+        repo, data, record = self.spawn_repo(), str(self.tmp / "data"), self.tmp / "flowkit" / "setup.json"
+        git = lambda *words: subprocess.run(["git", "-C", str(repo), *words], check=True, capture_output=True)
+
+        def where(at=repo):
+            return [line.partition(": ")[2] for line in self.handoff("state", data, str(at)).stdout.splitlines() if line.startswith("pickup-")]
+        self.assertEqual(where(), ["beside the story"])
+        (repo / "PLAN.md").write_text("# Plan\n")
+        self.assertEqual(where(), ["unknown", "PLAN.md"], "asked about once")
+        change = {"name": "driver", "path": "x", "before": None, "after": "tmux", "done": True}
+        for person, changes, found in (("yours", [change], ["unknown", "PLAN.md"]), ("new", [], ["unknown", "PLAN.md"]), ("new", [change], ["beside the story"])):
+            record.write_text(json.dumps({"version": 1, "person": person, "changes": changes}))
+            self.assertEqual(where(), found, person)
+        (repo / "docs").mkdir()
+        (repo / "docs" / "next.md").write_text("### WHERE TO PICK UP - 2026-12-01 10:00\n")
+        git("add", "docs/next.md")
+        self.assertEqual(where(), ["unknown", "docs/next.md"], "the doc that has a block, and no other")
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "docs")
+        git("worktree", "add", "-q", str(self.tmp / "copy"))
+        self.assertIn("docs/next.md (remembered for ", self.handoff("pickup-doc", data, str(self.tmp / "copy"), "docs/next.md").stdout)
+        self.assertEqual((where(), where(self.tmp / "copy")), (["docs/next.md"], ["docs/next.md"]), "once for every copy of the project")
+        record.unlink()
+        self.assertEqual(self.handoff("pickup-doc", data, str(repo), "-").stdout, f"pickup-doc: beside the story (remembered for {repo.resolve()})\n")
+        self.assertEqual(where(self.tmp / "copy"), ["beside the story"])
+        self.assertEqual(self.handoff("pickup-doc", data, str(repo), "../else.md").returncode, 1)
+
+    def test_a_pick_up_block_is_kept_beside_its_story(self):
+        kept = self.tmp / "claude" / "stories" / "my-story.pickup.md"
+        block = "### WHERE TO PICK UP - 2026-12-28 10:00\nBranch: flowkit/my-story\nNot done / next: the second half\n"
+        out = self.handoff("pickup", "My Story", stdin=f"\n{block}\n")
+        self.assertEqual((out.returncode, out.stdout, kept.read_text()), (0, f"{kept}\n", block), out.stderr)
+        newer = block.replace("10:00", "12:00")
+        self.assertEqual((self.handoff("pickup", "my-story", stdin=newer).returncode, kept.read_text()), (0, newer), "in place of the one before")
+        out = self.handoff("pickup", "my-story", stdin="Next: the second half\n")
+        self.assertEqual((out.returncode, kept.read_text()), (1, newer))
+        self.assertIn("a pick-up block has its heading, `### WHERE TO PICK UP`", out.stderr)
+        self.assertEqual(self.handoff("save-text", "my-story", "pickup", stdin="Hi.\n").returncode, 1, "a text to send never takes its name")
+
     def test_a_queued_launch_carries_its_own_no_rc_and_not_the_line_s(self):
         repo, conf, prompt = self.spawn_repo(), self.tmp / "flowkit" / "handoff.conf", self.tmp / "p.md"
         prompt.write_text("hi\n")
@@ -1268,6 +1308,18 @@ elif args[:1] == ["--bg"]:
         self.assertRegex(out.stdout, r'--append-system-prompt "\$\(cat \S+/s2-\d{8}-\d{6}-brief\.md\)" "\$\(cat '
                          + re.escape(str(store / "s2.md")))
         self.assertNotIn("shared:", out.stdout)
+        kept = self.tmp / "claude" / "stories" / "st.pickup.md"
+        kept.parent.mkdir(exist_ok=True)
+        stub = self.tmp / "bin" / "claude"
+        stub.write_text("#!/bin/sh\n[ \"$1\" = agents ] && echo '[]' || echo 'backgrounded · abc123'\n")
+        for name, at in (("c1", "in this repo's pick-up doc (grep -rl 'WHERE TO PICK UP' --include='*.md' .)"), ("c2", f"in {kept}")):
+            if name == "c2":
+                kept.write_text("### WHERE TO PICK UP\n")
+            out = subprocess.run([str(SPAWN_BIN), "--no-rc", "--repo", str(repo), "--name", name, "--story", "st", str(store / "s2.md")],
+                                 capture_output=True, text=True, env=self.env)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            (brief,) = store.glob(f"{name}-*-brief.md")
+            self.assertIn(f"of the WHERE TO PICK UP block {at}. Read it", brief.read_text())
         (store / "s3.md").write_text("Repo: /r   Session: s3\n\nToday: /implement-story is next\n")
         out = self.spawn("--repo", str(repo), "--name", "s3", str(store / "s3.md"))
         self.assertNotIn("--append-system-prompt", out.stdout, "a brief prompt is launched as before")

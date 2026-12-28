@@ -1,6 +1,6 @@
 ---
 name: close
-description: Close a session so the next one starts cold - lands green work, sweeps stale docs, writes the pick-up block into the repo's plan doc, drafts the next session's prompt when repo work is left, closes with DONE / FOR ME / OPEN / LEFT and records the close in the story file. Use when the user types /handoff:close, or says "give me the prompt for the next session", "continue in a new session", "is everything written", "we are at 40% context", "I'm going to bed".
+description: Close a session so the next one starts cold - lands green work, sweeps stale docs, writes the pick-up block, drafts the next session's prompt when repo work is left, closes with DONE / FOR ME / OPEN / LEFT and records the close in the story file. Use when the user types /handoff:close, or says "give me the prompt for the next session", "continue in a new session", "is everything written", "we are at 40% context", "I'm going to bed".
 argument-hint: [quick | prompt-only | overnight | spawn] [what the next session should do]
 ---
 
@@ -69,17 +69,19 @@ other session still uses them, and ends with what is ready for the user to try i
    doc gets a dated subsection with the decisions taken (each "(auto)" where taken unattended);
    statements that no longer match the code are fixed in the same commit. A docs commit may come
    before the code; it may never contradict it.
-4. **Write the pick-up block** from `pickup-template.md` (next to this file) into the repo's
-   pick-up doc, replacing the previous block. The doc is the repo's own plan doc:
-   - `state` printed `pickup-doc: <path>`: use it.
+4. **Write the pick-up block** from `pickup-template.md` (next to this file), in place of the
+   previous one. `state` says where it goes; never make a new file in the repo for it:
+   - `pickup-doc: beside the story`: pipe it into `handoff.py pickup <slug>`, which keeps it beside
+     the story file and prints its path (the slug is the prompt's `Story:`; with none, this
+     session's name). Nothing goes into the repo, and nobody is asked.
+   - `pickup-doc: <path>`: into that doc of the repo.
    - `pickup-doc: unknown` with exactly one candidate that already holds a `WHERE TO PICK UP`
      block: use it and remember it.
-   - Otherwise ask once with AskUserQuestion: each candidate, plus a new `HANDOFF.md` at the repo
-     root (recommended when there is no candidate). Unattended, take the first candidate, or the
-     new `HANDOFF.md`, "(auto)".
+   - Otherwise ask once with AskUserQuestion: each candidate, or beside the story. Unattended, take
+     the first candidate, "(auto)".
    Whenever `state` printed `pickup-doc: unknown`, run `handoff.py pickup-doc
-   "${CLAUDE_PLUGIN_DATA}" <repo> <doc>` with the doc you used, so the question never comes again
-   for this repo. Commit the doc as in step 2.
+   "${CLAUDE_PLUGIN_DATA}" <repo> <doc>` with the doc you used (`-` for beside the story), so the
+   question never comes again for this repo. Commit a doc of the repo as in step 2.
 5. **Draft the next session's prompt only when repo work remains**, however small or far off.
    No prompt when the work is finished in the repos, or when everything left needs the user's
    own hands (a device, a console, an approval): those are FOR ME items, and no session can be

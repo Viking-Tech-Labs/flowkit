@@ -920,12 +920,14 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
             command_first = f.read(1) == b"/"
         if command_first:
             shared_file = shared_file or os.path.join(store, f"{name}-{stamp}-brief.md")
+            block = os.path.join(CLAUDE, "stories", f"{slug}.pickup.md")  # handoff.py pickup's
+            block = block if os.path.isfile(block) else ("this repo's pick-up doc (grep -rl 'WHERE TO PICK UP' "
+                                                         "--include='*.md' .)")
             with open(shared_file, "a") as f:
                 f.write("This session started from the slash command in its first message, run as the user's own command; "
                         "the command's arguments are only what that line carries.\n"
                         "Its slice brief (Session, Story, Chain end, Report-to, Stop when), when it has one, is the Brief: "
-                        "of the WHERE TO PICK UP block in this repo's pick-up doc (grep -rl 'WHERE TO PICK UP' "
-                        "--include='*.md' .). Read it before the command's first step and follow it alongside the command.\n")
+                        f"of the WHERE TO PICK UP block in {block}. Read it before the command's first step and follow it alongside the command.\n")
     shared_arg = f' --append-system-prompt "$(cat {shared_file})"' if shared_file else ""
 
     # What handoff.conf's lines take makes the settings long, and so do a copy's folders, and a terminal whose shell is still starting

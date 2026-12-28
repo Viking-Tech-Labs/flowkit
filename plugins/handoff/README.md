@@ -1396,10 +1396,14 @@ requests hear nothing, and without the status line the hook stays silent.
 
 ## What a close writes
 
-- **The pick-up block**, in the repo's own plan doc under `### WHERE TO PICK UP`, replacing the
-  previous one. Which doc is found once per repo (an existing pick-up block, or a `PLAN.md`-like
-  file) or asked once, and remembered in the plugin's data directory. The block's shape is
-  `skills/close/pickup-template.md`.
+- **The pick-up block**, under `### WHERE TO PICK UP`, in place of the previous one: in the repo's own
+  plan doc, or beside the story file, `~/.claude/stories/<slug>.pickup.md` (`handoff.py pickup`). Which
+  doc is found once per repo (an existing pick-up block) or asked once (a `PLAN.md`-like file), and
+  remembered in the plugin's data directory for the project and every worktree of it. A close makes no
+  file in a repo for it: with no such doc it goes beside the story without a question, and so it does
+  for somebody flowkit's Set Up set up, whatever docs they have, since nobody asked for a block in
+  them. `handoff.py pickup-doc <data-dir> <repo> <doc>` names a doc, `-` in its place none. The
+  block's shape is `skills/close/pickup-template.md`.
 - **The next session's prompt**, only when repo work is left: repo, session name, story, the
   sections to read, verified facts, today's items with their checks, the fences, the story's
   Chain end line and the stop condition. Its shape is `skills/close/prompt-template.md`. The

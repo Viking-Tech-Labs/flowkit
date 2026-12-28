@@ -5,15 +5,17 @@ saved prompts and story files. The skills call this with plain arguments; nothin
   handoff.py state <data-dir> <repo>             what a close needs to know, one line each; for a session of a
                                                  story, the last are its open to-dos: the own chain's a line each
                                                  with their ids, the others' as a number and their sessions
-  handoff.py pickup-doc <data-dir> <repo> <doc>  remember the repo's pick-up doc
+  handoff.py pickup-doc <data-dir> <repo> <doc>  remember the repo's pick-up doc; `-`: none, its blocks stay beside the story
+  handoff.py pickup <story>                      stdin -> ~/.claude/stories/<slug>.pickup.md, a close's pick-up block
+                                                 kept beside the story file, in place of the one before it; prints the path
   handoff.py save-prompt <name> [--report-to <session>]
                                                  stdin -> ~/.claude/spawned/<name>.md; with a session,
                                                  `Report-to: <session>` goes into the prompt's header; a
                                                  prompt starting with `/` is a command, one line, saved as is
   handoff.py save-text <story> <name>            stdin -> ~/.claude/stories/<slug>.<name>.md, a text for the
                                                  user to send or paste beside the story file (<name>: lowercase
-                                                 letters, digits and `-`, never tests); prints the path, and
-                                                 refuses a name that another text of the story holds
+                                                 letters, digits and `-`, never tests or pickup); prints the
+                                                 path, and refuses a name that another text of the story holds
   handoff.py self                                this session's name (what a helper's Report-to line names)
   handoff.py record <story>                      stdin (first line `## <name> · YYYY-MM-DD HH:MM`) appended
                                                  to ~/.claude/stories/<slug>.md (the story slugified as
@@ -317,6 +319,7 @@ PARKED = CLAUDE / "flowkit" / "parked.json"  # flowkit-tmux's: the panes parked 
 PARKED_FRESH = 300  # seconds after which that file says nothing: the tick that writes it has stopped
 HEADING = "WHERE TO PICK UP"
 NAMES = ("PLAN.md", "BUILD-PLAN.md", "HANDOFF.md", "ROADMAP.md", "docs/PLAN.md", "docs/plan.md", "docs/HANDOFF.md")
+BESIDE = "beside the story"  # where a pick-up block goes that no doc of the repo is for: pickup()
 SAFE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 CHAIN_END = "mr-ready"  # chain_end= of handoff.conf when the key is absent
 CHAIN_ENDS = {  # a chain's end: what its slices do about pushing, the MR and the merge; the last slice ends it
@@ -405,7 +408,14 @@ def load_docs(data):
         return {}
 
 
-def candidates(root):
+def docs_root(root):
+    """Whose pick-up doc is remembered for a worktree: the repository's main one, so that every copy has it too."""
+    trees = _beside("copies").worktrees(root)
+    return os.path.realpath(trees[0]["worktree"]) if trees else root
+
+
+def candidates(root, named=True):
+    """The repo's docs a pick-up block could go into: those that hold one and, with `named`, those that have a plan's name."""
     found = []
     tracked = subprocess.run(["git", "-C", root, "ls-files", "*.md"], capture_output=True, text=True).stdout.split()
     for rel in tracked:
@@ -1293,16 +1303,17 @@ def usage(*args):
 
 def state(data, repo):
     root = repo_root(repo)
-    doc = load_docs(data).get(root)
-    if doc and not (Path(root) / doc).is_file():
+    docs = load_docs(data)
+    doc = docs.get(root) or docs.get(docs_root(root))
+    if doc and doc != BESIDE and not (Path(root) / doc).is_file():
         doc = None
     print(f"repo: {root}")
-    if doc:
-        print(f"pickup-doc: {doc}")
+    found = [] if doc else candidates(root, not set_up())
+    if doc or not found:
+        print(f"pickup-doc: {doc or BESIDE}")
     else:
-        found = candidates(root)
         print("pickup-doc: unknown")
-        print("pickup-candidates: " + (", ".join(found) if found else "none"))
+        print("pickup-candidates: " + ", ".join(found))
     print(f"ladder: {LADDER if LADDER.is_file() else 'none'}")
     print(away_status())
     print(f"spawn-driver: {setting('driver', 'tmux')}")
@@ -1330,11 +1341,27 @@ def to_dos_open():
 
 
 def pickup_doc(data, repo, doc):
+def set_up():
+    """Whether flowkit's Set Up set flowkit up for the user, who had none before: their docs are not flowkit's to write in."""
+    setup = _beside("setup_call")
+    return setup.whose(setup.recorded(), ()) == "flowkit"
+
+
+def pickup(story):
+    """A close's pick-up block, from stdin, kept beside the story file in place of the one before it, and its path printed."""
+    slug, text = safe(slugify(story), "the story slug"), sys.stdin.buffer.read().strip(b"\n") + b"\n"
+    if HEADING.encode() not in text:
+        fail(f"a pick-up block has its heading, `### {HEADING}`")
+    path = STORIES / f"{slug}.pickup.md"
+    in_one_step(path, text)
+    print(path)
+
+
     root = repo_root(repo)
-    rel = os.path.relpath(Path(root, doc).resolve(), root)
+    rel = BESIDE if doc == "-" else os.path.relpath(Path(root, doc).resolve(), root)
     if rel.startswith(".."):
         fail(f"the pick-up doc must be inside the repo: {doc}")
-    docs = load_docs(data)
+    root, docs = docs_root(root), load_docs(data)
     docs[root] = rel
     Path(data).mkdir(parents=True, exist_ok=True)
     docs_file(data).write_text(json.dumps(docs, indent=2) + "\n")
@@ -5979,9 +6006,9 @@ def save_text(story, name):
     record makes it), and that path printed. A name another text of the story holds is refused, so a
     text the user may not have sent yet is never written over; the same text again is no change."""
     slug = safe(slugify(story), "the story slug")
-    if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name) or name == "tests":
+    if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name) or name in ("tests", "pickup"):
         fail(f"a text's name is a short word of lowercase letters, digits and `-`, and never tests, the test "
-             f"queue's: {name!r}")
+             f"queue's, or pickup, the pick-up block's: {name!r}")
     text = sys.stdin.buffer.read().strip(b"\n") + b"\n"  # the bytes as written, whatever the locale
     if not text.strip():
         fail("nothing to save: the text goes on stdin")
@@ -8794,6 +8821,8 @@ def main(argv):
             refused_hook()
         except Exception:
             pass
+    elif cmd == "pickup" and len(args) == 1:
+        pickup(*args)
     elif cmd in ("api-error", "api-ok", "retry-wait") and len(args) == (cmd == "retry-wait"):
         try:
             {"api-error": api_error_hook, "api-ok": api_ok_hook, "retry-wait": retry_wait}[cmd](*args)
