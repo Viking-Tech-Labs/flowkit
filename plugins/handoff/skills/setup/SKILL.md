@@ -354,8 +354,8 @@ Only when the arguments are `remove`.
    `source-file` line in their tmux.conf, a backup kept beside it) and what stays (their
    `handoff.conf`, `capacity.conf`, ladder and status line). Where an app's Set Up button wrote
    settings here (`flowkit-start setup apply`), a last line says how those go too: a command for a
-   terminal outside Claude Code, which refuses inside a session. Give it to them as printed; do not
-   run it. `setup: nothing to remove` ends it, after that line where there is one.
+   terminal outside Claude Code, which refuses inside a session. Give it to them as printed, to type
+   once for each config folder; do not run it. `setup: nothing to remove` ends it, after that line where there is one.
 2. Ask with AskUserQuestion: remove it all, or leave everything. Without the AskUserQuestion tool,
    change nothing: print the lines and the command below, and stop.
 3. On a yes, run `handoff.py setup remove` and relay its lines. A running tmux keeps the kit's

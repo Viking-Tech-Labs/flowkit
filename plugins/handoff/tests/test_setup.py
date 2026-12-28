@@ -885,11 +885,12 @@ fake_claude.write(tmp / ".claude" / "flowkit" / "sessions.json", doc)
                                       ("billing-s2", "session", "busy", True), ("search-s1", "session", "idle", True)]))
         self.assertEqual(list((self.claude / "capacity" / "queue").iterdir()), [])
 
-    def test_a_launch_s_session_listed_before_it_noted_itself_is_not_the_person_s(self):
-        """Claude Code lists a session a moment before its start hook has filed it: until then it is the launch's."""
+    def listed_before_it_noted_itself(self, **claim):
+        """billing-s4 comes up in a place flowkit claimed, listed before its start hook has filed it, and files itself while
+        another session ends: what a dry run and a removal say of the starts and the sessions."""
         self.set_up()
         launcher, up = self.runs("sleep", "60"), self.runs("sleep", "60")
-        self.noted("places", "tmux %5", {"story": "billing", "adhoc": False, "born": time.time(), "name": "billing-s4", "by": launcher.pid})
+        self.noted("places", "tmux %5", {"story": "billing", "adhoc": False, "born": time.time(), "name": "billing-s4", "by": launcher.pid, **claim})
         self.rows.append({"pid": up.pid, "sessionId": SID + "4", "name": "billing-s4", "cwd": str(self.shop), "kind": "interactive", "status": "idle"})
         sessions = self.claude / "flowkit" / "sessions.json"
         at_end = f"""
@@ -916,11 +917,42 @@ time.sleep(60)
                                                                         ("billing-s4", "session", "close")]))
         self.assertIsNotNone(up.poll())
 
+    def test_a_launch_s_session_listed_before_it_noted_itself_is_not_the_person_s(self):
+        """Claude Code lists a session a moment before its start hook has filed it: until then it is the launch's."""
+        self.listed_before_it_noted_itself()
+
+    def test_nor_is_a_session_flowkit_is_bringing_back(self):
+        """A restart's session has its entry already, with the process that ended: as much the launch's until it files itself."""
+        self.noted("sessions", SID + "4", {"backend": "tmux", "place": "%5", "pid": 999999, "launched": True})
+        self.listed_before_it_noted_itself(restart=SID + "4")
+
+    def test_a_session_of_the_person_s_own_stays_listed_beside_a_claim(self):
+        """One that is filed counts as its entry says, whatever claim stands: by the same name, or for its own restart."""
+        self.set_up()
+        launcher = self.runs("sleep", "60")
+        claim = {"story": "billing", "adhoc": False, "born": time.time(), "name": "billing-s4", "by": launcher.pid}
+        own = self.session(1, "billing-s4", "idle", launched=False)
+        for more in ({}, {"restart": SID + "1"}):
+            self.noted("places", "tmux %5", {**claim, **more})
+            if more:  # restarted: the process its entry names has ended
+                entry = fake_claude.read(self.claude / "flowkit" / "sessions.json")["sessions"][SID + "1"]
+                self.noted("sessions", SID + "1", {**entry, "pid": 999999})
+            answer = self.ask("remove", "--dry-run")
+            self.assertEqual([(i["name"], i["change"], i["why"]) for i in answer["items"] if i["kind"] == "session"],
+                             [("billing-s4", None, "yours")], more)
+        self.assertIsNone(own.poll())
+        # one of flowkit's that is to be restarted and runs still is a session to close, not yet a launch
+        entry = fake_claude.read(self.claude / "flowkit" / "sessions.json")["sessions"][SID + "1"]
+        self.noted("sessions", SID + "1", {**entry, "pid": own.pid, "launched": True})
+        answer = self.ask("remove", "--dry-run")
+        self.assertEqual([(i["name"], i["change"], i["why"]) for i in answer["items"] if i["kind"] == "session"],
+                         [("billing-s4", "close", None)])
+
     def test_the_removal_by_hand_says_how_what_a_setup_added_goes_too(self):
         """/handoff:setup remove takes the timer and the commands away and no setting: where Set Up added some, it names the call."""
-        def by_hand(*more):
+        def by_hand(*more, **env):
             run = subprocess.run([sys.executable, str(test_start.PLUGIN / "scripts" / "handoff.py"), "setup", "remove", *more],
-                                 env=self.env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                                 env={**self.env, **env}, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(run.returncode, 0, run.stderr)
             return run.stdout
 
@@ -928,13 +960,30 @@ time.sleep(60)
         self.assertNotIn(how, by_hand("--dry-run"), "nothing was set up by a program")
         self.set_up()
         before = self.everything()
-        self.assertIn(how, by_hand("--dry-run"))
+        said = by_hand("--dry-run", CLAUDE_CONFIG_DIR=str(self.claude))
+        self.assertIn(how, said)
+        self.assertNotIn("CLAUDE_CONFIG_DIR=", said, "~/.claude is what a plain terminal works for")
         self.assertEqual(self.everything(), before)
         settings = self.conf.read_text()
         self.assertIn(how, by_hand())
         self.assertEqual((self.conf.read_text(), self.bin.joinpath("flowkit-tick").exists()), (settings, False))
+        other = str(self.tmp / "work folder")
+        self.assertIn(f"CLAUDE_CONFIG_DIR={shlex.quote(other)} {how}", by_hand("--dry-run", CLAUDE_CONFIG_DIR=other),
+                      "a session of another config folder: the call is typed for that one")
         self.assertEqual(self.ask("remove")["result"], "removed")
         self.assertNotIn(how, by_hand("--dry-run"), "the record is a mark by now")
+
+    def test_the_removal_by_hand_names_no_call_that_would_take_nothing_out(self):
+        """Somebody with a flowkit of their own loses only what Set Up added: where it added no plugin, nothing."""
+        how = f"{shlex.quote(str(test_start.PLUGIN.resolve() / 'bin' / 'flowkit-start'))} setup remove"
+        self.by_hand()
+        for name in ("board", "ladder", "coordinate"):
+            fake_claude.put(self.claude, name, "0.1.0")
+        self.set_up()
+        self.assertNotIn("install", [i["change"] for i in self.ask("report")["items"]])
+        run = lambda: subprocess.run([sys.executable, str(test_start.PLUGIN / "scripts" / "handoff.py"), "setup", "remove", "--dry-run"],
+                                     env=self.env, capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout
+        self.assertNotIn(how, run(), "plugins it only brought up to date stay")
 
     def test_whose_a_session_is(self):
         """The process counts: one the person took up again is theirs, and a background one flowkit itself wakes under another."""

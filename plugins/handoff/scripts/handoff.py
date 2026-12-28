@@ -8588,10 +8588,12 @@ def setup_remove(dry):
 
 def say_how_setup_goes():
     """After the removal by hand: what a program's Set Up added stays, and the one call that takes it out."""
-    if any(change.get("name") not in ("timer", "commands") for change in _beside("setup_call").recorded()["changes"]):
+    if _beside("setup_call").added():
         start = Path(__file__).resolve().parent.parent / "bin" / "flowkit-start"
+        here = os.environ.get("CLAUDE_CONFIG_DIR") or ""  # the call ends the sessions of the folder it is typed for
+        on = f"CLAUDE_CONFIG_DIR={shlex.quote(here)} " if backend.elsewhere(here) else ""
         print("flowkit's Set Up added settings or plugins here, which stay. To take them out too, type this in a terminal outside "
-              f"Claude Code: {shlex.quote(str(start))} setup remove (with --dry-run it only lists what would go and what would stay)")
+              f"Claude Code: {on}{shlex.quote(str(start))} setup remove (with --dry-run it only lists what would go and what would stay)")
 
 
 def prune_marks():

@@ -673,6 +673,15 @@ def belongings(record, state):
     return first, items
 
 
+def added():
+    """Whether taking flowkit out would take a setting or a plugin with it: what the removal by hand leaves to that call."""
+    record = taken_up(recorded())
+    if not record["person"]:
+        return False
+    items = belongings(record, whose(record, folders()))[1]
+    return any(item["change"] and item["kind"] in ("setting", "plugin") for item in items)
+
+
 def script_line():
     """The status line's command as the setup writes it."""
     return json.loads(handoff.proposed("{}"))["statusLine"]["command"]
@@ -773,10 +782,13 @@ def sessions(state):
             return {}
         return {"sessions": (leaving("sessions", "session", None, "unknown", why="yours" if state == "yours" else None, change="close"), None)}
     entries, found = backend.kept(), {}
-    launching = {place.get("name") for place in entries["places"].values() if coming(place)}
+    claims = [place for place in entries["places"].values() if coming(place)]
+    launching, restarting = {place.get("name") for place in claims}, {place.get("restart") for place in claims}
     for row in rows:
         entry, today = entries["sessions"].get(row["sessionId"]) or {}, backend.mode(row)
-        if not entry and row.get("name") in launching:  # listed before its start hook filed it: the launch's, among the starts
+        # listed before its start hook filed it, or filed it anew after flowkit's restart: the launch's, among the starts
+        if not entry and row.get("name") in launching or (
+                row["sessionId"] in restarting and entry.get("launched") and entry.get("pid") != row["pid"]):
             continue
         # a background session is taken up again under another process by flowkit itself, one in a terminal by its user
         ours = state != "yours" and entry.get("launched") and (row.get("kind") == "background" or entry.get("pid") == row["pid"])

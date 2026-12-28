@@ -428,7 +428,7 @@ files in `~/.config/flowkit/` and the `source-file` line in your tmux.conf (a ba
 Your settings stay: `handoff.conf`, `capacity.conf`, a ladder, the status line. Do it before you
 uninstall the plugin: a timer left behind runs a tick that finds no plugin. Set up by an app's Set
 Up button? Its settings and plugins stay too: the last line of `/handoff:setup remove` names the
-command that takes them out ("Set up by a program"). The timer alone, by
+command that takes them out, typed once for each config folder ("Set up by a program"). The timer alone, by
 hand: `launchctl bootout gui/$(id -u)/flowkit.tick; rm ~/Library/LaunchAgents/flowkit.tick.plist`.
 
 ## Being away
