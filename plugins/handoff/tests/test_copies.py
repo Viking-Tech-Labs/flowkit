@@ -143,6 +143,11 @@ class Copies(unittest.TestCase):
         self.assertTrue((Path(made.folder) / "wip.py").exists(), "from the commit that folder is on")
         self.assertEqual(self.copies.closed_to(made), [str(self.tmp / "mine"), str(self.shop)])
         self.assertEqual(self.copies.story_of(self.tmp / "mine"), "")
+        again = self.copies.make(made.folder, "fix-login")
+        self.assertEqual((again.project, self.copies.closed_to(again)), (str(self.tmp / "mine"), [str(self.tmp / "mine"), str(self.shop)]),
+                         "a launch from inside the copy, as a close makes it, knows whose folder it was made for")
+        git(self.shop, "worktree", "remove", "--force", str(self.tmp / "mine"))
+        self.assertEqual(self.copies.make(made.folder, "fix-login").project, str(self.shop), "that folder is gone: the repository's own")
 
     def test_names(self):
         (self.tmp / "shop-fix-login").mkdir()

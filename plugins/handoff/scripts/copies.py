@@ -1,7 +1,7 @@
 """A copy of a project for one task: a git worktree on a branch of its own, so that the folder the user has open is never touched
 and what is unsaved in it stops nothing. flowkit-spawn makes it at a story's launch (its --copy).
 
-git alone keeps the record: a copy is a worktree on a branch `flowkit/<story>`. It lies beside the project, never inside it as
+git alone keeps the record: a copy is a worktree on a branch `flowkit/<story>`, whose settings name the folder it was made for. It lies beside the project, never inside it as
 Claude Code's own do (`.claude/worktrees`), where the project's test runner and dev server would read it too."""
 import os
 import re
@@ -12,6 +12,7 @@ import types
 
 PREFIX = "flowkit/"  # of a copy's branch, before the story's slug
 AT_REST = 3600  # seconds since the last start in a copy before sweep() may take it
+MADE_FOR = "flowkit-project"  # the key of the branch's own settings in git that names the folder the copy was made for; gone with the branch
 NAMED = 8  # the files words() names of a longer list, less the one that says how many more there are
 
 
@@ -84,7 +85,9 @@ def make(repo, story, sessions=lambda: (), dry=False):
     there = next((os.path.realpath(tree["worktree"]) for tree in trees if tree.get("branch") == f"refs/heads/{branch}"), "")
     if there == main:
         raise NoCopy(f"{main} is on the task's own branch, {branch}: switch it to another one first")
-    project = main if there == top else top
+    # a launch from inside the copy: the folder it was made for, which may be a worktree of the person's own, while that is there
+    theirs = os.path.realpath(git(top, "config", "--get", f"branch.{branch}.{MADE_FOR}")[1] or main) if there == top else top
+    project = theirs if theirs != there and theirs in (os.path.realpath(tree["worktree"]) for tree in trees) else main
     code, commit, _ = git(project, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
     if code:
         raise NoCopy(f"{project} has no commit yet")
@@ -106,6 +109,7 @@ def make(repo, story, sessions=lambda: (), dry=False):
             raise NoCopy(f"git made no copy of {project}: {(said or 'no word why').splitlines()[-1]}")
         copy.added, copy.made = True, not known
     os.utime(os.path.join(folder, ".git"))
+    git(project, "config", f"branch.{branch}.{MADE_FOR}", project)
     if known:
         copy.left = changed(folder) or []
         if not copy.left and not git(folder, "merge-base", "--is-ancestor", "HEAD", commit)[0]:
