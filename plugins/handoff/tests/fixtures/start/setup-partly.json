@@ -27,7 +27,8 @@
       "text": "Starts your tasks in Claude Code and hands them on from one session to the next.",
       "before": null,
       "done": null,
-      "error": null
+      "error": null,
+      "session": null
     },
     {
       "name": "board",
@@ -40,7 +41,8 @@
       "text": "Shows your tasks: which ones run, which are finished, and what waits for you.",
       "before": null,
       "done": true,
-      "error": null
+      "error": null,
+      "session": null
     },
     {
       "name": "ladder",
@@ -53,7 +55,8 @@
       "text": "Picks the Claude model and the effort for each kind of work.",
       "before": null,
       "done": false,
-      "error": "Plugin \"ladder\" not found in marketplace \"flowkit\""
+      "error": "Plugin \"ladder\" not found in marketplace \"flowkit\"",
+      "session": null
     },
     {
       "name": "coordinate",
@@ -66,7 +69,8 @@
       "text": "Lets one session plan a larger task and give its parts to others.",
       "before": null,
       "done": true,
-      "error": null
+      "error": null,
+      "session": null
     },
     {
       "name": "git_push",
@@ -79,7 +83,8 @@
       "text": "A finished task stays on this computer, committed on a branch: flowkit's sessions do not push.",
       "before": "on",
       "done": true,
-      "error": null
+      "error": null,
+      "session": null
     },
     {
       "name": "remote_control",
@@ -92,7 +97,8 @@
       "text": "The Claude app on your phone is not connected to the sessions flowkit starts.",
       "before": "on",
       "done": true,
-      "error": null
+      "error": null,
+      "session": null
     },
     {
       "name": "autoclose",
@@ -105,7 +111,8 @@
       "text": "The sessions of a finished task close by themselves after five minutes.",
       "before": "off",
       "done": true,
-      "error": null
+      "error": null,
+      "session": null
     },
     {
       "name": "autoretry",
@@ -118,7 +125,8 @@
       "text": "A session that an error at Claude stopped goes on by itself while you are marked away.",
       "before": "off",
       "done": true,
-      "error": null
+      "error": null,
+      "session": null
     },
     {
       "name": "idle_release",
@@ -131,7 +139,8 @@
       "text": "If you are still marked away when you are back, your next message at this computer ends that.",
       "before": "off",
       "done": true,
-      "error": null
+      "error": null,
+      "session": null
     },
     {
       "name": "report_to",
@@ -144,7 +153,8 @@
       "text": "A session started to help another one sends it the result.",
       "before": "off",
       "done": true,
-      "error": null
+      "error": null,
+      "session": null
     },
     {
       "name": "models",
@@ -157,7 +167,8 @@
       "text": "Which Claude model does which kind of work: the full table, for a Max, Team or Enterprise plan.",
       "before": null,
       "done": false,
-      "error": "the ladder plugin writes this table, and it is not installed"
+      "error": "the ladder plugin writes this table, and it is not installed",
+      "session": null
     },
     {
       "name": "slots",
@@ -170,7 +181,8 @@
       "text": "Three tasks run at a time. The next one waits for its turn.",
       "before": null,
       "done": null,
-      "error": null
+      "error": null,
+      "session": null
     },
     {
       "name": "statusline",
@@ -183,7 +195,8 @@
       "text": "Claude Code's status line shows the model, how full the conversation is and what it cost. flowkit reads the numbers there.",
       "before": null,
       "done": true,
-      "error": null
+      "error": null,
+      "session": null
     },
     {
       "name": "commands",
@@ -196,7 +209,8 @@
       "text": "flowkit's commands, copied to where programs outside Claude Code find them.",
       "before": null,
       "done": true,
-      "error": null
+      "error": null,
+      "session": null
     },
     {
       "name": "timer",
@@ -209,7 +223,8 @@
       "text": "Lets waiting tasks start and stopped ones go on while no window is open: a check every 15 seconds. macOS may say that a background item was added.",
       "before": null,
       "done": false,
-      "error": "launchctl could not load it: Bootstrap failed: 5: Input/output error"
+      "error": "launchctl could not load it: Bootstrap failed: 5: Input/output error",
+      "session": null
     }
   ],
   "record": "/Users/me/.config/flowkit/setup.json"

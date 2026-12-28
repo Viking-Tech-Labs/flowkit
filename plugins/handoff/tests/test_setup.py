@@ -23,14 +23,16 @@ import test_start
 
 NEWEST = {"handoff": "0.60.0", "board": "0.35.0", "ladder": "0.4.0", "coordinate": "0.3.2", "brain": "0.1.0"}
 KEYS = ["result", "exit", "refused", "text", "version", "state", "folder", "chainEnd", "plan", "lines", "items", "record"]
-ITEM = ["name", "kind", "path", "today", "wanted", "change", "why", "text", "before", "done", "error"]
+ITEM = ["name", "kind", "path", "today", "wanted", "change", "why", "text", "before", "done", "error", "session"]
 NOTE = "# written by flowkit's setup; what each line does: the README of flowkit's handoff plugin"
 OURS = "autoclose=on\nautoretry=on\nidle_release=on\nreport_to=on\n"
 
 
-class Setup(test_start.Case):
+class Home(test_start.Case):
+    """The home of somebody new, with `handoff` installed as the app installs it."""
     def setUp(self):
         super().setUp()
+        self.env["TMUX_TMPDIR"] = str(self.tmp)  # no tmux server but one a test starts: a removal closes panes
         for name in ("CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME"):
             del self.env[name]
         for name in ("handoff.conf", "ladder.md", "workspaces.conf"):
@@ -127,6 +129,9 @@ esac
 
     def record(self):
         return json.loads((self.config / "setup.json").read_text())
+
+
+class Setup(Home):
 
     # a new person
 
@@ -533,7 +538,7 @@ esac
         before = self.everything()
         self.golden("refused-setup-inside.json", self.ask("apply", CLAUDECODE="1"))
         self.assertEqual(self.ask("report", CLAUDECODE="1")["result"], "report", "a session may look")
-        for args in ((), ("remove",), ("apply", "now"), ("apply", "--chain-end"), ("apply", "--chain-end", "push"), ("report", "--dry-run")):
+        for args in ((), ("take",), ("apply", "now"), ("apply", "--dry-run"), ("remove", "now"), ("remove", "--chain-end", "merge"), ("apply", "--chain-end"), ("apply", "--chain-end", "push"), ("report", "--dry-run")):
             answer = self.ask(*args)
             self.assertEqual((answer["exit"], answer["refused"], answer["items"]), (2, "usage", None), args)
         self.assertEqual(self.everything(), before)

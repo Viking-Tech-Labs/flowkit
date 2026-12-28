@@ -1,9 +1,10 @@
 """Claude Code as the setup's tests need it (test_setup.py): who is signed in, and its plugins, kept in the files the real one
 keeps them in. Run as the test's `claude`, it writes a line per call to claude.calls: the config folder it was named, then the
-words. `fail.json` names what goes wrong: {"<plugin>" or "marketplace": <what it says>}, null for one that says it went well and
-did nothing."""
+words. `fail.json` names what goes wrong: {"<plugin>", "marketplace" or "agents": <what it says>}, null for one that says it went
+well and did nothing. The sessions that run are those of agents.json whose process does."""
 import json
 import os
+import signal
 import sys
 import time
 from pathlib import Path
@@ -46,6 +47,14 @@ def catalog(folder, versions, asked=None):
     write(folder / "plugins" / "known_marketplaces.json", {**known, "flowkit": {"installLocation": str(at), "lastUpdated": stamp}})
 
 
+def runs(row):
+    try:
+        os.kill(row["pid"], 0)
+    except (KeyError, OSError):
+        return False
+    return True
+
+
 def main(tmp, args):
     folder = Path(os.environ.get("CLAUDE_CONFIG_DIR") or tmp / ".claude")
     with open(tmp / "claude.calls", "a") as calls:
@@ -55,6 +64,15 @@ def main(tmp, args):
         who = read(tmp / "auth.json")
         print(json.dumps(who, indent=2))
         return 0 if who["loggedIn"] else 1
+    if args[:2] == ["agents", "--json"] and args[2:] in ([], ["--all"]):
+        if "agents" in fail:
+            print(fail["agents"], file=sys.stderr)
+            return 1
+        print(json.dumps([row for row in read(tmp / "agents.json") or [] if runs(row) or args[2:]]))
+        return 0
+    if args[:1] == ["stop"]:
+        os.kill(next(row["pid"] for row in read(tmp / "agents.json") if row.get("id") == args[1]), signal.SIGKILL)
+        return 0
     if args[:3] == ["plugin", "marketplace", "update"]:
         if "marketplace" in fail:
             print("Updating marketplace: flowkit...\n✘ Failed to update marketplace(s): " + fail["marketplace"], file=sys.stderr)
@@ -62,7 +80,7 @@ def main(tmp, args):
         catalog(folder, read(tmp / "published.json"))
         print("✔ Successfully updated marketplace: flowkit")
         return 0
-    if args[:1] == ["plugin"] and args[1] in ("install", "update") and args[3:] == ["--scope", "user", "--json"]:
+    if args[:1] == ["plugin"] and args[1] in ("install", "update", "uninstall") and args[3:] == ["--scope", "user", "--json"]:
         name = args[2].partition("@")[0]
         if name in fail and fail[name] is None:
             print(json.dumps({"command": args[1], "outcome": "ok", "plugin": args[2]}))
@@ -71,6 +89,16 @@ def main(tmp, args):
             print(json.dumps({"command": args[1], "outcome": "failed", "plugin": args[2], "message": fail[name]}))
             print(f"✘ Failed to {args[1]} plugin: {fail[name]}", file=sys.stderr)
             return 1
+        if args[1] == "uninstall":
+            listed, settings = read(folder / "plugins" / "installed_plugins.json"), read(folder / "settings.json")
+            if not [e for e in listed["plugins"].pop(args[2], []) if e["scope"] == "user"]:
+                print(json.dumps({"command": args[1], "outcome": "failed", "plugin": args[2], "message": "not found in installed plugins"}))
+                return 1
+            settings.get("enabledPlugins", {}).pop(args[2], None)
+            write(folder / "plugins" / "installed_plugins.json", listed)
+            write(folder / "settings.json", settings)
+            print(json.dumps({"command": args[1], "outcome": "ok", "plugin": args[2]}))
+            return 0
         there = folder / "plugins" / "marketplaces" / "flowkit" / "plugins" / name / ".claude-plugin" / "plugin.json"
         put(folder, name, read(there)["version"])
         if args[1] == "install":

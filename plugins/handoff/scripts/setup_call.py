@@ -39,7 +39,7 @@ backend = handoff.backend
 
 VERSION = 1  # of the answer: up when a key changes its meaning or goes away
 KEYS = ("result", "exit", "refused", "text", "version", "state", "folder", "chainEnd", "plan", "lines", "items", "record")
-ITEM = ("name", "kind", "path", "today", "wanted", "change", "why", "text", "before", "done", "error")
+ITEM = ("name", "kind", "path", "today", "wanted", "change", "why", "text", "before", "done", "error", "session")
 NEEDED = ("handoff", "board", "ladder", "coordinate")  # what everybody gets, in the order it is installed
 FULL = ("max", "team", "enterprise")  # the plans whose table of models is the ladder plugin's full one
 MADE = ("models", "slots", "timer")  # a file of its own each: the record tells one that is as it was written by its digest
@@ -308,7 +308,7 @@ def survey(asked, who=None):
         text = TEXT.get(text or name)
         why = None if change else why or "same"
         items.append(dict(zip(ITEM, (name, kind, str(path), today, wanted, change, why,
-                                     f"Recommended: {text}" if text and why == "yours" else text, None, None, None))))
+                                     f"Recommended: {text}" if text and why == "yours" else text, None, None, None, None))))
         raw[name, str(path)] = there
 
     def setting(name, path, there, today, wanted, text=None):

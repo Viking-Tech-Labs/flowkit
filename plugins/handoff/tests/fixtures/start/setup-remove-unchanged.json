@@ -1,0 +1,43 @@
+{
+  "result": "unchanged",
+  "exit": 0,
+  "refused": null,
+  "text": null,
+  "version": 1,
+  "state": "new",
+  "folder": "/Users/me/.claude",
+  "chainEnd": null,
+  "plan": null,
+  "lines": null,
+  "items": [
+    {
+      "name": "handoff",
+      "kind": "plugin",
+      "path": "/Users/me/.claude",
+      "today": "0.60.0",
+      "wanted": null,
+      "change": null,
+      "why": "last",
+      "text": "This command is part of it, so it goes last, once everything else is out.",
+      "before": null,
+      "done": null,
+      "error": null,
+      "session": null
+    },
+    {
+      "name": "marketplace",
+      "kind": "part",
+      "path": "/Users/me/.claude",
+      "today": "flowkit",
+      "wanted": null,
+      "change": null,
+      "why": "last",
+      "text": "Where flowkit's plugins come from. It goes after `handoff`.",
+      "before": null,
+      "done": null,
+      "error": null,
+      "session": null
+    }
+  ],
+  "record": "/Users/me/.config/flowkit/setup.json"
+}

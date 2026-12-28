@@ -1,0 +1,14 @@
+{
+  "result": "refused",
+  "exit": 1,
+  "refused": "lock",
+  "text": "another setup is under way: nothing is done twice",
+  "version": 1,
+  "state": null,
+  "folder": null,
+  "chainEnd": null,
+  "plan": null,
+  "lines": null,
+  "items": null,
+  "record": null
+}

@@ -1736,11 +1736,12 @@ goes with it.
 New in `handoff` 0.60.0, and not yet stable: its keys and words may still change until a release's
 notes say they stay. `/handoff:setup` asks a person in the terminal, one thing after another. A
 program with a Set Up button uses two calls instead: one says what setting flowkit up would change
-on this computer, the other does it.
+on this computer, the other does it. A third [takes it back](#taking-it-back-remove).
 
 ```text
 flowkit-start setup report [--chain-end branch|draft-mr|mr-ready|merge]
 flowkit-start setup apply  [--chain-end branch|draft-mr|mr-ready|merge]
+flowkit-start setup remove [--dry-run]
 ```
 
 **Before the first call** the program adds the marketplace and installs `handoff`, which the
@@ -1782,7 +1783,7 @@ call would not do what the person just said: `text` names the commands that chan
 
 | `state` | flowkit was set up here | `apply` |
 |---|---|---|
-| `new` | by nobody yet | writes each setting that has no value yet |
+| `new` | by nobody yet, or it was [taken back](#taking-it-back-remove) | writes each setting that has no value yet, and your answer to `--chain-end` also over a line of yours that a removal left |
 | `flowkit` | by this command | writes a setting it has not written yet: one that failed, one that a later release adds. What you changed or took out since is yours and stays. The table of models and the number of tasks follow a change of plan as long as nobody touched them |
 | `yours` | by you: `handoff.conf` had a setting in it at the first call (an `ask_listener=` line alone is none), or there was a story file. It stays `yours` | writes no setting, and lists those that differ |
 
@@ -1817,6 +1818,7 @@ key is there whatever the answer, `null` where it has nothing to say.
 | `why` | why nothing: `same` (it is as recommended), `yours` (your own value stays), `newer` (yours is newer than the marketplace's), `off` (you switched the plugin off in Claude Code) |
 | `text` | what the recommended value means, a sentence for a person; it begins with `Recommended:` where another one holds and stays. `null` for a flowkit plugin that is not among the four. A program that does not know a `name` shows this |
 | `before`, `done`, `error` | in `apply`'s answer, for an item with a `change`: what held before, whether it was done, and why not |
+| `session` | in `remove`'s answer, for a session: its id, as `flowkit-session` takes it. `null` for all else |
 
 | `name` | `kind` | `wanted` |
 |---|---|---|
@@ -1833,7 +1835,7 @@ key is there whatever the answer, `null` where it has nothing to say.
 {"name": "remote_control", "kind": "setting", "path": "/Users/me/.config/flowkit/handoff.conf",
  "today": "off", "wanted": "off", "change": "write", "why": null,
  "text": "The Claude app on your phone is not connected to the sessions flowkit starts.",
- "before": "on", "done": true, "error": null}
+ "before": "on", "done": true, "error": null, "session": null}
 ```
 
 - **More than one config folder.** flowkit is added to `folder` alone. The flowkit plugins of every
@@ -1866,6 +1868,110 @@ somebody who set flowkit up by hand (`setup-report-yours.json`, `setup-applied-y
 with two config folders (`setup-report-two-folders.json`, `setup-applied-two-folders.json`); a second
 `apply` (`setup-unchanged.json`), one that could not do everything (`setup-partly.json`) and two refusals
 (`refused-setup-inside.json`, `refused-setup-settled.json`).
+
+### Taking it back: `remove`
+
+For a button like "Remove Flowkit…". `flowkit-start setup remove --dry-run` changes nothing and says
+what would go and what would stay, so that the program can show it before the press.
+`flowkit-start setup remove` does it, and answers with the same list as it is afterwards. The
+environment is the one above, and so is the answer; `chainEnd`, `plan` and `lines` are `null` in it.
+Call it as `<installPath>/bin/flowkit-start`: the copy in `~/.local/bin` is one of the things that go.
+
+**What goes** is what `apply` wrote, thing by thing, and only where flowkit's value still stands
+there, and what flowkit runs or is about to start. In this order, which is the list's too:
+
+1. the timer, so that nothing starts by itself meanwhile;
+2. what would start a session later: a task that waits for its turn, a watch on a pull request, on
+   checks or on a time. The task's file says that it was dropped. With them go flowkit's waiters,
+   which take a session up again after a usage limit or an error, your own sessions' too;
+3. the sessions flowkit started, whatever they are at. Each has ten seconds to end. One that is
+   being launched is waited for and closed once it is up;
+4. the settings, among them the table of models, the number of tasks and the status line, which go
+   back to nothing: `apply` wrote none where there was a value;
+5. the commands in `~/.local/bin`, and with them the tmux kit where somebody installed it, since
+   it runs them;
+6. the plugins that `apply` installed;
+7. `git_push`, `chain_end` and `remote_control`, last of all: without its line each of them is on. They
+   stay while anything above is not done.
+
+**What stays** is in the list too, and its `text` says why: a value you changed after the setup and a
+line of your own; a session you started yourself, or took up again yourself, also one that was made a
+coordinator since; your tasks' files (`~/.claude/stories`), the saved prompts and the list of your
+projects; flowkit's own notes; `handoff`, which the command is part of, and the marketplace. No
+conversation goes, and nothing in a project: `claude --resume` in a session's folder opens it again,
+and its branch and its worktree are as it left them. Not in the list, and left as well: the copies
+named `….flowkit-bak` of files flowkit changed, and a tmux server that flowkit started, which runs on
+with its first, empty tab until you log out.
+
+| `state` | `remove` |
+|---|---|
+| `new`, `flowkit` | takes out all of the above |
+| `yours` | takes out what `apply` added alone: the plugins, and the commands and the timer where there were none. Your own flowkit stays, and with it its sessions and what it is to start |
+
+**What the program takes out itself**, once `result` is `removed` or `unchanged` (after a `partly` the
+same call is needed again, and it is part of `handoff`):
+
+- `handoff`, where the program installed it, which it has to remember: `claude plugin uninstall
+  handoff@flowkit`. Its `why` is `last` where flowkit takes it for the program's, since nobody had set
+  flowkit up before;
+- then the marketplace, where the `why` of its item is `last`: `claude plugin marketplace remove
+  flowkit`. Claude Code uninstalls every plugin that came from it together with it, so the item says
+  `yours` as long as another one is there, also one that is installed for a single project;
+- its `ask_listener=` line, which is not in the list, and `handoff.conf` with it where nothing else
+  is in there.
+
+**An item** has the keys above. What differs:
+
+| Key | In `remove`'s answer |
+|---|---|
+| `name`, `path` | for a session its name and its folder; for a start the name of the session it would start, or of the watch, and its folder; `null` where that is not known. Two sessions can share both: `session` tells them apart |
+| `kind` | also `session`; `start`, what would start a session later; `data`, files of yours |
+| `today` | what stands there now, `null` once it is gone. A session: `busy` (at work), `waiting` (on you) or `idle`. A start: `queued`, `starting` (it is being launched) or `watching`. Data: how many, `null` where a number says nothing |
+| `wanted` | always `null` |
+| `change` | `remove`; `close` for a session; `null` for what stays |
+| `why` | for what stays: `yours`, or `last` for what the program takes out |
+
+| `name` | `kind` | |
+|---|---|---|
+| `tmux-kit` | `part` | the kit of `/handoff:setup-tmux`, where it is installed: its files, and its line in your tmux.conf (a copy is kept beside that) |
+| `away` | `part` | you are marked away or awake: that ends |
+| `marketplace` | `part` | where flowkit's plugins come from, in that config folder |
+| `sessions` | `session` | Claude Code does not say which sessions run: it stands in for all of them, and is never done |
+| `stories`, `prompts`, `workspaces`, `notes` | `data` | your tasks' files, the prompts your sessions were started with, the list of your projects, what flowkit noted for itself |
+
+`result` is `dry-run`, `removed`, `unchanged` (there was nothing to take out), `partly` or `refused`.
+
+- **Afterwards** the record stays as a mark, with nothing in it but whose settings they were. So a
+  person who comes back is `new` again, though their tasks' files are still there: `--chain-end` is
+  asked anew, and without it nothing is pushed. A line that stayed because they had changed it holds
+  again, `remote_control` too; `lines` says so.
+- **What could not be taken out** is named, with exit 1 and `partly`: a session that does not end, a
+  plugin Claude Code does not uninstall. The same call tries those again. After a `partly`, and after
+  a call that was cut off, `apply` works as well: it sets up anew what is gone.
+- **Not from inside a session**, as `apply`: exit 17, `inside`. `--dry-run` answers anywhere.
+- **One config folder's sessions.** The settings, the commands, the timer and the plugins are those
+  `apply` wrote, whichever config folder it worked for. The sessions and what waits are those of the
+  folder this call works for: where `apply` ran for more than one, call it for each.
+- **A session that stays open** keeps the plugins it began with until it is started again. Their
+  files stay for it: Claude Code deletes those of an uninstalled plugin some days later.
+- **Set up by hand.** `/handoff:setup remove` takes away the timer, the commands and the tmux kit, and
+  no setting.
+
+| Exit | |
+|---|---|
+| 0 | a dry run, or nothing is left to take out |
+| 1 | `partly`; `lock`; or `failed`: the call broke off, and `text` says on what |
+| 2 | `usage` |
+| 17 | `inside` |
+
+Golden files, beside those above: all as it was written (`setup-remove-dry-run.json`,
+`setup-removed.json`); some of it changed by the person (`setup-remove-dry-run-changed.json`,
+`setup-removed-changed.json`); somebody who had a flowkit of their own
+(`setup-remove-dry-run-yours.json`, `setup-removed-yours.json`); on a Pro plan with sessions at work,
+what waits, the away mark and the tmux kit (`setup-remove-dry-run-sessions.json`,
+`setup-removed-sessions.json`); a second call (`setup-remove-unchanged.json`); one that could not take
+out everything, with a session that was being launched (`setup-remove-partly.json`); and two refusals
+(`refused-setup-remove-inside.json`, `refused-setup-lock.json`, which `apply` gives as well).
 
 ## Workspaces
 

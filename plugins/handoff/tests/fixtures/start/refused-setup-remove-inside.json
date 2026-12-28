@@ -1,0 +1,14 @@
+{
+  "result": "refused",
+  "exit": 17,
+  "refused": "inside",
+  "text": "flowkit is not taken out from inside a Claude Code session: this ends the sessions flowkit started, so the press is the person's; /handoff:setup remove takes the timer and the commands away there",
+  "version": 1,
+  "state": null,
+  "folder": null,
+  "chainEnd": null,
+  "plan": null,
+  "lines": null,
+  "items": null,
+  "record": null
+}
