@@ -1332,6 +1332,63 @@ class Launch(Launches):
         self.assertEqual((len(self.spawned()), self.arm()["fix"]["state"]), (1, "started"))
 
 
+class LetGo(Launches):
+    """What setup_call.py's `remove` ends each watch with, in the test's own process: watch.py has no command for it."""
+
+    def let_go(self, name, t):
+        with mock.patch.dict(os.environ, {**self.env, "FLOWKIT_WATCH_NOW": str(t)}, clear=True):
+            watch = self.module()
+            return watch.let_go(watch.read(name), t)
+
+    def next_slice(self):
+        path = self.claude / "spawned" / "st-s2.md"
+        path.write_text("Repo: /Users/me/repo   Session: st-s2   Story: st\nNeeds: none\n\nToday: the next slice.\n")
+        return "--on-green", str(path), "--on-green-name", "st-s2"
+
+    def test_it_is_dropped_with_nothing_launched_and_the_fix_worktree_kept(self):
+        self.session()
+        start, queue = self.next_slice(), self.claude / "capacity" / "queue"
+        (self.repo / "half-done.txt").write_text("another session is at work here\n")
+        self.add("--mr", MR, *start)
+        self.red()
+        self.section()
+        tree = Path(self.arm()["worktree"])
+        (tree / "fix.txt").write_text("half a fix\n")
+        git(tree, "add", "fix.txt")
+        git(tree, "commit", "-q", "-m", "what no branch has")
+        self.add("--check", "exit 2", "--name", "cut", *start)
+        queue.mkdir(parents=True, exist_ok=True)
+        waits = {"tree": str(self.repo), "name": "st-s3", "story": "st", "argv": ["--repo", str(self.repo), "--name", "st-s3", start[1]]}
+        (queue / "1.json").write_text(json.dumps(waits))
+        launched = self.spawned()
+        self.assertEqual([self.let_go(name, T0 + 600) for name in ("repo!12", "cut")], [True, True])
+        self.assertEqual((self.arm(), self.arm("cut"), self.ops("cut")), (None, None, ["add", "done"]))
+        self.assertEqual((json.loads((queue / "1.json").read_text()), self.spawned()), (waits, launched),
+                         "`handoff.py record` would ring the reporter and start what waits")
+        self.assertEqual(((tree / "fix.txt").read_text(), git(tree, "log", "-1", "--format=%s")), ("half a fix\n", "what no branch has"),
+                         "the worktree is detached: its commits would go with it")
+        fixed, cut = ([part.splitlines()[1:] for part in self.story().split("\n## ") if part.startswith(f"{name} · ") and "Watch: dropped" in part][0]
+                      for name in ("repo!12", "cut"))
+        self.assertEqual(fixed[2], f"DONE - worktree {tree} kept")
+        self.assertNotIn("discarded", "\n".join(fixed), "a fixing watch's section left its start already")
+        self.assertEqual(cut[1:], ["Next: none", "DONE - nothing new", "FOR ME - nothing new",
+                                   "OPEN - no longer watched: cut; its start st-s2 discarded", "LEFT - nothing left",
+                                   f"> discarded st-s2 · {self.stamp(T0 + 600)} · by you: its watch cut dropped"])
+
+    def test_one_whose_end_was_half_done_starts_nothing_more(self):
+        """The process that closed it is gone: the next poll would finish the end, and start the session."""
+        self.session()
+        start = self.next_slice()
+        for did, discarded in (([], True), (["launching", "prompt"], False)):
+            name = self.add("--check", "exit 2", "--name", "cut", *start)
+            arm = {**self.arm(name), "state": "closing", "closer": 999999, "claimed": T0, "did": did, "next": "started st-s2" if did else None,
+                   "unstarted": "", "outcome": {"kind": "green", "what": "check green", "at": T0 + 60, "link": ""}}
+            (self.dir / f"{name}.json").write_text(json.dumps(arm))
+            self.assertTrue(self.let_go(name, T0 + 600))
+            self.assertEqual((self.arm(name), self.spawned()), (None, []))
+            self.assertEqual("discarded st-s2" in self.story().split(f"\n## {name} · ")[1], discarded, "one that started is not said to be dropped")
+
+
 class Red(Launches):
     def test_a_second_red_starts_nothing_and_the_next_arm_keeps_what_the_first_close_asked_for(self):
         self.session()

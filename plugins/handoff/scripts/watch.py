@@ -618,6 +618,23 @@ def listing(as_json):
         print("no watch is open")
 
 
+def discarded(arm):
+    """The start that leaves with a watch dropped now, "" for none and for one that was made. A fixing arm's section is its
+    red's, written already: nothing more is said of it."""
+    on = arm["on_green"]
+    return on["name"] if on["prompt"] and arm["state"] != "fixing" and "prompt" not in arm["did"] else ""
+
+
+def let_go(arm, t):
+    """A watch that ends because flowkit is taken out (setup_call.py): dropped by the user's hand, and quietly. Nobody is rung,
+    since a ring takes a stopped reporter up again, nothing that waits is launched, and the fix slice's worktree stays: it is
+    detached, so its commits may be on no branch. The end another process left half done becomes this one. False when the arm
+    changed first."""
+    tree = "worktree" not in arm["did"] and arm["worktree"]
+    return close(arm, "dropped", "dropped", t, dropper="you", discards=discarded(arm), quiet=True,
+                 **({"did": arm["did"] + ["worktree"], "kept": f"worktree {tree} kept"} if tree else {}))
+
+
 def drop(name, t):
     """A watch ended by hand. Its on-green start leaves with it, by the same hand: a `> discarded`
     line under the section (`Next: none`) says so, as `flowkit-start discard` writes one (`by you`
@@ -630,8 +647,7 @@ def drop(name, t):
             fail(f"no watch named {name!r} (flowkit-watch list)")
         if arm["state"] == "closing":
             fail(f"{name} is closing: its section is being recorded")
-        # a fixing arm's section is its red's, written already: nothing more is said of it
-        discards = arm["on_green"]["name"] if arm["on_green"]["prompt"] and arm["state"] != "fixing" else ""
+        discards = discarded(arm)
         if close(arm, "dropped", "dropped", t, dropper=who, discards=discards):
             print(f"dropped {name}")
             if discards:
@@ -1397,8 +1413,8 @@ def launched_since(arm, name):
 
 
 def record(arm, text):
-    """An arm's section into its story's file (cap.record), its doorbell rung where the watch was registered."""
-    cap.record(arm["story"], text, {**os.environ, **reach(arm)[0]})
+    """An arm's section into its story's file (cap.record), its doorbell rung where the watch was registered, but for one let go."""
+    cap.record(arm["story"], text, {**os.environ, **reach(arm)[0]}, bool(arm.get("quiet")))
 
 
 def retire(arm, t, how, end):

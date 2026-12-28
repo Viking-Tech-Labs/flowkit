@@ -2495,11 +2495,12 @@ def give_up(e, why, tries, t):
                              f"LEFT - see the close that launched {name}"]))
 
 
-def record(story, text, env=None):
+def record(story, text, env=None, quiet=False):
     """A section into a story's file through `handoff.py record`: the reporter's doorbell, the start it leaves to
-    the user and the drain are record's. One that fails still leaves the section, appended, and keeps that start."""
+    the user and the drain are record's. One that fails still leaves the section, appended, and keeps that start.
+    `quiet`: the section alone, appended."""
     with contextlib.suppress(OSError, subprocess.SubprocessError):
-        if subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "handoff.py"), "record", story], input=text + "\n",
+        if not quiet and subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "handoff.py"), "record", story], input=text + "\n",
                           capture_output=True, text=True, timeout=300, env=env).returncode == 0:
             return
     path = claude_dir() / "stories" / f"{story}.md"
@@ -2508,6 +2509,8 @@ def record(story, text, env=None):
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("a") as f:
                 f.write(f"\n{text}\n")
+    if quiet:
+        return
     with contextlib.suppress(Exception):  # whatever record fell over: what can be kept of the start is kept
         handoff().waits(story, re.sub(r"\s*\(.*\)\s*$", "", HEADING.match(text).group(1)), text)
 
