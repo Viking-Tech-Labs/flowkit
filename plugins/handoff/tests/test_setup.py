@@ -294,6 +294,21 @@ class Setup(Home):
                          ("unchanged", [("yours", "yours"), ("3", "yours")]))
         self.assertEqual(self.everything(), before)
 
+    def test_a_plan_nobody_can_tell_moves_no_number_of_tasks(self):
+        """Else a Pro plan's one task at a time became three at the next call made while Claude Code gave no answer."""
+        self.plan("pro")
+        self.ask("apply")
+        for signed_in in (False, None):
+            self.plan(None, signed_in)
+            if signed_in is None:
+                fake_claude.write(self.tmp / "auth.json", {})
+            answer = self.ask("apply")
+            item = self.item(answer, "slots")
+            self.assertEqual((item["today"], item["wanted"], item["change"], item["why"]), ("1", "1", None, "same"), signed_in)
+            self.assertRegex((self.config / "capacity.conf").read_text(), r"(?m)^slots = 1$")
+        self.plan("max")
+        self.assertEqual(self.changed(self.ask("report")), {"models": "write", "slots": "write"}, "and it follows the plan once that is known")
+
     def test_what_flowkit_runs_on_is_put_back(self):
         self.ask("apply")
         (self.bin / "flowkit-board").unlink()
@@ -493,6 +508,14 @@ class Setup(Home):
         self.assertEqual(self.plist.read_bytes(), before)
         fake_claude.put(self.work, "handoff", "0.60.0")
         self.assertEqual(self.item(self.ask("report", CLAUDE_CONFIG_DIR=str(self.work)), "timer")["today"], "on")
+
+    def test_a_timer_file_that_was_cut_off_is_written_anew(self):
+        self.timer(load=False)
+        self.plist.write_bytes(self.plist.read_bytes()[:200])
+        item = self.item(self.ask("report"), "timer")
+        self.assertEqual((item["today"], item["change"]), (None, "install"))
+        item = self.item(self.ask("apply"), "timer")
+        self.assertEqual((item["today"], item["done"], plistlib.loads(self.plist.read_bytes())["Label"]), ("on", True, "flowkit.tick"))
 
     def test_no_timer_where_there_is_no_launchd(self):
         answer = self.ask("apply", FLOWKIT_LAUNCHCTL=str(self.tmp / "no-launchctl"))

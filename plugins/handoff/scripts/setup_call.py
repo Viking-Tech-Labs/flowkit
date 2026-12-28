@@ -29,6 +29,7 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
+from xml.parsers.expat import ExpatError
 
 
 def _beside(name):
@@ -359,7 +360,7 @@ def timer_job():
     job = plistlib.loads(handoff.timer_plist())
     try:
         old = plistlib.loads(handoff.TIMER_PLIST.read_bytes())
-    except (OSError, ValueError):
+    except (OSError, ValueError, ExpatError):  # the last: a file that was cut off
         return job, None
     return {**job, "EnvironmentVariables": old.get("EnvironmentVariables") or job["EnvironmentVariables"]}, old
 
@@ -430,7 +431,9 @@ def survey(asked, who=None):
     setting("models", handoff.LADDER, there, there, table, table)
     import capacity  # its reader of the file, and the number without one
     file, number = capacity.config_path(), str(capacity.DEFAULTS["slots"])
-    there, wanted = str(capacity.load_config()["slots"]) if file.is_file() else None, "1" if who["name"] == "pro" else number
+    there = str(capacity.load_config()["slots"]) if file.is_file() else None
+    # a plan nobody can tell at this moment moves no number that is there: the one task of a Pro plan would become three
+    wanted = "1" if who["name"] == "pro" else number if who["signedIn"] or there is None else there
     setting("slots", file, there, there or number, wanted, wanted)
     there = status_line()
     setting("statusline", handoff.SETTINGS, there, there, "flowkit")
