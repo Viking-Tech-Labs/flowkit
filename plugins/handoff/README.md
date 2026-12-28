@@ -3298,8 +3298,9 @@ Both lines are yours to write. They are read from `handoff.conf` alone, never fr
 or a file of the repo, and `handoff.py conf` refuses the two keys, so no skill and no session
 writes them through flowkit (see the settings table under "Starting the next session: spawn").
 
-**A coordinator.** `flowkit-launch coord [<repo>]` starts a session on planning's rung with its
-standing orders and what `handoff.conf` names for it:
+**A coordinator.** `flowkit-launch coord [<repo>]` starts a session on planning's rung, or on the
+`coordinator` row of your ladder where it has one (the `ladder` plugin writes it in the table for Pro,
+`sonnet/high`, new in 0.60.0), with its standing orders and what `handoff.conf` names for it:
 
 - `coord_compact=<percent>`: the session compacts itself at that share of the context window
   (`coord_compact=30`; a coordinator runs for days and mostly routes messages). Without the line

@@ -21,6 +21,10 @@ file as a diff and writes it only on your yes.
 | review | opus / high | sonnet / xhigh |
 | docs | sonnet / high | sonnet / high |
 | config | sonnet / high | sonnet / high |
+| coordinator | (planning's row) | sonnet / high |
+
+The `coordinator` row, new in 0.5.0, is read by `flowkit-launch coord` and `flowkit-start coord` of
+`handoff` 0.60.0 on; without it a coordinator runs on planning's row.
 
 No row starts at effort `max`, and `max` is off.
 

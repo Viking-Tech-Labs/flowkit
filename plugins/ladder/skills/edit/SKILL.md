@@ -10,7 +10,7 @@ Change the table `/ladder:setup` wrote. The helper is
    `/ladder:setup`; stop. With `managed: no`, the file is the user's own: it stays as it is, and
    this skill does not edit it; stop.
 2. Work out the change from what the user asked, as arguments: `<kind>=<model>/<effort>` per
-   row (kinds planning, investigation, implementation, review, docs, config; efforts low, medium,
+   row (kinds planning, investigation, implementation, review, docs, config, and coordinator for a coordinator's own row; efforts low, medium,
    high, xhigh, max; a model alias such as `sonnet` or `opus`, or a full model id), and `max=on`,
    `max=off` or `max=except-opus`. A row at effort `max` needs `max=on` or `max=except-opus` in
    the same change. If the ask is unclear,

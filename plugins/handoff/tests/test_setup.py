@@ -180,6 +180,7 @@ class Setup(Home):
         self.golden("setup-report-pro.json", self.ask("report"))
         self.golden("setup-applied-pro.json", self.ask("apply"))
         self.assertIn("| implementation | sonnet | high |", (self.config / "ladder.md").read_text())
+        self.assertIn("| coordinator | sonnet | high |", (self.config / "ladder.md").read_text())
         self.assertRegex((self.config / "capacity.conf").read_text(), r"(?m)^slots = 1$")
 
     def test_the_answer_handed_in_is_what_a_finished_task_leaves_behind(self):

@@ -6194,7 +6194,8 @@ LAUNCH = """flowkit-launch: Claude Code in this terminal, at the model and effor
   flowkit-launch [--dry-run] [--workspace <name>] <kind> [<repo>] [<claude arguments>…]
 
 <kind>  planning, investigation, implementation, review, docs or config (plan, invest and impl for
-        short), or coord: a coordinator, which runs on planning's rung
+        short), or coord: a coordinator, which runs on planning's rung, or on the ladder file's
+        `coordinator` row where it has one
 <repo>  the folder the session starts in: this one, when the word after <kind> is missing or
         starts with `-`
 What follows goes to claude as it is, so a prompt of yours comes after the folder
@@ -6289,12 +6290,13 @@ def ladder_rung(kind):
     return "", f"no row for {kind} in the `## Rung` table of {home_short(LADDER)}"
 
 
-def rung_of(kind, repo, kept, say):
-    """The rung a session of a kind starts on in a folder, (0, {rung, notes, source, login, account}),
+def rung_of(kind, repo, kept, say, coord=False):
+    """The rung a session of a kind starts on in a folder, (0, {rung, notes, source, login, account, row}),
     or (3, None) when rung_cmd is set and gave none: account_cmd is asked first, then rung_cmd, else
-    the ladder file's row, else no rung ("": Claude Code's own defaults). `kept`: the session is
-    taken up again and keeps the model it has. The two command keys are read from handoff.conf
-    alone, never from the environment or from a file of the repo: what a launch runs is what the
+    the ladder file's row, else no rung ("": Claude Code's own defaults). `row` is the kind, but
+    `coordinator` for a coordinator (`coord`) whose ladder file has a row of its own. `kept`: the
+    session is taken up again and keeps the model it has. The two command keys are read from
+    handoff.conf alone, never from the environment or from a file of the repo: what a launch runs is what the
     user wrote there."""
     env = {**os.environ, "FLOWKIT_KIND": kind, "FLOWKIT_REPO": repo, "FLOWKIT_ACCOUNT": ""}
     account, rung_cmd = setting("account_cmd", ""), setting("rung_cmd", "")
@@ -6304,7 +6306,7 @@ def rung_of(kind, repo, kept, say):
         login = env["FLOWKIT_ACCOUNT"] = (out.split() or [""])[0]
         if why:
             say(f"account_cmd gave no login ({why}), so the rung is asked for without one: {account}")
-    rung, notes = "", []
+    rung, notes, row = "", [], kind
     if kept:
         source = "taken up again"
     elif rung_cmd:
@@ -6318,9 +6320,11 @@ def rung_of(kind, repo, kept, say):
             return 3, None
         source = f"rung_cmd: {rung_cmd}"
     else:
-        rung, why = ladder_rung(kind)
+        if coord and ladder_rung("coordinator")[0]:
+            row = "coordinator"
+        rung, why = ladder_rung(row)
         source = why or home_short(LADDER)
-    return 0, {"rung": rung, "notes": notes, "source": source, "login": login, "account": account}
+    return 0, {"rung": rung, "notes": notes, "source": source, "login": login, "account": account, "row": row}
 
 
 def own_orders(dry):
@@ -6394,7 +6398,7 @@ def launch(argv):
         return 4
     compact, orders = "", None
     kept = coord and backend.resumes(args)
-    code, got = rung_of(kind, repo, kept, say)
+    code, got = rung_of(kind, repo, kept, say, coord)
     if code:
         return code
     rung, notes, source, login, account = (got[key] for key in ("rung", "notes", "source", "login", "account"))
@@ -6407,7 +6411,8 @@ def launch(argv):
         code, compact, orders = coord_adds(say, dry)
         if code:
             return code
-    say(f"{'a coordinator, on the rung of planning' if coord else kind} → "
+    who = kind if not coord else "a coordinator" if got["row"] == "coordinator" else "a coordinator, on the rung of planning"
+    say(f"{who} → "
         f"{'the model it has' if kept else rung or 'your defaults'} ({source}) in {repo}" + (f", login {login} (account_cmd: {account})" if login else "")
         + (f", workspace {filed}" if named else ""))
     for line in notes:
@@ -6463,7 +6468,7 @@ workspaces  the list of workspaces.conf, `default` first: {"file": <the list's p
             neither is set>, "effectiveMode": <the one they really start in, Claude Code's own start
             where neither is set; null: this cannot tell>, "workspaces": [{"name", "target" (null without one), "folders"}]}.
             Exit 0.
-coord       the workspace's coordinator: on planning's rung, with
+coord       the workspace's coordinator: on planning's rung or the ladder's `coordinator` row, with
             coord_compact of handoff.conf and its orders (coord_orders, else flowkit's own), named
             <workspace>-coord (the name the capacity gate knows a coordinator by), filed under the
             workspace with the role coordinator. A workspace has one: a second start is refused and
@@ -7750,13 +7755,13 @@ def start(argv):
         known.update(model=model or None, effort=effort or None, rung=f"the close of {entry['by']}")
         say(f"{name} → {rung or 'your defaults'} (as the close of {entry['by']} wrote it) in {repo}, workspace {wanted}")
     else:
-        code, got = rung_of("planning" if coord else kind, repo, False, say)
+        code, got = rung_of("planning" if coord else kind, repo, False, say, coord)
         if code:
             return refuse(14, "rung", said[-1])
         rung = got["rung"]
         model, _, effort = rung.partition("/")
         known.update(model=model or None, effort=effort or None, rung=got["source"])
-        what = "a coordinator, on the rung of planning," if coord else kind
+        what = kind if not coord else "a coordinator" if got["row"] == "coordinator" else "a coordinator, on the rung of planning,"
         say(f"{what.rstrip(',')} → {rung or 'your defaults'} ({got['source']}) in {repo}, workspace {wanted}"
             + (f", login {got['login']} (account_cmd: {got['account']})" if got["login"] else ""))
         for line in got["notes"]:

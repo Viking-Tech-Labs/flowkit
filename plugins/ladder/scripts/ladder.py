@@ -33,7 +33,7 @@ CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "flowkit"
 LADDER = CONFIG / "ladder.md"
 MARKER = "<!-- flowkit-ladder -->"
 
-KINDS = ["planning", "investigation", "implementation", "review", "docs", "config"]
+KINDS = ["planning", "investigation", "implementation", "review", "docs", "config", "coordinator"]  # the last: a coordinator's own row
 EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 DEFAULTS = {
     "full": {
@@ -51,6 +51,7 @@ DEFAULTS = {
         "review": "sonnet/xhigh",
         "docs": "sonnet/high",
         "config": "sonnet/high",
+        "coordinator": "sonnet/high",  # without the row a coordinator runs on planning's, as with the full table
     },
 }
 FULL_PLANS = {"max", "team", "enterprise"}

@@ -296,6 +296,16 @@ class Launch(Case):
         self.assertEqual(self.was_started()["args"][-2:], ["--append-system-prompt-file", str(mine)], "an empty one too: no orders")
         self.assertEqual((mine.read_text(), copy.exists()), ("", False))
 
+    def test_a_coordinator_takes_the_coordinator_row_where_the_table_has_one(self):
+        self.ladder.write_text(TABLE.replace("| config | haiku | low |", "| config | haiku | low |\n| coordinator | sonnet | high |"))
+        code, out, err = self.dry("coord")
+        self.assertEqual((code, shlex.split(out)[:5]), (0, ["claude", "--model", "sonnet", "--effort", "high"]))
+        self.assertEqual(err.splitlines()[0], f"flowkit-launch: a coordinator → sonnet/high ({self.ladder}) in {self.repo}")
+        self.assertEqual(shlex.split(self.dry("plan")[1]), PLANNING, "planning keeps its own")
+        # a command of the user's is asked for the rung of planning, as before
+        self.conf.write_text("rung_cmd=echo $FLOWKIT_KIND-model/low\n")
+        self.assertEqual(shlex.split(self.dry("coord")[1])[:3], ["claude", "--model", "planning-model"])
+
     def test_a_coordinator_taken_up_again_keeps_its_model(self):
         self.ladder.write_text(TABLE)
         asked = self.tmp / "asked"

@@ -42,6 +42,15 @@ class Ladder(unittest.TestCase):
         self.plan("")
         self.assertIn("plan: unknown", self.run_("plan").stdout)
 
+    def test_the_light_table_alone_gives_a_coordinator_a_row_of_its_own(self):
+        self.assertNotIn("coordinator", self.run_("plan").stdout)
+        self.plan("pro")
+        self.assertIn("coordinator: sonnet/high", self.run_("plan").stdout)
+        self.run_("write")
+        self.assertIn("coordinator: sonnet/high", self.run_("show").stdout)
+        self.run_("write", "coordinator=opus/high")
+        self.assertIn("| coordinator | opus | high |", self.file.read_text())
+
     def test_diff_writes_nothing_and_write_does(self):
         self.assertIn("+| planning | opus | xhigh |", self.run_("diff").stdout)
         self.assertFalse(self.file.exists())
