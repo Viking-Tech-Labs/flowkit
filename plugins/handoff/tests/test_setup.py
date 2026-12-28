@@ -532,6 +532,70 @@ class Setup(Home):
         self.assertEqual([self.item(answer, name)["change"] for name in ("git_push", "remote_control", "autoclose", "autoretry")],
                          ["write", None, None, "write"], "autoclose was written, and somebody took it out")
 
+    def test_a_call_that_was_cut_off_before_it_could_say_so_wrote_all_the_same(self):
+        """The lines are written before the plugins are asked for, which can take minutes, and each is only then noted as
+        written: what a call that broke off in between left has to stay known as flowkit's."""
+        self.plan("pro")
+        self.ask("apply")
+        record = self.record()
+        fake_claude.write(self.config / "setup.json", {**record, "changes": [
+            {**{k: c[k] for k in ("name", "path", "before", "after")}, "done": False} for c in record["changes"]]})
+        answer = self.ask("apply")
+        self.assertEqual((answer["state"], self.changed(answer)), ("new", {"git_push": "write"}), "the answer alone is written once more")
+        as_it_was = lambda rec: {c["name"]: {k: c.get(k) for k in ("before", "after", "done", "sha256")} for c in rec["changes"]}
+        self.assertEqual(as_it_was(self.record()), as_it_was(record))
+        self.assertEqual(self.ask("apply", "--chain-end", "merge")["refused"], "settled")
+
+    # after a removal
+
+    def taken_back(self, conf, **record):
+        """Somebody who took flowkit out: the record is a mark, their tasks are still there, and so are lines of their own."""
+        fake_claude.write(self.config / "setup.json", {"version": 1, "person": "new", "changes": [], **record})
+        (self.claude / "stories").mkdir(exist_ok=True)
+        (self.claude / "stories" / "billing.md").write_text("# billing\n")
+        self.conf.write_text(conf)
+
+    def test_the_answer_goes_over_a_line_that_a_removal_left(self):
+        mine = "# mine\ngit_push=on\nchain_end=merge\nremote_control=on\nremind=on\n"
+        rest = f"# mine\nremote_control=on\nremind=on\n{NOTE}\n"
+        for args, line, lines in (((), "git_push=off", {"git_push": "off", "remote_control": "on"}),
+                                  (("--chain-end", "draft-mr"), "chain_end=draft-mr", {"git_push": "on", "remote_control": "on"})):
+            self.taken_back(mine)
+            name = line.partition("=")[0]
+            report = self.ask("report", *args)
+            self.assertEqual((report["state"], self.item(report, name)["change"]), ("new", "write"))
+            answer = self.ask("apply", *args)
+            self.assertEqual((self.item(answer, name)["done"], answer["lines"], answer["chainEnd"]), (True, lines, args[-1] if args else "branch"))
+            self.assertEqual(self.conf.read_text(), f"{rest}{line}\n{OURS}", "the app says what they answered, and an old line said another thing")
+            self.assertEqual(self.item(answer, "remote_control")["why"], "yours", "no answer was asked for: it holds again")
+            self.assertEqual(self.ask("report", "--chain-end", "merge")["refused"], "settled")
+
+    def test_an_answer_that_an_old_line_says_already_is_written_all_the_same(self):
+        self.taken_back("chain_end=merge\ngit_push=no\n")
+        answer = self.ask("apply")
+        self.assertEqual((self.item(answer, "git_push")["done"], self.conf.read_text()), (True, f"{NOTE}\ngit_push=off\nremote_control=off\n{OURS}"),
+                         "else the next answer would be taken, and a slip of the pen would keep pushing off")
+
+    def test_after_a_removal_that_broke_off_what_is_gone_was_never_written(self):
+        self.ask("apply")
+        changes = self.record()["changes"]
+        for left, state, change in (([], "new", "write"), (["git_push=off"], "flowkit", None)):
+            self.taken_back("".join(f"{line}\n" for line in left), removing=True, changes=changes)
+            self.loaded.unlink(missing_ok=True)
+            self.plist.unlink(missing_ok=True)
+            for name in ("board", "coordinate", "ladder"):
+                fake_claude.main(self.tmp, ["plugin", "uninstall", f"{name}@flowkit", "--scope", "user", "--json"])
+            for path in (*self.bin.iterdir(), self.config / "ladder.md", self.claude / "settings.json"):
+                path.unlink()
+            report = self.ask("report")
+            self.assertEqual((report["state"], self.item(report, "git_push")["change"]), (state, change), left)
+            self.assertEqual(self.ask("report", "--chain-end", "merge")["refused"], "settled" if left else None)
+            answer = self.ask("apply")
+            self.assertEqual((answer["result"], answer["lines"], self.changed(answer).get("autoclose")),
+                             ("applied", {"git_push": "off", "remote_control": "off"}, "write"))
+            self.assertEqual(("removing" in self.record(), {c["done"] for c in self.record()["changes"]}), (False, {True}))
+            self.assertEqual(self.ask("apply")["result"], "unchanged")
+
     # who may call
 
     def test_what_refuses_a_call(self):

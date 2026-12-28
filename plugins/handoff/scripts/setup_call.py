@@ -42,6 +42,7 @@ KEYS = ("result", "exit", "refused", "text", "version", "state", "folder", "chai
 ITEM = ("name", "kind", "path", "today", "wanted", "change", "why", "text", "before", "done", "error", "session")
 NEEDED = ("handoff", "board", "ladder", "coordinate")  # what everybody gets, in the order it is installed
 FULL = ("max", "team", "enterprise")  # the plans whose table of models is the ladder plugin's full one
+ANSWER = ("git_push", "chain_end")  # the lines that say what a finished task leaves behind: the person's answer is one of them
 MADE = ("models", "slots", "timer")  # a file of its own each: the record tells one that is as it was written by its digest
 RECORD = handoff.CONFIG / "setup.json"
 LOCK = handoff.CONFIG / "setup.lock"  # beside what is written: one for the computer, whichever config folder a call works for
@@ -176,7 +177,7 @@ def plan():
 def recorded():
     """What the calls before this one wrote: `person`, what they were at the first one that changed something (`new`, or `yours`
     for somebody who had a flowkit of their own), and each change with the value before. `done` says that it was written: one that is
-    not may never have been."""
+    not may never have been. `removing` stands there while remove() takes it all back, and for as long as something is left of it."""
     record = read(RECORD)
     if record.get("person") not in ("new", "yours") or not isinstance(record.get("changes"), list):
         return {"version": 1, "person": None, "changes": []}
@@ -193,6 +194,24 @@ def as_written(record, name, path):
     return change if change and change.get("sha256") and change["sha256"] == digest(path) else None
 
 
+def standing(name, path):
+    """What stands there now of a thing the record names, None for nothing."""
+    if path == str(handoff.SETTINGS_FILE):
+        return handoff.setting(name, "") or None
+    if name in ("models", "slots"):
+        return "there" if Path(path).is_file() else None
+    known = {"statusline": status_line, "commands": lambda: commands(None), "timer": timer}.get(name)
+    return known() if known else installed(Path(path)).get(name) and "there"
+
+
+def taken_up(record):
+    """The record as a setup reads it. Where a removal broke off, what is gone counts as never written: it is written anew, and
+    is nothing the person took out."""
+    if not record.get("removing"):
+        return record
+    return {"version": 1, "person": record["person"], "changes": [c for c in record["changes"] if standing(c["name"], c["path"]) is not None]}
+
+
 def note(record, item, before, **fields):
     """An item's line in the record, the file written anew. The value before is the one the first call found, None for none."""
     change = noted(record, item["name"], item["path"])
@@ -200,7 +219,17 @@ def note(record, item, before, **fields):
         change = {"name": item["name"], "path": item["path"], "before": before, "after": item["wanted"], "done": False}
         record["changes"].append(change)
     change.update(fields)
+    keep(record)
+
+
+def keep(record):
     handoff.in_one_step(RECORD, (json.dumps(record, indent=2, ensure_ascii=False) + "\n").encode())
+
+
+def written(record, item):
+    """An item's line in the record, once what stands there is what was to be written."""
+    note(record, item, None, done=True, after=item["today"], at=int(time.time()),
+         **({"sha256": digest(item["path"])} if item["name"] in MADE else {}))
 
 
 def whose(record, places):
@@ -298,9 +327,9 @@ def survey(asked, who=None):
     """Everything the setup looks at, as it is now: {"state", "chainEnd", "plan", "record", "settled", "items", "raw"}. `asked` is
     the answer handed in, what a finished task leaves behind; `who` the plan where it is known already. `raw` has what stands in
     the file for each item, None for nothing: what holds without a line is the item's `today`."""
-    record, places = recorded(), folders()
+    record, places = taken_up(recorded()), folders()
     state, items, raw, conf = whose(record, places), [], {}, handoff.SETTINGS_FILE
-    wrote = next((c for c in (noted(record, name, conf) for name in ("git_push", "chain_end")) if c and c.get("done")), None)
+    wrote = next((c for c in (noted(record, name, conf) for name in ANSWER) if c and c.get("done")), None)
     settled = state == "yours" or wrote is not None
     end, who, versions = asked or "branch", who or plan(), newest(places)
 
@@ -314,10 +343,11 @@ def survey(asked, who=None):
     def setting(name, path, there, today, wanted, text=None):
         """Written where nothing is there and nobody took it out, and anew where the file is as it was written and the plan is
         another one now. `wanted` None: it cannot be told yet, which is no reason to be content. The person's answer is written
-        also where it is what holds without a line: a later call has to find it."""
-        written = noted(record, name, path)
-        open_ = there is None and not (written and written.get("done"))
-        same = today == wanted is not None and not (name == "chain_end" and open_)
+        also where it is what holds already, since a later call has to find it, and while nothing else is written over a line of
+        theirs: a removal left it, and they were asked anew."""
+        done = (noted(record, name, path) or {}).get("done")
+        open_ = not done and (there is None or name in ANSWER and state == "new")
+        same = today == wanted is not None and not (name in ANSWER and open_)
         ours = state != "yours" and (open_ or as_written(record, name, path))
         add(name, "setting", path, there, today, wanted, "write" if ours and not same else None, None if same else "yours", text)
 
@@ -365,10 +395,12 @@ def survey(asked, who=None):
             "items": items, "raw": raw}
 
 
-def write_lines(items):
-    """The lines of handoff.conf, all in one step: a launch at that moment reads none of them or all."""
+def write_lines(items, state):
+    """The lines of handoff.conf, all in one step: a launch at that moment reads none of them or all. For somebody `new` the
+    answer takes the place of both lines a removal may have left: an old `chain_end` would hold again once pushing is on."""
     file = handoff.SETTINGS_FILE
     lines = file.read_text(encoding="utf-8", errors="surrogateescape").splitlines() if file.is_file() else []
+    lines = [line for line in lines if state != "new" or line.partition("=")[0].strip() not in ANSWER]
     lines += [*([] if NOTE in lines else [NOTE]), *(f"{item['name']}={item['wanted']}" for item in items)]
     handoff.in_one_step(file, ("\n".join(lines) + "\n").encode("utf-8", "surrogateescape"))
 
@@ -435,6 +467,10 @@ def apply(asked, who, say):
         if item["name"] == "handoff" and item["path"] in silent:
             item.update(change="update", why=None)
     todo, record = [item for item in look["items"] if item["change"]], look["record"]
+    for item in look["items"]:
+        change = noted(record, item["name"], item["path"])
+        if change and not change.get("done") and item["why"] == "same":  # a call that was cut off wrote it, and could not say so
+            written(record, item)
     if not todo:
         return "unchanged", 0, None, look
     record.update(person=record["person"] or ("yours" if look["state"] == "yours" else "new"))
@@ -442,7 +478,7 @@ def apply(asked, who, say):
     for item, key in zip(todo, keys):
         note(record, item, look["raw"][key])
     lines = [item for item in todo if item["path"] == str(handoff.SETTINGS_FILE)]
-    errors = dict.fromkeys(((item["name"], item["path"]) for item in lines), tried(write_lines, lines) if lines else "")
+    errors = dict.fromkeys(((item["name"], item["path"]) for item in lines), tried(write_lines, lines, look["state"]) if lines else "")
     for item, key in zip(todo, keys):
         if key[0] == "handoff" and key[1] in silent:
             errors[key] = silent[key[1]]
@@ -454,8 +490,7 @@ def apply(asked, who, say):
         item.update(before=item["today"], today=after.get(key))
         item["done"] = not errors[key] and item["today"] is not None and item["today"] == (item["wanted"] or item["today"])
         if item["done"]:
-            note(record, item, None, done=True, after=item["today"], at=int(time.time()),
-                 **({"sha256": digest(item["path"])} if item["name"] in MADE else {}))
+            written(record, item)
         else:
             item["error"] = errors[key] or f"it reads {item['today'] or 'nothing'} afterwards"
             failed.append(item["name"])
