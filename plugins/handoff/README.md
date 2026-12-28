@@ -214,7 +214,8 @@ is unsaved in it stops nothing:
   <branch>`.
 - **What takes it away.** The next start with a copy in that project, with the branch: once the task is
   finished (`Next: none`), its work is in the commit your folder is on, nothing in the copy is uncommitted, no
-  session is in it and nobody started there within the hour. Else you do: `git worktree remove <folder>`, `git
+  session is in it and nobody started there within the hour. What git ignores in the copy (installed packages,
+  a build's output, a local database) goes with it. Else you do: `git worktree remove <folder>`, `git
   branch -D <branch>`. A launch that is refused takes back the copy it made.
 - **Without the option** a launch into a story's own copy is one, and so is a story that a coordinator starts
   while you have no orders of your own for one (flowkit's tell it that each task has a copy), unless the story

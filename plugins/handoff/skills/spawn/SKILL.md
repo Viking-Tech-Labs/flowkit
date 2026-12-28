@@ -47,8 +47,10 @@ file:
    the close's "Command-first"): the prompt is that one line, nothing after it, since every word
    after the command reaches it as arguments; `save-prompt` refuses more lines and adds no
    `Report-to:` (it says so on stderr). The brief, with any `Report-to:`, goes into the `Brief:`
-   line of the repo's pick-up block, where `flowkit-spawn` tells the new session to read it; the
-   one-line rule above does not apply.
+   line of the story's pick-up block, where `flowkit-spawn` tells the new session to read it: the
+   one kept beside the story (`~/.claude/stories/<slug>.pickup.md`, written through `handoff.py
+   pickup <slug>`) where that file is there, else the repo's pick-up doc; the one-line rule above
+   does not apply.
 2. **Launch**, absolute paths, no `cd`:
    ```sh
    "${CLAUDE_PLUGIN_ROOT}/bin/flowkit-spawn" --repo <repo> --name <name> [--single | --copy | --in-place] \
