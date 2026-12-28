@@ -1064,6 +1064,14 @@ class Launching(Case):
         entry = self.b.register(SID, "tmux", "%7", "its tab's", pid=os.getpid())
         self.assertEqual((entry["story"], self.record()), ("st", None), "back: anyone types again")
 
+    def test_a_session_taken_up_after_a_reboot_is_flowkits_again_though_its_entry_went_and_nobody_else_in_its_pane_is(self):
+        for ours, sid, entry, story, launched in ((True, SID, {}, "st", True), (False, SID, {}, "st", None), (True, "another", {}, "its tab's", None),
+                                                  (False, SID, {"launched": True, "pid": 1}, "st", True)):
+            self.b.keep(lambda doc: (doc["places"].clear(), doc["sessions"].clear(), doc["sessions"].update({SID: entry} if entry else {})))
+            self.t.typed("%7", "st-s2", "resumed '/j'", self.asked(restart=SID, ours=ours))
+            got = self.b.register(sid, "tmux", "%7", "its tab's", pid=os.getpid())
+            self.assertEqual((got["story"], got.get("launched"), self.record()), (story, launched, None), (ours, sid, entry))
+
     def test_a_restart_asks_what_runs_in_front_of_the_pane_and_leaves_copy_mode(self):
         (self.tmp / "story").write_text("4242\n")
         self.stub("ps", f'echo "ps $*" >> {self.tmp}/calls; cat {self.tmp}/ps\n')

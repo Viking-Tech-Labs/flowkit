@@ -226,6 +226,38 @@ def home_of(row, path, tail):
     return ""
 
 
+def own_words(argv):
+    """The words behind Claude Code's program on a command line."""
+    words = argv[1:]
+    if os.path.basename(argv[0]) in ("node", "bun"):  # an npm install: the script stands before the flags
+        words = words[next((n for n, word in enumerate(words) if not word.startswith("-")), len(words)) + 1:]
+    return words
+
+
+def taken_up(row, words, hand=False):
+    """(its transcript, its folder, the flags, the names of the lost ones) that the session `row`, started with `words`, is resumed
+    with; `hand`: somebody started it by hand, and handoff.conf takes nothing from it. Raises Refused with the first thing in the way."""
+    path = capacity.transcript_path(row["sessionId"])
+    if path is None:
+        raise Refused("it has no transcript yet: there is nothing to resume")
+    tail = handoff.transcript_tail(path)
+    folder = home_of(row, path, tail)
+    if not folder:
+        raise Refused("the folder its transcript is filed under is not known: a resume would not find it")
+    if not os.path.isdir(folder):
+        raise Refused(f"its folder is gone: {folder}")
+    mode = next((r["permissionMode"] for r in reversed(tail) if isinstance(r.get("permissionMode"), str)), "")
+    flags, lost = kept_flags(words, mode)
+    gone = files_gone(flags, folder)
+    if gone:
+        raise Refused(f"a file its command line names is gone: {gone}")
+    try:
+        hand or backend.settled(flags, {})  # what handoff.conf takes from it is put in when it starts again: said now where it cannot be
+    except ValueError as e:
+        raise Refused(str(e))
+    return path, folder, flags, lost
+
+
 def facts(row, opts, by, t=None):
     """All a restart needs of the running session `row`, read and nothing changed, as its job keeps it (docs/extending.md has
     what is public of it). `opts` is the call's --model and --effort, `by` who calls (asker()). Raises Refused with the first thing in the way."""
@@ -250,30 +282,11 @@ def facts(row, opts, by, t=None):
     if ran is None:
         raise Refused("its command line or its environment cannot be read, so what it was started with would be lost")
     _, argv, env = ran
-    words = argv[1:]
-    if os.path.basename(argv[0]) in ("node", "bun"):  # an npm install: the script stands before the flags
-        words = words[next((n for n, word in enumerate(words) if not word.startswith("-")), len(words)) + 1:]
-    path = capacity.transcript_path(sid)
-    if path is None:
-        raise Refused("it has no transcript yet: there is nothing to resume")
-    tail = handoff.transcript_tail(path)
-    folder = home_of(row, path, tail)
-    if not folder:
-        raise Refused("the folder its transcript is filed under is not known: a resume would not find it")
-    if not os.path.isdir(folder):
-        raise Refused(f"its folder is gone: {folder}")
+    words = own_words(argv)
+    path, folder, flags, lost = taken_up(row, words)
     given = parsed(words)
     if any(name == "--print" for name, *_ in given):
         raise Refused("it was started with --print: it has no prompt of its own")
-    mode = next((r["permissionMode"] for r in reversed(tail) if isinstance(r.get("permissionMode"), str)), "")
-    flags, lost = kept_flags(words, mode)
-    gone = files_gone(flags, folder)
-    if gone:
-        raise Refused(f"a file its command line names is gone: {gone}")
-    try:
-        backend.settled(flags, {})  # what handoff.conf takes from it is put in when it starts again: said now where it cannot be
-    except ValueError as e:
-        raise Refused(str(e))
     program = shutil.which("claude", path=env.get("PATH", ""))
     if not program:
         raise Refused("there is no `claude` on its own PATH")
@@ -287,9 +300,7 @@ def facts(row, opts, by, t=None):
     entry = backend.kept()["sessions"].get(sid) or {}
     login = env.get("CLAUDE_CONFIG_DIR") or None
     account = handoff.identity(login)
-    if login and handoff.setting("restart_login", "session") == "folder" and \
-            os.path.realpath(os.path.expanduser(login)) == os.path.realpath(handoff.HOME / ".claude"):
-        login = None
+    login = login_again(login)
     seen = {"session": sid, "name": row.get("name") or None, "status": row.get("status"), "model": model, "effort": effort,
             "pane": found.id, "pid": pid, "process": started[pid], "shell": started[shell],
             "tmux": at.home(found), "folder": folder, "program": program, "flags": flags, "login": login, "account": account,
@@ -299,6 +310,14 @@ def facts(row, opts, by, t=None):
             "named": row.get("nameSource") == "user" or any(name == "--name" for name, *_ in given),
             "remote": bool(row.get("bridgeSessionId")) or any(name == "--remote-control" for name, *_ in given)}
     return {**seen, **costs(row, seen, lost, t)}
+
+
+def login_again(login):
+    """The CLAUDE_CONFIG_DIR a session that ran on `login` is taken up again on: the same, but none for ~/.claude under
+    `restart_login=folder`."""
+    folder = login and handoff.setting("restart_login", "session") == "folder" and \
+        os.path.realpath(os.path.expanduser(login)) == os.path.realpath(handoff.HOME / ".claude")
+    return None if folder else login
 
 
 def costs(row, seen, lost, t):
@@ -475,8 +494,8 @@ def called(job):
 
 
 def bring_back(job, then="tries again"):
-    """The words that say how a session that did not come back is brought back."""
-    return f"`flowkit-session restart {job['session']}` {then}"
+    """The words that say how a session that did not come back is brought back: by a restore's own command where it was one's."""
+    return f"`{job.get('boot') or 'flowkit-session restart ' + job['session']}` {then}"
 
 
 def command(row, opts):
@@ -819,15 +838,15 @@ def first_message(job, missed=""):
         "With nothing under way, say so in one line and end your turn."])
 
 
-def listed(job):
-    """Types the line that takes the session up again into its pane, once the pane's own shell is in front, and waits for the
+def listed(job, looks=LISTED):
+    """Types the line that takes the session up again into its pane, once the pane's own shell is in front, and waits `looks` for the
     session: (its row, "") once it runs there, else (None, why not and what brings it back). `ran` in the job says that the line ran."""
     tmux, pane, sid, own = backend.TMUX, job["pane"], job["session"], job["claim"]
     launch = backend.Launch(story=own["story"], adhoc=own["adhoc"], name=job["name"] or sid[:8], workspace=own["workspace"], role=own["role"],
-                            restart=sid, cwd=job["folder"].replace("'", "'\\''"),
+                            restart=sid, ours=bool(own.get("launched")), cwd=job["folder"].replace("'", "'\\''"),
                             program=f"{shlex.quote(sys.executable)} {shlex.quote(str(Path(handoff.__file__).resolve()))}")
     token, at, bare, why = None, 0, 0, SILENT
-    for look in range(LISTED):
+    for look in range(looks):
         if look:
             time.sleep(LOOK)
         try:
@@ -860,33 +879,51 @@ def listed(job):
     job["ran"] = True
     asks = dialog(pane)
     return None, f'it waits at a start-up dialog in its pane, "{asks}": answer it there, and it goes on by itself' if asks else \
-        f"its claude runs and is not listed after {LISTED} seconds: look at its pane"
+        f"its claude runs and is not listed after {looks} seconds: look at its pane"
+
+
+def runs_again(job):
+    """Whether a process has a job's conversation already: one that Claude Code files under it, but for the file its old process
+    left behind, or a `claude` that starts with its id."""
+    sid = job["session"]
+    return any(row["sessionId"] == sid and row["pid"] != job["pid"] for row in handoff.sessions()) or \
+        any(sid in words.split() and "claude" in map(os.path.basename, words.split()[:2]) for _, words in backend.processes().values())
 
 
 def resumed(path):
     """`handoff.py resumed <job>`, the line listed() types: this process, started by the pane's own shell, becomes the session's
     `claude`, on the login of the job and with no account or provider that the session's process did not have. Returns 1, the
-    reason said in the pane, where nothing could be started."""
+    reason said in the pane, where nothing could be started. A restore's job (`boot`, restore.py) is of a session nobody was asked
+    about: it goes on with no other account than it had, and one started by hand (`hand`) as it was started."""
     job = handoff.refused_read(Path(path))
     if not job:
         print(f"flowkit: nothing was started, the restart's job is gone: {path}", file=sys.stderr)
         return 1
     for name in [name for name in os.environ if ACCOUNT.fullmatch(name) and name not in job["variables"]]:
         del os.environ[name]
+    lacks = [name for name in job["variables"] if job.get("boot") and not os.environ.get(name)]
+    if lacks:
+        print(f"flowkit: nothing was started: the session ran with {', '.join(lacks)}, which this shell does not have. With it set, "
+              f"`claude --resume {job['session']}` takes the session up again", file=sys.stderr)
+        return 1
     os.environ.pop("CLAUDE_CODE_EFFORT_LEVEL", None)  # it would win over --effort
     os.environ.pop("CLAUDE_CONFIG_DIR", None)
     if job["login"]:
         os.environ["CLAUDE_CONFIG_DIR"] = job["login"]
     try:
-        own, flags = backend.settled(job["flags"], {})
+        own, flags = ({}, job["flags"]) if job.get("hand") else backend.settled(job["flags"], {})
     except ValueError as e:
         print(f"flowkit: nothing was started: {e}", file=sys.stderr)
         return 1
-    line = [job["program"], "--resume", job["session"], job["message"], *flags, *(["--settings", backend.compactly(own)] if own else []),
-            "--model", job["model"]]
+    line = [job["program"], "--resume", job["session"], *([job["message"]] if job["message"] else []), *flags,
+            *(["--settings", backend.compactly(own)] if own else [])]
+    line += ["--model", job["model"]] if job["model"] else []
     line += ["--effort", job["effort"]] if job["effort"] else []
     line += ["--name", job["name"]] if job["name"] and job["named"] else []
     line += ["--remote-control"] if job["remote"] and not backend.off("remote_control") else []  # last: a word behind it would be its name
+    if job.get("boot") and runs_again(job):  # a line of a run that broke off ran late, or the user was first
+        print("flowkit: nothing was started: the session runs again already", file=sys.stderr)
+        return 1
     try:
         backend.become(line, job["folder"])
     except OSError as e:

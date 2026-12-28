@@ -604,13 +604,14 @@ class Launch(types.SimpleNamespace):
     `workspace`: the one the session and the story's reporter are filed under, "" when nothing
     named one; `role`: the session's own there (coordinator), never the reporter's; `program`:
     what is started in a terminal's place, `claude` unless a driver is being
-    tried; `restart`: the id of the session taken up again there; `unlock`: called, when given,
+    tried; `restart`: the id of the session taken up again there, `ours` where flowkit had started
+    that one; `unlock`: called, when given,
     once every place is made and every line typed: the
     launcher's lock on the story goes before the wait for the sessions."""
     args = reporter = reporter_args = place = target = workspace = role = restart = ""
     program = "claude"
     unlock = None
-    adhoc = fresh = False
+    adhoc = fresh = ours = False
     rc = True
 
 
@@ -651,7 +652,8 @@ def kept():
     entry is what is known of a place that has no session yet: `story`, `adhoc`, `born` (when the
     launch was typed) and `workspace` (where one was named) from the launch into it, `parked`
     (when a start-up dialog was first seen there), and the launch's claim: `name` (the session it
-    starts there), `by` (the launcher's pid) and `restart` (the id of the session restarted there)."""
+    starts there), `by` (the launcher's pid) and `restart` (the id of the session restarted there), with `launched` where
+    flowkit had started that one and its own entry may be gone (launched())."""
     try:
         doc = json.loads(STATE.read_text())
     except (OSError, ValueError):
@@ -731,6 +733,7 @@ def register(sid, backend, place, story="", adhoc=False, pid=None, inside=(), wo
         entry = entries[sid] = {**was, **before, "backend": backend, "place": place, "story": story, "adhoc": adhoc,
                                 "pid": pid, "at": int(now), **({} if config is False else {"config": config})}
         record = doc["places"].pop(f"{backend} {place}", None) or {}
+        record = record if record.get("restart") in (None, sid) else {}  # of a session that did not come back: nobody else's
         tags = {"workspace": workspace, "role": role}
         if "story" in record:
             entry.update(story=record["story"] or "", adhoc=bool(record.get("adhoc")), born=record.get("born"))
@@ -741,7 +744,7 @@ def register(sid, backend, place, story="", adhoc=False, pid=None, inside=(), wo
         for key, value in tags.items():
             if value and (key not in entry or not stays and told[key]):
                 entry[key] = value
-        ours = ours or (bool(before.get("launched")) if same or record.get("restart") else "story" in record)
+        ours = ours or (bool(before.get("launched") or record.get("launched")) if same or record.get("restart") else "story" in record)
         entry.pop("launched", None)
         entry.update({"launched": True} if ours else {})
         sole(entries, sid, {**was, **before})
@@ -810,7 +813,7 @@ def launching(name):
                  if record.get("name") == name and claimed(record)), "")
 
 
-def launched(backend, place, story, adhoc=False, name="", workspace="", role="", restart=""):
+def launched(backend, place, story, adhoc=False, name="", workspace="", role="", restart="", ours=False):
     """A launch into a place, written before its session runs: what the place was opened for and
     when, under which workspace where one was named, with which role where the launch gives one,
     and for whom (`name`, the session, which
@@ -818,7 +821,9 @@ def launched(backend, place, story, adhoc=False, name="", workspace="", role="",
     place, a start-up dialog seen for its last session too. False, with nothing written, when
     another launch's claim holds the place: compared and set under the file's lock, so of two
     launches that found one pane idle one gets it. `restart`, the id of the session restarted there,
-    goes into the claim, and takes over one left for the same session by a process that is gone. A
+    goes into the claim, and takes over one left for the same session by a process that is gone; `ours`
+    says that flowkit had started that session: after a restart of the computer the panes' ids come round
+    again, and another session that registered at its old one has taken its entry away. A
     background launch's record is its claim alone and goes once that holds no more. A file that
     cannot be written stops no launch."""
     won = []
@@ -833,7 +838,8 @@ def launched(backend, place, story, adhoc=False, name="", workspace="", role="",
                 del doc["places"][other]
         doc["places"][key] = {"story": "" if adhoc else story, "adhoc": bool(adhoc), "born": int(time.time()),
                               **({"workspace": workspace} if workspace else {}), **({"role": role} if role else {}),
-                              **({"name": name, "by": os.getpid()} if name else {}), **({"restart": restart} if restart else {})}
+                              **({"name": name, "by": os.getpid()} if name else {}), **({"restart": restart} if restart else {}),
+                              **({"launched": True} if restart and ours else {})}
         won.append(key)
     try:
         keep(change)
@@ -1370,6 +1376,22 @@ class Tmux(Backend):
             raise Refused("nowhere", "no tmux session to open a tab in")
         return self.ask("new-window", "-d", "-a", "-t", within(sess, "{end}"), "-n", name, "-c", cwd, "-P", "-F", "#{pane_id}")
 
+    def stand(self, sess, env):
+        """The tmux session `sess`, made where it is not there, by a restore: the server starts with it, and with `env`, where none runs.
+        Its FIRST option makes a launch into it wait (absent()) until the restore is over (restored()) or the server has settled."""
+        if tmux("has-session", "-t", only(sess)).returncode:
+            made = tmux("new-session", "-d", "-s", sess, ";", "set-option", "-t", only(sess), FIRST, "1", env=env)
+            if made.returncode:
+                raise Refused("failed", made.stderr.strip() or "tmux new-session failed")
+
+    def restores(self):
+        """Whether the user's tmux.conf has tmux-continuum bring its own save back at a server's start."""
+        return tmux("show-options", "-gqv", "@continuum-restore").stdout.strip() == "on"
+
+    def restored(self):
+        """Says on the server that its restore is over: launches wait no more."""
+        tmux("set-option", "-g", RESTORED, str(int(time.time())))
+
     def marked(self, place):
         """What the tab a pane sits in was opened for, as the launch marked it: (story, adhoc). The
         mark is the tab's place in the layout, which plan() reads to find a story's tabs. What a
@@ -1598,6 +1620,22 @@ class Tmux(Backend):
                  " #{pane_index} #{s/^[^a-zA-Z0-9]+//:pane_title}#{?#{@flowkit_state}, · #{?#{==:#{@flowkit_state},waiting},"
                  "#[reverse] NEEDS YOU #[noreverse],#{@flowkit_state}},} ")
 
+    def opened(self, plan, launch):
+        """(the window, its one pane) of the new tab a plan names, marked as the story's."""
+        # after the last tab, wherever tmux finds it then: an index counted here is one two stories can both take
+        win = (plan.make and self.make(plan, launch)) or self.ask(
+            "new-window", "-d", "-a", "-t", within(plan.sess, "{end}"), "-n", plan.tab, "-c", launch.cwd, "-P", "-F", "#{window_id}")
+        self.mark(win, plan, launch)
+        return win, self.ask("list-panes", "-t", win, "-F", "#{pane_id}").splitlines()[0]
+
+    def reopened(self, launch):
+        """A new pane, nothing typed into it, for a session that ran before a restart of the computer: where its launch would
+        get one, in the story's tab or the one of the one-offs, or in a tab of its own (tab()) for one of no group."""
+        if not launch.story:
+            return self.tab(launch.target.partition("/")[2], launch.name, launch.cwd)
+        plan = self.plan(launch)
+        return self.opened(plan, launch)[1] if plan.tab else self.split(plan.win, launch.cwd)
+
     def open(self, launch, plan, say=None, again=None, dialog=None):
         """Makes the panes the plan names and types the reporter's line and the session's into
         them, then waits for each in turn. A pane is this launch's from the moment it is made or
@@ -1607,11 +1645,7 @@ class Tmux(Backend):
         to answer for, and the story's next launch starts a reporter."""
         pane, win, reporter, created = plan.pane, plan.win, "", 0
         if plan.tab:
-            # after the last tab, wherever tmux finds it then: an index counted here is one two stories can both take
-            win = (plan.make and self.make(plan, launch)) or self.ask(
-                "new-window", "-d", "-a", "-t", within(plan.sess, "{end}"), "-n", plan.tab, "-c", launch.cwd, "-P", "-F", "#{window_id}")
-            self.mark(win, plan, launch)
-            pane = self.ask("list-panes", "-t", win, "-F", "#{pane_id}").splitlines()[0]
+            win, pane = self.opened(plan, launch)
             if plan.reporter:
                 reporter, pane = pane, self.split(win, launch.cwd)
             created = 1
@@ -1665,7 +1699,8 @@ class Tmux(Backend):
         the line ran, and a launcher that removes it first has taken the line back for good. The
         stamp in the pane is for a tick of 0.15.0, which reads the launch from there; what an
         older tick kept of the pane's last session goes with it."""
-        launched(self.name, pane, launch.story, launch.adhoc, name, launch.workspace, launch.role if name == launch.name else "", launch.restart)
+        launched(self.name, pane, launch.story, launch.adhoc, name, launch.workspace, launch.role if name == launch.name else "", launch.restart,
+                 launch.ours)
         tokens = STATE.parent / "typed"
         tokens.mkdir(parents=True, exist_ok=True)
         for old in tokens.iterdir():  # of a line that never ran: it starts nothing later either
