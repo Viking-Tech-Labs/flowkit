@@ -6439,6 +6439,7 @@ START = """flowkit-start: a session started by a program of yours, with no termi
                           [--confirm <model>/<effort>] [--dry-run]
   flowkit-start todo-walk --name <its name> (--at <task> | --end)
   flowkit-start setup report|apply [--chain-end branch|draft-mr|mr-ready|merge]
+  flowkit-start setup remove [--dry-run]
 
 workspaces  the list of workspaces.conf, `default` first: {"file": <the list's path>, "driver":
             <the launch driver>, "launchMode": <the permission mode new sessions start in:
@@ -6548,18 +6549,22 @@ todo-walk   the walkthrough of the To Do list (an app's Walk Me Through): a one-
             exit 16 (`gone`) unless the name is the one started last and it has not ended. Each
             line, a start's once it started or was queued, goes into ~/.claude/flowkit/todo-walk.jsonl,
             which the board reads (its `todoWalk`).
-setup       flowkit set up by a program, for the person who pressed its button; new, not yet
-            stable. report changes nothing: every plugin, setting and part the setup looks at, with
-            its file, today's value, the recommended one and what apply would do about it. apply
-            does that and answers with the same list as it is afterwards. A setting is written for
+setup       flowkit set up by a program, for the person who pressed its button, and taken out
+            again; new, not yet stable. report changes nothing: every plugin, setting and part the
+            setup looks at, with its file, today's value, the recommended one and what apply would
+            do about it. apply does that and answers with the same list as it is afterwards. A setting is written for
             somebody who has none, and once: what is there, and what they changed or took out
             since, stays. The plugins (of each config folder that has flowkit), the commands in
             ~/.local/bin and the timer are added or brought up to date. --chain-end is what a
-            finished task leaves behind; without it nothing is pushed. The answer has keys of its
-            own: docs/extending.md, "flowkit-start setup". Exit 0 done or nothing to do, 1 not all of
-            it (the same call again tries the rest) or another setup at work, 2 called wrongly or
-            with another --chain-end than the one that is settled, 17 apply from inside a Claude Code
-            session.
+            finished task leaves behind; without it nothing is pushed. remove takes out what apply
+            added, where it still stands as apply left it: the timer, the sessions flowkit started
+            and whatever would start one later, the settings, the commands and the plugins. What you
+            changed, a session you started yourself, your tasks' files and `handoff` itself stay, and
+            the list says why; the program that asked takes `handoff` out. remove --dry-run changes
+            nothing and answers that list. The answer has keys of its own: docs/extending.md,
+            "flowkit-start setup". Exit 0 done or nothing to do, 1 not all of it (the same call again
+            tries the rest) or another setup at work, 2 called wrongly or with another --chain-end
+            than the one that is settled, 17 apply or remove from inside a Claude Code session.
 
 <workspace> is `default` or a workspace of workspaces.conf. The folder is --repo, else the first
 folder the workspace lists. The rung is found as flowkit-launch finds it (rung_cmd= of

@@ -1956,7 +1956,9 @@ same call is needed again, and it is part of `handoff`):
   `apply` wrote, whichever config folder it worked for. The sessions and what waits are those of the
   folder this call works for: where `apply` ran for more than one, call it for each.
 - **A session that stays open** keeps the plugins it began with until it is started again. Their
-  files stay for it: Claude Code deletes those of an uninstalled plugin some days later.
+  files stay for it: Claude Code deletes those of an uninstalled plugin some days later. From then
+  on it runs none of their hooks: each one says `Plugin directory does not exist`, and the session
+  takes its prompts and tool calls as before (Claude Code 2.1.358).
 - **Set up by hand.** `/handoff:setup remove` takes away the timer, the commands and the tmux kit, and
   no setting. Where a program's `apply` added settings or plugins, its last line names this call.
 

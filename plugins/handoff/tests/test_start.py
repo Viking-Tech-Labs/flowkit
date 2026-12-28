@@ -207,6 +207,7 @@ class Workspaces(Case):
                      "flowkit-start discard (<name> [--story <slug>] | --story <slug>) [--why <text>]",
                      "flowkit-start todo-walk [<workspace>] [--repo <folder>] [--order <task>[,<task>…]]",
                      "flowkit-start todo-walk --name <its name> (--at <task> | --end)", "todo-walk: a walkthrough runs",
+                     "flowkit-start setup report|apply", "flowkit-start setup remove [--dry-run]", "remove takes out what apply",
                      *KEYS, *PLACE, *TMUX, *WAITING, *NEW, *DISCARD, "12  away", "13  the effort", "14  rung_cmd", "15  a launch hold",
                      "16  no session of that name waits", "17  tmux is not started from inside", "18  new --take"):
             self.assertIn(word, out)

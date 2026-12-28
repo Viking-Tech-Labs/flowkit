@@ -3473,6 +3473,26 @@ and only while you have not touched them.
 
 What it wrote, and what was there before, is in `~/.config/flowkit/setup.json`.
 
+**Taking it out again**, for a button like Remove Flowkit…. `flowkit-start setup remove --dry-run`
+lists what would go and what would stay, and changes nothing; `flowkit-start setup remove` does it.
+Run it from the app or from a terminal outside Claude Code, as the plugin's own `bin/flowkit-start`:
+the copy in `~/.local/bin` is one of the things that go. `/handoff:setup remove` prints the whole
+command.
+
+| Goes | Stays, and the list says why |
+|---|---|
+| the timer | a setting you changed after the setup, and every line of your own |
+| the sessions flowkit started, and whatever would start one later | a session you started yourself, and every conversation |
+| the settings and plugins the setup added | your tasks' files, the saved prompts, the list of your projects |
+| flowkit's commands in `~/.local/bin` | `handoff` and the marketplace, which you remove afterwards |
+
+Nothing in your projects is touched: branches and worktrees are as the sessions left them. After it,
+`claude plugin uninstall handoff@flowkit`, and `claude plugin marketplace remove flowkit` where no
+other plugin from it is left. If you set flowkit up by hand before the button, only what the button
+added goes. A session that was open keeps flowkit until you start it again. Some days later Claude
+Code deletes the files; from then on that session prints "hook failed" lines as it goes, and works
+on.
+
 ## Walk Me Through: `flowkit-start todo-walk`
 
 New in 0.39.0, and not yet stable: an app's Walk Me Through… on its To Do page. One press starts one
