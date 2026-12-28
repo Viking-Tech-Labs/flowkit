@@ -751,6 +751,17 @@ class Green(Watch):
         self.assertIn("\nFOR ME - Look at repo!12: auto-merge cancelled by a push.\nOPEN - auto-merge cancelled by a push; "
                       "repo!12#2 waits for the merge\n", bare(self.story()))
 
+    def test_a_request_gitlab_is_merging_is_waited_for_and_runs_its_on_green(self):
+        self.add("--mr", MR, "--until", "merged", "--on-green-run", "echo moved")
+        self.poll(T0 + 60, self.mr(state="locked"))
+        self.assertEqual((self.arm()["phase"], self.ops()), ("pipeline", ["add"]), "locked: GitLab is merging it, it is not gone")
+        self.poll(T0 + 120, self.mr("success"))
+        self.poll(T0 + 180, self.mr("success", state="locked"))
+        self.assertEqual((self.arm()["phase"], self.ops()), ("merge", ["add", "green"]))
+        self.poll(T0 + 240, self.merged())
+        self.poll(T0 + 300, [{"status": "success"}])
+        self.assertIn("`echo moved` exit 0: moved", self.story().split("\n## ")[-1])
+
     def test_a_blocked_merge_request_that_merges_later_runs_its_on_green(self):
         self.add("--mr", MR, "--until", "merged", "--on-green-run", "echo moved")
         self.poll(T0 + 60, self.mr("success"))

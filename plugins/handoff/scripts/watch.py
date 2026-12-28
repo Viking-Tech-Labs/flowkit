@@ -885,6 +885,8 @@ def merge_request(arm, t):
     if mr["state"] == "merged":
         return answer("merged", "MR merged", head=mr.get("sha") or arm["sha"], **more,
                       merged_sha=mr.get("merge_commit_sha") or mr.get("squash_commit_sha") or mr.get("sha") or arm["sha"])
+    if mr["state"] == "locked":  # GitLab is merging it
+        return answer("pending", "merging", **more)
     if mr["state"] != "opened":
         return answer("report", f"MR {mr['state']}", gone=True, **more)
     if mr.get("sha") and mr["sha"] != arm["sha"]:  # someone pushed: the armed sha is no longer the head
