@@ -185,6 +185,7 @@ export type Restore = {
   before: { at: number | null; prepared: boolean | null } | null
   missing: RestoreSession[]
   command: boolean
+  way: string | null
   run: RestoreRun | null
   hold: { until: number } | null
 }

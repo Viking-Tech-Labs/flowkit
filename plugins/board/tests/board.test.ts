@@ -2493,6 +2493,7 @@ test('the restore lists who ran before the boot and is missing: not back, not li
       { id: UUID(2), name: 'notes', cwd: '/w/notes/', pane: null, restorable: false, tried: false, aside: false, role: null, story: null },
     ],
     command: true,
+    way: 'command',
     // a restore.json of a handoff before 0.57.0 says neither who asked nor of any login
     run: {
       state: 'done',
@@ -2516,6 +2517,13 @@ test('the restore lists who ran before the boot and is missing: not back, not li
   // without restore_cmd
   const bare = restoreOf(JSON.stringify({ ...BEFORE, command: false }), undefined, live, new Set(closed), NOW, booted, alive)
   expect([bare?.run, restoreLine(bare as NonNullable<typeof bare>)]).toEqual([null, '2 sessions from before the restart missing · 1 in a tmux pane · no restore_cmd in capacity.conf'])
+  // flowkit's own way: launches wait only while its run is at work, from the run's start on
+  const own = (run?: object) => restoreOf(JSON.stringify({ ...BEFORE, command: false, way: 'flowkit' }), run && JSON.stringify(run), live, new Set(closed), NOW, booted, alive)
+  expect([own()?.way, own()?.command, own()?.hold, restoreLine(own() as NonNullable<typeof said>)]).toEqual([
+    'flowkit', false, null, '2 sessions from before the restart missing · 1 in a tmux pane · `flowkit-capacity restore` brings them back'])
+  expect(own({ ...tried, state: 'running', started: NOW / 1000 - 30 })?.hold).toEqual({ until: NOW - 30_000 + 15 * MIN })
+  expect(own(tried)?.hold).toBeNull()
+  expect(said?.way).toBe('command') // a handoff that says nothing of a way
 })
 
 test('a running.json written before the boot is turned as the pass would turn it, and a run whose worker is gone ended with no result', () => {
@@ -2552,8 +2560,8 @@ test('a running.json written before the boot is turned as the pass would turn it
   const now = (alive: boolean) => restoreOf(JSON.stringify(BEFORE), JSON.stringify(running), AGENTS, new Set(), NOW, NOW - DAY, () => alive)?.run
   expect(now(true)).toEqual({ state: 'running', started: NOW - 30_000, ended: null, result: null, said: null, by: null, sessions: [] })
   expect(now(false)).toEqual({ state: 'done', started: NOW - 30_000, ended: null, result: null, said: null, by: null, sessions: [] })
-  expect(restoreLine({ before: null, missing: [], command: true, run: now(false) ?? null, hold: null })).toMatch(/^last restore \d\d:\d\d ended with no result$/)
-  expect(restoreLine({ before: null, missing: [], command: true, run: now(true) ?? null, hold: null })).toMatch(/^restore running since \d\d:\d\d$/)
+  expect(restoreLine({ before: null, missing: [], command: true, way: 'command', run: now(false) ?? null, hold: null })).toMatch(/^last restore \d\d:\d\d ended with no result$/)
+  expect(restoreLine({ before: null, missing: [], command: true, way: 'command', run: now(true) ?? null, hold: null })).toMatch(/^restore running since \d\d:\d\d$/)
 })
 
 test('running.json and restore.json as handoff writes them (running, restore): one free with its Monitor, two missing, one tried', () => {
@@ -2573,6 +2581,7 @@ test('running.json and restore.json as handoff writes them (running, restore): o
       { id: '00000000-0000-4000-8000-000000000002', name: 'b-s1', cwd: '/Users/me/notes', pane: 'main:@1.%2', restorable: true, tried: true, aside: true, role: 'slice', story: 'b' },
     ],
     command: true,
+    way: 'command',
     run: {
       state: 'done',
       started: restoreFile.started * 1000,
@@ -2678,7 +2687,7 @@ test('the RESTORE line names `restore --beside` for the sessions put aside when 
     id: UUID(n), name: `s${n}`, cwd: '/w/app', pane: isInPane ? '%1' : null, restorable: isInPane, tried: false, aside: isAside, role: null, story: null,
   })
   const hint = (command: boolean, ...missing: ReturnType<typeof session>[]) =>
-    restoreLine({ before: { at: NOW - HOUR, prepared: false }, missing, command, run: null, hold: null }).split(' · ')[2]
+    restoreLine({ before: { at: NOW - HOUR, prepared: false }, missing, command, way: command ? 'command' : null, run: null, hold: null }).split(' · ')[2]
   expect(hint(true, session(1, true), session(2, true))).toBe('`flowkit-capacity restore --beside` brings them back')
   expect(hint(true, session(1, true), session(2, false), session(3, false))).toBe('`flowkit-capacity restore` brings back 2, with `--beside` the 1 put aside too')
   // one that ran in no pane comes back by neither

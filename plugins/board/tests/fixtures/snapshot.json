@@ -1585,6 +1585,7 @@
       }
     ],
     "command": true,
+    "way": "command",
     "run": {
       "state": "done",
       "started": 1786699700000,

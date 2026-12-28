@@ -1932,7 +1932,8 @@ export const freeWatchesOf = (running: string | undefined, record: string | unde
 // capacity.py's missing(), each with the role and story the turn gave it, and whether it was put aside when tmux started
 // empty, `aside`), when the last pass before it ran
 // (`before.at`) and whether the user had got ready for the restart (`before.prepared`, null while the turn is the board's
-// own or an older handoff's), whether capacity.conf names a restore_cmd (`command`), the last run of `flowkit-capacity
+// own or an older handoff's), whether capacity.conf names a restore_cmd (`command`), what a restore brings them back by
+// (`way`, capacity.py's restore_way(): `command`, `flowkit`, its own way, or null for nothing), the last run of `flowkit-capacity
 // restore` (`run`), and until when launches wait for them (`hold`, capacity.py's boot_hold(): `offText` is
 // capacity/restart-hold-off). Null when nothing is missing and no run is known. The board has no boot id: a
 // running.json written before this boot (`booted`) is turned as a pass would turn it (capacity.py's
@@ -2015,7 +2016,9 @@ export const restoreOf = (
   try {
     mark = objOf(JSON.parse(offText ?? 'null'))
   } catch {}
-  const turned = secOf(objOf(file.before).turned)
+  // where flowkit brings them back itself they wait only while such a run is at work, from its start on
+  const way = textOf(file.way) ?? (file.command === true ? 'command' : null)
+  const turned = way === 'flowkit' ? (isThisBoot && last?.state === 'running' ? started : null) : secOf(objOf(file.before).turned)
   const lifted = secOf(mark.at)
   const until = turned === null ? null : Math.round(turned * 1000) + BOOT_HOLD
   const hold =
@@ -2023,7 +2026,7 @@ export const restoreOf = (
     now < until &&
     booted !== undefined &&
     (secOf(file.at) ?? -Infinity) * 1000 >= booted &&
-    file.command === true &&
+    way !== null &&
     looked.some(s => typeof s.pane === 'string' && s.pane !== '' && s.carried !== true) &&
     !(isThisBoot && last?.state === 'done' && last.result !== 'declined') &&
     !(lifted !== null && lifted * 1000 >= booted)
@@ -2031,7 +2034,7 @@ export const restoreOf = (
       : null
   if (missing.length === 0 && last === null) return null
   const prepared = typeof before?.prepared === 'boolean' ? before.prepared : null
-  return { before: before === null ? null : { at: msOfSec(before.at), prepared }, missing, command: file.command === true, run: last, hold }
+  return { before: before === null ? null : { at: msOfSec(before.at), prepared }, missing, command: file.command === true, way, run: last, hold }
 }
 
 // The Pane's line of a restore: who is missing since the boot (by role once every one's is known) and what
@@ -2063,7 +2066,7 @@ export const restoreLine = (r: Restore, booted?: number): string => {
           `${panes.length} in a tmux pane${tried === 0 ? '' : ` (${tried} tried)`}`,
           ...(isDeclined
             ? []
-            : [panes.length === 0 ? 'none to bring back' : r.command ? bringsBack(panes.length - aside, aside) : 'no restore_cmd in capacity.conf']),
+            : [panes.length === 0 ? 'none to bring back' : r.way !== null ? bringsBack(panes.length - aside, aside) : 'no restore_cmd in capacity.conf']),
         ]),
     ...(run === null
       ? []
