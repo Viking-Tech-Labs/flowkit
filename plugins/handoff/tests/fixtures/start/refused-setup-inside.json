@@ -1,0 +1,14 @@
+{
+  "result": "refused",
+  "exit": 17,
+  "refused": "inside",
+  "text": "flowkit is not set up from inside a Claude Code session: these are the person's settings, so the press is theirs; /handoff:setup asks for each of them there",
+  "version": 1,
+  "state": null,
+  "folder": null,
+  "chainEnd": null,
+  "plan": null,
+  "lines": null,
+  "items": null,
+  "record": null
+}
