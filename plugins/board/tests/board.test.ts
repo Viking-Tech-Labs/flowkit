@@ -2666,7 +2666,7 @@ test('the RESTORE line counts the missing by role once every role is known, and 
   const session = { cwd: '/w/app', pane: '%1', restorable: true, tried: false, aside: false, story: null }
   const missing = (...roles: (string | null)[]) => roles.map((role, n) => ({ ...session, id: UUID(n), name: `s${n}`, role }))
   const line = (roles: (string | null)[], run: RestoreRun | null = null, booted?: number) =>
-    restoreLine({ before: { at: NOW - HOUR, prepared: false }, missing: missing(...roles), command: true, run, hold: null }, booted)
+    restoreLine({ before: { at: NOW - HOUR, prepared: false }, missing: missing(...roles), command: true, way: 'command', run, hold: null }, booted)
   expect(line(['slice', 'coordinator', 'slice'])).toBe('3 sessions from before the restart missing (1 coordinator, 2 slices) · 3 in a tmux pane · `flowkit-capacity restore` brings them back')
   expect(line(['one-off', 'reporter', 'one-off', 'slice'])).toMatch(/^4 sessions from before the restart missing \(1 slice, 1 reporter, 2 one-offs\) · /)
   expect(line(['slice', null])).toMatch(/^2 sessions from before the restart missing · /)
