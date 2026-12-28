@@ -48,6 +48,9 @@ Claude inside it; for a UI, skip tmux and choose `background` in step 3.
 5. `/ladder:setup` picks a model and effort per kind of session from your plan; `/ladder:edit`
    changes it later.
 
+An app can do all of this at one press: `flowkit-start setup` says what it would change on your
+computer, and does it ([`docs/extending.md`](docs/extending.md#flowkit-start-setup-flowkit-set-up-by-a-program)).
+
 Then finish a session with `/handoff:close` (`/handoff:close spawn` also starts the next one),
 open `/board` to see your stories, and type `/handoff:away` before you leave a chain running
 and `/handoff:back` when you return. A closed laptop lid pauses everything.

@@ -1,0 +1,14 @@
+{
+  "result": "refused",
+  "exit": 2,
+  "refused": "settled",
+  "text": "what a finished task leaves behind is settled here, as branch: `handoff.py conf git_push on` and `handoff.py conf chain_end draft-mr` change it",
+  "version": 1,
+  "state": null,
+  "folder": null,
+  "chainEnd": null,
+  "plan": null,
+  "lines": null,
+  "items": null,
+  "record": null
+}

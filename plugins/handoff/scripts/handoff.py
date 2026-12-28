@@ -6438,6 +6438,7 @@ START = """flowkit-start: a session started by a program of yours, with no termi
   flowkit-start todo-walk [<workspace>] [--repo <folder>] [--order <task>[,<task>…]]
                           [--confirm <model>/<effort>] [--dry-run]
   flowkit-start todo-walk --name <its name> (--at <task> | --end)
+  flowkit-start setup report|apply [--chain-end branch|draft-mr|mr-ready|merge]
 
 workspaces  the list of workspaces.conf, `default` first: {"file": <the list's path>, "driver":
             <the launch driver>, "launchMode": <the permission mode new sessions start in:
@@ -6547,6 +6548,18 @@ todo-walk   the walkthrough of the To Do list (an app's Walk Me Through): a one-
             exit 16 (`gone`) unless the name is the one started last and it has not ended. Each
             line, a start's once it started or was queued, goes into ~/.claude/flowkit/todo-walk.jsonl,
             which the board reads (its `todoWalk`).
+setup       flowkit set up by a program, for the person who pressed its button; new, not yet
+            stable. report changes nothing: every plugin, setting and part the setup looks at, with
+            its file, today's value, the recommended one and what apply would do about it. apply
+            does that and answers with the same list as it is afterwards. A setting is written for
+            somebody who has none, and once: what is there, and what they changed or took out
+            since, stays. The plugins (of each config folder that has flowkit), the commands in
+            ~/.local/bin and the timer are added or brought up to date. --chain-end is what a
+            finished task leaves behind; without it nothing is pushed. The answer has keys of its
+            own: docs/extending.md, "flowkit-start setup". Exit 0 done or nothing to do, 1 not all of
+            it (the same call again tries the rest) or another setup at work, 2 called wrongly or
+            with another --chain-end than the one that is settled, 17 apply from inside a Claude Code
+            session.
 
 <workspace> is `default` or a workspace of workspaces.conf. The folder is --repo, else the first
 folder the workspace lists. The rung is found as flowkit-launch finds it (rung_cmd= of
@@ -7535,6 +7548,8 @@ def start(argv):
              "savedAt": round(entry["at"] * 1000) if isinstance(entry["at"], (int, float)) else None,
              "purpose": serves[entry["name"]][0], "serves": serves[entry["name"]][1]} for entry in found]}))
         return 0
+    if verb == "setup":
+        return _beside("setup_call").command(args, say)
     if verb == "todo-walk":
         return start_todo_walk(args, say, refuse, out, known)
     takes = {"--dry-run": 0, **({} if verb in ("tmux", "discard") else {"--confirm": 1}),
@@ -8419,6 +8434,24 @@ def timer_plist():
         "StandardOutPath": "/dev/null", "StandardErrorPath": "/dev/null"})
 
 
+def timer_loaded():
+    """What launchd has loaded of the timer: "" for none, `older` for one of another class than it is written in now, whatever
+    the file says, else `now`."""
+    code, said = launchctl("print", f"gui/{os.getuid()}/{TIMER}")
+    kind = re.search(r"^\s*spawn type = (\w+)", said, re.M)
+    return "" if code != 0 else "older" if kind and kind[1] != "interactive" else "now"
+
+
+def timer_load(job):
+    """The timer written and loaded, in place of an older one: why launchctl did not, "" once it did."""
+    domain = f"gui/{os.getuid()}"
+    TIMER_PLIST.parent.mkdir(parents=True, exist_ok=True)
+    TIMER_PLIST.write_bytes(job)
+    launchctl("bootout", f"{domain}/{TIMER}")  # an older one, so the new values count; none is no error
+    code, said = launchctl("bootstrap", domain, str(TIMER_PLIST))
+    return str(said or code) if code else ""
+
+
 def timer(action, root):
     """Show, or install, the timer: the commands copied to ~/.local/bin (the tmux kit or not) and a
     LaunchAgent that runs `flowkit-tick --timer` every TIMER_EVERY seconds, loaded at once and at
@@ -8429,17 +8462,14 @@ def timer(action, root):
         return
     new = timer_plist()
     old = TIMER_PLIST.read_bytes() if TIMER_PLIST.is_file() else b""
-    domain = f"gui/{os.getuid()}"
-    whole = old == new and all(dest.is_file() for dest in SHIMS.values())
-    code, said = launchctl("print", f"{domain}/{TIMER}") if whole else (None, "")
-    kind = re.search(r"^\s*spawn type = (\w+)", said, re.M)
-    older = code == 0 and kind is not None and kind[1] != "interactive"  # what launchd loaded, whatever the file says now
-    if code == 0 and not older:
+    same = old == new and all(dest.is_file() for dest in SHIMS.values())
+    loaded = timer_loaded() if same else ""
+    if loaded == "now":
         print(f"timer: installed ({TIMER_PLIST} runs {home_short(SHIMS['bin/flowkit-tick'])} every {TIMER_EVERY} seconds)")
         return
     if action == "diff":
-        state = "not installed" if not old else "installed with other values" if not whole else \
-            "written, an older one loaded" if older else "written, not loaded"
+        state = "not installed" if not old else "installed with other values" if not same else \
+            "written, an older one loaded" if loaded else "written, not loaded"
         print(f"timer: {state}; install copies " + ", ".join(home_short(d) for d in SHIMS.values())
               + f" and {'changes' if old else 'writes'} {TIMER_PLIST}, which runs flowkit-tick every {TIMER_EVERY} "
               f"seconds for {CLAUDE} with the settings in {CONFIG}:")
@@ -8450,13 +8480,10 @@ def timer(action, root):
     copy_kit(root, SHIMS)
     for dest in SHIMS.values():
         print(f"copied: {dest}")
-    TIMER_PLIST.parent.mkdir(parents=True, exist_ok=True)
-    TIMER_PLIST.write_bytes(new)
+    failed = timer_load(new)
     print(f"written: {TIMER_PLIST}")
-    launchctl("bootout", f"{domain}/{TIMER}")  # an older one, so the new values count; none is no error
-    code, said = launchctl("bootstrap", domain, str(TIMER_PLIST))
-    if code:
-        fail(f"timer: launchctl could not load it ({said or code}); by hand: launchctl bootstrap {domain} {TIMER_PLIST}")
+    if failed:
+        fail(f"timer: launchctl could not load it ({failed}); by hand: launchctl bootstrap gui/{os.getuid()} {TIMER_PLIST}")
     print(f"timer: installed; flowkit-tick runs every {TIMER_EVERY} seconds, with tmux attached or not "
           f"(`{home_short(SHIMS['bin/flowkit-tick'])} status` says when it last ran)")
 

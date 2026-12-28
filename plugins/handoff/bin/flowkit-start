@@ -16,6 +16,7 @@
                     [--story <slug>…] (--take <session> | [<prompt file>] [--confirm <model>/<effort>])
                     [--dry-run]
   flowkit-start discard (<name> [--story <slug>] | --story <slug>) [--why <text>] [--dry-run]
+  flowkit-start setup report|apply [--chain-end branch|draft-mr|mr-ready|merge]
 
 The workspace list with each workspace's target and folders; a workspace's coordinator; a session
 of a story or a one-off at the rung of its kind; the sessions a close left for you to start, and
@@ -23,7 +24,7 @@ one of them started, by its name or by the to-do that holds it, marked done; the
 that waits for a to-do, told that it is done; the coordinators
 that run outside a listed workspace, with what each launched; the workspace's tmux server, by your
 own tmux_cmd= line, else an empty one; a workspace appended to workspaces.conf with its coordinator, started or taken;
-a start that waits, ended by hand. Each session's start goes through flowkit-spawn, in the
+a start that waits, ended by hand; flowkit set up for somebody, or what that would change. Each session's start goes through flowkit-spawn, in the
 workspace's place or in the background, with the gates of a start by hand: nothing while the away
 flag is in effect, an effort above xhigh only with --confirm. The answer is one JSON object on
 stdout. `flowkit-start --help` has the rest: the object's keys, the refusals' words, the exit

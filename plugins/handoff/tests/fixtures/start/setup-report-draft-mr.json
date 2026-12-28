@@ -17,7 +17,7 @@
   },
   "items": [
     {
-      "id": "handoff",
+      "name": "handoff",
       "kind": "plugin",
       "path": "/Users/me/.claude",
       "today": "0.60.0",
@@ -30,7 +30,7 @@
       "error": null
     },
     {
-      "id": "board",
+      "name": "board",
       "kind": "plugin",
       "path": "/Users/me/.claude",
       "today": null,
@@ -43,7 +43,7 @@
       "error": null
     },
     {
-      "id": "ladder",
+      "name": "ladder",
       "kind": "plugin",
       "path": "/Users/me/.claude",
       "today": null,
@@ -56,7 +56,7 @@
       "error": null
     },
     {
-      "id": "coordinate",
+      "name": "coordinate",
       "kind": "plugin",
       "path": "/Users/me/.claude",
       "today": null,
@@ -69,10 +69,10 @@
       "error": null
     },
     {
-      "id": "chain_end",
+      "name": "chain_end",
       "kind": "setting",
       "path": "/Users/me/.config/flowkit/handoff.conf",
-      "today": null,
+      "today": "mr-ready",
       "wanted": "draft-mr",
       "change": "write",
       "why": null,
@@ -82,10 +82,10 @@
       "error": null
     },
     {
-      "id": "remote_control",
+      "name": "remote_control",
       "kind": "setting",
       "path": "/Users/me/.config/flowkit/handoff.conf",
-      "today": null,
+      "today": "on",
       "wanted": "off",
       "change": "write",
       "why": null,
@@ -95,10 +95,10 @@
       "error": null
     },
     {
-      "id": "autoclose",
+      "name": "autoclose",
       "kind": "setting",
       "path": "/Users/me/.config/flowkit/handoff.conf",
-      "today": null,
+      "today": "off",
       "wanted": "on",
       "change": "write",
       "why": null,
@@ -108,10 +108,10 @@
       "error": null
     },
     {
-      "id": "autoretry",
+      "name": "autoretry",
       "kind": "setting",
       "path": "/Users/me/.config/flowkit/handoff.conf",
-      "today": null,
+      "today": "off",
       "wanted": "on",
       "change": "write",
       "why": null,
@@ -121,10 +121,10 @@
       "error": null
     },
     {
-      "id": "idle_release",
+      "name": "idle_release",
       "kind": "setting",
       "path": "/Users/me/.config/flowkit/handoff.conf",
-      "today": null,
+      "today": "off",
       "wanted": "on",
       "change": "write",
       "why": null,
@@ -134,10 +134,10 @@
       "error": null
     },
     {
-      "id": "report_to",
+      "name": "report_to",
       "kind": "setting",
       "path": "/Users/me/.config/flowkit/handoff.conf",
-      "today": null,
+      "today": "off",
       "wanted": "on",
       "change": "write",
       "why": null,
@@ -147,7 +147,7 @@
       "error": null
     },
     {
-      "id": "models",
+      "name": "models",
       "kind": "setting",
       "path": "/Users/me/.config/flowkit/ladder.md",
       "today": null,
@@ -160,7 +160,20 @@
       "error": null
     },
     {
-      "id": "statusline",
+      "name": "slots",
+      "kind": "setting",
+      "path": "/Users/me/.config/flowkit/capacity.conf",
+      "today": "3",
+      "wanted": "3",
+      "change": null,
+      "why": "same",
+      "text": "Three tasks run at a time. The next one waits for its turn.",
+      "before": null,
+      "done": null,
+      "error": null
+    },
+    {
+      "name": "statusline",
       "kind": "setting",
       "path": "/Users/me/.claude/settings.json",
       "today": null,
@@ -173,7 +186,7 @@
       "error": null
     },
     {
-      "id": "commands",
+      "name": "commands",
       "kind": "part",
       "path": "/Users/me/.local/bin",
       "today": null,
@@ -186,7 +199,7 @@
       "error": null
     },
     {
-      "id": "timer",
+      "name": "timer",
       "kind": "part",
       "path": "/Users/me/Library/LaunchAgents/flowkit.tick.plist",
       "today": null,

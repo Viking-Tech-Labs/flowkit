@@ -17,7 +17,7 @@
   },
   "items": [
     {
-      "id": "handoff",
+      "name": "handoff",
       "kind": "plugin",
       "path": "/Users/me/.claude",
       "today": "0.60.0",
@@ -30,7 +30,7 @@
       "error": null
     },
     {
-      "id": "board",
+      "name": "board",
       "kind": "plugin",
       "path": "/Users/me/.claude",
       "today": "0.35.0",
@@ -43,7 +43,7 @@
       "error": null
     },
     {
-      "id": "ladder",
+      "name": "ladder",
       "kind": "plugin",
       "path": "/Users/me/.claude",
       "today": "0.4.0",
@@ -56,7 +56,7 @@
       "error": null
     },
     {
-      "id": "coordinate",
+      "name": "coordinate",
       "kind": "plugin",
       "path": "/Users/me/.claude",
       "today": "0.3.2",
@@ -69,20 +69,20 @@
       "error": null
     },
     {
-      "id": "git_push",
+      "name": "git_push",
       "kind": "setting",
       "path": "/Users/me/.config/flowkit/handoff.conf",
       "today": "off",
       "wanted": "off",
       "change": "write",
       "why": null,
-      "text": "A finished task stays on this computer, committed on a branch. Nothing is pushed.",
-      "before": null,
+      "text": "A finished task stays on this computer, committed on a branch: flowkit's sessions do not push.",
+      "before": "on",
       "done": true,
       "error": null
     },
     {
-      "id": "remote_control",
+      "name": "remote_control",
       "kind": "setting",
       "path": "/Users/me/.config/flowkit/handoff.conf",
       "today": "off",
@@ -90,12 +90,12 @@
       "change": "write",
       "why": null,
       "text": "The Claude app on your phone is not connected to the sessions flowkit starts.",
-      "before": null,
+      "before": "on",
       "done": true,
       "error": null
     },
     {
-      "id": "autoclose",
+      "name": "autoclose",
       "kind": "setting",
       "path": "/Users/me/.config/flowkit/handoff.conf",
       "today": "on",
@@ -103,12 +103,12 @@
       "change": "write",
       "why": null,
       "text": "The sessions of a finished task close by themselves after five minutes.",
-      "before": null,
+      "before": "off",
       "done": true,
       "error": null
     },
     {
-      "id": "autoretry",
+      "name": "autoretry",
       "kind": "setting",
       "path": "/Users/me/.config/flowkit/handoff.conf",
       "today": "on",
@@ -116,12 +116,12 @@
       "change": "write",
       "why": null,
       "text": "A session that an error at Claude stopped goes on by itself while you are marked away.",
-      "before": null,
+      "before": "off",
       "done": true,
       "error": null
     },
     {
-      "id": "idle_release",
+      "name": "idle_release",
       "kind": "setting",
       "path": "/Users/me/.config/flowkit/handoff.conf",
       "today": "on",
@@ -129,12 +129,12 @@
       "change": "write",
       "why": null,
       "text": "If you are still marked away when you are back, your next message at this computer ends that.",
-      "before": null,
+      "before": "off",
       "done": true,
       "error": null
     },
     {
-      "id": "report_to",
+      "name": "report_to",
       "kind": "setting",
       "path": "/Users/me/.config/flowkit/handoff.conf",
       "today": "on",
@@ -142,12 +142,12 @@
       "change": "write",
       "why": null,
       "text": "A session started to help another one sends it the result.",
-      "before": null,
+      "before": "off",
       "done": true,
       "error": null
     },
     {
-      "id": "models",
+      "name": "models",
       "kind": "setting",
       "path": "/Users/me/.config/flowkit/ladder.md",
       "today": "light",
@@ -160,7 +160,7 @@
       "error": null
     },
     {
-      "id": "slots",
+      "name": "slots",
       "kind": "setting",
       "path": "/Users/me/.config/flowkit/capacity.conf",
       "today": "1",
@@ -168,12 +168,12 @@
       "change": "write",
       "why": null,
       "text": "One task runs at a time, which suits a Pro plan. The next one waits for its turn.",
-      "before": null,
+      "before": "3",
       "done": true,
       "error": null
     },
     {
-      "id": "statusline",
+      "name": "statusline",
       "kind": "setting",
       "path": "/Users/me/.claude/settings.json",
       "today": "flowkit",
@@ -186,7 +186,7 @@
       "error": null
     },
     {
-      "id": "commands",
+      "name": "commands",
       "kind": "part",
       "path": "/Users/me/.local/bin",
       "today": "0.60.0",
@@ -199,7 +199,7 @@
       "error": null
     },
     {
-      "id": "timer",
+      "name": "timer",
       "kind": "part",
       "path": "/Users/me/Library/LaunchAgents/flowkit.tick.plist",
       "today": "on",

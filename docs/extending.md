@@ -1753,8 +1753,16 @@ claude plugin install handoff@flowkit
 
 It finds the command in that plugin's `bin` folder, `<installPath>/bin/flowkit-start`
 ([Where the commands are](#where-the-commands-are)); `~/.local/bin` has it once `apply` ran. A
-`handoff` from before 0.60.0 does not know the word (exit 2, `usage`): bring it up to date first,
-with `claude plugin marketplace update flowkit` and `claude plugin update handoff@flowkit`.
+`handoff` from before 0.60.0 does not know the word: it answers exit 2, `"refused": "usage"`, with
+[a start's other keys](#flowkit-start-a-start-by-a-program) and none of those below. Bring it up to
+date first, with `claude plugin marketplace update flowkit` and `claude plugin update
+handoff@flowkit`.
+
+**The environment** is the person's own, as their login shell has it. An app that macOS starts has
+almost none, so it takes `PATH`, and `XDG_CONFIG_HOME` where it is set, from that shell: the timer
+keeps the `PATH` of the call that sets it up, and finds `claude`, `tmux` and the code host's command
+through it. `CLAUDE_CONFIG_DIR` names the config folder the call works for. Leave it unset for
+`~/.claude`: Claude Code reads another account file once it is set, whatever it says.
 
 **`report`** changes nothing. It lists everything a setup looks at: what is there today, what
 flowkit recommends, and what `apply` would do about it. **`apply`** does that, and answers with the
@@ -1763,16 +1771,20 @@ one, what a finished task leaves behind:
 
 | `--chain-end` | A finished task | Written |
 |---|---|---|
-| `branch`, also without the option | stays on this computer, on a branch | `git_push=off` |
+| `branch`, also without the option | stays on this computer, committed on a branch | `git_push=off` |
 | `draft-mr`, `mr-ready`, `merge` | is pushed, and goes as far as [the word says](../plugins/handoff/README.md#where-a-chain-ends) | `chain_end=<the word>` |
+
+Hand it in while `state` is `new`, and with the same call again after a `partly`. Once it is written,
+or where the settings are somebody's own, another answer is refused (exit 2, `settled`), since the
+call would not do what the person just said: `text` names the commands that change it.
 
 **Whose settings they are** is `state`, and it decides what `apply` may write:
 
 | `state` | flowkit was set up here | `apply` |
 |---|---|---|
-| `new` | by nobody yet | writes every setting |
-| `done` | by this command | writes only a setting it has not written yet: one that failed, one that a later release adds. What you changed or took out since is yours |
-| `yours` | by you: `handoff.conf` has a setting in it (an `ask_listener=` line alone is none), or there is a story file | writes no setting, and lists those that differ |
+| `new` | by nobody yet | writes each setting that has no value yet |
+| `flowkit` | by this command | writes a setting it has not written yet: one that failed, one that a later release adds. What you changed or took out since is yours and stays. The table of models and the number of tasks follow a change of plan as long as nobody touched them |
+| `yours` | by you: `handoff.conf` had a setting in it at the first call (an `ask_listener=` line alone is none), or there was a story file. It stays `yours` | writes no setting, and lists those that differ |
 
 What flowkit needs to run is no setting: the plugins, the commands and the timer. Whatever the
 `state`, `apply` adds what is missing there and brings up to date what is old.
@@ -1782,12 +1794,12 @@ key is there whatever the answer, `null` where it has nothing to say.
 
 | Key | Holds |
 |---|---|
-| `result` | `report`; from `apply` `applied`, `unchanged` (there was nothing to do) or `partly` (something was not done: call again, and only that is tried); `refused` |
+| `result` | `report`; from `apply` `applied`, `unchanged` (there was nothing to do) or `partly` (something was not done, and the item says why: the same call again tries that alone); `refused` |
 | `exit`, `refused`, `text` | the exit code, why not in one word, and the sentence that goes with a refusal or with `partly`, for a person |
 | `version` | `1`. It goes up when a key changes its meaning or goes away; a new key, a new `id` or a new word is no change |
-| `state` | `new`, `yours` or `done`, as the call found it |
+| `state` | `new`, `flowkit` or `yours`, as the call found it |
 | `folder` | Claude Code's config folder the call works for: `$CLAUDE_CONFIG_DIR`, else `~/.claude` |
-| `chainEnd` | the answer that counts: the option's, or the one of the call that wrote the settings; `null` under `yours` |
+| `chainEnd` | what a finished task leaves behind: the answer handed in, and once that is settled what holds now, one of the four words |
 | `plan` | `name` (`pro`, `max`, `team`, `enterprise`, as `claude auth status` has it, `null` without one) and `signedIn` (`null`: no `claude` answers) |
 | `lines` | [`git_push` and `remote_control`](#remote_control-and-git_push-what-sessions-go-without) as flowkit reads them now, `on` or `off`: what a misspelt line comes to shows here |
 | `items` | the list, one object each (below) |
@@ -1797,38 +1809,37 @@ key is there whatever the answer, `null` where it has nothing to say.
 
 | Key | Holds |
 |---|---|
-| `id` | which one (below); in two config folders the same plugin is two items |
+| `name`, `path` | which one (below), and the file it stands in: for a plugin its config folder, for the commands theirs. Only the two together name one item, since a plugin can be in two config folders |
 | `kind` | `plugin`, `setting` or `part` |
-| `path` | the file it stands in: for a plugin its config folder, for the commands theirs |
-| `today` | what is there, `null` for nothing. In `apply`'s answer: afterwards |
+| `today` | what holds now, flowkit's own default included where no line says anything; `null` for nothing. In `apply`'s answer: afterwards |
 | `wanted` | what flowkit recommends |
 | `change` | what `apply` does, or did: `install`, `update`, `write`, `null` for nothing |
 | `why` | why nothing: `same` (it is as recommended), `yours` (your own value stays), `newer` (yours is newer than the marketplace's), `off` (you switched the plugin off in Claude Code) |
-| `text` | what the recommended value means, a sentence for a person. A program that does not know an `id` shows this |
-| `before`, `done`, `error` | in `apply`'s answer, for an item with a `change`: the value before, whether it was done, and why not |
+| `text` | what the recommended value means, a sentence for a person; it begins with `Recommended:` where another one holds and stays. `null` for a flowkit plugin that is not among the four. A program that does not know a `name` shows this |
+| `before`, `done`, `error` | in `apply`'s answer, for an item with a `change`: what held before, whether it was done, and why not |
 
-| `id` | `kind` | `wanted` |
+| `name` | `kind` | `wanted` |
 |---|---|---|
-| `handoff`, `board`, `ladder`, `coordinate` | `plugin` | the version the marketplace names, as Claude Code knew it when it last looked. `apply` looks anew, so it may bring a newer one |
+| `handoff`, `board`, `ladder`, `coordinate` | `plugin` | the version the marketplace names, as Claude Code knew it when it last looked, in whichever config folder that was. `apply` looks anew, so it may bring a newer one |
 | another flowkit plugin that is installed | `plugin` | the same; none is added |
 | `git_push` or `chain_end`, `remote_control`, `autoclose`, `autoretry`, `idle_release`, `report_to` | `setting` | that line of `handoff.conf`. `idle_release` on macOS alone |
-| `models` | `setting` | the `ladder` plugin's table: `full` for a Max, Team or Enterprise plan, else `light`. `today` is `yours` for a table that differs |
-| `slots` | `setting` | `1`, in `capacity.conf`; the item is there on a Pro plan alone |
-| `statusline` | `setting` | `flowkit`. `today` is `yours` for a status line of your own |
+| `models` | `setting` | the `ladder` plugin's table: `full` for a Max, Team or Enterprise plan, else `light`; `null` while nobody is signed in, and then `apply` fails here and says so. `today` is `yours` for a table that differs, `null` without one: every session runs on your own default |
+| `slots` | `setting` | how many tasks run at once, in `capacity.conf`: `1` on a Pro plan, else `3`, which needs no file |
+| `statusline` | `setting` | `flowkit`. `today` is `yours` for a status line of your own. It stays, and flowkit then knows neither how full a conversation is nor what it cost: `/handoff:setup` offers to put its own before yours, which goes on showing |
 | `commands` | `part` | the version of `handoff` they are copied from |
-| `timer` | `part` | `on`. `today` is `stopped` when it is there and does not run. The item is there on macOS alone |
+| `timer` | `part` | `on`. `today` is `stopped` for one that is there and does not run, `old` for one that an earlier flowkit wrote (it keeps the `PATH` it was set up with), `elsewhere` for one that works for another config folder, which it does for one alone: that one stays. The item is there on macOS alone |
 
 ```json
-{"id": "remote_control", "kind": "setting", "path": "/Users/me/.config/flowkit/handoff.conf",
+{"name": "remote_control", "kind": "setting", "path": "/Users/me/.config/flowkit/handoff.conf",
  "today": "off", "wanted": "off", "change": "write", "why": null,
  "text": "The Claude app on your phone is not connected to the sessions flowkit starts.",
- "before": null, "done": true, "error": null}
+ "before": "on", "done": true, "error": null}
 ```
 
 - **More than one config folder.** flowkit is added to `folder` alone. The flowkit plugins of every
   other one are brought up to date: of `~/.claude` and of each `~/.claude-<name>` in which Claude Code
-  has run and `handoff` is installed. The settings, the commands and the timer are one for the
-  computer.
+  has run and `handoff` is installed. The settings and the commands are one for the computer; the
+  timer works for one config folder.
 - **Twice.** A second `apply` changes nothing, but for a version that came out since. One runs at a
   time (exit 1, `lock`).
 - **Not from inside a session.** `apply` is refused there (exit 17, `inside`): these are a person's
@@ -1836,14 +1847,16 @@ key is there whatever the answer, `null` where it has nothing to say.
 - **Give it time.** For a new person `apply` takes about ten seconds; each of Claude Code's own plugin
   commands in it has 90 seconds, so a slow network can make it minutes.
 - **What it leaves alone.** Your tmux.conf: the kit of `/handoff:setup-tmux` is for people who work in
-  tmux themselves. A session that runs keeps the plugins it started with until it is started again.
+  tmux themselves. The settings it does not name keep flowkit's default, `driver`, `permission_mode`,
+  `limitresume`, `permission_gate` and `remind` among them. A session that runs keeps the plugins it
+  started with until it is started again.
 - **After it** a setting is changed with `handoff.py conf <key> <value>`, as above.
 
 | Exit | |
 |---|---|
-| 0 | a report, or everything is as it should be |
-| 1 | `partly`; or `lock` |
-| 2 | `usage` |
+| 0 | a report, or nothing is left to do |
+| 1 | `partly`; `lock`; or `failed`: the call broke off, and `text` says on what |
+| 2 | `usage`, `settled` |
 | 17 | `inside` |
 
 Golden files of the answers are in `plugins/handoff/tests/fixtures/start/`, and flowkit's own tests hold
@@ -1851,8 +1864,8 @@ the command to them: a new person on a Max plan (`setup-report.json`, `setup-app
 (`setup-report-pro.json`, `setup-applied-pro.json`) and with another answer (`setup-report-draft-mr.json`);
 somebody who set flowkit up by hand (`setup-report-yours.json`, `setup-applied-yours.json`), one of them
 with two config folders (`setup-report-two-folders.json`, `setup-applied-two-folders.json`); a second
-`apply` (`setup-unchanged.json`), one that could not do everything (`setup-partly.json`) and a refusal
-(`refused-setup-inside.json`).
+`apply` (`setup-unchanged.json`), one that could not do everything (`setup-partly.json`) and two refusals
+(`refused-setup-inside.json`, `refused-setup-settled.json`).
 
 ## Workspaces
 

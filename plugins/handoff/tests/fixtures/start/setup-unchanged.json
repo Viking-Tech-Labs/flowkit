@@ -4,7 +4,7 @@
   "refused": null,
   "text": null,
   "version": 1,
-  "state": "done",
+  "state": "flowkit",
   "folder": "/Users/me/.claude",
   "chainEnd": "branch",
   "plan": {
@@ -17,7 +17,7 @@
   },
   "items": [
     {
-      "id": "handoff",
+      "name": "handoff",
       "kind": "plugin",
       "path": "/Users/me/.claude",
       "today": "0.60.0",
@@ -30,7 +30,7 @@
       "error": null
     },
     {
-      "id": "board",
+      "name": "board",
       "kind": "plugin",
       "path": "/Users/me/.claude",
       "today": "0.35.0",
@@ -43,7 +43,7 @@
       "error": null
     },
     {
-      "id": "ladder",
+      "name": "ladder",
       "kind": "plugin",
       "path": "/Users/me/.claude",
       "today": "0.4.0",
@@ -56,7 +56,7 @@
       "error": null
     },
     {
-      "id": "coordinate",
+      "name": "coordinate",
       "kind": "plugin",
       "path": "/Users/me/.claude",
       "today": "0.3.2",
@@ -69,20 +69,20 @@
       "error": null
     },
     {
-      "id": "git_push",
+      "name": "git_push",
       "kind": "setting",
       "path": "/Users/me/.config/flowkit/handoff.conf",
       "today": "off",
       "wanted": "off",
       "change": null,
       "why": "same",
-      "text": "A finished task stays on this computer, committed on a branch. Nothing is pushed.",
+      "text": "A finished task stays on this computer, committed on a branch: flowkit's sessions do not push.",
       "before": null,
       "done": null,
       "error": null
     },
     {
-      "id": "remote_control",
+      "name": "remote_control",
       "kind": "setting",
       "path": "/Users/me/.config/flowkit/handoff.conf",
       "today": "off",
@@ -95,7 +95,7 @@
       "error": null
     },
     {
-      "id": "autoclose",
+      "name": "autoclose",
       "kind": "setting",
       "path": "/Users/me/.config/flowkit/handoff.conf",
       "today": "on",
@@ -108,7 +108,7 @@
       "error": null
     },
     {
-      "id": "autoretry",
+      "name": "autoretry",
       "kind": "setting",
       "path": "/Users/me/.config/flowkit/handoff.conf",
       "today": "on",
@@ -121,7 +121,7 @@
       "error": null
     },
     {
-      "id": "idle_release",
+      "name": "idle_release",
       "kind": "setting",
       "path": "/Users/me/.config/flowkit/handoff.conf",
       "today": "on",
@@ -134,7 +134,7 @@
       "error": null
     },
     {
-      "id": "report_to",
+      "name": "report_to",
       "kind": "setting",
       "path": "/Users/me/.config/flowkit/handoff.conf",
       "today": "on",
@@ -147,7 +147,7 @@
       "error": null
     },
     {
-      "id": "models",
+      "name": "models",
       "kind": "setting",
       "path": "/Users/me/.config/flowkit/ladder.md",
       "today": "full",
@@ -160,7 +160,20 @@
       "error": null
     },
     {
-      "id": "statusline",
+      "name": "slots",
+      "kind": "setting",
+      "path": "/Users/me/.config/flowkit/capacity.conf",
+      "today": "3",
+      "wanted": "3",
+      "change": null,
+      "why": "same",
+      "text": "Three tasks run at a time. The next one waits for its turn.",
+      "before": null,
+      "done": null,
+      "error": null
+    },
+    {
+      "name": "statusline",
       "kind": "setting",
       "path": "/Users/me/.claude/settings.json",
       "today": "flowkit",
@@ -173,7 +186,7 @@
       "error": null
     },
     {
-      "id": "commands",
+      "name": "commands",
       "kind": "part",
       "path": "/Users/me/.local/bin",
       "today": "0.60.0",
@@ -186,7 +199,7 @@
       "error": null
     },
     {
-      "id": "timer",
+      "name": "timer",
       "kind": "part",
       "path": "/Users/me/Library/LaunchAgents/flowkit.tick.plist",
       "today": "on",

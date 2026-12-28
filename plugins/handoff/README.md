@@ -3445,6 +3445,32 @@ queued launch and in the story's `asks` (the board README, "What a To Do page re
 such a launch at once: a coordinator passes it with `flowkit-capacity start` when the gate queued
 it.
 
+## Set up by a program: `flowkit-start setup`
+
+New in 0.60.0, and not yet stable ([`docs/extending.md`](../../docs/extending.md#flowkit-start-setup-flowkit-set-up-by-a-program)
+has the whole contract). An app with a Set Up button does in one call what `/handoff:setup` and
+`/ladder:setup` ask you one by one. `flowkit-start setup report` says what that would change on this
+computer, and changes nothing; `flowkit-start setup apply` does it. Somebody new gets:
+
+| Where | What |
+|---|---|
+| Claude Code | the plugins `board`, `ladder` and `coordinate`, beside `handoff`, which the app installs first |
+| `~/.config/flowkit/handoff.conf` | `git_push=off` and `remote_control=off`: a finished task stays on this computer, and the phone app is not connected ("The phone app and pushing"). `autoclose`, `autoretry`, `idle_release` and `report_to` are on. The app may ask what a finished task leaves behind; with another answer pushing stays on and `chain_end` says it |
+| `~/.config/flowkit/ladder.md` | which model does which kind of work, by your plan |
+| `~/.config/flowkit/capacity.conf` | `slots = 1`, one task at a time, on a Pro plan alone |
+| `~/.claude/settings.json` | the status line, where you have none |
+| `~/.local/bin` | flowkit's commands, for programs outside Claude Code |
+| `~/Library/LaunchAgents/flowkit.tick.plist` | the timer ("The tick"), on macOS |
+
+**What is yours stays.** If you set flowkit up by hand, or have worked with it already, the call
+writes none of your settings: the app shows which of them differ from this list. It brings flowkit's
+plugins up to date in every config folder that has them, and adds or updates the commands and the
+timer. A setting it wrote for you is yours from then on: change it or delete its line, and the next
+call leaves it as you have it. Only the table of models and the number of tasks move with your plan,
+and only while you have not touched them.
+
+What it wrote, and what was there before, is in `~/.config/flowkit/setup.json`.
+
 ## Walk Me Through: `flowkit-start todo-walk`
 
 New in 0.39.0, and not yet stable: an app's Walk Me Through… on its To Do page. One press starts one
