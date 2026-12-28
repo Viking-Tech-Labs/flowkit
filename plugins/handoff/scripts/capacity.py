@@ -5806,11 +5806,11 @@ def main(argv=None):
     sub.add_parser("running", help="the tick's pass: which sessions in a terminal only keep a watch, and which ran "
                    "before the last restart; it moves a restart hold with --minutes on, starts the restore after that restart, and "
                    "looks every ten minutes whether a restart is needed")
-    p = sub.add_parser("restore", help="bring back the sessions that ran before the last restart, by capacity.conf's "
-                       "restore_cmd: exit 0 all back, nothing to bring back or started, 22 not all, 23 not run, 24 unknown, "
+    p = sub.add_parser("restore", help="bring back the sessions that ran before the last restart, by flowkit's own way, or by "
+                       "capacity.conf's restore_cmd where it names one: exit 0 all back, nothing to bring back or started, 22 not all, 23 not run, 24 unknown, "
                        "25 declined")
-    p.add_argument("--beside", action="store_true", help=f"those put aside when tmux started empty too, beside the sessions that run: "
-                   f"restore_cmd gets the ids in {RESTORE_IDS}")
+    p.add_argument("--beside", action="store_true", help=f"those put aside when tmux started empty too, beside the sessions that run "
+                   f"(a restore_cmd gets the ids in {RESTORE_IDS})")
     p.add_argument("--json", action="store_true", help="print it as one JSON object (new, not yet stable)")
     p.add_argument("--detach", action="store_true", help="return once it runs; capacity/restore.json has how it went")
     p.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)  # the detached run itself

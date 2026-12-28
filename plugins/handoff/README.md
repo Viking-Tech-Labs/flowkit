@@ -174,7 +174,7 @@ file is UTF-8: `handoff.py conf` writes it so and reads it so, whatever the loca
 | `restart_login` | `session` | The login `flowkit-session restart` resumes a session on: `session`, the config folder its process had; `folder`, the default one, for a `claude` of your own that picks the login by the folder it runs in (see "Restarting a session"). New in 0.58.0, and not yet stable. Written by hand. |
 | `rung_cmd` | empty | A shell command that prints the rung `flowkit-launch` starts a session at (see "Starting a session by hand"). Yours to write: `handoff.py conf` refuses it. |
 | `account_cmd` | empty | A shell command that prints the login a session in a folder gets, for `rung_cmd` (the same section). Yours to write as well. |
-| `tmux_cmd` | empty | A shell command that brings your tmux up when no server runs, your restore: what `flowkit-start tmux` runs. Only a restore needs it: without the line, and with `--fresh`, flowkit starts an empty server itself (new in 0.59.0, see "Starting from a program"). Yours to write as well. |
+| `tmux_cmd` | empty | A shell command that brings your tmux up when no server runs, your restore: what `flowkit-start tmux` runs. Only a restore needs it: without the line, and with `--fresh`, flowkit starts an empty server itself (new in 0.59.0, see "Starting from a program"). With the line, and no `restore_cmd`, flowkit's own way back after a restart is off too ("After a restart"). Yours to write as well. |
 | `away_cmd` | empty | A shell command of your own that `away` runs when it sets the away flag, whichever way it is called (see "The flag files and `flowkit-away`: the seam"). Yours to write as well. New in 0.30.0. |
 | `back_cmd` | empty | A shell command of your own that `back` runs every time, right after it cleared the flags (the same section). Yours to write as well. New in 0.30.0. |
 | `coord_compact` | empty | A percent: the share of the context window at which a coordinator started with `flowkit-launch coord` compacts itself. Empty leaves it to Claude Code. |
@@ -458,7 +458,8 @@ or the kit is installed, and finding the plugin's scripts through the newest han
 
 **Taking it away.** `/handoff:setup remove` (`handoff.py setup remove`; `--dry-run` shows it
 first) unloads and deletes the timer and deletes the commands in `~/.local/bin`, the kit's
-files in `~/.config/flowkit/` and the `source-file` line in your tmux.conf (a backup beside it).
+files in `~/.config/flowkit/` and the `source-file` line in your tmux.conf (a backup beside it); new
+in 0.61.0, also `~/.claude/flowkit/lines.json` ("After a restart").
 Your settings stay: `handoff.conf`, `capacity.conf`, a ladder, the status line. Do it before you
 uninstall the plugin: a timer left behind runs a tick that finds no plugin. Set up by an app's Set
 Up button? Its settings and plugins stay too: the last line of `/handoff:setup remove` names the
@@ -1810,7 +1811,7 @@ glab = /Users/me/bin/glab   # optional: what the watch poller asks GitLab throug
 gh = /Users/me/bin/gh       # optional: the same for GitHub
 forge_hosts = gitlab.example   # optional: the hosts it asks so beside gitlab.com and github.com
 restore_check = /Users/me/bin/check-tmux-save   # optional: restart-check's word on tmux's save
-restore_cmd = /Users/me/bin/restore-sessions     # optional: what `restore` runs to bring the sessions back after a restart
+restore_cmd = /Users/me/bin/restore-sessions     # optional: your own restore, which `restore` runs instead of flowkit's
 save_cmd = /Users/me/bin/save-sessions           # optional: what saves tmux for it while this machine gets ready for a restart
 reason_cmd = /Users/me/bin/why-restart           # optional: why this machine needs a restart, a line for each reason
 priority = /Users/me/work   # optional, any number: launches into repos under it wait among the priority ones
@@ -1856,8 +1857,10 @@ by spaces or commas, above the first section too. A host is matched whole, case 
 `restore_check =` (new in 0.31.0) is a command of yours that `restart-check` runs for tmux's save,
 above the first section; its value is taken whole, a `#` in it included (see "Before a restart").
 `restore_cmd =` (new in 0.37.0; it should tell a session that was cut off in the middle of a turn to
-carry on and to arm its Monitors, crons and wakeups again: `restart-check` counts on it) is the command of yours that `flowkit-capacity restore` runs to bring
-your sessions back after a restart (new in 0.57.0: the tick too, by itself, after one you got ready for),
+carry on and to arm its Monitors, crons and wakeups again: `restart-check` counts on it) is a restore of
+your own, which `flowkit-capacity restore` then runs instead of flowkit's own way (new in 0.61.0: without
+the line flowkit brings your sessions back itself; new in 0.57.0: the tick starts either by itself after a
+restart you got ready for),
 above the first section and taken whole like `restore_check`:
 an executable or a shell line, with absolute paths, not a shell function or an alias (it runs
 through `/bin/sh` with an environment of its own, where your shell's functions are not; see "After a
@@ -2016,7 +2019,7 @@ read high until the chains started that way reach their next slice.
 | `flowkit-capacity restart-check [--json]` | What a restart costs now, in one line (`Restart: nothing is lost`, `Restart: 3 sessions are cut off and carry on by themselves (a, b, c)`, `Restart: real work is lost: …`), then a line for each thing to wait for, to do first or that it costs, and, new in 0.57.0, for each reason why one is needed. Exit 0: nothing to wait for or to do first; 20: something is; 21: `claude agents` did not answer. Writes nothing but a restore check's answer and the logins'. See "Before a restart" below. |
 | `flowkit-capacity restart-hold on\|off` | on: every launch waits in the queue until the machine has booted again; off: launches go on, and the queue drains (new in 0.41.0: it also lifts the hold after a restart for the rest of that boot). Exit 0. See "Before a restart" and "After a restart" below. |
 | `flowkit-capacity restart-hold on --minutes <n> [--keep <n>] [--json]` | New in 0.57.0: gets this machine ready for a restart: saves tmux (`capacity.conf`'s `save_cmd`), waits at most `<n>` minutes for what runs, says when it is ready, holds launches `--keep` minutes more (60) and then ends by itself. `off` lifts it. Exit 0; 2 for flags that do not go together. See "Getting ready" under "Before a restart" below. |
-| `flowkit-capacity restore [--beside] [--json] [--detach]` | New in 0.37.0: brings back the sessions that ran before the last restart and are missing, by `capacity.conf`'s `restore_cmd`: exit 0 (all back, nothing to bring back, or started with `--detach`), 22 (not all came back), 23 (not run), 24 (`claude agents` did not answer at the end), and new in 0.41.0 25 (`restore_cmd` declined: it restored nothing here). New in 0.57.0: after a restart you got ready for the tick starts it by itself. New in 0.59.0: `--beside` brings back those put aside when tmux was started empty too, beside the sessions that run. See "After a restart" below. |
+| `flowkit-capacity restore [--beside] [--json] [--detach]` | New in 0.37.0: brings back the sessions that ran before the last restart and are missing, by flowkit's own way (new in 0.61.0), or by `capacity.conf`'s `restore_cmd` where you wrote one: exit 0 (all back, nothing to bring back, or started with `--detach`), 22 (not all came back), 23 (not run), 24 (`claude agents` did not answer at the end), and new in 0.41.0 25 (`restore_cmd` declined: it restored nothing here). New in 0.57.0: after a restart you got ready for the tick starts it by itself. New in 0.59.0: `--beside` brings back those put aside when tmux was started empty too, beside the sessions that run. See "After a restart" below. |
 | `flowkit-capacity running` | New in 0.37.0: the tick's pass, which writes `capacity/running.json`: which sessions in a terminal only keep a watch, and which ran before the boot (the tick runs it; see "A session that only keeps a watch"). New in 0.41.0: with `claude agents` unknown it still writes a new boot's turn. New in 0.57.0: it moves a restart hold with `--minutes` on, starts the restore by itself after that restart, asks a login again that a session came back on and that is out, and looks every ten minutes why a restart is needed (`capacity/restart-reasons.json`). |
 | `flowkit-capacity idle` | The minute pass: stops a resource with a `stop` line that sat free for its minutes (the tick runs it, see "A free resource is stopped"), and new in 0.52.0 keeps the clock of what is staged for your test ("Whose test a device is held for"). |
 | `flowkit-capacity waves a=/Users/me/app:2:simulator b=/Users/me/lib [--story s --write]` | Plans a batch (`NAME=TREE[:SLICES[:NEEDS[:KIND]]]`, needs joined by `+`, in launch order; `b=/Users/me/lib:1::review` names a kind and no need): each item's wave, start and ready times, and one plan line. See "Waves" below. |
@@ -2392,7 +2395,7 @@ verdict, `Restart: safe now` or `Restart: after …, about HH:MM`):
 | First line | `cost.level` | Means |
 |---|---|---|
 | `Restart: nothing is lost` | `none` | nobody is cut off, and every session comes back by itself |
-| `Restart: 3 sessions are cut off and carry on by themselves (a, b, c)` | `cut` | in the middle of a turn, in a tmux pane, with a `restore_cmd`: it brings them back and should tell each to carry on ("After a restart") |
+| `Restart: 3 sessions are cut off and carry on by themselves (a, b, c)` | `cut` | in the middle of a turn, in a tmux pane, that a restore brings back: your `restore_cmd`, which should tell each to carry on, or flowkit's own way, which does, where it knows how the session was started ("After a restart") |
 | `Restart: real work is lost: "Run the E2E suite", 40 minutes in, would have to start over (demo-s2), and 2 more` | `work` | a command, an agent or a workflow that has run for 10 minutes; a launch on its way that is in no queue; devices staged for your test |
 | `Restart: not known (claude agents did not answer)` | `unknown` | ask again; also when `ps` did not answer |
 
@@ -2446,7 +2449,7 @@ the shell runs; a subagent's are in `<session>/subagents/`. The title is the cal
 command's first 60 characters, else `a command`. A Monitor's shell writes to a pipe: it is never lost,
 since the restore has it armed again. **Who asks.** Of the session that asks its turn is left out; what it
 runs counts, but for the command `restart-check` itself runs in. **Who needs you after it**: a session
-in the background, in no tmux pane, with no `restore_cmd` to bring it back, or on a login that is out; a
+in the background, in no tmux pane, that no restore brings back, or on a login that is out; a
 reporter for its login alone, since its story's next launch starts one.
 
 **The logins.** A session's start keeps its `CLAUDE_CONFIG_DIR` (`config` in `flowkit/sessions.json`), and
@@ -2481,7 +2484,8 @@ file that outlives the reboot. The hold's own file does not: once the machine ha
 counts no more, and a tick removes it as soon as the boot's first pass has read it (logged `restart-hold` void). New in 0.41.0: with a
 `restore_cmd`, the hold after a restart ("After a restart") takes over at once, so the launches
 queued for the restart wait on until the sessions from before it are back, 15 minutes at most;
-without one, or with none of them missing, the queue drains as before.
+without one (flowkit's own way holds them only while it is at work), or with none of them missing, the
+queue drains as before.
 `restart-hold off` lifts it by hand and drains the queue; `on` while a hold is in effect leaves it as
 it is, and `flowkit-capacity status` has a line for it until then. Both exit 0, and each change is logged as `restart-hold`. A `--single` launch never meets the
 gate, so the hold does not stop it.
@@ -2553,10 +2557,11 @@ with nobody pressing: once, a tick or two after the login, or as soon as `claude
 minutes after the boot's first pass. Any run of this boot counts, yours too, so one preparation is one run:
 a Mac that goes down while the sessions come back leaves the next boot to you, as a crash does and a
 restart you did not get ready for. Such a run has more time, since at a login all is slower: 300 seconds for
-your command, then the wait until 60 seconds pass with nobody new, 300 at most. It waits for the sessions
+your command, then the wait until 60 seconds pass with nobody new, 300 at most (flowkit's own way begins no further session after 300 seconds, pressed or not). It waits for the sessions
 after an exit 75 too: a restore of your terminal's own was first then, and brings them. When all are back it is
 `done`, else it stays `declined`, with nobody `tried`, and launches wait on. What goes wrong is in
-`restore.json` and never tried again: you press. Nothing starts by itself with no `restore_cmd`, nor while
+`restore.json` and never tried again: you press. Nothing starts by itself where nothing restores (a
+`tmux_cmd` and no `restore_cmd`), nor while
 launchd runs the timer in the class the setup wrote before 0.57.0 ("The tick"): getting ready has a step for
 that.
 
@@ -2576,13 +2581,16 @@ without a tick (no timer, no tmux status line), or with the boot's id or time un
 waits in the queue until a-s1, b-s1 are back, a restore has run, or 10:15 · flowkit-capacity
 restart-hold off lifts it`, and no queued time it or the gate shows is earlier than its end;
 `status.json` holds none of it. A session you quit by hand in the 10 minutes before the restart is
-missing too: a restore, `restart-hold off` or the 15 minutes end that wait.
+missing too: a restore, `restart-hold off` or the 15 minutes end that wait. Without a `restore_cmd` nobody
+may ever ask for them, so launches wait only while flowkit's own way is at work, from its start, for 15
+minutes at most.
 
-`flowkit-capacity restore` brings them back by `capacity.conf`'s `restore_cmd` (yours to write; the
-command, an executable or a shell line with absolute paths, not a shell function). A detached worker
-runs it from your home folder, with no terminal, its output to files and its own process waited for
-(a tmux server it starts holds nothing of ours open), its process group gone after 120 seconds. Its
-environment comes from an allowlist, since a tmux server it starts hands its environment to every
+`flowkit-capacity restore` brings them back: by flowkit's own way (below), or, where you wrote one, by
+`capacity.conf`'s `restore_cmd` (yours; the command, an executable or a shell line with absolute paths,
+not a shell function). A detached worker runs either. It runs your command from your home folder, with
+no terminal, its output to files and its own process waited for (a tmux server it starts holds nothing
+of ours open), its process group gone after 120 seconds. Its environment, and that of a tmux server
+flowkit's own way starts, comes from an allowlist, since a tmux server hands its environment to every
 pane and every later launch there: `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `TMUX_TMPDIR`,
 `SSH_AUTH_SOCK`, `TZ`, `CLAUDE_CONFIG_DIR`, every `XDG_` and `LC_` name, `LANG`, and a `PATH` with
 `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin` first and the plugins' own bin folders taken
@@ -2599,15 +2607,42 @@ The run is kept in `~/.claude/capacity/restore.json`, written
 on purpose only; the run is then `declined`: nobody is waited for or marked `tried`, and the board
 shows the command's last line.
 
+**flowkit's own way** (new in 0.61.0, and not yet stable). Without a `restore_cmd` flowkit brings the
+sessions back itself, so you have nothing to write. *What comes back:* every missing session that ran in a
+tmux pane, in its folder, in a tab like the one its launch got, on the tmux server it was on (started where
+none runs), with the flags, model and effort it had, and, for one flowkit launched, what `handoff.conf`
+switches off (`remote_control`, `git_push`). One cut off in the middle of a turn is told so and carries on;
+one that had a Monitor, wakeup, command, agent or workflow running is told to start what it still needs (a
+cron comes back by itself); one that waited for your answer asks again; one that stood at its prompt is
+taken up without a turn, which costs nothing. Where a session started since the restart works in the same
+folder, it is taken up without a word, and waits for yours. *What does not come back:* a session in no tmux
+pane or in the background; one put aside by an empty start, until `--beside`; one whose close is recorded;
+and one whose start cannot be given again: it was never noted (it began after the last pass), it has said
+nothing yet, it has a flag flowkit does not know, its folder, its `claude` or a file its command line names
+is gone, its `--settings` is a file that `handoff.conf`'s lines cannot go into, or the new pane's shell lacks
+a variable that picked its account. The run says which and why (`why`, below), and `claude --resume <id>` in
+its folder takes the conversation up. *Started by hand:* it comes back as it was started,
+with its own flags and nothing of `handoff.conf`, and stays yours: never counted as one flowkit launched.
+*What is kept:* once a minute the tick's pass notes how each session in a tmux pane was started, in
+`~/.claude/flowkit/lines.json`, which you alone can read, since a command line can hold a key: its flags
+(never the prompt), model, effort, `claude`, config folder, the names (never the values) of the variables
+that pick an account, the tmux server, and whose it is. It stays while the session runs, 10 minutes after
+it left, and after a restart for as long as the session is looked for. Without a tick nothing is noted.
+*It is off* where `capacity.conf` names a `restore_cmd` or `handoff.conf` a `tmux_cmd` (what starts your
+tmux may restore sessions of its own, and two at once would run one twice): no file is kept then.
+`/handoff:setup remove` deletes the file, and so does `flowkit-start setup remove`, which first ends a run
+at work.
+
 **The day after an empty start** (new in 0.59.0, and not yet stable). You may rather begin afresh after a restart: `flowkit-start
 tmux <workspace> --fresh` ("Starting from a program") starts an empty tmux server. The sessions from before the restart that are
 still missing are not lost by it: they are put aside (`aside` in `before.sessions`) and looked for until 24 hours after that
 start, where the others are looked for until 24 hours after the boot. The same holds for every server flowkit starts
 itself. A plain `restore`, pressed or by itself, neither waits for them nor tries them; with nobody else
-missing it names them and the way back, `flowkit-capacity restore --beside`. That hands your `restore_cmd` their ids, a
-blank between two, in `FLOWKIT_RESTORE_IDS`, and it opens a window for each beside the sessions that run. It takes the
-variable out of its environment before it starts a tmux server, whose panes would all keep it. A `restore_cmd` that does not
-know the variable exits 75 when a server runs: `declined`, nobody tried. After the day each conversation is still
+missing it names them and the way back, `flowkit-capacity restore --beside`, which opens a window for each
+beside the sessions that run. A `restore_cmd` is handed their ids, a blank between two, in
+`FLOWKIT_RESTORE_IDS`. It takes the variable out of its environment before it starts a tmux server, whose
+panes would all keep it. A `restore_cmd` that does not know the variable exits 75 when a server runs:
+`declined`, nobody tried. After the day each conversation is still
 there, `claude --resume` in its folder. A new session with an old one's name and folder stands for it, so that one is
 not offered again.
 
@@ -2615,21 +2650,23 @@ not offered again.
 |---|---|---|
 | 0 | `done`, `nothing`, `started` | all back; nothing to bring back; `--detach`: the worker has its job, `restore.json` says how it went |
 | 22 | `partly` | not all came back: the rest are `tried` |
-| 23 | `refused` | not run, `why`: `no-command` (no `restore_cmd`), `running` (a run is at work), `unknown` (`claude agents` did not answer) |
+| 23 | `refused` | not run, `why`: `no-command` (nothing restores: a `tmux_cmd` and no `restore_cmd`), `running` (a run is at work), `unknown` (`claude agents` did not answer) |
 | 24 | `unknown` | `claude agents` did not answer at the end, or the worker ended with no result |
 | 25 | `declined` | new in 0.41.0: `restore_cmd` exited 75, it restored nothing here; nobody is tried |
 
 `--json` prints one object always: `version`, `result`, `why` (with `refused`, else null), new in 0.57.0
-`by` (`press`, or `prepared` for a run that began by itself), `state`, `pid`, `bootId`, `started`, `ended`, `sessions` and `ran` (`code`, `why`, `lines`: what the command
+`by` (`press`, or `prepared` for a run that began by itself), new in 0.61.0 `way` (`command` or `flowkit`, what the run is by;
+null where nothing ran), `state`, `pid`, `bootId`, `started`, `ended`, `sessions` and `ran` (`code`, `why`, `lines`: what the command
 did, or null before it ran; new in 0.41.0, `said`: the last line it printed, its errors' first when it
 exited other than 0, else its output's first, from the whole of each, with terminal sequences and control
 characters taken out, cut to 200 characters, null for none). A session is `id`, `name` (else its
-folder, else the start of its id), `cwd`, `pane`, `restorable`, `tried`, new in 0.59.0 `aside` (true or false), new in 0.41.0 `role` and
+folder, else the start of its id), `cwd`, `pane`, `restorable`, `tried`, new in 0.61.0 `why` (flowkit's own way's sentence for one it
+did not bring back, else null), new in 0.59.0 `aside` (true or false), new in 0.41.0 `role` and
 `story` (as `before` has them), and once back `as` (the id it runs as, when that is another), `status`
 and, new in 0.57.0, `login` (`ok`, `out`, or null where it is not known). A reader of `restore.json` takes `state: running` only while its `pid` lives and its
 `bootId` is this boot's: else that run ended with no result. Without `--json` the first line says how
 it went (`Restore: 2 of 3 came back`; `Restore: declined: <what it said>`), then who came back, who of
-them needs a `/login`, who did not, who ran in no tmux pane, and what the command said; with nothing to bring back, who
+them needs a `/login`, who did not, who ran in no tmux pane, and what the command said or, of flowkit's own way, why each stayed; with nothing to bring back, who
 was put aside.
 
 **Waves.** `waves` and every queued ETA replay the drain's rules forward in time: the running

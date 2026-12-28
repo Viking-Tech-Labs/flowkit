@@ -351,7 +351,8 @@ Only when the arguments are `remove`.
 
 1. Run `handoff.py setup remove --dry-run` and show the user its lines: what would go (the timer,
    unloaded and deleted; the commands in `~/.local/bin`; the tmux kit's files and the
-   `source-file` line in their tmux.conf, a backup kept beside it) and what stays (their
+   `source-file` line in their tmux.conf, a backup kept beside it; `~/.claude/flowkit/lines.json`,
+   how each session was started) and what stays (their
    `handoff.conf`, `capacity.conf`, ladder and status line). Where an app's Set Up button wrote
    settings here (`flowkit-start setup apply`), a last line says how those go too: a command for a
    terminal outside Claude Code, which refuses inside a session. Give it to them as printed, to type

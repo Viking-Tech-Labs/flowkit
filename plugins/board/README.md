@@ -465,7 +465,9 @@ its folder, else the start of its id), `cwd`, `pane` (`null` for none), `restora
 was recorded), `tried` (the last restore of this boot did not bring it back), new in 0.34.0 `aside` (below) and, new in 0.19.0,
 `role` (`coordinator`, `slice`, `reporter` or `one-off`, as `handoff` worked it out when it turned
 the file; `null` before the boot's first pass and in a file of `handoff` 0.37.0) and `story` (a
-slice's story, else `null`). `command` is whether `capacity.conf` names a `restore_cmd`, and `run`
+slice's story, else `null`). `command` is whether `capacity.conf` names a `restore_cmd`, new in 0.35.0 `way` what a restore
+brings them back by (`command`, that `restore_cmd`; `flowkit`, `handoff` 0.61.0's own way, where no line is needed; `null` for
+nothing, and in a file of an older `handoff` without a `restore_cmd`), and `run`
 the last restore, `{state, started, ended, result, said}` (`state` `running` or `done`; `result`
 `done`, `partly`, `unknown`, new in 0.19.0 `declined` (the command restored nothing here), or `null`;
 `said`, new in 0.19.0, the command's last line, `null` before it ran or when it printed none; new in
@@ -475,7 +477,8 @@ the last restore, `{state, started, ended, result, said}` (`state` `running` or 
 holds the queue (its README's "After a restart": a `restore_cmd` is named, a session that ran in a
 tmux pane just before the boot is missing, no restore of this boot has ended but a declined one,
 `restart-hold off` has not run since the boot, and `until`, 15 minutes after the tick's first pass of
-the boot, is ahead), else `null`; the board shows it once that first pass has written the file. A
+the boot, is ahead; new in 0.35.0, where `way` is `flowkit`, only while such a run is at work, `until` 15 minutes after its start),
+else `null`; the board shows it once that first pass has written the file. A
 `running.json` written before this boot is turned as the tick's pass would turn it, by the boot
 time: the board has no boot id. A run that says `running` while its worker is gone, or that began
 before this boot, is `done` with `ended` and `result` `null`: it ended with no result. While
@@ -484,7 +487,8 @@ pass may be in it.
 
 New in 0.32.0, and not yet stable: `run.sessions`, whom the last restore was for, each `id` (the one from
 before the boot, as in `missing`), `name`, `role`, `story`, `back` (the run saw it back), `as` (the id it
-runs as, `null` when that is `id`) and `login`: `ok`, `out` (it came back at an expired login and does nothing
+runs as, `null` when that is `id`), new in 0.35.0 `why` (the sentence for one flowkit's own way did not bring back, else
+`null`) and `login`: `ok`, `out` (it came back at an expired login and does nothing
 until somebody types `/login` in it, or in another session of that login) or `null` where that is not
 known, in a run of another boot too. They are as the run ended, nobody back while it is at work, but for a
 `login` that was `out`: `handoff`'s tick asks it again once a minute. `missing` is live: count by it who is
@@ -492,7 +496,7 @@ back, since one may come after the run ended.
 
 New in 0.34.0, with `handoff` 0.59.0 and not yet stable, two keys for a program that offers to bring the sessions back or to
 start with none. `before.prepared` is `true` when you had got ready for that restart, so `handoff`'s tick brings them back by
-itself within 15 minutes of its first pass, where `command` is `true` (wait for `run` before you offer anything; no run comes where every missing session with a `pane` is `aside`, since that run leaves those alone), `false` when you had not, and `null` while nobody can say: the tick's first
+itself within 15 minutes of its first pass, where `way` is not `null` (wait for `run` before you offer anything; no run comes where every missing session with a `pane` is `aside`, since that run leaves those alone), `false` when you had not, and `null` while nobody can say: the tick's first
 pass of the boot has not run yet, or a `handoff` before 0.57.0 wrote the file. `aside` on each of `missing` is `true` for a session
 put aside when flowkit started an empty tmux server after the restart: it is looked for until 24 hours after that start,
 and `flowkit-capacity restore --beside` alone brings it back; `false` for every other, which a plain `restore` brings.

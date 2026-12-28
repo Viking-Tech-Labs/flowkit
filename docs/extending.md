@@ -147,7 +147,8 @@ verdict. `level`: `none`; `cut` (sessions are cut off or need you after it, or s
 minutes old starts over); `work` (real work is lost); `unknown` (`claude agents` or `ps` did not answer).
 `text` is the sentence of the first line, for people; the first of `notes` has it too, `from: "cost"`.
 `cut` has the sessions in the middle of a turn (`what` `turn`) or at an open question (`question`) that
-come back by themselves: in a tmux pane, with a `restore_cmd`, on a login that is not out. `lost`, the
+come back by themselves: in a tmux pane, that a restore brings back (your `restore_cmd`, or, new in `handoff` 0.61.0, flowkit's own
+way where it knows how the session was started), on a login that is not out. `lost`, the
 longest first, is what would have to start over: `what` is `command` (one that works: it uses the CPU),
 `agent`, `workflow`, `launch` (a `flowkit-spawn` on its way that is in no queue; `sessionId` null) or
 `staged` (devices ready for your test), `title` what it calls itself, `since` when it started (epoch
@@ -248,7 +249,7 @@ board's `capacity.restartHold` (its times in milliseconds):
 | `limit`, `until` | the command | when it stops waiting, and when it is over; neither moves after |
 | `readyAt`, `why` | the tick's pass | when it got ready, null before that: `quiet`, nothing was left to wait for, or `limit` |
 | `waits` | the tick's pass | who it waits for, and once it is ready who still worked then: `what` is `turn`, `command`, `agent`, `workflow` or `launch` (its `sessionId` null), `since` null when not known. Never a session at an open question, nor what has run for an hour |
-| `steps` | the tick's pass | what is yours to do first, a sentence each: a save that failed, a timer of an older class (with a `restore_cmd`: [nothing would come back by itself](#after-a-restart-restore)), then `restart-check`'s steps |
+| `steps` | the tick's pass | what is yours to do first, a sentence each: a save that failed, a timer of an older class (where something restores: [nothing would come back by itself](#after-a-restart-restore)), then `restart-check`'s steps |
 | `cost` | the tick's pass | `level` and `text` of `restart-check`'s `cost` |
 | `saved` | the tick's pass | the last save: when it was over, `save_cmd`'s exit code (null when it did not end in time, or there is none) and what it said |
 
@@ -274,10 +275,11 @@ limit makes it ready. Without the key nothing is saved, and `saved.said` says so
 
 New in `handoff` 0.37.0, and not yet stable: the command, its lines, its exit codes and the JSON.
 `flowkit-capacity restore` brings back the sessions that ran before the last restart and are
-missing (not seen since the boot, not live now, of no recorded close, within 24 hours of the boot, or of an empty start since, below)
-by `capacity.conf`'s `restore_cmd`, a command of yours ([Workspaces](#workspaces) has what it should
-do about tmux). A detached worker runs it from your home folder, with no terminal and an allowlisted
-environment, its process group gone after 120 seconds, then waits for the missing sessions that
+missing (not seen since the boot, not live now, of no recorded close, within 24 hours of the boot, or of an empty start since, below):
+by flowkit's own way, or, where you wrote one, by `capacity.conf`'s `restore_cmd`, a command of yours
+([Workspaces](#workspaces) has what it should do about tmux). A detached worker runs either, your command
+from your home folder, with no terminal and an allowlisted environment, its process group gone after 120
+seconds, then waits for the missing sessions that
 ran in a tmux pane (`restorable`) to be listed again: until all are back, 30 seconds pass with none
 new, or 120 seconds. It runs nothing when none is restorable, and refuses a run while another's
 worker lives. With `--detach` it returns as soon as the worker has its job; without, once the run
@@ -285,6 +287,13 @@ is over. New in `handoff` 0.41.0: your command exits 75 (`EX_TEMPFAIL`), on purp
 restored nothing here (a tmux server runs already, say): the run is `declined`, waits for nobody
 and marks nobody `tried`. It must not launch through `flowkit-spawn`: after a restart every launch
 waits for the sessions from before it, its own too.
+
+New in `handoff` 0.61.0, and not yet stable: **flowkit's own way**, where `capacity.conf` names no `restore_cmd` and
+`handoff.conf` no `tmux_cmd` (where only the second stands, nothing restores: `refused`, `no-command`). It takes each missing
+session that ran in a tmux pane up again in its folder, in a tab as its launch got one, with what it was started with, from
+what the tick noted of it in `flowkit/lines.json` (flowkit's own file, for its owner alone: a command line can hold a key; no
+program of yours reads it). One whose start cannot be given again stays, and its `why` says so. What comes back and what
+does not: the `handoff` README, "After a restart".
 
 New in `handoff` 0.57.0, and not yet stable: after a restart you got ready for ([Getting
 ready](#getting-ready-restart-hold-on---minutes)) the run begins by itself, a tick or two after the
@@ -296,11 +305,11 @@ login. The tick's pass starts it, once for one preparation, while all of this ho
 - the boot's first pass (`before.turned`) is less than 15 minutes ago, and `claude agents` answers;
 - `restore.json` has no run of this boot, whoever began it: when the machine goes down while the sessions
   come back, the next boot is yours;
-- `capacity.conf` names a `restore_cmd`, and the timer that launchd runs is of the class `/handoff:setup`
+- something restores (not a `tmux_cmd` alone, above), and the timer that launchd runs is of the class `/handoff:setup`
   writes since 0.57.0: what an older one starts would run below the rest of the Mac.
 
-Your command has 300 seconds then, and the wait goes on until 60 seconds pass with nobody new, 300 at
-most. After an exit 75 such a run waits for the sessions too, since a restore of your terminal's own may
+Your command has 300 seconds then, and the wait goes on until 60 seconds pass with nobody new, 300 at most (flowkit's own
+way begins no further session after 300 seconds, pressed or not). After an exit 75 such a run waits for the sessions too, since a restore of your terminal's own may
 have been first: `done` when all are back, else `declined`. After a crash, or a restart nobody got ready
 for, the command is yours to run.
 
@@ -310,7 +319,7 @@ server itself ([`flowkit-start tmux`](#flowkit-start-a-start-by-a-program), with
 `running.json`'s `before.sessions` (no other session there has the key), and looked for until 24 hours after that start
 instead of after the boot. A plain `restore`, yours or the one that begins by itself, leaves them alone:
 with nobody else missing it is `nothing`, exit 0, and says who they are. `flowkit-capacity restore --beside`
-brings them back too, beside the sessions that run now. Your `restore_cmd` then finds in its environment
+brings them back too, beside the sessions that run now. A `restore_cmd` then finds in its environment
 
 - `FLOWKIT_RESTORE_IDS`: the session ids to bring back, a blank between two, those that ran in a tmux pane alone. It is
   set for `--beside` only, whether a tmux server runs or not.
@@ -326,7 +335,7 @@ tried. A program offers `--beside` for the sessions with `aside` alone, as the b
 |---|---|---|
 | 0 | `done`, `nothing`, `started` | all back; nothing to bring back; with `--detach`, the worker has its job |
 | 22 | `partly` | not all came back: the rest are `tried` |
-| 23 | `refused` | not run; `why` says why: `no-command` (no `restore_cmd`), `running` (a run is at work), `unknown` (`claude agents` did not answer) |
+| 23 | `refused` | not run; `why` says why: `no-command` (nothing restores: a `tmux_cmd` and no `restore_cmd`), `running` (a run is at work), `unknown` (`claude agents` did not answer) |
 | 24 | `unknown` | `claude agents` did not answer at the end, or the worker ended with no result |
 | 25 | `declined` | new in `handoff` 0.41.0: your command exited 75, it restored nothing here; nobody is tried |
 
@@ -334,35 +343,40 @@ A crash exits 1 and a usage error 2, as with any command. `--json` prints one ob
 the same exit code:
 
 ```json
-{"version": 1, "result": "partly", "why": null, "by": "press", "state": "done", "pid": 48211,
+{"version": 1, "result": "partly", "why": null, "by": "press", "way": "command", "state": "done", "pid": 48211,
  "bootId": "boot-2", "started": 1786699700.0, "ended": 1786699760.0,
  "sessions": [{"id": "00000000-0000-4000-8000-000000000002", "name": "b-s1", "cwd": "/Users/me/notes",
-               "pane": "main:@1.%2", "restorable": true, "aside": false, "tried": true, "role": "slice", "story": "demo",
+               "pane": "main:@1.%2", "restorable": true, "aside": false, "tried": true, "why": null, "role": "slice", "story": "demo",
                "as": null, "status": null, "login": null}],
  "ran": {"code": 0, "why": null, "lines": ["restored 1 window"], "said": "restored 1 window"}}
 ```
 
 `why` is set with `refused` alone; `by` (new in `handoff` 0.57.0) is who asked for the run: `press`, this
-command, or `prepared`, the tick after a restart you got ready for; null where no run is told of; `state` is
+command, or `prepared`, the tick after a restart you got ready for; null where no run is told of; `way` (new in `handoff`
+0.61.0) is what the run is by, `command` or `flowkit`, null where none ran; `state` is
 `running` or `done`; times are epoch seconds. A session
 is `id`, `name` (else its folder, else the start of its id), `cwd`, `pane`, `restorable`, `tried`,
 new in `handoff` 0.59.0 `aside` (true or false: put aside, above), new in 0.41.0 `role` (`coordinator`, `slice`, `reporter`, `one-off`, or null when the
 release before turned the file) and `story` (a slice's story, else null), and once back `as` (the id
-it runs as, when that is another), `status` and, new in 0.57.0, `login`, all null while it is not. `login` is
+it runs as, when that is another), `status` and, new in 0.57.0, `login`, all null while it is not. A session's own `why` (new in
+`handoff` 0.61.0) is the sentence flowkit's own way has for one it did not bring back, on one line, the command to type in it where
+there is one; null for one that came back, while the run is at work, and for a `restore_cmd`'s run. `login` is
 `ok`, `out` (it stands at an expired login: type `/login` in it, or in another session of that login), or null
 where flowkit does not know it, as for a session outside tmux. The tick asks a login that is `out` again
 once a minute while this boot lasts, and writes `ok` into the file once it is, or null when that session has
 gone; so `out` is as good as now, and every other field is as the run ended. `ran` is what the command
 did (`code`, `why`, `lines`, and new in 0.41.0 `said`: its last line, of its errors first when it
 exited other than 0, else of its output first, with terminal sequences and control characters taken out,
-null for none), null before it ran. Pass over a key or a word you do not know.
+null for none), null before it ran; flowkit's own way exits 0 and has as its lines a `<name>: <why>` for each that stayed, then
+`<n> of <m> taken up again`. Pass over a key or a word you do not know.
 
 New in `handoff` 0.41.0, and not yet stable: launches wait after a restart. With a `restore_cmd`
 set, while a session that ran in a tmux pane just before the boot is missing, the gate queues every
 launch with why `restart hold`, the drain starts none and `flowkit-capacity start` exits 11, until
 they are back, a restore of this boot has ended (a `declined` one does not count), 15 minutes after
 the tick's first pass of the boot (`running.json`'s `before.turned`), or `flowkit-capacity
-restart-hold off`. Nothing writes the hold itself: work it out from those files, or read the
+restart-hold off`. Without one, new in `handoff` 0.61.0, launches wait only while flowkit's own way is at work, from its start,
+15 minutes at most: nobody may ever ask for the sessions. Nothing writes the hold itself: work it out from those files, or read the
 board's `restore.hold` ([The board's JSON](#the-boards-json)). The run is kept in `~/.claude/capacity/restore.json` (under
 `$CLAUDE_CONFIG_DIR` when that is set), the same fields, written `running` before the worker starts
 and `done` by it (a run that fails on the way too, as `unknown`): read it as you like, never write it. A reader takes `state: running` only while
@@ -2077,8 +2091,8 @@ tmux set-option -gu @flowkit_restored                  # a restore starts
 `capacity.conf`'s `restore_cmd` (new in `handoff` 0.37.0, beside `restore_check`; it should tell a session
 that was cut off in the middle of a turn to carry on and to arm its Monitors, crons and wakeups again,
 since `restart-check` says of such a session that it carries on by itself) is the command
-`flowkit-capacity restore` runs to bring your sessions back after a restart (the `handoff` README,
-"After a restart"): it starts what it needs, a tmux server too, from an allowlisted environment and
+`flowkit-capacity restore` runs to bring your sessions back after a restart, instead of flowkit's own way (new in 0.61.0: without the
+line flowkit brings them back itself; the `handoff` README, "After a restart"): it starts what it needs, a tmux server too, from an allowlisted environment and
 with no terminal. A restore it starts is one these lines are for: set the option at its end, so
 that launches into the server it started need not wait for its third minute. What it brings back is
 told by `claude agents`, not by the option: `restore` waits for the sessions themselves. It brings
@@ -2422,7 +2436,7 @@ until a release's notes say they stay, and while they do `version` does not coun
   The `board` README has it in full ("`flowkit-board snapshot`: the stories as JSON").
 - `restore` at the top (new in board 0.14.0, not yet stable), with `handoff` 0.37.0: the sessions
   that ran before the last restart and are missing, and the last restore, `{before, missing,
-  command, run}`, read from `capacity/running.json` and `capacity/restore.json` as `flowkit-capacity
+  command, way, run, hold}`, read from `capacity/running.json` and `capacity/restore.json` as `flowkit-capacity
   restore` reads them ([After a restart](#after-a-restart-restore)); `null` when nothing is missing
   and no run is known. A button that brings them back runs `flowkit-capacity restore --detach`.
   New in board 0.19.0, with `handoff` 0.41.0: each missing session's `role` (`coordinator`,
@@ -2440,6 +2454,9 @@ until a release's notes say they stay, and while they do `version` does not coun
   every missing session that ran in a tmux pane is `aside`), and on each missing
   session `aside`: a tmux server was started empty since, and only `flowkit-capacity restore --beside --detach` brings
   that one back.
+  New in board 0.35.0, with `handoff` 0.61.0: `way`, what a restore brings them back by (`command`, `flowkit`, its own way, or
+  null for nothing; offer the button where it is not null, and of an older board where `command` is true), and on each of the
+  run's `sessions` `why`, the sentence for one flowkit's own way did not bring back, else null.
   `plugins/board/tests/fixtures/running.ts` and `restore.ts` are the two files as handoff writes
   them. The `board` README has it in full ("`flowkit-board snapshot`: the stories as JSON").
 - `dropped`, `title` and `titledAt` on a FOR ME step (new in board 0.9.0, not yet stable), beside
