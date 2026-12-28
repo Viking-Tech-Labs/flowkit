@@ -1074,14 +1074,16 @@ time.sleep(60)
         tmux("-f", "/dev/null", "new-session", "-d", "-s", "shop", "-n", "first", "-c", str(self.shop), "sh")
         for n, (name, mark, launched, line) in enumerate((
                 ("billing", "@flowkit_story", True, "sleep 60; exec sleep 60"), ("mine", "", True, "sleep 60; exec sleep 60"),
-                ("review", "@flowkit_adhoc", False, "sleep 60; exec sleep 60"), ("trust", "@flowkit_story", None, f"exec {asks}")), 1):
+                ("review", "@flowkit_adhoc", False, "sleep 60; exec sleep 60"), ("trust", "@flowkit_story", None, f"exec {asks}"),
+                ("work", "@flowkit_story", "elsewhere", f"exec {asks}")), 1):  # the last: a session of another config folder's flowkit
             pane, pid = tmux("new-window", "-d", "-P", "-F", "#{pane_id} #{pane_pid}", "-t", "=shop:", "-n", name, "-c", str(self.shop),
                              f"sh -c '{line}'").split()
             if mark:
                 tmux("set-option", "-w", "-t", pane, mark, "billing")
             until = time.time() + 10
-            if launched is None:
-                self.noted("places", f"tmux {pane}", {"story": "billing", "adhoc": False, "born": time.time() - 60, "name": "billing-s5", "by": 999999})
+            if launched in (None, "elsewhere"):
+                if launched is None:
+                    self.noted("places", f"tmux {pane}", {"story": "billing", "adhoc": False, "born": time.time() - 60, "name": "billing-s5", "by": 999999})
                 while tmux("display-message", "-p", "-t", pane, "#{pane_current_command}") != asks.name and time.time() < until:
                     time.sleep(0.05)
                 continue
@@ -1095,8 +1097,8 @@ time.sleep(60)
                          [("billing", str(self.shop), "idle", SID + "1", "close"), ("mine", str(self.shop), "idle", SID + "2", "close"),
                           ("review", str(self.shop), "idle", SID + "3", None), ("billing-s5", str(self.shop), "waiting", None, "close")])
         self.assertEqual(self.ask("remove")["result"], "removed")
-        self.assertEqual(tmux("list-windows", "-t", "=shop:", "-F", "#{window_name}").split(), ["first", "mine", "review"],
-                         "a tab of the person's own stays, and so does a session of theirs in one of flowkit's")
+        self.assertEqual(tmux("list-windows", "-t", "=shop:", "-F", "#{window_name}").split(), ["first", "mine", "review", "work"],
+                         "a tab of the person's own stays, and so do a session of theirs in one of flowkit's and one this folder never launched")
         self.assertTrue(subprocess.run(["kill", "-0", str(self.rows[2]["pid"])]).returncode == 0)
 
     def test_an_outside_driver_s_place_is_closed(self):

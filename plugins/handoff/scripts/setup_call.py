@@ -804,7 +804,9 @@ def sessions(state):
             held = {place.id for place in map(find, (row["pid"] for row in rows)) if place}
             for pane in tmux.places():
                 record = entries["places"].get(f"{tmux.name} {pane['id']}") or {}
-                if pane["id"] in held or coming(record) or not re.match(r"\d+\.\d+\.\d+", pane["cmd"]) or not any(tmux.marked(pane["id"])):
+                # no record: no launch of this config folder's is in the pane, and another folder's session may be, which is in no list here
+                if pane["id"] in held or not record or coming(record) or not re.match(r"\d+\.\d+\.\d+", pane["cmd"]) \
+                        or not any(tmux.marked(pane["id"])):
                     continue
                 at = backend.tmux("display-message", "-p", "-t", pane["id"], "#{pane_current_path}").stdout.strip()
                 found[sock, pane["id"]] = leaving(record.get("name"), "session", at or None, "waiting", change="close"), {"pane": (sock, pane["id"])}
