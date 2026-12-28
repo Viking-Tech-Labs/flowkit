@@ -8165,6 +8165,21 @@ def start_tmux(wanted, target, fresh, dry, away, refuse, out):
                      if server["runs"] else f"no tmux server '{sock}' runs"), **now)
 
 
+def in_one_step(path, data):
+    """A person's file written in one step, a new one beside it and a rename, so that who reads it meanwhile finds the old one
+    or the new one, never an empty one. A link stays a link, and the file keeps its mode."""
+    real = Path(os.path.realpath(path))
+    real.parent.mkdir(parents=True, exist_ok=True)
+    fresh = real.with_name(f".{real.name}.{os.getpid()}")
+    try:
+        fresh.write_bytes(data)
+        if real.is_file():
+            shutil.copymode(real, fresh)
+        os.replace(fresh, real)
+    finally:
+        fresh.unlink(missing_ok=True)
+
+
 def conf_commands():
     """`conf --commands`: every key of handoff.conf that is run as a command, as it is set, so a
     setup shows the user a line they did not write."""
@@ -8212,9 +8227,7 @@ def conf(key, value):
              "the time since the last key or mouse input (ioreg), which this system does not report")
     lines = SETTINGS_FILE.read_text(encoding="utf-8", errors="surrogateescape").splitlines() if SETTINGS_FILE.is_file() else []
     lines = [l for l in lines if l.partition("=")[0].strip() != key] + [f"{key}={text}"]
-    data = ("\n".join(lines) + "\n").encode("utf-8", "surrogateescape")
-    CONFIG.mkdir(parents=True, exist_ok=True)
-    SETTINGS_FILE.write_bytes(data)
+    in_one_step(SETTINGS_FILE, ("\n".join(lines) + "\n").encode("utf-8", "surrogateescape"))
     shown = getattr(sys.stdout, "encoding", None) or "utf-8"  # a terminal that cannot show the value gets it escaped
     print(f"{SETTINGS_FILE}: {key}={text}".encode(shown, "backslashreplace").decode(shown))
 
@@ -8297,8 +8310,7 @@ def statusline(action, root):
         backup = SETTINGS.with_name(SETTINGS.name + ".flowkit-bak")
         backup.write_text(text)
         print(f"backup: {backup}")
-    SETTINGS.parent.mkdir(parents=True, exist_ok=True)
-    SETTINGS.write_text(new)
+    in_one_step(SETTINGS, new.encode())
     print(f"statusline: installed; {SETTINGS} now runs {STATUSLINE} (applies to the next session)")
 
 
