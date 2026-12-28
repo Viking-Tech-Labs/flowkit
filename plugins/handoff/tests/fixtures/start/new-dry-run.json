@@ -22,7 +22,7 @@
     "gate": null,
     "waits": null,
     "target": null,
-    "where": "cd '/Users/me/web' && claude --bg --remote-control --model opus --effort xhigh --settings '{\"env\":{\"XDG_CONFIG_HOME\":\"/Users/me/.config\"},\"worktree\":{\"bgIsolation\":\"none\"}}' --name 'web-coord'"
+    "where": "cd '/Users/me/web' && claude --bg --remote-control --model opus --effort xhigh --settings '{\"env\":{\"XDG_CONFIG_HOME\":\"/Users/me/.config\"},\"worktree\":{\"bgIsolation\":\"none\"}}' --name 'web-coord' --append-system-prompt \"$(cat /Users/me/.claude/spawned/web-coord-20261201-093000-shared.md)\""
   },
   "new": {
     "file": "/Users/me/.config/flowkit/workspaces.conf",

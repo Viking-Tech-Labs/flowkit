@@ -723,6 +723,7 @@ class Remove(Home):
 
     def test_all_of_a_setup_goes_and_a_second_call_changes_nothing(self):
         self.set_up()
+        (self.config / "coordinator-default.md").write_text("flowkit's orders\n")  # a coordinator has started since
         before = self.everything()
         self.golden("setup-remove-dry-run.json", self.ask("remove", "--dry-run"))
         self.assertEqual(self.everything(), before, "a dry run changes nothing")

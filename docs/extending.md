@@ -1188,7 +1188,7 @@ that has none.
 ```
 
 **`coord`** starts the workspace's coordinator with what `flowkit-launch coord` gives one typed
-by hand: planning's rung, `coord_compact`, `coord_orders`, and the session filed under the
+by hand: planning's rung, `coord_compact`, its orders, and the session filed under the
 workspace with the role `coordinator`. Its name is `<workspace>-coord`, a name the capacity gate
 knows a coordinator by, so what it launches is counted as a chain of its own. It is a one-off as
 the launch driver sees it: no story, no reporter, never counted

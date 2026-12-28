@@ -177,7 +177,7 @@ file is UTF-8: `handoff.py conf` writes it so and reads it so, whatever the loca
 | `away_cmd` | empty | A shell command of your own that `away` runs when it sets the away flag, whichever way it is called (see "The flag files and `flowkit-away`: the seam"). Yours to write as well. New in 0.30.0. |
 | `back_cmd` | empty | A shell command of your own that `back` runs every time, right after it cleared the flags (the same section). Yours to write as well. New in 0.30.0. |
 | `coord_compact` | empty | A percent: the share of the context window at which a coordinator started with `flowkit-launch coord` compacts itself. Empty leaves it to Claude Code. |
-| `coord_orders` | `~/.config/flowkit/coordinator.md` | A file added to the end of the system prompt of a coordinator started with `flowkit-launch coord`, when it is there. |
+| `coord_orders` | `~/.config/flowkit/coordinator.md`, else flowkit's own | A file added to the end of the system prompt of a coordinator started with `flowkit-launch coord`. Without the line and without that file, flowkit's short orders (new in 0.60.0). |
 
 Six of the keys are run as a command: `notify` by the tick, `rung_cmd` and `account_cmd` by
 `flowkit-launch` when you type it, `tmux_cmd` by `flowkit-start tmux`, `away_cmd` and `back_cmd` by
@@ -3298,15 +3298,18 @@ Both lines are yours to write. They are read from `handoff.conf` alone, never fr
 or a file of the repo, and `handoff.py conf` refuses the two keys, so no skill and no session
 writes them through flowkit (see the settings table under "Starting the next session: spawn").
 
-**A coordinator.** `flowkit-launch coord [<repo>]` starts a session on planning's rung with what
-`handoff.conf` names for it:
+**A coordinator.** `flowkit-launch coord [<repo>]` starts a session on planning's rung with its
+standing orders and what `handoff.conf` names for it:
 
 - `coord_compact=<percent>`: the session compacts itself at that share of the context window
   (`coord_compact=30`; a coordinator runs for days and mostly routes messages). Without the line
   nothing is passed.
 - `coord_orders=<file>`, `~/.config/flowkit/coordinator.md` without the line: the file is added to
-  the end of the session's system prompt when it is there, so its standing orders outlast every
-  compaction. A file the line names and that is missing starts nothing (exit 2).
+  the end of the session's system prompt, so its standing orders outlast every compaction. A file
+  the line names and that is missing starts nothing (exit 2). New in 0.60.0: without the line and
+  without that file, the orders are flowkit's own (the plugin's `scripts/coordinator.md`: route the
+  work, do none of it), copied at each start to `~/.config/flowkit/coordinator-default.md`, a path
+  no update moves. Yours stay as they are; an empty `coordinator.md` gives a coordinator none.
 
 With `--resume`, `-r`, `--continue` or `-c` among the arguments the coordinator keeps the model it
 has: no rung is asked for, and the two additions are passed again.
@@ -3484,7 +3487,7 @@ command.
 | the timer | a setting you changed after the setup, and every line of your own |
 | the sessions flowkit started, and whatever would start one later | a session you started yourself, and every conversation |
 | the settings and plugins the setup added | your tasks' files, the saved prompts, the list of your projects |
-| flowkit's commands in `~/.local/bin` | `handoff` and the marketplace, which you remove afterwards |
+| flowkit's commands in `~/.local/bin`, and its coordinator orders | `handoff` and the marketplace, which you remove afterwards |
 
 Nothing in your projects is touched: branches and worktrees are as the sessions left them. After it,
 `claude plugin uninstall handoff@flowkit`, and `claude plugin marketplace remove flowkit` where no

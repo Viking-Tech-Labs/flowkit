@@ -357,6 +357,18 @@ class Coordinator(Case):
         self.conf.write_text("driver=background\ncoord_compact=30\n")
         (self.config / "coordinator.md").write_text("Route, never build.\n")
 
+    def test_a_coordinator_of_somebody_with_no_orders_gets_flowkit_s(self):
+        (self.config / "coordinator.md").unlink()
+        copy = self.config / "coordinator-default.md"
+        code, answer, err = self.start("coord", "shop", "--dry-run")
+        self.assertEqual((code, answer["refused"], copy.exists()), (0, None, False), err)
+        code, answer, err = self.start("coord", "shop")
+        self.assertEqual(code, 0, err)
+        (line,) = self.started()
+        orders = (PLUGIN / "scripts" / "coordinator.md").read_text()
+        self.assertEqual((copy.read_text(), line[line.index("--append-system-prompt") + 1]), (orders, orders.rstrip("\n")),
+                         "a session in the background is given the words")
+
     def test_a_coordinator_starts_with_what_coord_gives_one_and_is_filed_as_its_workspace_s(self):
         code, answer, err = self.start("coord", "shop")
         self.assertEqual((code, list(answer), list(answer["session"])), (0, KEYS, PLACE), err)

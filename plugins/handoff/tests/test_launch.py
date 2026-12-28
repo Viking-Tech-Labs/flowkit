@@ -37,6 +37,7 @@ TABLE = """## Rung
 Nothing.
 """
 PLANNING = ["claude", "--model", "opus", "--effort", "xhigh"]
+OWN = PLUGIN / "scripts" / "coordinator.md"  # flowkit's own orders for a coordinator
 
 
 class Case(unittest.TestCase):
@@ -251,8 +252,9 @@ class Launch(Case):
     def test_coord_is_planning_with_what_the_conf_names_added(self):
         self.ladder.write_text(TABLE)
         code, out, err = self.dry("coord")
-        self.assertEqual((code, shlex.split(out)), (0, PLANNING), "no key and no orders file: planning's rung alone")
-        self.assertEqual(err, f"flowkit-launch: a coordinator, on the rung of planning → opus/xhigh ({self.ladder}) in {self.repo}\n")
+        self.assertEqual((code, shlex.split(out)), (0, PLANNING + ["--append-system-prompt-file", str(OWN)]),
+                         "no key and no orders file of the user's: flowkit's own")
+        self.assertEqual(err.splitlines()[0], f"flowkit-launch: a coordinator, on the rung of planning → opus/xhigh ({self.ladder}) in {self.repo}")
         orders = self.tmp / "config" / "flowkit" / "coordinator.md"
         orders.write_text("Standing orders.\n")
         self.conf.write_text("coord_compact=30\n")
@@ -273,6 +275,26 @@ class Launch(Case):
         self.assertEqual(self.launch("coord", tty=True)[0], 7)
         self.assertEqual(self.was_started()["args"], PLANNING[1:] + ["--settings", '{"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"30"}}',
                                                                      "--append-system-prompt-file", str(mine)])
+
+    def test_a_coordinator_with_no_orders_of_the_user_s_gets_flowkit_s_at_a_path_no_update_moves(self):
+        copy = self.tmp / "config" / "flowkit" / "coordinator-default.md"
+        self.assertEqual(shlex.split(self.dry("coord")[1])[-1], str(OWN))
+        self.assertFalse(copy.exists(), "a dry run writes nothing")
+        self.assertEqual(self.launch("coord", tty=True)[0], 7)
+        self.assertEqual(self.was_started()["args"][-2:], ["--append-system-prompt-file", str(copy)])
+        self.assertEqual(copy.read_text(), OWN.read_text())
+        self.assertEqual(shlex.split(self.dry("coord")[1])[-1], str(copy))
+        copy.write_text("an older version's\n")
+        self.assertEqual(self.launch("coord", tty=True)[0], 7)
+        self.assertEqual(copy.read_text(), OWN.read_text(), "each start brings it up to the version that starts")
+        # orders of the user's own are what they were, and flowkit writes none beside them
+        copy.unlink()
+        mine = self.tmp / "config" / "flowkit" / "coordinator.md"
+        mine.write_text("")
+        self.was_started()
+        self.assertEqual(self.launch("coord", tty=True)[0], 7)
+        self.assertEqual(self.was_started()["args"][-2:], ["--append-system-prompt-file", str(mine)], "an empty one too: no orders")
+        self.assertEqual((mine.read_text(), copy.exists()), ("", False))
 
     def test_a_coordinator_taken_up_again_keeps_its_model(self):
         self.ladder.write_text(TABLE)
@@ -346,7 +368,8 @@ class Launch(Case):
             self.assertEqual(self.launch(*args), (0, "claude --model sonnet --effort high\n", said + "mobile\n"), args)
         # a coordinator's line names its workspace as any other kind's does, whatever its orders file is
         coordinator = f"flowkit-launch: a coordinator, on the rung of planning → opus/xhigh ({self.ladder}) in "
-        self.assertEqual(self.dry("--workspace", "mobile", "coord")[2], f"{coordinator}{self.repo}, workspace mobile\n")
+        self.assertEqual(self.dry("--workspace", "mobile", "coord")[2],
+                         f"{coordinator}{self.repo}, workspace mobile\nflowkit-launch: its orders are {OWN}\n")
         (self.tmp / "home" / "orders.md").write_text("Mine.\n")
         self.conf.write_text("coord_orders=~/orders.md\n")
         self.assertEqual(self.dry("coord", str(self.tmp))[2].splitlines()[0], f"{coordinator}{self.tmp}", "nothing named one")

@@ -347,6 +347,7 @@ KINDS = {"planning": "planning", "plan": "planning", "investigation": "investiga
 RUNG = re.compile(r"([A-Za-z0-9][\w.:\[\]-]*)/([a-z]+)")  # <model>/<effort>, as a ladder's row and rung_cmd give it
 LAUNCH_ASK = 30  # seconds rung_cmd and account_cmd have each
 ORDERS = CONFIG / "coordinator.md"  # a coordinator's standing orders, where coord_orders= names no other file
+OWN_ORDERS = CONFIG / "coordinator-default.md"  # flowkit's own orders, copied here for a person with neither
 
 
 def _beside(name):
@@ -6215,7 +6216,8 @@ it gave none). Both lines are yours to write: `handoff.py conf` refuses the two 
 
 coord adds what handoff.conf names: coord_compact=<percent>, the share of the window at which the
 session compacts itself, and coord_orders=<file> (~/.config/flowkit/coordinator.md without the
-line), added to the end of its system prompt when the file is there. With --resume, -r, --continue
+line, and flowkit's own short orders, copied to coordinator-default.md beside it, where that file
+is not there either), added to the end of its system prompt. With --resume, -r, --continue
 or -c among the arguments a coordinator keeps the model it has.
 
 --workspace <name>, before <kind>, files the session under that workspace, `default` or one of
@@ -6321,9 +6323,23 @@ def rung_of(kind, repo, kept, say):
     return 0, {"rung": rung, "notes": notes, "source": source, "login": login, "account": account}
 
 
-def coord_adds(say):
-    """What handoff.conf adds to a coordinator, (0, compact, orders): coord_compact, a percent or "",
-    and the file coord_orders names where it is there, else None. (2, "", None) for a value that
+def own_orders(dry):
+    """flowkit's own orders for a coordinator, as a copy at a path no update moves: a restart of the session is refused where
+    a file its command line names is gone, and a plugin's folder goes with an update. Each start brings the copy up to date.
+    A dry run writes nothing, and names the plugin's file while there is no copy."""
+    source = Path(__file__).resolve().parent / "coordinator.md"
+    if not dry:
+        try:
+            if not (OWN_ORDERS.is_file() and OWN_ORDERS.read_bytes() == source.read_bytes()):
+                in_one_step(OWN_ORDERS, source.read_bytes())
+        except OSError:
+            return source
+    return OWN_ORDERS if OWN_ORDERS.is_file() else source
+
+
+def coord_adds(say, dry):
+    """What a coordinator gets beside its rung, (0, compact, orders): coord_compact of handoff.conf, a percent or "", and the
+    file coord_orders names there, else ORDERS where the person has it, else flowkit's own. (2, "", None) for a value that
     cannot be used."""
     compact, given = setting("coord_compact", ""), setting("coord_orders", "")
     if compact and not (re.fullmatch(r"[0-9]{1,3}", compact) and 0 < int(compact) <= 100):
@@ -6335,7 +6351,7 @@ def coord_adds(say):
     if given:
         say(f"coord_orders={given} in handoff.conf names no file")
         return 2, "", None
-    return 0, compact, None
+    return 0, compact, own_orders(dry)
 
 
 def launch(argv):
@@ -6388,7 +6404,7 @@ def launch(argv):
             "start it as `claude --effort max` yourself, where a gate of yours sees it")
         return 4
     if coord:
-        code, compact, orders = coord_adds(say)
+        code, compact, orders = coord_adds(say, dry)
         if code:
             return code
     say(f"{'a coordinator, on the rung of planning' if coord else kind} → "
@@ -6447,10 +6463,11 @@ workspaces  the list of workspaces.conf, `default` first: {"file": <the list's p
             neither is set>, "effectiveMode": <the one they really start in, Claude Code's own start
             where neither is set; null: this cannot tell>, "workspaces": [{"name", "target" (null without one), "folders"}]}.
             Exit 0.
-coord       the workspace's coordinator: on planning's rung, with coord_compact and coord_orders
-            of handoff.conf, named <workspace>-coord (the name the capacity gate knows a
-            coordinator by), filed under the workspace with the role coordinator. A workspace has
-            one: a second start is refused and says which runs.
+coord       the workspace's coordinator: on planning's rung, with
+            coord_compact of handoff.conf and its orders (coord_orders, else flowkit's own), named
+            <workspace>-coord (the name the capacity gate knows a coordinator by), filed under the
+            workspace with the role coordinator. A workspace has one: a second start is refused and
+            says which runs.
 session     a session of a story (--story, which the capacity gate may queue) or a one-off
             (--single), at the rung of <kind>: planning, investigation, implementation, review,
             docs or config (plan, invest and impl for short). --about <line>: what the
@@ -7745,7 +7762,7 @@ def start(argv):
         for line in got["notes"]:
             print(line, file=sys.stderr)
         if coord:
-            code, compact, orders = coord_adds(say)
+            code, compact, orders = coord_adds(say, dry)
             if code:
                 return refuse(2, "conf", said[-1])
     needs = rung if effort and effort not in PLAIN else None

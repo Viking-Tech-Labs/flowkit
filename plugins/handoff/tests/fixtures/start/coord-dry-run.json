@@ -22,6 +22,6 @@
     "gate": null,
     "waits": null,
     "target": null,
-    "where": "cd '/Users/me/shop' && claude --bg --remote-control --model opus --effort max --settings '{\"env\":{\"XDG_CONFIG_HOME\":\"/Users/me/.config\"},\"worktree\":{\"bgIsolation\":\"none\"}}' --name 'shop-coord'"
+    "where": "cd '/Users/me/shop' && claude --bg --remote-control --model opus --effort max --settings '{\"env\":{\"XDG_CONFIG_HOME\":\"/Users/me/.config\"},\"worktree\":{\"bgIsolation\":\"none\"}}' --name 'shop-coord' --append-system-prompt \"$(cat /Users/me/.claude/spawned/shop-coord-20261201-093000-shared.md)\""
   }
 }
