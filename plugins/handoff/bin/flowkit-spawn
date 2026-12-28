@@ -593,7 +593,8 @@ def launch(b, driver, reporter_on, perm, repo, name, story, model, effort, submo
         except b.Refused as e:
             if e.why == "outside":
                 by_hand = f' "$(cat {prompt})"' if prompt else ""
-                fail(3, f"{e}; start the session by hand: cd '{repo}' && claude {flags}--name '{name}'{by_hand}", e.why)
+                fail(3, f"{e}; start the session by hand: cd '{repo}' && "
+                     + b.command(b.Launch(), f"{flags}--name '{name}'{by_hand}"), e.why)
             fail(EXITS.get(e.why, 1), str(e), e.why)
     own = "" if pane else known[filed]["target"]
     if own and from_watch and not from_queue:

@@ -483,6 +483,24 @@ def cleaned():
     return {**{k: v for k, v in os.environ.items() if k not in TAGS}, "PATH": clean or path}
 
 
+def elsewhere(folder):
+    """Whether a CLAUDE_CONFIG_DIR names another config folder than ~/.claude, the one a session has without it."""
+    return bool(folder) and os.path.realpath(os.path.expanduser(folder)) != os.path.realpath(Path.home() / ".claude")
+
+
+def command(launch, args, there=""):
+    """A launch's command line as a place gets it, Claude Code on the config folder this process runs on, so on its account.
+    The shell of a place has the environment of the program the place belongs to (the tmux server), never this process's: a
+    folder other than ~/.claude is named on the line, spelled as it is here, since Claude Code keeps a login under the
+    spelling. Where this process runs on ~/.claude, one the place's shell starts with (`there`) is taken off. ~/.claude is
+    never named, whether the variable is set to it or not: two logins may share it, and which of them a session gets is for a
+    wrapper of the user's to say (the README's "Two logins on one config folder"). Another program than claude (a restart,
+    which brings its session's own login; a driver's trial) gets its line as it is."""
+    here = os.environ.get("CLAUDE_CONFIG_DIR") or ""
+    on = f"CLAUDE_CONFIG_DIR={shlex.quote(here)} " if elsewhere(here) else "env -u CLAUDE_CONFIG_DIR " if elsewhere(there) else ""
+    return f"{on if launch.program == Launch.program else ''}{launch.program} {args}"
+
+
 class Typed(str):
     """type()'s answer: "" once typed, else why not. `said` is what the backend's program printed
     while it typed, for a caller that shows it."""
@@ -1364,6 +1382,12 @@ class Tmux(Backend):
             raise Refused("failed", done.stderr.strip() or f"tmux {args[0]} failed")
         return done.stdout.rstrip("\n")
 
+    @staticmethod
+    def folder(at):
+        """The CLAUDE_CONFIG_DIR a shell starts with in a pane or a session of tmux's, "" for none: what a format gives for a
+        name that is no format's own is the environment tmux hands a new pane."""
+        return tmux("display-message", "-p", "-t", at, "#{CLAUDE_CONFIG_DIR}").stdout.strip()
+
     def target(self):
         """`<server>/<session>`: the server as `tmux -L` names it and the session in it whose tabs a
         launch joins. The ones a caller names (aimed()), else the session of the pane this runs
@@ -1456,7 +1480,8 @@ class Tmux(Backend):
                 if plan.tab else self.ask("display-message", "-p", "-t", plan.win, "#{window_name}")
             return [("tab", tab + (f" (becomes tab {plan.part} of the story)" if plan.claim else "")),
                     ("pane", "<new, tiled after the last pane>" if plan.pane == "new" else plan.pane),
-                    ("send", f"cd '{launch.cwd}' && clear; {launch.program} {launch.args}")]
+                    ("send", f"cd '{launch.cwd}' && clear; " + command(
+                        launch, launch.args, self.folder(only(sess) if plan.pane == "new" else plan.pane)))]
         plan.show = show
         return plan
 
@@ -1568,11 +1593,12 @@ class Tmux(Backend):
                     old.unlink()
         token = tokens / f"{os.getpid()}-{pane.lstrip('%')}-{os.urandom(4).hex()}"
         token.write_text("")
+        line = command(launch, args, self.folder(pane))
         self.ask("set-option", "-p", "-t", pane, "@flowkit_born", str(int(time.time())),
                  ";", "set-option", "-p", "-u", "-t", pane, "@flowkit_parked")
         self.ask("send-keys", "-t", pane, "C-u")  # anything half-typed would prefix the command
         self.ask("send-keys", "-t", pane,
-                 f"cd '{launch.cwd}' && clear; command rm -- '{token}' 2>/dev/null && {launch.program} {args}", "Enter")
+                 f"cd '{launch.cwd}' && clear; command rm -- '{token}' 2>/dev/null && {line}", "Enter")
         return token
 
     def start(self, pane, name, args, tab, launch, created, say, again, dialog, token):
@@ -1969,7 +1995,7 @@ class Driver(Backend):
         first = bool(launch.reporter) and not running(self, launch.reporter, listed or [])
         return types.SimpleNamespace(reporter="first" if first else "", show=lambda launch: [
             ("driver", self.name),
-            ("run", shlex.join([self.program, "open", launch.story, launch.name, launch.cwd, f"{launch.program} {launch.args}"]))])
+            ("run", shlex.join([self.program, "open", launch.story, launch.name, launch.cwd, command(launch, launch.args)]))])
 
     def open(self, launch, plan, say=None, again=None, dialog=None):
         made = [(name, args, self.make(name, args, launch)) for name, args in (
@@ -1988,7 +2014,7 @@ class Driver(Backend):
     def make(self, name, args, launch):
         """A new place with the session's command started in it, this launch's from that moment
         (launched()); Refused when the driver made none."""
-        answered, said = self.ask("open", launch.story, name, launch.cwd, f"{launch.program} {args}", env=cleaned())
+        answered, said = self.ask("open", launch.story, name, launch.cwd, command(launch, args), env=cleaned())
         place = said.strip() if answered else ""
         if not place:
             raise Refused("failed", (said if answered is False else "") or f"{self.program} open gave no place")

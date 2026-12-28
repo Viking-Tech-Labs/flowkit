@@ -7,6 +7,7 @@ import inspect
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -41,14 +42,15 @@ class Case(unittest.TestCase):
                           f'[ -f {d}/noserver ] && exit 1\ncase "$1" in\n'
                           f"has-session) [ -f {d}/nosession ] && exit 1;;\nshow-options) case \"$*\" in *@flowkit_first) cat {d}/first;; *) cat {d}/marker;; esac;;\n"
                           f"new-session) [ -f {d}/refuse ] && exit 1; rm -f {d}/nosession; echo @9;;\n"
-                          f"list-panes) cat {d}/panes;;\ncapture-pane) cat {d}/screen;;\ndisplay-message) cat {d}/story;;\n"
+                          f"list-panes) cat {d}/panes;;\ncapture-pane) cat {d}/screen;;\n"
+                          f"display-message) case \"$*\" in *CLAUDE_CONFIG_DIR*) cat {d}/folder;; *) cat {d}/story;; esac;;\n"
                           f"list-windows) [ -f {d}/nosession ] && exit 1; cat {d}/windows;;\n"
                           f"list-clients) cat {d}/clients;;\nsend-keys) [ -f {d}/refuse ] && exit 1;;\nesac\nexit 0\n")
         self.stub("ps", f"cat {d}/ps\n")
         self.stub("claude", f'case "$1" in\nagents) echo "claude $*" >> {d}/calls; cat {d}/agents.json;;\n'
                             f'stop) echo "claude $*" >> {d}/calls; [ -f {d}/stopped.json ] && mv {d}/stopped.json {d}/agents.json;;\n'
                             f'*) echo "claude $* (in $(pwd -P))" >> {d}/calls; [ -f {d}/refuse ] && exit 1;;\nesac\nexit 0\n')
-        for name in ("panes", "screen", "story", "clients", "ps", "windows", "marker", "first"):
+        for name in ("panes", "screen", "story", "clients", "ps", "windows", "marker", "first", "folder"):
             (d / name).write_text("")
         self.agents([])
         self.env = {"PATH": f"{d / 'bin'}:/usr/bin:/bin"}
@@ -898,6 +900,49 @@ class Launching(Case):
                          "a one-off has no story, and the dialog seen for the pane's last session is not this one's")
         self.assertEqual(list(token.parent.iterdir()), [again], "a token a day old is of a line that never ran")
 
+    def folders(self):
+        """Every pair of config folders a launch and the pane's shell can have, and what the line then opens on:
+        (this process's CLAUDE_CONFIG_DIR, None for unset; the pane's, "" for none; what stands before `claude`)."""
+        home = self.tmp / "home"
+        (home / ".claude").mkdir(parents=True)
+        (home / "linked").symlink_to(home / ".claude")
+        work, spaced, own = f"{home}/.claude-work", f"{home}/it's work", f"{home}/.claude"
+        named, off = "CLAUDE_CONFIG_DIR=", "env -u CLAUDE_CONFIG_DIR "
+        return home, ((work, "", f"{named}{work} "), (work, f"{home}/other", f"{named}{work} "), (work + "/", "", f"{named}{work}/ "),
+                      ("~/.claude-work", "", f"{named}'~/.claude-work' "), (spaced, "", f"{named}{shlex.quote(spaced)} "),
+                      (None, "", ""), ("", "", ""), (None, own, ""), (own, "", ""), (own + "/", "", ""), (f"{home}/linked", "", ""),
+                      (own, own, ""), (None, work, off), (own, work, off))
+
+    def on(self, home, folder):
+        """This process as a session that runs on that config folder, None for the default one, has it."""
+        return mock.patch.dict(os.environ, {"HOME": str(home), **({} if folder is None else {"CLAUDE_CONFIG_DIR": folder})})
+
+    def test_a_line_names_the_config_folder_it_was_launched_from(self):
+        """Two accounts in two folders: a pane's shell has the tmux server's environment, never the launching session's. The
+        folder is spelled as it is there, since Claude Code keeps a login under the spelling. ~/.claude is never named: two
+        logins may share it, and a wrapper of the user's says which of them a session gets."""
+        home, cases = self.folders()
+        for mine, panes, first in cases:
+            (self.tmp / "folder").write_text(f"{panes}\n")
+            with self.subTest(mine=mine, panes=panes), self.on(home, mine):
+                token = self.t.typed("%7", "st-s2", "--name 'st-s2'", self.asked())
+                self.assertEqual(self.calls()[-1], f"tmux send-keys -t %7 cd '/r' && clear; command rm -- '{token}' 2>/dev/null && "
+                                                   f"{first}claude --name 'st-s2' Enter")
+                self.assertEqual(self.t.plan(self.asked(), []).show(self.asked())[-1],
+                                 ("send", f"cd '/r' && clear; {first}claude --name 'st-s2'"), "a dry run says the same")
+                self.t.typed("%7", "st-s2", "resumed '/j'", self.asked(program="python3 handoff.py", restart=SID))
+                self.assertIn("&& python3 handoff.py resumed '/j' Enter", self.calls()[-1], "a restart brings the login of its own")
+
+    def test_a_reporter_starts_on_the_same_folder_as_its_story_s_session(self):
+        home, cases = self.folders()
+        asked = self.asked(reporter="st-report", reporter_args="--name 'st-report'", rc=False)
+        with self.on(home, cases[0][0]), mock.patch.object(self.b.Tmux, "start", lambda *a: None):
+            plan = self.t.plan(asked, [])
+            (self.tmp / "panes").write_text("%7\n")
+            list(self.t.open(asked, plan))
+        typed = [call.rpartition(" && ")[2] for call in self.calls() if call.endswith(" Enter")]
+        self.assertEqual(typed, [f"{cases[0][2]}claude --name 'st-report' Enter", f"{cases[0][2]}claude --name 'st-s2' Enter"])
+
     def claim(self, pane, name, by, age=0):
         """A place's record as another launch (pid `by`) wrote it `age` seconds ago."""
         self.b.keep(lambda doc: doc["places"].update({f"tmux {pane}": {
@@ -1114,6 +1159,16 @@ class Launching(Case):
         self.agents([{"id": "abc123", "name": "st-report"}])
         self.assertEqual(self.g.plan(asked, []).reporter, "", "a stopped reporter is woken, not started again")
 
+    def test_a_background_launch_runs_on_the_folder_of_its_launcher(self):
+        """`claude --bg` is this process's child, and its background service is the folder's own: its line names nothing."""
+        home = self.folders()[0]
+        self.stub("claude", f'[ "$1" = --bg ] && echo "$3 on $CLAUDE_CONFIG_DIR" >> {self.tmp}/calls; echo "backgrounded · abc123"\n')
+        for mine in (f"{home}/.claude-work", None):
+            asked = self.asked(cwd=str(self.repo), reporter="st-report", reporter_args="--name 'st-report'", rc=False)
+            with self.on(home, mine):
+                list(self.g.open(asked, self.g.plan(asked, []), lambda line: None))
+            self.assertEqual([call for call in self.calls() if " on " in call], [f"st-report on {mine or ''}", f"st-s2 on {mine or ''}"])
+
     def test_a_background_launch_that_is_not_listed_or_refused_says_so(self):
         self.bg()
         said = []
@@ -1161,6 +1216,16 @@ class OutsideDriver(Case):
 
     def leaves_out(self, *requests):
         (self.tmp / "silent").write_text("".join(f"{r}\n" for r in requests))
+
+    def test_its_command_names_the_config_folder_it_was_launched_from(self):
+        """A program that opens its places from a server gives them that server's environment, as tmux does."""
+        home = self.tmp / "home"
+        for mine, first in ((f"{home}/.claude-work", f"CLAUDE_CONFIG_DIR={home}/.claude-work "), (f"{home}/.claude", ""), (None, "")):
+            with mock.patch.dict(os.environ, {"HOME": str(home), **({"CLAUDE_CONFIG_DIR": mine} if mine else {})}):
+                self.assertEqual(self.s.make("st-s2", "--name 'st-s2'", self.asked()), "p9")
+                self.assertEqual(self.calls()[-1], f"driver open st st-s2 {self.tmp} {first}claude --name 'st-s2'", mine)
+                shown = dict(self.s.plan(self.asked(), []).show(self.asked()))["run"]
+                self.assertEqual(shlex.split(shown)[-1], f"{first}claude --name 'st-s2'", "a dry run says the same")
 
     def test_the_driver_is_the_one_handoff_conf_names(self):
         path = str(self.tmp / "bin" / "flowkit-driver-stub")

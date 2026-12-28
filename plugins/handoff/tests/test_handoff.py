@@ -1112,7 +1112,7 @@ class Handoff(unittest.TestCase):
         out = self.spawn("--repo", str(repo), "--name", "s2", "--story", "st", str(prompt))
         self.assertEqual((out.returncode, out.stderr), (0, ""))
         self.assertIn("driver: stub\n", out.stdout)
-        self.assertRegex(out.stdout, rf"(?m)^run:    flowkit-driver-stub open st s2 {re.escape(str(repo.resolve()))} 'claude --remote-control ")
+        self.assertRegex(out.stdout, rf"(?m)^run:    flowkit-driver-stub open st s2 {re.escape(str(repo.resolve()))} 'CLAUDE_CONFIG_DIR={re.escape(str(self.tmp))}/claude claude --remote-control ")
         self.assertNotIn("driver open", self.calls.read_text(), "a dry run opens nothing")
         out = subprocess.run([str(SPAWN_BIN), "--repo", str(repo), "--name", "s2", "--story", "st", str(prompt)],
                              capture_output=True, text=True, env=self.env)
@@ -1120,7 +1120,7 @@ class Handoff(unittest.TestCase):
         self.assertRegex(out.stdout, r"^SPAWNED driver=stub id=place-1 story=st name=s2 rc=pending prompt=\S+ created=1 try=1 listed=1\n$")
         opened = [l for l in self.calls.read_text().splitlines() if l.startswith("driver open")]
         self.assertEqual(len(opened), 1, opened)
-        self.assertRegex(opened[0], rf"^driver open st s2 {re.escape(str(repo.resolve()))} claude --remote-control --name 's2' \"\$\(cat \S+\)\"$")
+        self.assertRegex(opened[0], rf"^driver open st s2 {re.escape(str(repo.resolve()))} CLAUDE_CONFIG_DIR={re.escape(str(self.tmp))}/claude claude --remote-control --name 's2' \"\$\(cat \S+\)\"$")
         self.assertRegex((self.tmp / "claude" / "stories" / "st.md").read_text(), r"> launched s2 · ")
         state = self.tmp / "claude" / "flowkit" / "sessions.json"
         self.assertEqual(json.loads(state.read_text())["places"]["stub place-1"]["story"], "st")
@@ -1671,7 +1671,7 @@ class Handoff(unittest.TestCase):
         none = subprocess.run([str(SPAWN_BIN), "--dry-run", "--repo", str(repo), "--name", "st-s2", str(prompt)],
                               capture_output=True, text=True, env=env)
         self.assertEqual((none.returncode, none.stdout), (3, ""), "neither named nor inside tmux")
-        self.assertRegex(none.stderr, r"^not inside tmux; start the session by hand: cd '\S+' && claude --remote-control "
+        self.assertRegex(none.stderr, r"^not inside tmux; start the session by hand: cd '\S+' && CLAUDE_CONFIG_DIR=\S+/claude claude --remote-control "
                          r"--name 'st-s2' \"\$\(cat \S+/st-s2\.md\)\"\n$")
 
     @unittest.skipUnless(shutil.which("tmux"), "needs tmux")
