@@ -2536,7 +2536,6 @@ elif args[:1] == ["--bg"]:
         tick, _ = self.installed_kit()
         self.assertEqual(self.handoff("refresh", str(PLUGIN)).returncode, 0)
         newest = Path(self.plugin_root("9.9.9"))
-        (newest / "scripts").mkdir()
         (newest / "scripts" / "capacity.py").write_text("import sys\nprint(__file__, *sys.argv[1:])\n")
         (self.tmp / "claude" / "plugins").mkdir()
         (self.tmp / "claude" / "plugins" / "installed_plugins.json").write_text(json.dumps({"plugins": {
