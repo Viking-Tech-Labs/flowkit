@@ -1498,12 +1498,14 @@ def login_env(rec):
 
 def session_file(pid, sid=None):
     """~/.claude/sessions/<pid>.json, with a sid only while it is still that session's: pids are
-    reused."""
+    reused. Its `kind` in the word of `claude agents`: a session in the background is `bg` in the file."""
     try:
         data = json.loads((CLAUDE / "sessions" / f"{pid}.json").read_text())
     except (OSError, ValueError, TypeError):
         return {}
-    return data if isinstance(data, dict) and (sid is None or data.get("sessionId") == sid) else {}
+    if not isinstance(data, dict) or sid is not None and data.get("sessionId") != sid:
+        return {}
+    return {**data, "kind": "background"} if data.get("kind") == "bg" else data
 
 
 def session_left(pid, sid):

@@ -3978,7 +3978,7 @@ esac
     def test_retry_background_session_is_resumed(self):
         self.retry_setup()
         (self.tmp / "claude" / "sessions" / f"{self.pid}.json").write_text(json.dumps(
-            {"sessionId": self.SID, "name": "bg", "kind": "background", "status": "idle"}))
+            {"sessionId": self.SID, "name": "bg", "kind": "bg", "status": "idle"}))
         self.agents([{"name": "bg", "kind": "background", "id": "b1", "sessionId": self.SID, "status": "idle"}])
         self.api_error("overloaded")
         deadline = time.time() + 3
@@ -4519,7 +4519,7 @@ esac
         self.retry_setup()
         other = "0a1b2c3d-0000-4000-8000-00000000000d"
         (self.tmp / "claude" / "sessions" / f"{self.pid}.json").write_text(json.dumps(
-            {"sessionId": self.SID, "name": "bg", "kind": "background", "status": "busy"}))
+            {"sessionId": self.SID, "name": "bg", "kind": "bg", "status": "busy"}))
         rows = [{"name": "bg", "kind": "background", "id": "b1", "sessionId": self.SID, "pid": self.pid, "status": "busy"},
                 {"name": "st-report", "kind": "background", "id": "b0", "sessionId": other, "state": "done", "startedAt": 1},
                 {"name": "st-report", "kind": "background", "id": "b2", "sessionId": other, "state": "done", "startedAt": 2}]
