@@ -560,7 +560,7 @@ class New(Case):
         self.agents([{"id": "abc123", "name": name, "sessionId": SID, "pid": os.getpid(), "kind": "background"}])
         mine = self.tmp / ".claude" / "sessions" / f"{os.getpid()}.json"
         mine.parent.mkdir(exist_ok=True)
-        mine.write_text(json.dumps({"sessionId": SID, "name": name, "kind": "background", "cwd": str(self.web)}))
+        mine.write_text(json.dumps({"sessionId": SID, "name": name, "kind": "bg", "cwd": str(self.web)}))
 
     def test_a_workspace_is_appended_and_its_coordinator_started(self):
         code, answer, err = self.start("new", "web", "--folder", str(self.web), "--folder", "~/web/")
@@ -2030,6 +2030,19 @@ class FirstTask(Case):
             code, answer, calls = first_task(says=(5, "it asks something now, nothing was typed"))
             self.assertEqual((code, answer["story"]), (20, None))
         self.assertTrue((self.spawned / "shop-improvements.md").exists(), "a second press that is refused leaves the brief of the first")
+
+    def test_a_coordinator_in_the_background_runs_though_it_was_filed_before_it_had_a_process(self):
+        self.start("coord", "shop")
+        self.started()
+        filed = self.tmp / ".claude" / "flowkit" / "sessions.json"
+        doc = json.loads(filed.read_text())
+        doc["sessions"][SID]["pid"] = None  # Claude Code lists a background session a moment before its process
+        filed.write_text(json.dumps(doc))
+        code, answer, err = self.start("first-task", "shop", "--dry-run")
+        self.assertEqual((code, answer["text"]), (0, "shop-coord runs: it would be handed the task"), err)
+        self.agents([])  # Claude Code stopped it after its idle hour
+        code, answer, err = self.start("first-task", "shop", "--dry-run")
+        self.assertEqual((code, answer["result"], answer["plan"] is None), (0, "dry-run", False), "it is started anew")
 
     def test_a_second_press_that_is_refused_leaves_what_the_first_one_wrote(self):
         self.assertEqual(self.start("first-task", "shop")[0], 0)

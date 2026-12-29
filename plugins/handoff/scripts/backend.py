@@ -915,13 +915,24 @@ def unlock(held):
     held.close()
 
 
+def lives(sid, entry):
+    """Whether a filed session's process lives. One in the background is often filed before it has a process, and is taken
+    up again under another one: there Claude Code's own list says it."""
+    if alive(entry.get("pid")):
+        return True
+    with contextlib.suppress(OSError, ValueError, subprocess.SubprocessError):
+        return entry.get("backend") == Background.name and any(
+            isinstance(a, dict) and a.get("sessionId") == sid and alive(a.get("pid")) for a in agents())
+    return False
+
+
 def coordinator(workspace):
     """The coordinator a workspace has, None without one: (its session id, {backend, place, name})
     for a session filed there with that role whose process lives, ("", the same) for the place
     another launch is starting one in. A session filed under no workspace is DEFAULT's."""
     doc = kept()
     for sid, entry in doc["sessions"].items():
-        if entry.get("role") == "coordinator" and (entry.get("workspace") or DEFAULT) == workspace and alive(entry.get("pid")):
+        if entry.get("role") == "coordinator" and (entry.get("workspace") or DEFAULT) == workspace and lives(sid, entry):
             return sid, {"backend": entry.get("backend"), "place": entry.get("place"), "name": None}
     for key, record in doc["places"].items():
         if record.get("role") == "coordinator" and (record.get("workspace") or DEFAULT) == workspace and claimed(record):
