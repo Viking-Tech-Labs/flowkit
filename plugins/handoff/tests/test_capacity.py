@@ -5019,6 +5019,9 @@ class Capacity(unittest.TestCase):
         self.tmux_cmd()
         capacity.write_json(capacity.lines_path(), {"version": 1, "sessions": {sid("3"): {"flags": []}}})
         self.assertEqual([s["name"] for s in self.costs(rows)[0]["byHand"]], ["bg", "loose"], "flowkit's own way brings it back")
+        capacity.write_json(capacity.lines_path(), {"version": 1, "sessions": {sid("3"): {"flags": [], "lost": ["--future"]}}})
+        self.assertEqual([(s["name"], s["why"]) for s in self.costs(rows)[0]["byHand"]][1],
+                         ("fine", "it was started with --future, which flowkit cannot give it again"), "as its restore will say")
         capacity.lines_path().unlink()
         self.conf.write_text("restore_cmd = /Users/me/bin/restore-sessions\n")
         for row in rows:

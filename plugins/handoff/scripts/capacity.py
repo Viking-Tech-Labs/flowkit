@@ -3326,7 +3326,7 @@ def restart_look(rows, me, t):
     way = restore_way(cfg)
     lines = read_lines() if way == "flowkit" else {}
     stays = {s["sessionId"]: "" if way == "command" else "capacity.conf names no restore_cmd" if not way else
-             "" if (lines.get(s["sessionId"]) or {}).get("flags") is not None else "how it was started is not known" for s in live}
+             stays_why(lines.get(s["sessionId"]) or {}) for s in live}
     cost, said = restart_cost(live, launches, leased, table or {}, stays, me.get("sessionId"), asked, t)
     for sid, why, more in said:
         add(holders_of.get(sid), "note", why, **more)
@@ -3342,6 +3342,14 @@ def restart_look(rows, me, t):
             "hold": hold, "cost": cost, "sessions": sorted(found, key=lambda row: row["name"]), "notes": notes,
             "reasons": read_reasons(boot_id()).get("reasons", [])}, \
         [{k: x[k] for k in ("name", "sessionId", "what", "since")} for x in waits]
+
+
+def stays_why(kept):
+    """Why flowkit's own way would not bring back a session with this entry of lines.json, as far as that can be told
+    while it runs (restore.py's job() has the rest: a file or a folder that is gone by then); "" where nothing says so."""
+    if kept.get("flags") is None:
+        return "how it was started is not known"
+    return f"it was started with {', '.join(kept['lost'])}, which flowkit cannot give it again" if kept.get("lost") else ""
 
 
 def restart_cost(live, launches, held, table, stays, asker, unknown, t):
