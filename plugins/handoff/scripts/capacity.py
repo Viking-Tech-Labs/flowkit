@@ -4603,7 +4603,8 @@ def own_restore(gone):
     """flowkit's own way back (restore.py), as run_restore() answers for a restore_cmd, with `stayed`: why each that did not
     come back did not, by id, whole, since it can name the command to type."""
     ran = beside("restore").bring_back(gone, read_lines(), restore_env(), now())
-    return {**ran, "lines": [" ".join(line.split())[:RESTORE_WIDTH] for line in ran["lines"]][:RESTORE_LINES], "said": last_line(ran["said"]),
+    lines = [" ".join(line.split())[:RESTORE_WIDTH] for line in ran["lines"]]  # the last says how many came: it stays whatever is cut
+    return {**ran, "lines": lines[:-1][:RESTORE_LINES] + lines[-1:], "said": last_line(ran["said"]),
             "stayed": {sid: " ".join(why.split()) for sid, why in ran["stayed"].items()}}
 
 

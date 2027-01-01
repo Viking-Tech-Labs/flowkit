@@ -5427,6 +5427,10 @@ class Capacity(unittest.TestCase):
                          ([None, "its folder is gone"], ["code", "lines", "said", "why"]))
         self.assertEqual(capacity.restore_lines({**done, "why": None}), [
             "Restore: 1 of 2 came back", "came back: slice-1", "did not come back: work-1", "note · work-1: its folder is gone"])
+        many = {"code": 0, "why": "", "lines": [*(f"s{n}: stays" for n in range(12)), "0 of 12 taken up again"], "said": "0 of 12 taken up again", "stayed": {}}
+        with mock.patch.object(capacity, "beside", lambda name: types.SimpleNamespace(bring_back=lambda *_: many)):
+            self.assertEqual(capacity.own_restore([])["lines"], [*(f"s{n}: stays" for n in range(capacity.RESTORE_LINES)), "0 of 12 taken up again"],
+                             "the count is no reason: it is not cut with them, and none is dropped for it")
         self.assertEqual(capacity.restore_lines({**capacity.failed_run(run, KeyError("lost")), "why": None})[-1], "note · the restore failed: 'lost'",
                          "a run of flowkit's own that broke says of what")
         self.assertFalse(seen.exists())
