@@ -5427,6 +5427,8 @@ class Capacity(unittest.TestCase):
                          ([None, "its folder is gone"], ["code", "lines", "said", "why"]))
         self.assertEqual(capacity.restore_lines({**done, "why": None}), [
             "Restore: 1 of 2 came back", "came back: slice-1", "did not come back: work-1", "note · work-1: its folder is gone"])
+        self.assertEqual(capacity.restore_lines({**capacity.failed_run(run, KeyError("lost")), "why": None})[-1], "note · the restore failed: 'lost'",
+                         "a run of flowkit's own that broke says of what")
         self.assertFalse(seen.exists())
         capacity.write_json(capacity.restore_path(), run)
         hold = capacity.boot_hold(rows, T + 5010)

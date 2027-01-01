@@ -4723,8 +4723,8 @@ def restore_lines(data):
         if group:
             lines.append(f"{words}: {names(group)}")
     ran = data.get("ran")
-    if ran and data.get("way") == "flowkit":
-        lines += [f"note · {line}" for line in ran["lines"][:-1]]  # its last says how many came, as the first line here does
+    if ran and data.get("way") == "flowkit":  # its last line says how many came, as the first line here does; `why`: a run that failed
+        lines += [f"note · {line}" for line in (*ran["lines"][:-1], *filter(None, [ran.get("why")]))]
     elif ran:
         lines.append("restore_cmd: " + ("exit 0" if ran["code"] == 0 else
                                         f"failed ({ran['why'] or ('exit ' + str(ran['code']))})" if ran["code"] is None

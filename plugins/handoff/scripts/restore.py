@@ -184,9 +184,11 @@ def bring_back(sessions, lines, env, t):
     for s in sorted(sessions, key=spot):
         try:
             jobs.append(job(s, lines.get(s["id"]), t))
-        except restart.Refused as e:
-            stayed[s["id"]] = str(e)
-            said.append(f"{s.get('name') or s['id'][:8]}: {e}")
+        except Exception as e:  # one session's, never the run's: the others come back
+            stayed[s["id"]] = str(e) if isinstance(e, restart.Refused) else (
+                f"flowkit could not read what it had noted of it ({type(e).__name__}: {e}): "
+                f"`claude --resume {s['id']}` in {s.get('cwd') or 'its folder'} takes it up again")
+            said.append(f"{s.get('name') or s['id'][:8]}: {stayed[s['id']]}")
     for server in dict.fromkeys(each["server"] for each in jobs):
         its = [each for each in jobs if each["server"] == server]
         with aimed(server):
@@ -201,6 +203,8 @@ def bring_back(sessions, lines, env, t):
                     no = why or (f"no time was left for it: `{each['boot']}` tries again" if time.time() - began > MOST else opened(each, before))
                 except (OSError, subprocess.SubprocessError, backend.Refused) as e:
                     no = str(e) or type(e).__name__
+                except Exception as e:  # one session's too
+                    no = f"flowkit failed on it ({type(e).__name__}: {e}): `{each['boot']}` tries again"
                 back += not no
                 if no:
                     stayed[each["session"]] = no

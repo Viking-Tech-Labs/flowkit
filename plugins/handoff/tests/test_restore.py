@@ -203,6 +203,13 @@ class Opens(Back):
         self.server, self.clock.each = young, [lambda: setattr(self, "server", new)]
         self.assertEqual(self.back(), ["s4: tmux server 'work' ended meanwhile", "0 of 1 taken up again"])
 
+    def test_a_note_that_cannot_be_read_keeps_its_own_session_and_not_the_rest(self):
+        said = self.back(self.was(), self.was(OTHER, name="s5"), lines={SID: self.line(), OTHER: {"flags": []}})
+        self.assertEqual(said, [f"s5: flowkit could not read what it had noted of it (KeyError: 'lost'): `claude --resume {OTHER}` in {self.repo} "
+                                "takes it up again", "1 of 2 taken up again"])
+        self.comes = lambda job: {}["pane"]
+        self.assertEqual(self.back(), ["s4: flowkit failed on it (KeyError: 'pane'): `flowkit-capacity restore` tries again", "0 of 1 taken up again"])
+
     def test_one_that_does_not_come_back_says_why_and_its_pane_stays_its_own(self):
         self.comes = lambda job: (None, f"claude exited at its start, and its pane says why: {self.r.bring_back(job)}")
         said = self.back(self.was(), self.was(OTHER, name="s5"), lines={SID: self.line()})
