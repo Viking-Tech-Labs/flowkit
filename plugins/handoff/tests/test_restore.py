@@ -106,6 +106,9 @@ class Kept(Back):
         cut = " That cut off your turn: look at what it left half done, then carry on from where you were."
         self.assertEqual(self.words(end), "", "it stood at its prompt")
         self.assertEqual(self.words(end, {**asked, "message": {"content": "[Request interrupted by user]"}}), "", "its user stopped it")
+        limit = {"type": "assistant", "timestamp": stamped(T - 150), "uuid": "e1", "isApiErrorMessage": True, "error": "rate_limit",
+                 "message": {"content": [{"type": "text", "text": "You've hit your limit"}]}}
+        self.assertEqual(self.words(end, asked, limit), "", "a usage limit or an error of the API stopped it: nobody told it to carry on")
         for rows in ([end, asked], [end, asked, tool(T - 90, "Bash", "t1", command="x")], [end, asked, tool(T - 90, "Bash", "t1"), result(T - 80, "t1")]):
             said = self.words(*rows)
             self.assertTrue(said.startswith(FREE) and said.endswith("." + cut + TAIL), said)

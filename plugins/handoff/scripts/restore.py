@@ -83,7 +83,7 @@ def first_words(path, started, seen, t):
     tx = capacity.transcript_reader()
     rows = [row for row in tx.since(path, started) if not row.get("isSidechain")]
     said = [each for row in rows for each in handoff.turn_said(row) if each[0] != "asked"]
-    cut, calls = bool(said) and said[-1][0] != "end", tx.calls(rows)[0]
+    cut, calls = bool(said) and said[-1][0] not in ("end", "error"), tx.calls(rows)[0]  # stopped on an error: at its prompt too
     asks = cut and said[-1][0] == "step" and said[-1][3].startswith("AskUserQuestion")
     stopped = [capacity.one_line((calls.get(task) or {}).get("title")) or STOPPED[kind]
                for kind, task, *_ in tx.open_work(tx.background(rows), seen) if kind in STOPPED]
