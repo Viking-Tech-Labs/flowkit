@@ -2621,7 +2621,8 @@ pane or in the background; one put aside by an empty start, until `--beside`; on
 and one whose start cannot be given again: it was never noted (it began after the last pass), it has said
 nothing yet, it has a flag flowkit does not know, its folder, its `claude` or a file its command line names
 is gone, its `--settings` is a file that `handoff.conf`'s lines cannot go into, or the new pane's shell lacks
-a variable that picked its account. The run says which and why (`why`, below), and `claude --resume <id>` in
+a variable that picked its account (that one's `why` says that its `claude` exited at its start, and its pane
+names the variable). The run says which and why (`why`, below), and `claude --resume <id>` in
 its folder takes the conversation up. *Started by hand:* it comes back as it was started,
 with its own flags and nothing of `handoff.conf`, and stays yours: never counted as one flowkit launched.
 *What is kept:* once a minute the tick's pass notes how each session in a tmux pane was started, in
