@@ -114,6 +114,7 @@ REMOTE = re.compile(r"^(?:https?://[^/]+/|(?:ssh://)?[^/@]+@[^:/]+[:/])(.+?)(?:\
 HOST = re.compile(r"^(?:[a-z+]+://)?(?:[^/@]+@)?([^:/]+)")  # a remote URL's host
 KINDS = ("gitlab-mr", "gitlab-ref", "command", "github-pr", "github-ref")  # a poller of 0.17.0 or older asks the first three
 REQUESTS = ("gitlab-mr", "github-pr")  # a merge request or a pull request: what a red starts a fix slice for
+NO_RIG_YET = "queued: green, no rig yet"  # a device test's line after a green, where no rig serves it (testq())
 FAILED = {"FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ERROR"}  # a GitHub check that a fix slice can answer
 STOPPED = ("CANCELLED", "ACTION_REQUIRED", "STALE")  # one that only its user can
 # one ask for a GitHub arm: a commit's checks as GitHub rolls them up and, for a pull request, its state
@@ -2039,13 +2040,33 @@ def testq(arm, t, state, eta=None):
     a line that named it by `!<iid>` gets its full link, one whose field holds the link keeps the field
     as written (it may name another request beside it). A `merged` or `dropped`
     line stays as it is, and on green one the user is `testing` or has `passed` too: with `--until
-    merged` that green comes after the merge."""
-    kept = ("merged", "dropped") + (("testing", "passed") if cap.stage_of(state) == "ready" else ())
+    merged` that green comes after the merge. A green puts nothing on a device: a line whose gate is a
+    device test (capacity.py's DEVICE) turns ready by its rig's `flowkit-capacity ready` alone. On green
+    one that is `ready`, `running` or `queued` stays as it is, and any other says how far its rig is
+    (on_rig()), with a line in the story file where it has none."""
+    green = cap.stage_of(state) == "ready"
+    kept = ("merged", "dropped") + (("testing", "passed") if green else ())
     for story, item in queued_tests(arm):
+        line = next((x for x in cap.read_tests(story)[1] if x[0] == item), None)
+        device = green and line is not None and bool(cap.DEVICE.search(cap.gate_of(line)))
+        said = on_rig(story, item, t) if device else state  # before the lock: it reads the saved starts
         with cap.lock():
             line = next((x for x in cap.read_tests(story)[1] if x[0] == item), None)
-            if line is not None and cap.stage_of(line[3]) not in kept:
-                cap.testq_set(story, item, t, state=state, eta=eta, mr=None if arm["url"] in line[1] else arm["url"])
+            if line is None or cap.stage_of(line[3]) in kept + (("ready", "running", "queued") if device else ()):
+                continue
+            cap.testq_set(story, item, t, state=said, eta=eta, mr=None if arm["url"] in line[1] else arm["url"])
+        if said == NO_RIG_YET:
+            note(arm, f"green, and no rig serves the device test {story}#{item}: its line says `{NO_RIG_YET}` until one is started", t)
+
+
+def on_rig(story, item, t):
+    """What a green says of a device test that is not on the devices: `running` where a hold serves it, `queued` where
+    a launch that serves it waits in the queue or is saved for a step, NO_RIG_YET where nothing does (capacity.py's
+    holds_for, rig_of and saved_rig, which `flowkit-capacity prepare` asks too)."""
+    test = {"queue": story, "item": item}
+    if cap.holds_for(test, cap.leases())[0]:
+        return "running"
+    return "queued" if cap.rig_of(test, cap.load_config(), t) or cap.saved_rig(test)[0] else NO_RIG_YET
 
 
 def pipeline_minutes(repo):

@@ -3272,6 +3272,10 @@ moves with it: `building` with an ETA (the repository's median from registering 
 the log has three), `fixing`, `ready to test`; new in 0.35.0, not yet stable, a line that names it by a bare
 `!<iid>` gets its full link then (one whose field holds the link keeps the field as written). A line that is `merged` or `dropped` stays as it is, and so does, on
 green, one you are `testing` or `passed`: with `--until merged` that green comes after the merge.
+New in 0.61.0: a green puts nothing on a device, so a line whose gate says `device` turns ready by its rig's
+`flowkit-capacity ready` alone. On green such a line stays as it is while it says `ready`, `running` or `queued`; any
+other says how far its rig is: `running` where a hold serves it, `queued` where a launch that serves it waits in the
+queue or is saved for a step, and `queued: green, no rig yet`, with a line in the story file, where nothing does.
 
 New in 0.35.0, and not yet stable: every FOR ME step a watch writes in its own section comes in three parts,
 from the watch's own facts, under the step's one line: `What happened:` (which request, what its

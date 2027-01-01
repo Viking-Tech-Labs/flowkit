@@ -2023,6 +2023,35 @@ class OnGreen(Launches):
             f"a · {MR} · simulator · testing", f"b · {MR} · simulator · passed", f"c · {MR} · simulator · merged",
             f"d · {MR} · simulator · dropped", f"e · {MR} · simulator · ready to test"])
 
+    def test_a_green_puts_no_device_test_on_a_device(self):
+        """A line whose gate is a device test turns ready by its rig's `flowkit-capacity ready` alone. On a green one that
+        is `running` or `queued`, its rig's words, or `ready` stays as it is; one still `building` or `fixing` says how far its
+        rig is: `running` where a hold serves it, `queued` where a launch that does waits, and where nothing does that it has
+        no rig, with one line in the story file. A line with another gate turns ready as before."""
+        self.session()
+        queue, state = self.claude / "stories" / "st.tests.md", self.claude / "capacity"
+        self.add()
+        device = "Gate: your device test"
+        queue.write_text("".join(f"{item} · {MR} · simulator · {said} ·  · {gate}\n" for item, said, gate in (
+            ("a", "running", device), ("b", "queued, wave 2", device), ("c", "ready to test", device), ("d", "building", device),
+            ("e", "fixing", device), ("f", "building", device), ("g", "building", "Gate: your look"),
+            ("h", "building", "Gate: merges on green"))))
+        for folder in ("queue", "resources"):
+            (state / folder).mkdir(parents=True, exist_ok=True)
+        (state / "resources" / "simulator.json").write_text(json.dumps(
+            {"session": SID, "name": "st-rig", "purpose": "you", "serves": [{"queue": "st", "item": "d"}]}))
+        brief = self.tmp / "rig.md"
+        brief.write_text("For-test: st#e\n\nPut it on the phone.\n")
+        (state / "queue" / "1.json").write_text(json.dumps({"tree": str(self.repo), "name": "st-rig-2", "prompt": str(brief)}))
+        self.poll(T0 + 60, self.mr("success"))
+        lines = [re.sub(r"(?:\s*·\s*)+Since: [0-9-]+ [0-9:]+$", "", line) for line in queue.read_text().splitlines()]
+        self.assertEqual([line.split(" · ")[3] for line in lines], [
+            "running", "queued, wave 2", "ready to test", "running", "queued", "queued: green, no rig yet", "ready to test",
+            "ready to test"])
+        story = (self.claude / "stories" / "st.md").read_text()
+        self.assertEqual(story.count("no rig serves the device test"), 1, story)
+        self.assertIn("no rig serves the device test st#f", story)
+
     def test_a_line_whose_mr_field_holds_the_link_keeps_the_field_as_written(self):
         """The link goes over a bare !12 alone: a field that names another request beside the link stays as it is,
         so that request's own watch still finds the line."""
