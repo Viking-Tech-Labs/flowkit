@@ -515,12 +515,14 @@ def tried(work, *args):
 def apply(asked, who, say):
     """Does what survey() says, and answers with the same list as it is afterwards: (result, exit code, text, the survey)."""
     silent = {}
-    for folder in folders():  # what a version is measured by comes first
-        # asked a while ago, or behind what another folder knows: a folder's plugins come from its own copy of the marketplace
-        if installed(folder) and (catalog(folder)[2] >= LOOKED or catalog(folder)[1] != newest(folders())[folder]):
-            code, out, err = claude(folder, "plugin", "marketplace", "update", "flowkit")
-            if code != 0:
-                silent[str(folder)] = f"flowkit's marketplace could not be asked for newer versions: {said(code, out, err)}"
+    # what a version is measured by comes first: the folders asked a while ago, then those behind what another one knows by now,
+    # since a folder's plugins come from its own copy of the marketplace
+    for late in (lambda folder: catalog(folder)[2] >= LOOKED, lambda folder: catalog(folder)[1] != newest(folders())[folder]):
+        for folder in folders():
+            if installed(folder) and str(folder) not in silent and late(folder):
+                code, out, err = claude(folder, "plugin", "marketplace", "update", "flowkit")
+                if code != 0:
+                    silent[str(folder)] = f"flowkit's marketplace could not be asked for newer versions: {said(code, out, err)}"
     look = survey(asked, who)
     for item in look["items"]:
         if item["name"] == "handoff" and item["path"] in silent:

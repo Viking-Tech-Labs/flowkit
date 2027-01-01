@@ -473,6 +473,19 @@ class Setup(Home):
         self.ask("apply")
         self.assertEqual(asked(), [])
 
+    def test_a_folder_that_is_behind_once_another_was_asked_is_asked_too(self):
+        self.by_hand()
+        fake_claude.put(self.work, "handoff", NEWEST["handoff"])
+        fake_claude.catalog(self.work, NEWEST, asked=7200)
+        fake_claude.write(self.work / ".claude.json", {})
+        fake_claude.catalog(self.claude, NEWEST, asked=300)
+        self.publish({**NEWEST, "handoff": "0.99.0"})
+        answer = self.ask("apply")
+        self.assertEqual([c[0] for c in self.called() if c[1:4] == ["plugin", "marketplace", "update"]], [str(self.work), None],
+                         "the own one (no config folder named), asked five minutes ago, knew no more than the other did then")
+        self.assertEqual((answer["result"], self.item(answer, "handoff", str(self.claude))["today"], self.item(answer, "handoff", str(self.work))["today"]),
+                         ("applied", "0.99.0", "0.99.0"))
+
     def test_a_marketplace_that_does_not_answer_is_said_once(self):
         self.ask("apply")
         fake_claude.catalog(self.claude, NEWEST, asked=3600)
