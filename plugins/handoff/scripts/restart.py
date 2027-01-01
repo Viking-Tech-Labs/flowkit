@@ -920,7 +920,8 @@ def resumed(path):
     line += ["--model", job["model"]] if job["model"] else []
     line += ["--effort", job["effort"]] if job["effort"] else []
     line += ["--name", job["name"]] if job["name"] and job["named"] else []
-    line += ["--remote-control"] if job["remote"] and not backend.off("remote_control") else []  # last: a word behind it would be its name
+    # last: a word behind it would be its name; one started by hand had it from its user, whom handoff.conf's line does not speak for
+    line += ["--remote-control"] if job["remote"] and (job.get("hand") or not backend.off("remote_control")) else []
     if job.get("boot") and runs_again(job):  # a line of a run that broke off ran late, or the user was first
         print("flowkit: nothing was started: the session runs again already", file=sys.stderr)
         return 1

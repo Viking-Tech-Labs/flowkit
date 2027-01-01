@@ -301,7 +301,8 @@ class Becomes(Back):
         self.assertEqual((settings["env"]["GIT_CONFIG_COUNT"], settings["remoteControlAtStartup"], "--remote-control" in line), ("2", False, False))
         self.claim["launched"] = False
         line, _ = self.becomes(self.job(kept))
-        self.assertEqual(line[3:], ["--settings", GUARD, "--model", "claude-opus-5-5", "--effort", "high", "--name", "s4"])
+        self.assertEqual(line[3:], ["--settings", GUARD, "--model", "claude-opus-5-5", "--effort", "high", "--name", "s4", "--remote-control"],
+                         "as it was started: remote_control=off is for the sessions flowkit launches")
         (self.claude / "session-stats" / f"{SID}.json").unlink()
         self.assertEqual(self.becomes(self.job(self.line()))[0][3:], ["--name", "s4"], "no model was ever named")
         self.conf.write_text("")
