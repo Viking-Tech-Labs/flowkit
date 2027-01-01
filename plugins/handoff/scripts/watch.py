@@ -2049,7 +2049,11 @@ def testq(arm, t, state, eta=None):
     for story, item in queued_tests(arm):
         line = next((x for x in cap.read_tests(story)[1] if x[0] == item), None)
         device = green and line is not None and bool(cap.DEVICE.search(cap.gate_of(line)))
-        said = on_rig(story, item, t) if device else state  # before the lock: it reads the saved starts
+        try:
+            said = on_rig(story, item, t) if device else state  # before the lock: it reads the saved starts
+        except Exception as e:  # a queued or saved start that cannot be read: the line stays as it is, and the arm's end goes on
+            print(f"{arm['name']}: the rig of {story}#{item} is not known: {type(e).__name__}: {e}", file=sys.stderr)
+            continue
         with cap.lock():
             line = next((x for x in cap.read_tests(story)[1] if x[0] == item), None)
             if line is None or cap.stage_of(line[3]) in kept + (("ready", "running", "queued") if device else ()):

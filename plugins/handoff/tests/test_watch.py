@@ -2052,6 +2052,19 @@ class OnGreen(Launches):
         self.assertEqual(story.count("no rig serves the device test"), 1, story)
         self.assertIn("no rig serves the device test st#f", story)
 
+    def test_a_rig_that_cannot_be_looked_up_leaves_its_line_and_stops_no_green(self):
+        self.session()
+        queue, state = self.claude / "stories" / "st.tests.md", self.claude / "capacity"
+        self.add()
+        queue.write_text(f"a · {MR} · simulator · building ·  · Gate: your device test\nb · {MR} · simulator · building\n")
+        (state / "queue").mkdir(parents=True, exist_ok=True)
+        (state / "queue" / "1.json").write_text(json.dumps({"tree": str(self.repo), "name": "st-rig", "prompt": 5}))
+        self.says(self.mr("success"))
+        out = self.watch("poll", at=T0 + 60)
+        self.assertEqual((out.returncode, out.stderr.startswith("repo!12: the rig of st#a is not known: TypeError")), (0, True), out.stderr)
+        self.assertEqual([line.split(" · ")[3] for line in queue.read_text().splitlines()], ["building", "ready to test"])
+        self.assertIsNone(self.arm(), "the watch is over all the same")
+
     def test_a_line_whose_mr_field_holds_the_link_keeps_the_field_as_written(self):
         """The link goes over a bare !12 alone: a field that names another request beside the link stays as it is,
         so that request's own watch still finds the line."""
