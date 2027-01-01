@@ -120,10 +120,11 @@ def aimed(server):
 def stand(server, sessions, env):
     """The tmux server with these tmux sessions in it, started where it does not run. One that flowkit starts has nothing to bring
     back but these; any other that has not settled may still be restoring its own, as tmux-continuum does at a server's start:
-    that is waited for, as a launch waits (Tmux.absent)."""
-    ours = not backend.server(server, "")["runs"]
-    backend.TMUX.stand(sessions[0], env)
-    ours = ours and not backend.TMUX.restores()
+    that is waited for, as a launch waits (Tmux.absent), and nothing is made in one that runs before it has."""
+    new = not backend.server(server, "")["runs"]
+    if new:
+        backend.TMUX.stand(sessions[0], env)
+    ours = new and not backend.TMUX.restores()
     while not ours:
         now = backend.server(server, "")
         if not now["runs"]:
@@ -131,7 +132,7 @@ def stand(server, sessions, env):
         if now["settled"]:
             break
         time.sleep(restart.LOOK)
-    for sess in sessions[1:]:
+    for sess in sessions[1:] if new else sessions:
         backend.TMUX.stand(sess, env)
 
 

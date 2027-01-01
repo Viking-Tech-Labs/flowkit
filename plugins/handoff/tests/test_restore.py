@@ -191,10 +191,12 @@ class Opens(Back):
             self.server = {"runs": True, "settled": self.clock.now >= T + 90}
         new, young, old = {"runs": False, "settled": None}, {"runs": True, "settled": False}, {"runs": True, "settled": True}
         for before, restores, waited in ((new, False, 0), (new, True, 90), (young, False, 90), (old, False, 0)):
-            self.clock.now, self.server, self.clock.each = T, before, [settles]
-            with mock.patch.object(self.t, "restores", lambda: restores):
+            self.clock.now, self.server, self.clock.each, made = T, before, [settles], []
+            with mock.patch.object(self.t, "restores", lambda: restores), \
+                    mock.patch.object(self.t, "stand", lambda sess, env: (made.append(self.clock.now - T), self.stood(sess, env))):
                 self.assertEqual(self.back(), ["1 of 1 taken up again"])
             self.assertIn(self.clock.now - T, range(waited, waited + 3), (before, restores))
+            self.assertEqual(made[0] >= 90, before is young, "nothing is made in a server that runs and may still restore its own")
         self.server, self.clock.each = young, [lambda: setattr(self, "server", new)]
         self.assertEqual(self.back(), ["s4: tmux server 'work' ended meanwhile", "0 of 1 taken up again"])
 
